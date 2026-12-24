@@ -3,6 +3,7 @@ package supervisor
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
 )
 
@@ -347,7 +349,16 @@ func (d *DockerRuntime) listOnNetwork(ctx context.Context, filters map[string][]
 	return out, nil
 }
 
+// Pull downloads an image without a login; core and supervisor updates use it.
 func (d *DockerRuntime) Pull(ctx context.Context, image string) error {
+	return d.pull(ctx, image, nil)
+}
+
+// errPullRefused marks a pull Docker answered and couldn't finish.
+var errPullRefused = errors.New("pull failed")
+
+// pull downloads an image, signed in with login when there is one.
+func (d *DockerRuntime) pull(ctx context.Context, image string, login *domain.RegistryLogin) error {
 	if err := ImmutableImage(image); err != nil {
 		return err
 	}
@@ -359,6 +370,13 @@ func (d *DockerRuntime) Pull(ctx context.Context, image string) error {
 	if err != nil {
 		return err
 	}
+	if login != nil {
+		auth, err := json.Marshal(map[string]string{"username": login.Username, "password": login.Password, "serveraddress": domain.ImageRegistryHost(image)})
+		if err != nil {
+			return err
+		}
+		req.Header.Set("X-Registry-Auth", base64.URLEncoding.EncodeToString(auth))
+	}
 	res, err := dockerHTTPClient(d.Client).Do(req)
 	if err != nil {
 		return err
@@ -366,7 +384,7 @@ func (d *DockerRuntime) Pull(ctx context.Context, image string) error {
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(res.Body, 2048))
-		return fmt.Errorf("docker pull %s: %s", res.Status, strings.TrimSpace(string(msg)))
+		return fmt.Errorf("docker %w %s: %s", errPullRefused, res.Status, strings.TrimSpace(string(msg)))
 	}
 	return readPullStream(res.Body)
 }
@@ -387,7 +405,7 @@ func readPullStream(r io.Reader) error {
 			return fmt.Errorf("pull stream ended early: %w", err)
 		}
 		if msg.Error != "" {
-			return fmt.Errorf("pull failed: %s", msg.Error)
+			return fmt.Errorf("%w: %s", errPullRefused, msg.Error)
 		}
 		if msg.Status == "" {
 			return fmt.Errorf("pull stream ended early: empty progress")

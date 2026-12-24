@@ -838,6 +838,10 @@ func validateSpecial(def Definition, value string) error {
 		}
 	case "required":
 		// Empty until first-run setup stores it; Set refuses to clear it afterwards.
+	case "registry_host":
+		if !domain.ValidRegistryHost(value) {
+			return fmt.Errorf("%w: %s needs a host and optional port, such as ghcr.io or registry.example.com:5000, with no https://, path, or login", ErrInvalid, def.Key)
+		}
 	case "internal_url":
 		if !InternalAddress(value) {
 			return fmt.Errorf("%w: %s must be a service inside this install, such as http://laya:8000, or an https address on the firm's network", ErrInvalid, def.Key)

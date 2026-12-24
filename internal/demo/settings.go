@@ -22,7 +22,8 @@ func SettingValue(key string) (string, bool) {
 		return port, true
 	case "mail.smtp_from":
 		return "demo@example.test", true
-	case "mail.smtp_username", "mail.smtp_password":
+	case "mail.smtp_username", "mail.smtp_password",
+		"modules.registry_host", "modules.registry_username", "modules.registry_password":
 		return "", true
 	case "mail.smtp_starttls", "mail.route_through_email_module":
 		return "false", true

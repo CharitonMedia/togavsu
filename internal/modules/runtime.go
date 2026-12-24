@@ -32,6 +32,9 @@ type Deployment struct {
 	// DataDir is the manifest's container.data_dir; the supervisor mounts the
 	// module's data volume there.
 	DataDir string `json:"data_dir,omitempty"`
+	// RegistryLogin signs the image pull in to the firm's private registry; nil for an
+	// image kept anywhere else. It isn't one of Secrets, so the module never gets it.
+	RegistryLogin *domain.RegistryLogin `json:"registry_login,omitempty"`
 }
 
 // Runtime starts and stops module containers through the supervisor.
@@ -70,6 +73,12 @@ func LeaseID(ctx context.Context) string {
 // A core-only update must not migrate a module to a data mount the supervisor cannot deploy.
 type DataCapability interface {
 	CheckDataCapability(ctx context.Context) error
+}
+
+// RegistryLoginCapability checks that the running supervisor takes a registry login with
+// a deployment. An older one refuses the whole deployment.
+type RegistryLoginCapability interface {
+	CheckRegistryLoginCapability(ctx context.Context) error
 }
 
 // PreparedRecoverer starts the same existing container after an interrupted uninstall.
@@ -231,6 +240,9 @@ func (s *Supervisor) call(ctx context.Context, method, path string, body, out an
 		var code struct {
 			Error string `json:"error"`
 		}
+		if resp.StatusCode == http.StatusBadGateway && json.Unmarshal(msg, &code) == nil && code.Error == "module_image_unavailable" {
+			err = fmt.Errorf("%w: %w", errModuleImage, err)
+		}
 		if resp.StatusCode == http.StatusConflict && json.Unmarshal(msg, &code) == nil {
 			switch code.Error {
 			case "operation_in_progress":
@@ -320,9 +332,23 @@ func (s *Supervisor) Lease(ctx context.Context) (context.Context, func(), error)
 // and the alias togavsu-mod-{id}), then starts the container.
 func (s *Supervisor) Deploy(ctx context.Context, d Deployment) error {
 	if err := s.call(ctx, http.MethodPut, "/v1/modules/"+url.PathEscape(d.Module), d, nil); err != nil {
+		if errors.Is(err, errModuleImage) {
+			return &ImageDownloadError{Host: domain.ImageRegistryHost(d.Image)}
+		}
 		return err
 	}
 	return s.call(ctx, http.MethodPost, "/v1/modules/"+url.PathEscape(d.Module)+"/start", nil, nil)
+}
+
+// errModuleImage marks the supervisor's answer that it couldn't download an image.
+var errModuleImage = errors.New("the module's image couldn't be downloaded")
+
+// ImageDownloadError is a module's image its registry wouldn't give the supervisor. Its
+// text is what the admin reads on the module's card.
+type ImageDownloadError struct{ Host string }
+
+func (e *ImageDownloadError) Error() string {
+	return "Togavsu couldn't download this module's program from " + e.Host + ". Check the private registry settings on this tab."
 }
 
 // errSupervisorNotFound marks a supervisor answer of 404.
@@ -383,13 +409,20 @@ func (s *Supervisor) RemoveData(ctx context.Context, module, backupID string) er
 
 // CheckDataCapability fails closed if the older supervisor lacks the route or capability.
 func (s *Supervisor) CheckDataCapability(ctx context.Context) error {
-	var caps struct {
-		DataDir bool `json:"data_dir"`
-	}
+	return s.checkCapability(ctx, "data_dir")
+}
+
+// CheckRegistryLoginCapability fails closed the same way for a registry login.
+func (s *Supervisor) CheckRegistryLoginCapability(ctx context.Context) error {
+	return s.checkCapability(ctx, "registry_login")
+}
+
+func (s *Supervisor) checkCapability(ctx context.Context, name string) error {
+	caps := map[string]any{}
 	if err := s.call(ctx, http.MethodGet, "/v1/modules/capabilities", nil, &caps); err != nil {
 		return err
 	}
-	if !caps.DataDir {
+	if has, _ := caps[name].(bool); !has {
 		return ErrSupervisorTooOld
 	}
 	return nil

@@ -122661,6 +122661,9 @@
           "modules.alert_check",
           "modules.inbound_webhook_max_bytes",
           "modules.inbound_webhook_rate_per_minute",
+          "modules.registry_host",
+          "modules.registry_username",
+          "modules.registry_password",
           "modules.replace_time",
           "modules.replace_trust",
           "modules.replace_calendar",
@@ -138449,6 +138452,33 @@
       "locked": false,
       "minimum": 1,
       "help": "How many messages an outside service can send each minute to one module address. Extra messages are refused, and the sender is told when to try again."
+    },
+    {
+      "key": "modules.registry_host",
+      "type": "string",
+      "tab": "modules",
+      "default": "",
+      "secret": false,
+      "locked": false,
+      "help": "The registry that holds the programs of your own modules, such as ghcr.io or registry.example.com:5000. Enter the host, and a port if it has one, with no https:// and nothing after it. Leave it empty if your modules' programs are public."
+    },
+    {
+      "key": "modules.registry_username",
+      "type": "string",
+      "tab": "modules",
+      "default": "",
+      "secret": false,
+      "locked": false,
+      "help": "Username for the private registry. It's sent only when a module's program is on that registry."
+    },
+    {
+      "key": "modules.registry_password",
+      "type": "string",
+      "tab": "modules",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Password or access token for the private registry. It's stored encrypted and never shown."
     },
     {
       "key": "modules.replace_time",

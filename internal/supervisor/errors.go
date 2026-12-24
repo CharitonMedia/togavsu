@@ -69,6 +69,9 @@ var (
 	// ErrBackupExists means an imported archive names a backup id that is
 	// already on the local volume. That archive is restored by backup_id.
 	ErrBackupExists = errors.New("a backup with this id is already on the local volume; restore it by backup_id")
+	// ErrModuleImage means Docker couldn't download a module's image: the registry
+	// refused the pull, doesn't have the image, or didn't answer.
+	ErrModuleImage = errors.New("the module's image couldn't be downloaded")
 	// ErrTooLarge means an uploaded or fetched archive passed the size bound.
 	ErrTooLarge = errors.New("backup archive is larger than the restore size limit")
 )
@@ -115,6 +118,8 @@ func PublicCode(err error) (code string, status int) {
 		return "not_configured", 503
 	case errors.Is(err, ErrNoCore):
 		return "no_core", 409
+	case errors.Is(err, ErrModuleImage):
+		return "module_image_unavailable", 502
 	case errors.Is(err, ErrDestination):
 		return "destination_failed", 502
 	case errors.Is(err, ErrRestoreCleanup):

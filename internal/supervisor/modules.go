@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
 )
 
@@ -35,6 +36,9 @@ type ModuleDeployment struct {
 	// own files. It is a named volume that outlives the container and is copied into
 	// every backup.
 	DataDir string `json:"data_dir,omitempty"`
+	// RegistryLogin, when set, signs the image pull in to the login's registry. It isn't
+	// a module secret: the container, its labels and the fingerprint never carry it.
+	RegistryLogin *domain.RegistryLogin `json:"registry_login,omitempty"`
 }
 
 // ModuleRuntime creates and removes module containers. DockerRuntime implements it.
@@ -181,7 +185,7 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 		return errors.New("docker network is not configured")
 	}
 	ref := ModuleImageRef(dep.Image, dep.Digest)
-	if err := d.ensureImage(ctx, ref); err != nil {
+	if err := d.ensureImage(ctx, ref, dep.RegistryLogin); err != nil {
 		return err
 	}
 	if err := d.RemoveModule(ctx, dep.Module); err != nil {
@@ -262,7 +266,7 @@ func (d *DockerRuntime) RemoveModule(ctx context.Context, name string) error {
 
 // ensureImage uses a local copy of the pinned image when the engine has one (an
 // air-gapped load) and pulls it otherwise.
-func (d *DockerRuntime) ensureImage(ctx context.Context, ref string) error {
+func (d *DockerRuntime) ensureImage(ctx context.Context, ref string, login *domain.RegistryLogin) error {
 	err := d.call(ctx, http.MethodGet, dockerAPI+"/images/"+ref+"/json", nil, nil)
 	if err == nil {
 		return nil
@@ -270,7 +274,15 @@ func (d *DockerRuntime) ensureImage(ctx context.Context, ref string) error {
 	if !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	return d.Pull(ctx, ref)
+	if login != nil && !login.For(ref) {
+		login = nil
+	}
+	err = d.pull(ctx, ref, login)
+	if errors.Is(err, errPullRefused) {
+		// The registry's own words stay out of the answer: they can repeat the login.
+		return fmt.Errorf("%w from %s", ErrModuleImage, domain.ImageRegistryHost(ref))
+	}
+	return err
 }
 
 func (d *DockerRuntime) putArchive(ctx context.Context, id, path string, archive []byte) error {

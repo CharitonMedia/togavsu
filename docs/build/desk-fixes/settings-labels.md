@@ -140,6 +140,9 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | ai.task_overrides | Per-task model overrides |
 | modules.marketplace_address | Marketplace address |
 | modules.alert_check | Module check frequency |
+| modules.registry_host | Private registry address |
+| modules.registry_username | Private registry username |
+| modules.registry_password | Private registry password or token |
 | modules.replace_time | Time and billing replacement module |
 | modules.replace_trust | Trust replacement module |
 | modules.replace_calendar | Calendar replacement module |
