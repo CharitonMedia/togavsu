@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -71,6 +72,21 @@ type pageData struct {
 	// CanShare is true for a person at the firm, who may edit any file these pages show:
 	// they get the Share with Client switch.
 	CanShare bool
+	// CanChange is true for a person at the firm who may change the page's file, or on
+	// the matter's page its folders and files. They get the controls; a client gets none.
+	CanChange bool
+	// The file page's controls: the statuses and categories to choose from, the file's
+	// matter's folders, and the matter picker for a move to another matter (CanMove).
+	Statuses   []string
+	Categories []CategoryOption
+	Matters    practice.MatterLists
+	CanMove    bool
+	// VersionRows and HistoryRows are the file page's Versions and History panels.
+	VersionRows []versionRow
+	HistoryRows []historyRow
+	// The matter's page: the open folder, and the link to the next page of files.
+	Folder   *FolderView
+	NextPage string
 }
 
 // IsType reports whether key is the document type set on the page's file.
@@ -208,14 +224,41 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		h.pageError(w, r, err)
 		return
 	}
-	rows, _, err := h.Svc.List(ctx, p, lq)
+	// One page of files at a time, at the firm's page size. The link to the next page
+	// keeps the folder, search and trash choices.
+	size, err := h.Svc.intSetting(ctx, "api.page_size")
 	if err != nil {
 		h.pageError(w, r, err)
 		return
 	}
+	lq.Limit, lq.Cursor = int(size), domain.ID(q.Get("cursor"))
+	if lq.Cursor != "" {
+		if _, err := domain.ParseID(string(lq.Cursor)); err != nil {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	rows, next, err := h.Svc.List(ctx, p, lq)
+	if err != nil {
+		h.pageError(w, r, err)
+		return
+	}
+	if next != "" {
+		more := url.Values{"cursor": {string(next)}}
+		for _, k := range []string{"folder_id", "trashed", "q"} {
+			if v := q.Get(k); v != "" {
+				more.Set(k, v)
+			}
+		}
+		data.NextPage = "?" + more.Encode()
+	}
+	data.CanChange = domain.FirmPerson(p)
 	names := map[domain.ID]string{}
-	for _, f := range folders {
+	for i, f := range folders {
 		names[f.ID] = f.Name
+		if f.ID == data.FolderID {
+			data.Folder = &folders[i]
+		}
 	}
 	for _, f := range rows {
 		row := fileRowView{FileView: f, MarkdownName: f.MarkdownName}
@@ -259,7 +302,7 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		h.pageError(w, r, err)
 		return
 	}
-	back := viewPath("/practice/matters/"+string(matterID)+"/files", q, "folder_id", "trashed", "q")
+	back := viewPath("/practice/matters/"+string(matterID)+"/files", q, "folder_id", "trashed", "q", "cursor")
 	if err := h.arrange(r, p, pagelayout.MatterFilesLayout(), back, &data); err != nil {
 		h.pageError(w, r, err)
 		return
@@ -394,6 +437,10 @@ func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row.CategoryByStaff = slices.Contains(f.LockedFields, "category")
+	if err := h.fileControls(ctx, p, f, vs, &data); err != nil {
+		h.pageError(w, r, err)
+		return
+	}
 	rows := []fileRowView{row}
 	if err := h.addSummaries(ctx, p, rows); err != nil {
 		h.pageError(w, r, err)

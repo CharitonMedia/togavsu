@@ -50,7 +50,7 @@ func TestScreenLayoutsArrangePerUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := []screenCase{
-		{"/files/" + string(f.ID), "files-file", []string{"file-summary", "file-details", "file-actions"}},
+		{"/files/" + string(f.ID), "files-file", []string{"file-summary", "file-details", "file-actions", "file-versions", "file-history"}},
 		{"/notifications", "notifications", []string{"notification-list", "notification-actions"}},
 		{"/help", "help", []string{"user-guide", "getting-started", "guide-search", "all-topics"}},
 		{"/help/topics/home", "help-topic", []string{"topic", "topic-links"}},
