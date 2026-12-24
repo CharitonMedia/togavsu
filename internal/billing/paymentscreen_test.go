@@ -258,6 +258,22 @@ func TestLawPayPaymentPage(t *testing.T) {
 	if page := pg.html(f.admin); !strings.Contains(page, "Handle LawPay refunds in the LawPay console") || strings.Contains(page, `action="`+pg.path()) {
 		t.Fatalf("LawPay payment page:\n%s", page)
 	}
+	// Billing can't reverse a LawPay deposit, so the trust ledger still does, and it isn't
+	// listed as one to finish here.
+	dep := pay
+	dep.ID, dep.Destination, dep.TrustEntryID = f.id(), DestTrust, f.deposit(m.ID, client, 10_00).TrustEntryID
+	if err := f.st.Put(f.ctx, kindPayment, string(dep.ID), dep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.trust.Reverse(f.ctx, f.admin, dep.TrustEntryID, "returned by the bank"); err != nil {
+		t.Fatal(err)
+	}
+	if split, err := f.svc.splitAmong(f.ctx, []Payment{dep}); err != nil || len(split) != 0 {
+		t.Fatalf("split %+v %v", split, err)
+	}
+	if !dep.reversedInTrust() || !(Payment{MatterFee: true}).reversedInTrust() || (Payment{}).reversedInTrust() {
+		t.Fatal("only flat fees and LawPay deposits are reversed in trust")
+	}
 }
 
 // A payment whose trust entry was reversed in trust, from before that was refused, is named

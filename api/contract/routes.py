@@ -2859,7 +2859,7 @@ def _trust(api: Contract) -> None:
             "raises trust.flag_raised when the committed balance is below zero. Rollback, denial, and replay emit "
             "nothing. An entry that belongs to a completed payment or refund returns 409 conflict with "
             "details.payment_id, and nothing changes: reverse the payment with reversePayment instead. A flat fee "
-            "application still reverses here."
+            "application and a built-in LawPay deposit still reverse here."
         ),
         tag="Trust",
         features=["trust-ledger"],

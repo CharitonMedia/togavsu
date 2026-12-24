@@ -48,10 +48,16 @@ type refundLine struct {
 // Pending reports whether a refund still waits to be finished, for the template.
 func (r Refund) Pending() bool { return r.Status == RefundPending }
 
+// reversedInTrust reports whether the trust ledger is where p's entry is reversed. A flat
+// fee's is, and syncFlatFee brings billing in line. So is a built-in LawPay deposit's:
+// billing refuses to reverse one, and LawPay's webhook leaves a completed payment alone, so
+// the ledger is the only place to record money the bank took back. Such a deposit is
+// applied to no invoice, so no invoice is left wrongly paid.
+func (p Payment) reversedInTrust() bool { return p.MatterFee || p.Source == BuiltinLawPay }
+
 // PaymentForTrustEntry names the payment each of these trust entries belongs to: a completed
 // payment's own entry, or the entry a completed refund paid out. An entry with neither is
-// left out, and so is a flat fee payment's: the trust page reverses those, and syncFlatFee
-// brings billing in line.
+// left out, and so is a payment's the trust ledger reverses (reversedInTrust).
 // ponytail: ceiling: reads every payment and refund per call. Upgrade path: an indexed
 // trust_entry_id column on billing_records. Trigger: the payments list is slow to open,
 // which reads the same rows.
@@ -66,7 +72,7 @@ func (s *Service) PaymentForTrustEntry(ctx context.Context, entries ...domain.ID
 		return nil, err
 	}
 	for _, p := range pays {
-		if asked[p.TrustEntryID] && p.Status == PayCompleted && !p.MatterFee {
+		if asked[p.TrustEntryID] && p.Status == PayCompleted && !p.reversedInTrust() {
 			out[p.TrustEntryID] = trust.EntryOwner{PaymentID: p.ID}
 		}
 	}
@@ -83,7 +89,7 @@ func (s *Service) PaymentForTrustEntry(ctx context.Context, entries ...domain.ID
 }
 
 // splitAmong picks the payments whose trust entry was reversed in the trust ledger while
-// billing still counts them as completed. Flat fee payments follow trust by themselves.
+// billing still counts them as completed, leaving out those the trust ledger reverses.
 func (s *Service) splitAmong(ctx context.Context, pays []Payment) ([]Payment, error) {
 	if s.d.Trust == nil {
 		return nil, nil
@@ -94,7 +100,7 @@ func (s *Service) splitAmong(ctx context.Context, pays []Payment) ([]Payment, er
 	}
 	var out []Payment
 	for _, p := range pays {
-		if p.Status != PayCompleted || p.MatterFee || p.TrustEntryID.IsZero() {
+		if p.Status != PayCompleted || p.reversedInTrust() || p.TrustEntryID.IsZero() {
 			continue
 		}
 		if _, ok := reversed[p.TrustEntryID]; ok {

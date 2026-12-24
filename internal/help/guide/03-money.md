@@ -124,7 +124,7 @@ Open a payment from Money > Payments or from its invoice. The page shows the pay
 
 A pending payment has **Completed** and **Failed** buttons.
 
-Refund or reverse a LawPay payment in the LawPay console.
+Refund a LawPay payment in the LawPay console. If it was a trust deposit, also reverse its entry in the trust ledger.
 
 ## Payment plans {#billing-plans}
 <!-- path: /billing/plans/{id}, /billing/plans/{id}/edit, /billing/plans/{id}/phone, /billing/plans/{id}/take, /billing/take-payment | where: Matter screen > Billing > Payment plans | keywords: payment plan, installments, down payment, recurring, past due, authorize, phone enrollment, cancel plan -->
@@ -203,7 +203,7 @@ Set **Starting invoice number** on the Time and billing tab before you import. I
 
 ## Trust overview {#trust-ledger}
 <!-- template: trust/ledger.html | path: /trust, /trust/ledger | where: Money > Trust > Trust Ledger | keywords: deposit, withdrawal, transfer, refund, adjustment, reversal, customize, panels, page setups -->
-The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. Fix one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one. An entry that belongs to a payment or a refund shows **Open payment** in place of Reverse. Reverse the [payment](/help/topics/billing-payment) there, so billing and trust stay the same. A flat fee application still reverses here.
+The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. Fix one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one. An entry that belongs to a payment or a refund shows **Open payment** in place of Reverse. Reverse the [payment](/help/topics/billing-payment) there, so billing and trust stay the same. A flat fee application still reverses here, and so does a LawPay deposit, such as one the bank returned.
 
 To post, open **New entry**. Pick the account, matter, and type. Type the amount and a description, and pick the method. Click **Post entry**. Attorneys, staff and admins post deposits, withdrawals, transfers to operating, refunds, and adjustments. An adjustment also needs a direction, credit or debit.
 
