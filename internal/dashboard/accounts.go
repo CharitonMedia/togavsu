@@ -91,6 +91,8 @@ type Accounts struct {
 	// event: one mails a token to the new address, the other applies it.
 	EmailChange  func(ctx context.Context, p domain.Principal, email string) (string, error)
 	ConfirmEmail func(ctx context.Context, p domain.Principal, token string) (string, error)
+	// Publish appends one event about a user, in the transaction that changes the row.
+	Publish func(ctx context.Context, p domain.Principal, action string, id domain.ID, summary string) error
 	// RevokeDevices ends a user's connected module devices. Repeating it is safe.
 	RevokeDevices func(ctx context.Context, p domain.Principal, id domain.ID) error
 
@@ -527,11 +529,22 @@ func (a *Accounts) DeactivateUser(ctx context.Context, p domain.Principal, id do
 			return err
 		}
 		_, err := a.Audit.Record(ctx, p, audit.Change{Entity: "user", EntityID: id, Field: "active", Old: "true", New: "false", Reason: "user.deactivated"})
-		return err
+		if err != nil {
+			return err
+		}
+		return a.updated(ctx, p, id, "Deactivated "+u.Name)
 	}); err != nil {
 		return err
 	}
 	return a.revokeDevices(ctx, p, id)
+}
+
+// updated publishes user.updated.
+func (a *Accounts) updated(ctx context.Context, p domain.Principal, id domain.ID, summary string) error {
+	if a.Publish == nil {
+		return nil
+	}
+	return a.Publish(ctx, p, "user.updated", id, summary)
 }
 
 func (a *Accounts) revokeDevices(ctx context.Context, p domain.Principal, id domain.ID) error {
@@ -574,7 +587,10 @@ func (a *Accounts) ReactivateUser(ctx context.Context, p domain.Principal, id do
 			return err
 		}
 		_, err := a.Audit.Record(ctx, p, audit.Change{Entity: "user", EntityID: id, Field: "active", Old: "false", New: "true", Reason: "user.reactivated"})
-		return err
+		if err != nil {
+			return err
+		}
+		return a.updated(ctx, p, id, "Reactivated "+u.Name)
 	})
 }
 

@@ -1613,6 +1613,12 @@ def _practice(api: Contract) -> None:
         filters=["matter_id"],
         events={"created": "matter.updated", "updated": "matter.updated", "deleted": "matter.updated"},
         delete=True,
+        delete_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["removed"],
+            "properties": {"removed": {"type": "boolean", "const": True}},
+        },
         bulk=True,
         include=True,
         extra_access=MATTER,
@@ -6392,7 +6398,7 @@ def _modules(api: Contract) -> None:
         features=["modules"],
         roles=ADMIN,
         scopes=["modules:read"],
-        response="ModuleContractLink",
+        response_schema=_page("ModuleContractLink"),
         paginate=True,
     )
     api.add(

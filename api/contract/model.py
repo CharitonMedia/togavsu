@@ -600,6 +600,7 @@ class Contract:
         archive: bool = False,
         update: bool = True,
         delete: bool = False,
+        delete_schema: dict | None = None,
         include: bool = False,
         csv: bool = False,
         filters: list[str] | None = None,
@@ -696,8 +697,7 @@ class Contract:
                 features=features,
                 roles=write_roles,
                 scopes=[write_scope],
-                success="204",
-                response_content={},
+                **({"response_schema": delete_schema} if delete_schema else {"success": "204", "response_content": {}}),
                 events=[events["deleted"]] if events.get("deleted") else [],
             )
         if archive:

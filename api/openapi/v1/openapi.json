@@ -15353,11 +15353,28 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "No content.",
+          "200": {
+            "description": "Success.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "removed"
+                  ],
+                  "properties": {
+                    "removed": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  }
+                }
               }
             }
           },
@@ -15431,7 +15448,8 @@
               "Host"
             ],
             "result": {
-              "encoding": "empty"
+              "encoding": "json",
+              "media_type": "application/json"
             },
             "arguments": [
               "path",
@@ -77716,7 +77734,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ModuleContractLink"
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ModuleContractLink"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
                 }
               }
             }

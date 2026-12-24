@@ -4737,7 +4737,8 @@
           "Host"
         ],
         "result": {
-          "encoding": "empty"
+          "encoding": "json",
+          "media_type": "application/json"
         },
         "arguments": [
           "path",

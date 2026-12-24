@@ -160,6 +160,9 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	}
 	dh.Accounts.EmailChange, dh.Accounts.ConfirmEmail = app.emailChangeTx()
 	dh.Accounts.RevokeDevices = app.revokeUserDevices
+	dh.Accounts.Publish = func(ctx context.Context, p domain.Principal, action string, id domain.ID, summary string) error {
+		return app.publish(ctx, p, action, "user", id, summary)
+	}
 	u.Accounts = dh.Accounts
 	dh.Migration = &migrationAdmin{app: app}
 	dh.Backups = &backupsAdmin{app: app}
