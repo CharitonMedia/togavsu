@@ -144,7 +144,7 @@
       "criteria": {
         "P06-01": "Approved native chat preserves history and draft, supports streaming/cancel/retry where available, resolves only authorized references/attachments, and records actual route and privacy marker. Unavailable or revoked choice blocks send without losing draft or falling back. Chat remains usable when bots/board are off; disabling chat preserves records.",
         "P06-02": "Personal drafts, explicit shared conversations, admin oversight and authorized matter-folder/office filing use existing scope and file-store rules; one idempotent versioned transcript save, denied/revoked sharing, no cross-scope/private-memory access, API/MCP parity and optional board task linking when enabled. Layout changes do not alter permissions.",
-        "P06-03": "Compact Model · Effort picker refreshes #362 approved metadata on open, provides provider rail/search, supported effort only (Auto only if advertised), and explicit exact connection/revision/model selection. Browsing does not change selection; effort may change independently; historical sends retain actual selection. No polling, send-time health check, key exposure or silent fallback.",
+        "P06-03": "Compact Model \u00b7 Effort picker refreshes #362 approved metadata on open, provides provider rail/search, supported effort only (Auto only if advertised), and explicit exact connection/revision/model selection. Browsing does not change selection; effort may change independently; historical sends retain actual selection. No polling, send-time health check, key exposure or silent fallback.",
         "P06-04": "Picker is reusable for #364, accessible by keyboard with visible focus, Escape/focus restoration, labeled loading/empty/unavailable states and responsive desktop/phone layout."
       },
       "approved_by": "Patrick Nolan",
@@ -155,7 +155,7 @@
       "scope": "Native bot identities, persistent queue, scoped grants, resource limits, logical ICM checkpoints and shared picker. No per-bot VM/process/model, arbitrary filesystem/shell access, full automatic plan generator or unapproved actions.",
       "criteria": {
         "P07-01": "Each user has a default personal assistant and can create/configure/archive additional identities within admin-approved grants and resource limits. Only admins publish firm/shared workers; users invoke approved profiles. Archive preserves history; no model can grant permissions.",
-        "P07-02": "Persistent queue/run status, actor attribution, cancellation/revocation, idempotency and approval gates enforce configurable resource budgets; default 1–2 active jobs queue excess work. Ten or more logical identities are measurable without idle per-bot model/process; admission warns on memory pressure.",
+        "P07-02": "Persistent queue/run status, actor attribution, cancellation/revocation, idempotency and approval gates enforce configurable resource budgets; default 1\u20132 active jobs queue excess work. Ten or more logical identities are measurable without idle per-bot model/process; admission warns on memory pressure.",
         "P07-03": "Firm/user/matter/run ICM namespaces use access-checked native storage, AGENTS.md catalogs, CONTEXT.md contracts, versioned references and DB-authoritative checkpoints. Cold restart or approved model switch resumes without duplicate effects; deny traversal, symlink escapes, cross-scope access, instruction/tool elevation and revoked/disabled routes.",
         "P07-04": "Reuse #363's exact model/effort picker semantics in bot header. A change binds only the next accepted turn; admission captures exact selection. Queued/running work and admin profiles/grants/budgets are unchanged after selection changes/restart. Block unavailable saved choices before queue/inference, preserve input, never fall back."
       },
@@ -178,7 +178,7 @@
       "scope": "Integrated verification on the exact Pasu build. No new product feature, main promotion, release or deployment. Deferred optional AI/voice/RAG/adapters and automatic plan generation are not merge blockers.",
       "criteria": {
         "P09-01": "Exact integrated revision supports independent switch combinations, near-top navigation, two-user layout independence, shared canonical board/inbox state, permitted chat/filing, and preservation of records through enable/disable.",
-        "P09-02": "On representative modest host, default 1–2 active jobs admit/queue work for ten or more logical identities, with creation warning, correct grants/archive/history and safe resource limits. Integrated checkpoint/restart/model-switch, failed stage review, cross-scope/traversal/injection denials and no duplicate authoritative effects pass.",
+        "P09-02": "On representative modest host, default 1\u20132 active jobs admit/queue work for ten or more logical identities, with creation warning, correct grants/archive/history and safe resource limits. Integrated checkpoint/restart/model-switch, failed stage review, cross-scope/traversal/injection denials and no duplicate authoritative effects pass.",
         "P09-03": "Exact revision passes required integration certification: fresh synthetic install/current-core upgrade, access/provider guard regressions, backup/restore and UI QC; immutable file/audit records preserved. Report commands, actual results, applicable prior evidence, rollback and honestly deferred/blocked features. Patrick's separate user/release acceptance remains pending."
       },
       "approved_by": "Patrick Nolan",
@@ -210,7 +210,7 @@
       "repo": "CharitonMedia/togavsu",
       "scope": "LawLab controller intake for the seven owner-approved existing PRs only; no product code or change to any existing contract.",
       "criteria": {
-        "INTAKE-01": "Bind only PRs 318, 313 and 362–366 to their existing branch, base and trusted immutable contract; preserve T3 and Pasu dependency order, no new PRs or migration work.",
+        "INTAKE-01": "Bind only PRs 318, 313 and 362\u2013366 to their existing branch, base and trusted immutable contract; preserve T3 and Pasu dependency order, no new PRs or migration work.",
         "INTAKE-02": "Keep both global STOP files, existing branch protections and the $39/day gateway budget intact; permit only isolated scoped lane execution with the approved free-first models, public code and synthetic inputs.",
         "INTAKE-03": "Expose a bounded intake/status path for Dot and T3, reject arbitrary commands or prompts, persist run identity and prevent duplicate dispatch and more than three total correction passes; results stay on the existing PR and independent checkpoint and merge gates remain mandatory."
       },
@@ -253,11 +253,11 @@
       "repo": "CharitonMedia/togavsu",
       "scope": "Control-only: increase Dot's concurrent development capacity and give Dot and T3 bounded repair-or-rebuild authority over their already approved existing PRs; no product acceptance changes, other tasks, migration, deployment, publication, external model routing, or branch-protection changes.",
       "criteria": {
-        "PAR-01": "Permit up to two simultaneous, isolated development jobs for Dot's already approved existing Pasu development PRs #363–365, admitting the next eligible exact locked branch without waiting for the previous development PR to merge. No overlapping work on one PR; #366 integration-only work must wait for all predecessors. Hold tasks without an approved contract or safe dependency-independent work.",
+        "PAR-01": "Permit up to two simultaneous, isolated development jobs for Dot's already approved existing Pasu development PRs #363\u2013365, admitting the next eligible exact locked branch without waiting for the previous development PR to merge. No overlapping work on one PR; #366 integration-only work must wait for all predecessors. Hold tasks without an approved contract or safe dependency-independent work.",
         "PAR-02": "Each simultaneous Dot job has one distinct local B70 Qwen assigned for its entire admitted run, with no external fallback or duplicate model slot; release capacity only on verified terminal outcome. Existing T3 routing, shared $39/day cap, credentials, privacy, migration and both legacy STOP files remain unchanged.",
         "PAR-03": "Preserve original dependency order for all Pasu merges, with verified predecessor completion and current-base exact independent checkpoint plus native CI before protected merge. Independent development cannot invent missing predecessor interfaces, modify another assignment, merge early, or relax any existing acceptance or correction limit.",
         "PAR-04": "A verified terminal admitted local job with a published committed partial result and retained authentic bundle may receive an ordinary counted corrective dispatch solely for a genuine current-head locked scope or acceptance finding after verification, including the observed OpenCode compaction output limit; no blind retry, no outcome fabrication, and all existing per-defect and terminal-failure bounds are retained. Install reviewed changes without resetting durable state; validate focused existing controller compatibility and new behavior only.",
-        "PAR-05": "Dot and T3 can direct a bounded targeted correction or replacement implementation for their own assigned approved existing PR through a scoped controller command, bound to the exact PR head, independent locked findings, durable terminal run and existing contract. Preserve chronological attempt history and the three-per-exact-issue limit; an explicit rebuild is a different strategy, not a reset or replay. A replacement retains the original PR and history, uses a normal forward commit from trusted current base content and implements only the existing lock. No direct main/Pasu push, force push, new PR contract, arbitrary shell, secret access or review bypass. The restricted T3 MCP exposes the same scoped authority for #313/#318 and Dot only for #362–366."
+        "PAR-05": "Dot and T3 can direct a bounded targeted correction or replacement implementation for their own assigned approved existing PR through a scoped controller command, bound to the exact PR head, independent locked findings, durable terminal run and existing contract. Preserve chronological attempt history and the three-per-exact-issue limit; an explicit rebuild is a different strategy, not a reset or replay. A replacement retains the original PR and history, uses a normal forward commit from trusted current base content and implements only the existing lock. No direct main/Pasu push, force push, new PR contract, arbitrary shell, secret access or review bypass. The restricted T3 MCP exposes the same scoped authority for #313/#318 and Dot only for #362\u2013366."
       },
       "approved_by": "Patrick Nolan",
       "approval_ref": "Dec 22, 2026: owner explicitly directed Give dot more than one pr to work - she is capable; T3 has to be able to direct its work better; T3 must have authority to fix or replace the PR, not only here (both assigned agents). Prior standing directives require reviewed permanent changes, the three-try same issue rule, local-only Dot and autonomous safe recovery."
@@ -278,11 +278,11 @@
       "criteria": {
         "TRANSFER-01": "T3 can direct only its existing assignments and PR #364 through the authenticated Desk MCP. Transfer #364 within its existing Pasu state only after verification that its prior worker is terminal and has no active lease. Dot cannot dispatch or direct #364 after transfer. Preserve the existing agent, run, result, per-defect correction, and contract history; no duplicate assignment, new product PR, or state reset.",
         "TRANSFER-02": "#364 uses only T3's approved external free-first route, with discounted paid fallback through the existing $39/day shared cap and public code/synthetic inputs. Dot's two distinct local Qwen slots remain available exclusively to Dot's other approved Pasu PRs. Exact scoped gateway admission and worker routing must reject wrong-owner routes and duplicate active jobs.",
-        "TRANSFER-03": "Retain P07-01–04 verbatim, the exact branch and target, permitted independent parallel development restrictions and verified predecessor/merge ordering. Preserve all required native CI and independently validated checkpoints, branch protections, both legacy STOP files, all unrelated holds and the migration/deployment prohibitions.",
+        "TRANSFER-03": "Retain P07-01\u201304 verbatim, the exact branch and target, permitted independent parallel development restrictions and verified predecessor/merge ordering. Preserve all required native CI and independently validated checkpoints, branch protections, both legacy STOP files, all unrelated holds and the migration/deployment prohibitions.",
         "TRANSFER-04": "Verify the reviewed controller and Desk adapter are installed, T3's exact #364 direction is accepted when the existing dependency and review gates allow it, and any launched job has a matching gateway lease. Focused tests cover the authorized handoff and rejected wrong-owner/active/stale cases. Do not synthesize a receipt or bypass a failed check."
       },
       "approved_by": "Patrick Nolan",
-      "approval_ref": "December 22, 2026: owner explicitly approved “Yes — implement and activate the scoped transfer” in response to the controller-only #364 transfer with Dot retaining both Qwens and all existing Pasu contracts/dependencies unchanged."
+      "approval_ref": "December 22, 2026: owner explicitly approved \u201cYes \u2014 implement and activate the scoped transfer\u201d in response to the controller-only #364 transfer with Dot retaining both Qwens and all existing Pasu contracts/dependencies unchanged."
     },
     "pr:394": {
       "repo": "CharitonMedia/togavsu",
@@ -365,13 +365,202 @@
     },
     "pr:406": {
       "repo": "CharitonMedia/togavsu",
-      "scope": "Only a minimal local API transfer/reconciliation utility, a synthetic fixture and runbook. Source-specific schema discovery, data adapter and any private reconciliation outputs stay on the owner-controlled local machine; no live database connection during development, automatic mapping engine, new generic migration/export platform, source archive import, production deployment or release publication. Depends on IMPORT-01–06.",
+      "scope": "Only a minimal local API transfer/reconciliation utility, a synthetic fixture and runbook. Source-specific schema discovery, data adapter and any private reconciliation outputs stay on the owner-controlled local machine; no live database connection during development, automatic mapping engine, new generic migration/export platform, source archive import, production deployment or release publication. Depends on IMPORT-01\u201306.",
       "criteria": {
         "IMPORT-07": "A small local-only API transfer utility accepts an explicitly mapped source bundle, uses the supported native APIs in dependency order, performs a no-write dry run and reports unknown fields, missing required inputs, duplicates and ambiguous mappings; rerunning a completed synthetic bundle does not duplicate authoritative records or payments. The source-specific adapter is separate, kept local and uses no private data in public fixtures or prompts.",
         "IMPORT-08": "One isolated synthetic end-to-end rehearsal verifies readback of supplied dates, identifiers, relationships, note/file metadata, file hashes, record counts and invoice/payment/trust totals in cents by matter/account; unresolved rows and unsupported history are listed in an exception report. Source profiling is read-only and per-source mappings/custom fields are chosen explicitly. Keep unsupported activity, modules and legacy archives available through a separately controlled read-only lookup; no real data transfer or production execution."
       },
       "approved_by": "Patrick Nolan",
       "approval_ref": "December 23, 2026: Owner directed that the migration gap list be fixed before release, approved the four bounded implementation assignments with \"lets do it\", and directed read-only source discovery before a custom one-off migration. No live import, abandoned migration branch, deployment, export or additional requirements."
+    },
+    "pr:408": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Implement the single per-document Share with Client control in core file list/detail UI and client-read behavior. New/created/generated/imported files default OFF. Authorized staff can explicitly publish or revoke one file. AttorneyOnly must not act as a second client-visibility veto. No matter-wide wall, no new permission hierarchy, no role redesign, no migration execution or deployment.",
+      "criteria": {
+        "SHARE-01": "Firm-created, generated and imported matter files default to shared_with_client=false unless an authorized firm-side action explicitly sets it true.",
+        "SHARE-02": "Matter file list and detail expose one Share with Client switch and its current state. Authorized staff can change it; the action is audited with actor and timestamp.",
+        "SHARE-03": "ON exposes only that file to the correct client in the portal and through its normal file URL. OFF removes it from portal listings and denies direct retrieval, including a previously known URL.",
+        "SHARE-04": "AttorneyOnly does not act as a second client-visibility veto after Share with Client is ON. No second staff-facing sharing switch and no matter-wide sharing wall.",
+        "SHARE-05": "Synthetic UI/API tests cover default OFF, explicit ON, OFF revocation, wrong-client denial, direct URL denial and audit history."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414."
+    },
+    "pr:409": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Make document classification operational in the core file model/API/UI. Preserve the existing 17 categories unchanged. Add a configurable first-class document-type catalog/value for ordinary matter files; the 69 Nolan values can be provisioned during firm setup. Expose Doc Tender structured labels (status, provenance, parties, doc_type, discovery) without creating a generic tags subsystem or rewriting the Doc Tender pipeline.",
+      "criteria": {
+        "DOC-01": "Ordinary matter files carry a controlled document type independently of category. The type catalog is configurable/administerable and supports provisioning the 69 Nolan document-type values during firm setup without schema changes.",
+        "DOC-02": "The existing 17 core document categories and folder behavior remain unchanged; no duplicate category catalog is introduced.",
+        "DOC-03": "Doc Tender result labels (status, provenance, parties, doc_type, discovery) are returned by the file API and displayed in the file detail UI with their structured fields intact.",
+        "DOC-04": "AI-generated labels are distinguishable from staff-confirmed metadata. Staff can review/apply supported classification values without changing original file bytes, versions or Markdown renditions.",
+        "DOC-05": "Search/filter supports document type, category and supported Doc Tender classification fields. Focused tests cover API serialization, UI, search and original/Markdown/version preservation."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414."
+    },
+    "pr:410": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Expose historical invoice chronology and trust-to-invoice associations already stored by #404 in ordinary Billing and Trust screens. Do not change accounting calculations, posting services, processor behavior, append-only ledger, reversal rules or reconciliation.",
+      "criteria": {
+        "FIN-01": "Invoice detail/list displays known historical issued, due, sent and paid dates and the supported original source status.",
+        "FIN-02": "Unknown historical sent/paid dates display as unknown, never as the import timestamp or a fabricated date.",
+        "FIN-03": "A trust ledger entry with a valid invoice association displays a clickable invoice link for authorized staff; missing/invalid links are shown as unavailable and never linked to another invoice.",
+        "FIN-04": "Existing invoice balances, payment application, trust balances, reversal behavior and append-only guarantees remain unchanged.",
+        "FIN-05": "Synthetic tests cover known/unknown dates, linked/unlinked trust entries, permission checks and exact-cent financial invariants."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414."
+    },
+    "pr:411": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Display note/file provenance already stored by #405 and correct the identified matter API/UI data-loss cases. No source-specific migration adapter, matter lifecycle redesign, live import or deployment.",
+      "criteria": {
+        "HIST-01": "Imported note detail shows original note date and original author/source-author separately from the actual importing actor and import timestamp.",
+        "HIST-02": "File detail shows original source date, source category, source document type and source summary separately from current Doc Tender output and current file metadata.",
+        "HIST-03": "state_case_number is persisted and returned consistently by authorized matter create/update/read paths, or explicitly rejected by the contract; it is never silently accepted and discarded.",
+        "HIST-04": "A preserved closed_on date is visible on matter detail and in the ordinary close/status workflow; imported dates are not replaced with the import date.",
+        "HIST-05": "Missing source dates/authors remain explicitly unknown. Tests cover create/update/read round trips, note/file display, permissions and ordinary non-imported records."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414."
+    },
+    "pr:412": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Extend the existing restricted T3 intake to the five approved core implementation PRs #408-#411 and #415 on main, in addition to the existing assignments #318 and #313. Preserve exact PR/repository/branch/contract checks, the independent task dependencies, existing free-first external routing, the $39/day ZDR budget and independent review. This is a narrow allowlist extension, not a general dispatch API.",
+      "criteria": {
+        "T3-CTRL-01": "The restricted T3 bridge, scoped_pr_intake.py, gateway admission allowlist and restricted Desk MCP adapter recognize only PRs #408, #409, #410, #411 and #415 in addition to the existing assignments #318 and #313. No arbitrary PR, repository or prompt dispatch is added.",
+        "T3-CTRL-02": "pr_contract returns the live PR base/head and exact owner-approved contract for each newly allowed PR. request_dispatch accepts only those exact assigned PRs; request_disposition requires the current 40-character head and supported repair/rebuild mode.",
+        "T3-CTRL-03": "Unknown PRs, wrong repositories, non-main base branches, stale heads, missing locks, unapproved contracts and duplicate dispatches are refused before a worker receives a prompt.",
+        "T3-CTRL-04": "Existing STOPs, unrelated holds, explicit dependency checks, correction accounting, isolated lane execution, independent Codex review, required CI and protected merge gates remain unchanged. New independent remediation PRs do not become dependent on the older #318/#313 sequence.",
+        "T3-CTRL-05": "T3 routing remains on the approved free-first external routes and existing budget/ZDR checks. No OpenCode Zen, no local Qwen use by T3, no non-ZDR/private-data route and no change to the $39/day hard cap.",
+        "T3-CTRL-06": "Tests cover exact allowed PRs, unknown PR rejection, wrong repository, stale base/head, missing lock, duplicate request, independent dependency grouping and unchanged spend/privacy controls."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414, following Patrick's direct instruction to prepare all implementation PRs for T3."
+    },
+    "pr:413": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Append exactly seven bounded public-module remediation assignments to docs/build/module-tasks-batch3.json for the existing module checkpoint workflow. Preserve every existing task and do not change module implementation, acceptance locks, controller routing or release artifacts.",
+      "criteria": {
+        "MODREG-01": "The module task registry appends exactly seven unique tasks: b3-remedial-documents-generate, b3-remedial-workflows-documents, b3-remedial-pdf-redact, b3-remedial-discovery-pdf, b3-remedial-email-originals, b3-remedial-client-portal-share and b3-remedial-intake.",
+        "MODREG-02": "Each task names the correct public CharitonMedia/togavsu-* repository, valid docs module_prd path, exact scope and acceptance IDs matching its task:<id> lock. Existing task IDs, scopes and repository assignments are unchanged.",
+        "MODREG-03": "The existing module-checkpoint workflow resolves each new task and prepares the approved module PRD/SPEC at the exact PR base without accepting candidate-edited scope.",
+        "MODREG-04": "No module implementation, controller routing, release workflow, publication or deployment is changed."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414, following Patrick's direct instruction to prepare all implementation PRs for T3."
+    },
+    "task:b3-remedial-documents-generate": {
+      "repo": "CharitonMedia/togavsu-documents",
+      "scope": "Implement the real documents.generate.v1 provider using the existing Documents template/generation engine. Validate caller/matter/template/input, return the generated core file ID/version/hash, save to the correct matter folder, default Share with Client OFF, remove attorney_only as a second client-visibility control, and test authorization, failure, readback and idempotency.",
+      "criteria": {
+        "MOD-DOC-01": "Documents declares and serves documents.generate.v1 with a versioned schema and manifest/provider registration accepted by current core.",
+        "MOD-DOC-02": "The provider validates caller permissions, matter, template and input fields; uses the existing generation engine; returns a core file ID/version/hash and useful status.",
+        "MOD-DOC-03": "Generated documents are saved in the correct core matter folder, linked to their source template and default to shared_with_client=false.",
+        "MOD-DOC-04": "No separate attorney_only control is exposed or used as a client-sharing veto. Core Share with Client is the sole publication control.",
+        "MOD-DOC-05": "Tests cover provider registration, authorized/denied calls, invalid template/fields, generated-file readback, idempotent retry and default-private behavior."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414.",
+      "assignment_digest": "3f2e856730e291275a0b70bca6b265feb8b7eaca1e2ffe1c6d9b0c25eb76969f"
+    },
+    "task:b3-remedial-workflows-documents": {
+      "repo": "CharitonMedia/togavsu-workflows",
+      "scope": "Wire Workflows document steps to the real documents.generate.v1 provider. Prove the installed Documents and Workflows modules resolve the provider, create a core matter file, return its file ID to the workflow, avoid duplicate files on replay, and expose failures with a safe retry path. Fixture-only provider tests are not acceptance.",
+      "criteria": {
+        "MOD-WFL-01": "A workflow document step resolves the real Documents provider through the module contract registry; no test-only provider satisfies acceptance.",
+        "MOD-WFL-02": "An authorized synthetic workflow generates a document in the correct core matter folder and returns its file ID/version to the workflow run.",
+        "MOD-WFL-03": "Replaying a completed step does not create duplicate documents or duplicate side effects.",
+        "MOD-WFL-04": "Missing provider, denied access, invalid template and provider failure produce a visible failed/held step with a safe retry path; no false success.",
+        "MOD-WFL-05": "An end-to-end test installs both actual Documents and Workflows modules and verifies the contract handshake and generated-file readback."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414.",
+      "assignment_digest": "f8b3e887754e64b256a4d33a6b85503a5c91895ba579d8328709affe85feee68"
+    },
+    "task:b3-remedial-pdf-redact": {
+      "repo": "CharitonMedia/togavsu-pdf",
+      "scope": "Expose the existing PDF redaction engine as the real pdf.redact.v1 provider consumed by Discovery. Accept an authorized source file/version and bounded redaction instructions, return a derivative PDF and operation metadata, preserve original bytes/version, enforce access and audit, and test redaction, original integrity and deterministic retry. Discovery owns filing the derivative in the matter folder.",
+      "criteria": {
+        "MOD-PDF-01": "PDF declares and serves pdf.redact.v1 with a versioned schema and manifest/provider registration.",
+        "MOD-PDF-02": "The provider accepts an authorized source file/version and bounded redaction instructions, validates them, and returns a derivative PDF plus operation metadata; it never overwrites or changes original bytes.",
+        "MOD-PDF-03": "Provider calls enforce the existing module/core access contract, record actor and outcome, and fail closed for missing source, invalid geometry or denied access.",
+        "MOD-PDF-04": "Synthetic tests verify redacted content is removed from the derivative, original hash/bytes remain unchanged, and repeated calls are deterministic or explicitly idempotent."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414.",
+      "assignment_digest": "2b0ccb88fa1506ba299cf62aa124fd0b6b2600f23706a95fdf017a6ba22b4a96"
+    },
+    "task:b3-remedial-discovery-pdf": {
+      "repo": "CharitonMedia/togavsu-discovery",
+      "scope": "Make Discovery consume the real pdf.redact.v1 provider and file the redacted derivative as a new core matter-folder document linked to the original. Preserve original bytes/version; default the derivative to Share with Client OFF; remove AttorneyOnly as a second client-sharing veto; test real provider integration, failures, retry and file-link/readback.",
+      "criteria": {
+        "MOD-DSC-41": "Discovery resolves the real PDF provider through the module contract registry; fixture-only provider tests are insufficient.",
+        "MOD-DSC-42": "An authorized synthetic redaction creates a new derivative core file in the correct matter folder, linked to the original by the supported file relationship; original bytes and version remain unchanged.",
+        "MOD-DSC-43": "Derivative defaults to shared_with_client=false; staff can later use the one core Share with Client switch. No AttorneyOnly second veto or separate sharing control.",
+        "MOD-DSC-44": "Provider errors, invalid requests and denied access are visible; no partial derivative is filed and retry does not duplicate a completed derivative.",
+        "MOD-DSC-45": "An end-to-end test installs actual Discovery and PDF modules and verifies the real contract, derivative hash, file link and private default."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414.",
+      "assignment_digest": "018a20d31e9553f5f0661537623d529fa63ac47c8125dbf1356ffa9cdc5ce9fe"
+    },
+    "task:b3-remedial-email-originals": {
+      "repo": "CharitonMedia/togavsu-email",
+      "scope": "Retain original raw MIME/.eml bytes as a core matter-folder file alongside the readable HTML rendition and separately stored attachments. Preserve sender/recipients/subject/direction/timestamps/Message-ID/filing destination, link attachments to the email document, make replay duplicate-safe, default Share with Client OFF and remove AttorneyOnly as a second client-sharing control.",
+      "criteria": {
+        "MOD-EML-01": "Filing stores the original raw MIME/.eml bytes in the core file store; a SHA-256 and size alone do not satisfy this criterion.",
+        "MOD-EML-02": "The readable HTML rendition remains available as a companion, and each attachment remains a separate core file linked to the original email document. Sender, recipients, subject, direction, sent/received timestamp, Message-ID and filing destination are preserved.",
+        "MOD-EML-03": "Replaying the same source message does not create duplicate originals, renditions or attachments; hashes and readback are verified.",
+        "MOD-EML-04": "New filed email documents default to Share with Client OFF. Remove AttorneyOnly as a second client-visibility control; staff use the core per-document switch.",
+        "MOD-EML-05": "Synthetic tests verify original MIME byte-for-byte readback, attachment links, message metadata, duplicate-safe retry and private default."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414.",
+      "assignment_digest": "e0e47633aeb0db4b0b87ae411be2430fa8a78503c8f7a3e0d362bc5f4f564f5b"
+    },
+    "task:b3-remedial-client-portal-share": {
+      "repo": "CharitonMedia/togavsu-client-portal",
+      "scope": "Align Client Portal attachment handling with the core per-document Share with Client switch. Explicit staff send/attach sets or uses shared_with_client=true; portal reads only a file shared with the correct client; remove AttorneyOnly as a second veto; turning the core switch OFF revokes listing and direct retrieval; preserve conversation records and test real core API integration.",
+      "criteria": {
+        "MOD-CPT-04": "A staff user selecting a matter document to send as a portal attachment explicitly sets/uses shared_with_client=true on that document; the same single switch is shown in core.",
+        "MOD-CPT-05": "Portal reads only files whose core Share with Client state is ON for the correct client; AttorneyOnly cannot veto an explicit share.",
+        "MOD-CPT-06": "Turning the core switch OFF removes the document from portal listings and denies direct retrieval; existing conversation messages remain readable, but a revoked attachment is no longer downloadable.",
+        "MOD-CPT-07": "A wrong-client, unshared or revoked file is refused. No matter-wide wall and no second staff-facing sharing control.",
+        "MOD-CPT-08": "Synthetic integration tests cover send, read, revoke, wrong-client and direct URL cases against the real core file API."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414.",
+      "assignment_digest": "9a030ad63cd4dd89ab5c962062811e58e8fb67eb89cce217d90b52c788b02e39"
+    },
+    "pr:415": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Resolve the three documented Intake release blockers in core: honor the existing pro_bono matter write field; permit the already-declared createContactAddress public operation through the correctly scoped module service principal; and add a narrowly scoped, auditable Intake workflow idempotency-adoption operation so another verified firm staff member can resume an incomplete workflow after writes without duplicate records. No broad permission expansion, no matter walls, no payment replay or duplicate charging, no production-data migration, and no release/deployment in this PR.",
+      "criteria": {
+        "INTCORE-01": "Matter create, update and patch honor the existing pro_bono write field and return the resulting value. true sets the canonical pro-bono marker/state; false clears it; omission on update preserves the current value. billing_type remains independent and existing billing semantics are unchanged.",
+        "INTCORE-02": "createContactAddress is allowed for the approved module service-principal path with contacts:write and a per-operation rate limit. Public-step invocation remains allowed only when the module manifest explicitly lists createContactAddress in public_operations; wrong module, missing scope and unlisted public operation remain denied.",
+        "INTCORE-03": "A new adoptIntakeWorkflow operation is available only to the Intake module with a verified delegated firm attorney/staff/admin context. It transfers only completed idempotency records belonging to the supplied workflow key and exact recorded request identities from the recorded prior actor to the current verified actor, across both core and practice idempotency stores.",
+        "INTCORE-04": "Adoption refuses a wrong module, public/no-viewer context, non-firm viewer, mismatched prior actor, foreign workflow key, unapproved operation/path, pending request, changed request identity or conflicting destination record. A repeated identical adoption is safe and idempotent; an already-transferred record for a different actor is not silently reassigned.",
+        "INTCORE-05": "The idempotency transfer and audit record are transactionally consistent. Audit identifies the workflow, prior actor, adopting actor, module and transferred count without logging request bodies or client data. Existing idempotency replay and authorization checks remain intact.",
+        "INTCORE-06": "PostgreSQL-backed tests prove pro_bono create/update/patch/readback, service-principal and public-operation authorization for createContactAddress, and cross-viewer workflow adoption/replay without duplicate records. Negative tests cover all refusal cases and existing CI remains green."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414, following Patrick's direct authorization to remediate all documented Intake blockers."
+    },
+    "task:b3-remedial-intake": {
+      "repo": "CharitonMedia/togavsu-intake",
+      "scope": "Clear the three documented Intake release blockers: safe adoption of incomplete workflows after core writes, persistence of the separate pro_bono matter flag, and public contact-address creation through the public-step service principal. Intake must call the new core adoption operation, transfer only this workflow\u2019s recorded idempotency requests to the verified adopting firm user, preserve request digests and audit, send pro_bono=true when billing_type=pro_bono, verify public address creation, and remove the three resolved package/pending.yaml entries. Tests must prove recovery without duplicate writes and the two remaining core integration paths.",
+      "criteria": {
+        "MOD-INT-01": "When an incomplete staff workflow has already written core records, a different verified firm staff user can adopt it after the existing contact/matter visibility checks. Intake calls adoptIntakeWorkflow with the original owner and exact saved request identities before changing local ownership; it then updates retry_workflows, retry_requests principal ownership and adoption audit consistently. If core refuses, local ownership remains unchanged.",
+        "MOD-INT-02": "After adoption, retrying the saved workflow under the new verified viewer replays the original core results and does not create duplicate contacts, phones, emails, addresses, matters, parties, events, notes, portal access or payment records. Identical input replays; changed input remains a conflict. A card payment is never charged again.",
+        "MOD-INT-03": "Phone/staff matter creation sends pro_bono=true whenever the selected billing_type is pro_bono; core readback returns pro_bono=true. Other billing types do not set the pro-bono flag.",
+        "MOD-INT-04": "Public intake creates the contact address through createContactAddress using the declared public operation. An authorized successful public submission persists the address on the core contact and records address_status=made. Genuine authorization/provider failures retain the lead address and create an actionable follow-up without losing the submission.",
+        "MOD-INT-05": "The three resolved entries (retry.workflow_adoption_after_writes, phone.matter_pro_bono_flag, public.contact_address_write) are removed from package/pending.yaml only after the corresponding core integration tests pass. The full PostgreSQL-backed Intake CI suite, package validation and release manifest checks pass."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner's exact-digest approval comment on release-remediation acceptance-lock PR #414, following Patrick's direct authorization to remediate all documented Intake blockers.",
+      "assignment_digest": "27c2efeaf8a1f2e1a79a1849aebac57733aa405b7160c7c9465302d8bd58241a"
     }
   },
   "task_contracts": {
