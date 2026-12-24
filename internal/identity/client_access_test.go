@@ -65,3 +65,47 @@ func TestPortalCreationDoesNotRefreshExistingAccount(t *testing.T) {
 		t.Fatal("retry changed existing account")
 	}
 }
+
+// Reactivating a client's portal access doesn't bring back a session from before the
+// deactivation: the client signs in again.
+func TestReactivatedPortalAccessEndsOldSessions(t *testing.T) {
+	b := newBox(t)
+	ctx := context.Background()
+	actor := domain.Principal{Source: domain.SourceService, ModuleID: "intake"}
+	const email, password = "returning@example.com", "synthetic-portal-password"
+	u, err := b.svc.CreateClientPortalUser(ctx, actor, "Synthetic Client", email, domain.SystemUserID, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := b.svc.Login(ctx, email, password)
+	if err != nil || old.SessionToken == "" {
+		t.Fatalf("sign in: %+v %v", old, err)
+	}
+	works := func(token string) bool {
+		_, err := b.svc.Authenticate(ctx, Presented{SessionToken: token})
+		return err == nil
+	}
+	if !works(old.SessionToken) {
+		t.Fatal("the session doesn't work before the deactivation")
+	}
+	if err := b.svc.SetUserActive(ctx, actor, u.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if works(old.SessionToken) {
+		t.Fatal("the session works while the user is off")
+	}
+	if err := b.svc.SetUserActive(ctx, actor, u.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if works(old.SessionToken) {
+		t.Fatal("reactivating brought the old session back")
+	}
+	fresh, err := b.svc.Login(ctx, email, password)
+	if err != nil || fresh.SessionToken == "" || !works(fresh.SessionToken) {
+		t.Fatalf("sign in after reactivation: %+v %v", fresh, err)
+	}
+	// Turning on a user who is already on ends nothing.
+	if err := b.svc.SetUserActive(ctx, actor, u.ID, true); err != nil || !works(fresh.SessionToken) {
+		t.Fatalf("reactivating an active user ended their session: %v", err)
+	}
+}

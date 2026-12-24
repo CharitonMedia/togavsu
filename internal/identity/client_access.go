@@ -151,7 +151,9 @@ func (s *Service) SetTemporaryPassword(ctx context.Context, actor domain.Princip
 	})
 }
 
-// SetUserActive turns a user on or off. Sessions stop authenticating when inactive.
+// SetUserActive turns a user on or off. Sessions stop authenticating when inactive, and
+// turning the user back on ends every session and API token from before in the same
+// transaction, so none of them works again.
 func (s *Service) SetUserActive(ctx context.Context, actor domain.Principal, userID domain.ID, active bool) error {
 	user, err := s.users.Get(ctx, userID)
 	if errors.Is(err, repository.ErrNotFound) {
@@ -172,6 +174,12 @@ func (s *Service) SetUserActive(ctx context.Context, actor domain.Principal, use
 	user.Active = active
 	user.UpdatedAt = s.now().UTC()
 	return s.audit.Atomic(ctx, func(ctx context.Context) error {
+		if active {
+			// Nothing issued before the deactivation works again (EndAccess).
+			if err := s.EndAccess(ctx, actor, userID); err != nil {
+				return err
+			}
+		}
 		if err := s.users.Update(ctx, user); err != nil {
 			return err
 		}
