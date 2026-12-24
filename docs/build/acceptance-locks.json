@@ -363,16 +363,6 @@
       "approved_by": "Patrick Nolan",
       "approval_ref": "December 23, 2026: Owner directed that the migration gap list be fixed before release, approved the four bounded implementation assignments with \"lets do it\", and directed read-only source discovery before a custom one-off migration. No live import, abandoned migration branch, deployment, export or additional requirements."
     },
-    "pr:406": {
-      "repo": "CharitonMedia/togavsu",
-      "scope": "Only a minimal local API transfer/reconciliation utility, a synthetic fixture and runbook. Source-specific schema discovery, data adapter and any private reconciliation outputs stay on the owner-controlled local machine; no live database connection during development, automatic mapping engine, new generic migration/export platform, source archive import, production deployment or release publication. Depends on IMPORT-01\u201306.",
-      "criteria": {
-        "IMPORT-07": "A small local-only API transfer utility accepts an explicitly mapped source bundle, uses the supported native APIs in dependency order, performs a no-write dry run and reports unknown fields, missing required inputs, duplicates and ambiguous mappings; rerunning a completed synthetic bundle does not duplicate authoritative records or payments. The source-specific adapter is separate, kept local and uses no private data in public fixtures or prompts.",
-        "IMPORT-08": "One isolated synthetic end-to-end rehearsal verifies readback of supplied dates, identifiers, relationships, note/file metadata, file hashes, record counts and invoice/payment/trust totals in cents by matter/account; unresolved rows and unsupported history are listed in an exception report. Source profiling is read-only and per-source mappings/custom fields are chosen explicitly. Keep unsupported activity, modules and legacy archives available through a separately controlled read-only lookup; no real data transfer or production execution."
-      },
-      "approved_by": "Patrick Nolan",
-      "approval_ref": "December 23, 2026: Owner directed that the migration gap list be fixed before release, approved the four bounded implementation assignments with \"lets do it\", and directed read-only source discovery before a custom one-off migration. No live import, abandoned migration branch, deployment, export or additional requirements."
-    },
     "pr:408": {
       "repo": "CharitonMedia/togavsu",
       "scope": "Implement the single per-document Share with Client control in core file list/detail UI and client-read behavior. New/created/generated/imported files default OFF. Authorized staff can explicitly publish or revoke one file. AttorneyOnly must not act as a second client-visibility veto. No matter-wide wall, no new permission hierarchy, no role redesign, no migration execution or deployment.",
