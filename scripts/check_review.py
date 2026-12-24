@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_PATH = "docs/build/acceptance-locks.json"
 OWNER = "pattalkslaw-del"
-HELD_PRS = {269, 313, 318, 362, 363, 364, 365, 366, 223}
+HELD_PRS = {269, 313, 318, 362, 363, 364, 365, 366, 223, 408, 409, 410, 411, 415}
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),

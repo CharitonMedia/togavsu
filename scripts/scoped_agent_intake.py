@@ -13,7 +13,7 @@ home=Path.home()
 repo=home/'togavsu-control'
 control=home/'.local/share/togavsu-controller'
 config=home/'.config/togavsu-controller'
-allowed={313,318,362,363,364,365,366}
+allowed={313,318,362,363,364,365,366,408,409,410,411,415}
 def gh(*args):
     return json.loads(subprocess.check_output(['/usr/bin/gh',*args],cwd=repo,timeout=20,stderr=subprocess.DEVNULL))
 def locks():
@@ -34,7 +34,7 @@ def contract(n):
     if n not in allowed: raise ValueError('PR not assigned')
     p=gh('pr','view',str(n),'--json','number,title,baseRefName,headRefOid,isDraft,state')
     lock=locks().get('pr:'+str(n))
-    lane=scoped('status',scope="pasu" if n==364 else "t3") if n in (318,313,364) else {}
+    lane=scoped('status',scope="pasu" if n==364 else "t3") if n in (318,313,364,408,409,410,411,415) else {}
     transferred=True
     if n==364:
         records=json.loads((repo/'.build-state-scoped-pasu/lane-agents.json').read_text())
@@ -45,17 +45,17 @@ try:
     cmd=os.environ.get('SSH_ORIGINAL_COMMAND','')
     if cmd=='status': result=status()
     elif re.fullmatch(r'contract [0-9]+',cmd): result=contract(int(cmd.split()[1]))
-    elif re.fullmatch(r'request (318|313)',cmd): result=scoped('request',cmd.split()[1])
+    elif re.fullmatch(r'request (318|313|408|409|410|411|415)',cmd): result=scoped('request',cmd.split()[1])
     elif cmd=='request 364':
         sys.path.insert(0,str(repo/'scripts'))
         from scoped_pr_intake import t3_runtime_request
         result=t3_runtime_request()
-    elif re.fullmatch(r'disposition (318|313|364) (repair|rebuild) [0-9a-f]{40}',cmd):
+    elif re.fullmatch(r'disposition (318|313|364|408|409|410|411|415) (repair|rebuild) [0-9a-f]{40}',cmd):
         sys.path.insert(0,str(repo/'scripts'))
         from scoped_pr_intake import agent_disposition_command
         _,number,mode,head=cmd.split()
         result=agent_disposition_command("t3",int(number),mode,head)
-    else: raise ValueError('Unsupported operation; allowed: status, contract PR, request 318/313/364, disposition PR repair|rebuild EXACT_HEAD')
+    else: raise ValueError('Unsupported operation; allowed: status, contract PR, request 318/313/364/408/409/410/411/415, disposition PR repair|rebuild EXACT_HEAD')
     print(json.dumps(result,separators=(',',':')))
 except Exception:
     print(json.dumps({'error':'Scoped operation refused or unavailable'}))

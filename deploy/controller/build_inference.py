@@ -137,7 +137,7 @@ class Gateway:
     def scoped_record(self, run_id, worker, model):
         # A scoped URL is valid only while the controller's exact durable run is admitted;
         # it does not release the legacy gateway or either global STOP.
-        for scope, allowed in (("t3", {318, 313}), ("pasu", set(range(362, 367)))):
+        for scope, allowed in (("t3", {318, 313, 408, 409, 410, 411, 415}), ("pasu", set(range(362, 367)))):
             state = self.state / (".build-state-scoped-" + scope)
             if (state / "STOP").exists():
                 continue

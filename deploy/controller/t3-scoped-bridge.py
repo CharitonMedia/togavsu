@@ -13,7 +13,7 @@ home=Path.home()
 repo=home/'togavsu-control'
 control=home/'.local/share/togavsu-controller'
 config=home/'.config/togavsu-controller'
-allowed={313,318,362,363,364,365,366}
+allowed={313,318,362,363,364,365,366,408,409,410,411,415}
 def gh(*args):
     return json.loads(subprocess.check_output(['/usr/bin/gh',*args],cwd=repo,timeout=20,stderr=subprocess.DEVNULL))
 def locks():
@@ -34,14 +34,14 @@ def contract(n):
     if n not in allowed: raise ValueError('PR not assigned')
     p=gh('pr','view',str(n),'--json','number,title,baseRefName,headRefOid,isDraft,state')
     lock=locks().get('pr:'+str(n))
-    lane=scoped('status') if n in (318,313) else {}
+    lane=scoped('status') if n in (318,313,408,409,410,411,415) else {}
     return {'pr':p,'approval':lock,'dispatch_authorized':bool(lock and str(n) in lane.get('requested',{}) and not lane.get('STOP')), 'lane':lane,'note':'Owner batch authorization recorded; scoped controller checks dependencies, exact revisions and protections before dispatch.'}
 try:
     cmd=os.environ.get('SSH_ORIGINAL_COMMAND','')
     if cmd=='status': result=status()
     elif re.fullmatch(r'contract [0-9]+',cmd): result=contract(int(cmd.split()[1]))
-    elif re.fullmatch(r'request (318|313)',cmd): result=scoped('request',cmd.split()[1])
-    else: raise ValueError('Unsupported operation; allowed: status, contract PR, request 318/313')
+    elif re.fullmatch(r'request (318|313|408|409|410|411|415)',cmd): result=scoped('request',cmd.split()[1])
+    else: raise ValueError('Unsupported operation; allowed: status, contract PR, request 318/313/408/409/410/411/415')
     print(json.dumps(result,separators=(',',':')))
 except Exception:
     print(json.dumps({'error':'Scoped operation refused or unavailable'}))

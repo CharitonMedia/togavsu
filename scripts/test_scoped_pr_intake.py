@@ -54,6 +54,41 @@ class ScopedIntakeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 intake.request_number(state,"t3",318,self.remote)
 
+    def test_new_core_remediation_assignments_are_independent_and_exact(self):
+        expected = {408, 409, 410, 411, 415}
+        self.assertTrue(expected.issubset(dict(intake.ASSIGNMENTS["t3"])))
+        specs = intake.assignment_specs(self.locks, "t3")
+        by_number = {spec["existing_pr"]: spec for spec in specs}
+        self.assertEqual(by_number[313]["depends_on"], ["pr-318"])
+        for number in expected:
+            self.assertEqual(by_number[number]["depends_on"], [])
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d)
+            for number in sorted(expected):
+                intake.request_number(state, "t3", number, self.remote)
+            self.assertEqual(set(json.loads((state/"requests.json").read_text())),
+                             {str(number) for number in expected})
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ValueError, "not assigned"):
+                intake.request_number(Path(d), "t3", 416, self.remote)
+        with tempfile.TemporaryDirectory() as d:
+            self.prs[408]["head"]["sha"] = "f" * 40
+            with self.assertRaisesRegex(ValueError, "Admission head changed"):
+                intake.request_number(Path(d), "t3", 408, self.remote)
+
+    def test_t3_allowlists_include_only_locked_remediation_prs(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        expected = "408, 409, 410, 411, 415"
+        gateway_source = (root / "deploy/controller/build_inference.py").read_text()
+        bridge_source = (root / "deploy/controller/t3-scoped-bridge.py").read_text()
+        agent_source = (root / "scripts/scoped_agent_intake.py").read_text()
+        self.assertIn(expected, gateway_source)
+        self.assertIn("408,409,410,411,415", bridge_source)
+        self.assertIn("408,409,410,411,415", agent_source)
+        self.assertEqual(set(intake.ASSIGNMENTS["t3"][-5:][i][0] for i in range(5)),
+                         {408, 409, 410, 411, 415})
+
     def test_owner_reset_and_exact_revision_accounting(self):
         self.assertEqual(intake.HISTORY[313][1], 7)
         self.assertEqual(intake.HISTORY[362][1], 3)
@@ -1178,9 +1213,13 @@ class ScopedIntakeTests(unittest.TestCase):
         import scoped_controller_mcp as mcp
         head="a"*40
         self.assertEqual(mcp.command_for("request_disposition",{"pr":313,"head":head,"mode":"rebuild"}),"disposition 313 rebuild "+head)
+        self.assertEqual(mcp.command_for("pr_contract",{"pr":408}),"contract 408")
+        self.assertEqual(mcp.command_for("request_dispatch",{"pr":415}),"request 415")
+        self.assertEqual(mcp.command_for("request_disposition",{"pr":415,"head":head,"mode":"repair"}),"disposition 415 repair "+head)
         self.assertEqual(mcp.command_for("request_dispatch",{"pr":364}),"request 364")
         self.assertEqual(mcp.command_for("request_disposition",{"pr":364,"head":head,"mode":"repair"}),"disposition 364 repair "+head)
         with self.assertRaises(ValueError):mcp.command_for("request_dispatch",{"pr":365})
+        with self.assertRaises(ValueError):mcp.command_for("request_dispatch",{"pr":416})
         with self.assertRaises(ValueError):intake.agent_disposition_command("pasu",364,"repair",head)
         with self.assertRaises(ValueError):intake.agent_disposition_command("t3",365,"repair",head)
         for a in ({"pr":363,"head":head,"mode":"rebuild"},{"pr":313,"head":head+";whoami","mode":"repair"},

@@ -1,4 +1,4 @@
-"""Isolated intake for the seven already-approved existing PRs. No general dispatch API."""
+"""Isolated intake for the explicitly approved existing PR assignments. No general dispatch API."""
 import argparse
 import base64
 from contextlib import contextmanager
@@ -22,11 +22,20 @@ from build_controller import (ActionsRemote, Controller, LaneRejected, DispatchR
 
 REPO = "CharitonMedia/togavsu"
 ASSIGNMENTS = {
-    "t3": [(318, "claude/release-add-pdf-module"), (313, "claude/staff-full-access")],
+    "t3": [(318, "claude/release-add-pdf-module"), (313, "claude/staff-full-access"),
+           (408, "remedial/core-share-with-client"),
+           (409, "remedial/core-document-classification"),
+           (410, "remedial/core-financial-history-ui"),
+           (411, "remedial/core-provenance-matter-fields"),
+           (415, "remedial/intake-core-release-blockers")],
     "pasu": [(362, "pasu/05-inference"), (363, "pasu/06-chat"),
              (364, "pasu/07-bot-runtime"), (365, "pasu/08-assistant-ui"),
              (366, "pasu/09-acceptance")],
 }
+# The new core remediation PRs are independent of the older #318/#313 work.
+# Keep the existing #313 -> #318 dependency, but do not serialize the new
+# assignments behind an unrelated or halted historical PR.
+T3_DEPENDENCIES = {318: (), 313: (318,), 408: (), 409: (), 410: (), 411: (), 415: ()}
 BASE = {"t3": "main", "pasu": "build/pasu"}
 PARALLEL_PASU = {363, 364, 365}
 T3_PASU_PR = 364
@@ -54,6 +63,11 @@ RUN_TERMINAL_KEYS = ("published", "rejected", "refused")
 HISTORY = {
     318: ("2101edae1567fb784eb31e32337357581fd42c69", 0),
     313: ("704058c80c6675f2f38180f23ad9360dc4f19058", 7),
+    408: ("abb1a74f6a403efcc6e3e57b9eeddc40a8ec54a7", 0),
+    409: ("c3d4fe42b9d674f46ba340d517d6f494fdf426d4", 0),
+    410: ("112f60d25f04cf96851b4a928f95f04115ff2fa3", 0),
+    411: ("4040f772eff42ae173b6b805339f0119da22c42e", 0),
+    415: ("c2b89a18d0cca2c26c5e05f99b06329377d41932", 0),
     362: ("c2b3e84fddb1c9ffd61307e2a454e4ccc72c4756", 3),
     363: ("86a876edf0cb8224ed17e2aa637ccc860c9188ea", 0),
     364: ("8657f7d46b19c01dd593fc3f9739a43b44ac034a", 0),
@@ -151,14 +165,43 @@ def contracts(remote):
     return registry["contracts"]
 
 
-def spec_for(locks, number, branch, previous=None):
+def spec_for(locks, number, branch, previous=None, *, dependencies=None):
     lock = locks["pr:" + str(number)]
     if (lock.get("repo") != REPO or lock.get("approved_by") != "Patrick Nolan"
             or not lock.get("approval_ref") or not lock.get("scope") or not lock.get("criteria")):
         raise ValueError("Missing owner contract")
+    dep_numbers = ([previous] if previous is not None else []) if dependencies is None else list(dependencies)
     return {"id": "pr-" + str(number), "existing_pr": number, "branch": branch,
-            "depends_on": [] if previous is None else ["pr-" + str(previous)],
+            "depends_on": ["pr-" + str(dep) for dep in dep_numbers],
             "contract_digest": digest(lock), "scope": lock["scope"], "criteria": lock["criteria"]}
+
+
+def assignment_specs(locks, scope):
+    specs = []
+    previous = None
+    for number, branch in ASSIGNMENTS[scope]:
+        if scope == "t3":
+            spec = spec_for(locks, number, branch, dependencies=T3_DEPENDENCIES[number])
+        else:
+            spec = spec_for(locks, number, branch, previous)
+        specs.append(spec)
+        previous = number
+    return specs
+
+
+def dependency_ancestors(spec, specs):
+    by_id = {item["id"]: item for item in specs}
+    needed = set()
+    pending = list(spec["depends_on"])
+    while pending:
+        dep = pending.pop()
+        if dep in needed:
+            continue
+        if dep not in by_id:
+            raise ValueError("Unknown assigned predecessor")
+        needed.add(dep)
+        pending.extend(by_id[dep]["depends_on"])
+    return [item for item in specs if item["id"] in needed]
 
 
 def exact_pr(pr, spec, base, open_only=True):
@@ -806,9 +849,8 @@ def request_disposition(state,scope,number,mode,head,remote,*,actor=None):
     choices=dict(ASSIGNMENTS[scope])
     if number not in choices or actor != assignment_owner(number) or mode not in ("repair","rebuild") or not re.fullmatch(r"[0-9a-f]{40}",head):
         raise ValueError("Disposition outside assigned PR scope")
-    sequence=list(choices)
-    pos=sequence.index(number)
-    spec=spec_for(contracts(remote),number,choices[number],sequence[pos-1] if pos else None)
+    specs=assignment_specs(contracts(remote),scope)
+    spec=next(item for item in specs if item["existing_pr"]==number)
     released=json.loads((state/"requests.json").read_text())
     if released.get(str(number))!=spec["contract_digest"]:
         raise ValueError("Missing exact approved assignment")
@@ -1522,7 +1564,8 @@ class ScopedController(Controller):
         if not protection_enforces_checkpoints(protection):
             return self.halt(task, record, "Branch protection missing")
         # Pasu must have the actual approved registry/rules sync first, not merely a
-        # local worktree. Dot owns the control-only sync and any read-only protection.
+        # local worktree. Control-plane approval and any read-only protection are
+        # verified from trusted main before runtime dispatch.
         if self.base == "build/pasu":
             data = self.remote.gh("contents/docs/build/acceptance-locks.json?ref=build%2Fpasu")
             pasu = json.loads(base64.b64decode(data["content"]))["contracts"]
@@ -1683,34 +1726,33 @@ def request_number(state, scope, number, remote):
     if number not in numbers:
         raise ValueError("PR not assigned to this lane")
     locks = contracts(remote)
-    specs = [spec_for(locks, n, b, numbers[i-1] if i else None)
-             for i, (n, b) in enumerate(ASSIGNMENTS[scope])]
+    specs = assignment_specs(locks, scope)
     path = state / "requests.json"
     released = json.loads(path.read_text()) if path.exists() else {}
     state_path = state / "controller.json"
     controller_state = json.loads(state_path.read_text()) if state_path.exists() else {"tasks": {}, "events": [], "tick": 0}
+    spec = next(item for item in specs if item["existing_pr"] == number)
     unmerged_predecessor=False
-    for spec in specs[:numbers.index(number)]:
-        p = remote.gh("pulls/" + str(spec["existing_pr"]))
+    for predecessor in dependency_ancestors(spec, specs):
+        p = remote.gh("pulls/" + str(predecessor["existing_pr"]))
         if not p.get("merged"):
-            if (scope=="pasu" and number in PARALLEL_PASU and spec["existing_pr"] in PARALLEL_PASU
-                    and exact_pr(p,spec,BASE[scope])
-                    and released.get(str(spec["existing_pr"]))==spec["contract_digest"]):
+            if (scope=="pasu" and number in PARALLEL_PASU and predecessor["existing_pr"] in PARALLEL_PASU
+                    and exact_pr(p,predecessor,BASE[scope])
+                    and released.get(str(predecessor["existing_pr"]))==predecessor["contract_digest"]):
                 unmerged_predecessor=True
                 continue
             raise ValueError("Predecessor has not merged into assigned branch")
         if unmerged_predecessor:
             raise ValueError("Later predecessor merged while an earlier predecessor remains open")
-        if not exact_pr(p, spec, BASE[scope], open_only=False):
+        if not exact_pr(p, predecessor, BASE[scope], open_only=False):
             raise ValueError("Predecessor identity invalid")
-        rec = controller_state["tasks"].setdefault(spec["id"], {})
+        rec = controller_state["tasks"].setdefault(predecessor["id"], {})
         completed = rec.get("completed")
         if not completed or completed.get("head") != p["head"]["sha"] or completed.get("merge_sha") != p.get("merge_commit_sha"):
-            rec["completed"] = verify_predecessor(remote, spec, p, BASE[scope], state)
+            rec["completed"] = verify_predecessor(remote, predecessor, p, BASE[scope], state)
             rec["pr"] = p["number"]
-            rec["expected_branch"] = spec["branch"]
+            rec["expected_branch"] = predecessor["branch"]
             atomic(state_path, controller_state)
-    spec = specs[numbers.index(number)]
     pr = remote.gh("pulls/" + str(number))
     if not exact_pr(pr, spec, BASE[scope]):
         raise ValueError("Existing PR identity invalid")
@@ -1827,13 +1869,10 @@ def main():
                         # preceding admitted PR's observation/correction.
                         print("Hold parallel request #"+str(number)+": "+str(error),file=sys.stderr,flush=True)
                     released=json.loads(path.read_text())
-        previous = None
-        for number, branch in ASSIGNMENTS[args.scope]:
-            spec = spec_for(locks, number, branch, previous)
+        for spec in assignment_specs(locks, args.scope):
             plan["tasks"].append(spec)
-            if released.get(str(number)) != spec["contract_digest"]:
+            if released.get(str(spec["existing_pr"])) != spec["contract_digest"]:
                 plan["held_tasks"].append(spec["id"])
-            previous = number
         remote.specs = {s["id"]: s for s in plan["tasks"]}
         remote.released = released
         controller = ScopedController(remote, plan, state)

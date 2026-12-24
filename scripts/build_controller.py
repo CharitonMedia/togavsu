@@ -3069,7 +3069,7 @@ class Controller:
             registry = json.loads(base64.b64decode(data["content"]))
             task = spec["id"]
             number = record.get("pr")
-            held_prs = {223, 269, 313, 318, 362, 363, 364, 365, 366}
+            held_prs = {223, 269, 313, 318, 362, 363, 364, 365, 366, 408, 409, 410, 411, 415}
             entry = registry["contracts"].get("pr:" + str(number))
             if number in held_prs and not entry:
                 return False
