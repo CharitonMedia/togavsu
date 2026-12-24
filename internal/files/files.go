@@ -590,7 +590,7 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 				return err
 			}
 		}
-		if err := s.event(ctx, p, f, "file.version_created", "Added "+f.Name); err != nil {
+		if err := s.event(ctx, p, f, "file.version_created", domain.FileAddedSummary+f.Name); err != nil {
 			return err
 		}
 		if extra != nil {
@@ -1308,7 +1308,11 @@ func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id dom
 				return err
 			}
 		}
-		if err := s.event(ctx, p, next, "file.updated", "Changed "+next.Name); err != nil {
+		summary := "Changed " + next.Name
+		if next.SharedWithClient && !f.SharedWithClient {
+			summary = domain.FileSharedSummary + next.Name + " with the client"
+		}
+		if err := s.event(ctx, p, next, "file.updated", summary); err != nil {
 			return err
 		}
 		out = viewFor(p, next, nil)

@@ -684,13 +684,13 @@ func (d *Durable) Kinds(ctx context.Context) (map[string]int, error) {
 	return out, rows.Err()
 }
 
-// FileAttorneyOnly resolves the current file flag for event visibility. A missing
-// file matches the core feed's historical LEFT JOIN / COALESCE rule.
-func (d *Durable) FileAttorneyOnly(ctx context.Context, id domain.ID) (bool, error) {
-	var only bool
-	err := audit.Conn(ctx, d.db).QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM core.files WHERE id=$1 AND attorney_only<>0)`, string(id)).Scan(&only)
-	return only, err
+// FileFlags resolves the file's current flags for event visibility. A missing file has
+// neither, which matches the core feed's historical LEFT JOIN / COALESCE rule.
+func (d *Durable) FileFlags(ctx context.Context, id domain.ID) (attorneyOnly, shared bool, err error) {
+	err = audit.Conn(ctx, d.db).QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM core.files WHERE id=$1 AND attorney_only<>0), EXISTS (SELECT 1 FROM core.files WHERE id=$1 AND shared_with_client<>0)`,
+		string(id)).Scan(&attorneyOnly, &shared)
+	return attorneyOnly, shared, err
 }
 
 // PasuInboxEventRecipient tests the native receipt for the already-authenticated

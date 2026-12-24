@@ -256,9 +256,9 @@ func (s *Service) record(ctx context.Context, p domain.Principal, entity string,
 	return err
 }
 
-// event appends a timeline row for f. A client sees it only when the client can see the
-// file (it is shared) or when the client did it: an unshared file's name and activity
-// never reach the client timeline.
+// event appends a timeline row for f. A client sees it only when the file is shared and
+// the row says so (domain.ClientSeesFileEvent), or when the client did it: an unshared
+// file's name and activity never reach the client timeline.
 func (s *Service) event(ctx context.Context, p domain.Principal, f fileRow, action, summary string) error {
 	m, err := s.meta(actor(p, f.CreatedBy))
 	if err != nil {
@@ -267,13 +267,8 @@ func (s *Service) event(ctx context.Context, p domain.Principal, f fileRow, acti
 	return s.st.appendEvent(ctx, domain.Event{
 		Meta: m, ActorKind: actorKind(p), ActorID: p.EventActor(), ModuleID: p.ModuleID, Action: action,
 		RecordType: "file", RecordID: f.ID, MatterID: f.MatterID, Summary: summary,
-		ClientVisible: clientSees(p, f),
+		ClientVisible: clientOnly(p) || f.SharedWithClient && domain.ClientSeesFileEvent(action, summary),
 	})
-}
-
-// clientSees is whether a timeline row about f is client-visible.
-func clientSees(p domain.Principal, f fileRow) bool {
-	return clientOnly(p) || f.SharedWithClient
 }
 
 // decide applies roles and client scope to one file. A file with a matter follows
