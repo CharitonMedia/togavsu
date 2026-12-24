@@ -366,6 +366,7 @@ SETTINGS: list[dict] = [
             "listUserDirectory",
             "listContactAddress",
             "getContactAddress",
+            "createContactAddress",
             "listPartyRole",
             "getPartyRole",
             "listCustomFieldDefinition",

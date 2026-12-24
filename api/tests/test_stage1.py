@@ -348,6 +348,7 @@ class Stage1InventoryTest(unittest.TestCase):
                 "trust-check-details",
                 "import-identity-history",
                 "import-financial-history",
+                "contact-address-service-writes",
                 "core-update-3-events-and-portal-links",
                 "portal-link-signature-kind",
                 "staff-full-access",

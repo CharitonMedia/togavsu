@@ -190,6 +190,7 @@ These names extend the same catalog requirement without changing keys or default
 | `modules.service_call_limit.listUserDirectory` | List staff |
 | `modules.service_call_limit.listContactAddress` | List contact addresses |
 | `modules.service_call_limit.getContactAddress` | Read a contact address |
+| `modules.service_call_limit.createContactAddress` | Add contact addresses |
 | `modules.service_call_limit.listPartyRole` | List party roles |
 | `modules.service_call_limit.getPartyRole` | Read a party role |
 | `modules.service_call_limit.listCustomFieldDefinition` | List custom fields |

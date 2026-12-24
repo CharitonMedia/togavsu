@@ -79,9 +79,9 @@
     "runtime_fixtures": 46
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "bac1bafc23d33aab80f495ef4209053863db7d900f51e8905eab57029265e186",
+    "api/openapi/v1/openapi.json": "9a134f686029cf5748756b22ca30e3ee01da58f711a43ce9b46e09e4eb085e11",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
-    "api/openapi/v1/mcp-tools.json": "9281f2a39a93e940253d6073c76bbc26c870fe8fa8d1cf2f6f4c55e53c3bb070",
+    "api/openapi/v1/mcp-tools.json": "6e985db082de5b8c86271367ab59f737da188783ebf45b9b5ce8971a1efd8444",
     "docs/api/coverage.md": "8a4b502bea3d39fcd426d51d3d2cf68b7b446f831346713bbfba3fbf54a383b1"
   },
   "intentional_generated_deltas": [
@@ -321,6 +321,14 @@
         "api/openapi/v1/openapi.json"
       ],
       "change": "IMPORT-03 and IMPORT-04: Invoice adds due_on and source_status (staff-only); InvoiceWrite adds optional sent_at, paid_at, source_status, and payments (InvoicePaymentImport); ApplyTrust adds optional effective_on; reversePayment uses PaymentReversalRequest (optional effective_on); TrustEntry and TrustEntryWrite add optional invoice_id for transfer_to_operating links; reverseTrustEntry uses TrustReversalRequest (optional effective_on)."
+    },
+    {
+      "id": "contact-address-service-writes",
+      "files": [
+        "api/openapi/v1/openapi.json",
+        "api/openapi/v1/mcp-tools.json"
+      ],
+      "change": "createContactAddress takes a module service principal with contacts:write, and settings add modules.service_call_limit.createContactAddress."
     }
   ],
   "intentional_corrections": [

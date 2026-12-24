@@ -188,6 +188,7 @@ func TestPRDDefaults(t *testing.T) {
 		"modules.service_call_limit.listUserDirectory":         "120",
 		"modules.service_call_limit.listContactAddress":        "120",
 		"modules.service_call_limit.getContactAddress":         "120",
+		"modules.service_call_limit.createContactAddress":      "120",
 		"modules.service_call_limit.listPartyRole":             "120",
 		"modules.service_call_limit.getPartyRole":              "120",
 		"modules.service_call_limit.listCustomFieldDefinition": "120",
