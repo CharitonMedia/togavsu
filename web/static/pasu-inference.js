@@ -151,10 +151,26 @@
   routes.elements.model.addEventListener("input", resetRouteApproval);
   routes.elements.operation.addEventListener("change", resetRouteApproval);
 
+  // Times show and are typed in the firm's time zone, which the shell puts on the page.
+  var zone = document.documentElement.getAttribute("data-time-zone") || undefined;
+
+  function shownTime(value) { return new Date(value).toLocaleString([], {timeZone: zone}); }
+
+  // localTime is value as a datetime-local field holds it. The sv-SE form is YYYY-MM-DD HH:MM:SS.
   function localTime(value) {
     var time = new Date(value);
     if (!Number.isFinite(time.getTime())) return "";
-    return new Date(time.getTime() - time.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+    return time.toLocaleString("sv-SE", {timeZone: zone}).replace(" ", "T");
+  }
+
+  // fromLocal is the moment a datetime-local field names in the firm's zone. The second pass
+  // settles a time near a clock change, where the first guess can have the other offset.
+  function fromLocal(text) {
+    var wall = Date.parse(text + "Z");
+    if (!Number.isFinite(wall)) return new Date(NaN);
+    var at = wall;
+    for (var pass = 0; pass < 2; pass++) at = wall - (Date.parse(localTime(at) + "Z") - Math.floor(at / 1000) * 1000);
+    return new Date(at);
   }
 
   function sameRoute(a, b) {
@@ -196,8 +212,8 @@
     return "Training: " + training + " · Retention: " + retention +
       (t.private_processing ? " · Private processing recorded" : "") +
       (t.exclusion ? " · Operation exception recorded" : "") +
-      " · Record " + record.reference_id + " · Effective " + new Date(record.effective_at).toLocaleString() +
-      " · Expires " + new Date(record.expires_at).toLocaleString();
+      " · Record " + record.reference_id + " · Effective " + shownTime(record.effective_at) +
+      " · Expires " + shownTime(record.expires_at);
   }
 
   function newer(other, connection) {
@@ -217,13 +233,13 @@
         return check.connection_id === c.id && check.revision === c.revision;
       });
       var status = appendCell(row, !c.enabled ? "Disconnected" : !last ? "Saved · Check models" :
-        (last.ready ? "Ready · " : "Check failed · ") + new Date(last.checked_at).toLocaleString());
+        (last.ready ? "Ready · " : "Check failed · ") + shownTime(last.checked_at));
       var controls = appendCell(row, "");
       button(controls, "Edit", function () { choose(c); });
       if (!c.enabled) return;
       button(controls, "Check models", async function () {
         var result = await api("POST", "/check", {connection_id: c.id, revision: c.revision});
-        status.textContent = (result.ok ? "Ready · " : "Check failed · ") + new Date(result.checked_at).toLocaleString();
+        status.textContent = (result.ok ? "Ready · " : "Check failed · ") + shownTime(result.checked_at);
         selectRoute(c.id);
         catalog.replaceChildren();
         result.models.forEach(function (m) {
@@ -315,7 +331,7 @@
       if (!reference && hasTerms) throw new Error("Enter the contract record reference to save those terms.");
       if (!reference && old && old.evidence && !window.confirm("Remove the contract record for " + k.model + "?")) return;
       if (reference) {
-        var expires = new Date(d.get("expires_at"));
+        var expires = fromLocal(d.get("expires_at"));
         if (!Number.isFinite(expires.getTime())) throw new Error("Enter the expiration date and time of the evidence.");
         var prior = old && old.evidence;
         var retention = d.get("retention");

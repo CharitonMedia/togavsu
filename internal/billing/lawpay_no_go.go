@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -118,7 +117,7 @@ func (s *Service) RefundNoGoConsult(ctx context.Context, payment practice.NoGoPa
 		return t.put(kindPayment, row.ID, row)
 	})
 	if err != nil {
-		message := fmt.Sprintf("No-Go refund %s (%d cents) issued at %s but reversal write failed: %v", tx.ID, payment.AmountCents, s.now().UTC().Format(time.RFC3339), err)
+		message := fmt.Sprintf("No-Go refund %s (%d cents) issued at %s but reversal write failed: %v", tx.ID, payment.AmountCents, s.shownNow(ctx), err)
 		log.Printf("LawPay %s", message)
 		s.logPaymentError(ctx, row.MatterID, "PAY-NOGO-WRITE", message)
 		s.sendMissedChargeEmail(ctx, row.ContactID, row.MatterID, payment.AmountCents, "operating (No-Go refund)", tx.ID)

@@ -31,6 +31,8 @@ type fileRowView struct {
 	Summary string
 	// Attention is the file's open Doc Tender items: it shows Needs attention.
 	Attention []DocFlag
+	// SourceDay is an imported file's source date; "" when the source had none.
+	SourceDay string
 }
 
 type pageData struct {
@@ -311,7 +313,7 @@ func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
 		h.filePageError(w, r, err)
 		return
 	}
-	row := fileRowView{FileView: f, MarkdownName: f.MarkdownName}
+	row := fileRowView{FileView: f, MarkdownName: f.MarkdownName, SourceDay: h.Svc.sourceDay(ctx, f.ImportMetadata)}
 	vs, err := h.Svc.Versions(ctx, p, f.ID)
 	if err != nil {
 		h.pageError(w, r, err)

@@ -178,7 +178,7 @@ func (s *Service) RemindReconciliations(ctx context.Context, now time.Time) (int
 	if err != nil {
 		return 0, err
 	}
-	now = now.UTC()
+	now = now.In(s.zone(ctx))
 	if now.Day() < day {
 		return 0, nil
 	}

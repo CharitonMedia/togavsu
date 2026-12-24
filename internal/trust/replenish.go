@@ -60,9 +60,7 @@ func (s *Service) SetEvergreenMinimum(ctx context.Context, who domain.Principal,
 		if err != nil {
 			return err
 		}
-		if _, err := s.q(ctx).ExecContext(ctx, `INSERT INTO trust_evergreen (matter_id, created_at, updated_at, created_by, minimum_cents) VALUES ($1,$2,$2,$3,$4)
-			ON CONFLICT (matter_id) DO UPDATE SET minimum_cents = excluded.minimum_cents, updated_at = excluded.updated_at`,
-			string(matter), micro(s.now()), string(actorID(who)), cents); err != nil {
+		if err := s.putEvergreen(ctx, who, matter, cents); err != nil {
 			return err
 		}
 		oldText := ""
@@ -70,6 +68,84 @@ func (s *Service) SetEvergreenMinimum(ctx context.Context, who domain.Principal,
 			oldText = domain.Cents(old).String()
 		}
 		return s.record(ctx, who, "matter", matter, "trust_evergreen_minimum", oldText, domain.Cents(cents).String(), "")
+	})
+	return err
+}
+
+func (s *Service) putEvergreen(ctx context.Context, who domain.Principal, matter domain.ID, cents int64) error {
+	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO trust_evergreen (matter_id, created_at, updated_at, created_by, minimum_cents) VALUES ($1,$2,$2,$3,$4)
+		ON CONFLICT (matter_id) DO UPDATE SET minimum_cents = excluded.minimum_cents, updated_at = excluded.updated_at`,
+		string(matter), micro(s.now()), string(actorID(who)), cents)
+	return err
+}
+
+// MatterEvergreens returns the evergreen minimums set on these matters themselves, zero
+// included. A matter that follows the firm default is left out. The caller has already
+// checked that the viewer may read the matters (practice.EvergreenStore).
+func (s *Service) MatterEvergreens(ctx context.Context, matters []domain.ID) (map[domain.ID]domain.Cents, error) {
+	ids := make([]string, 0, len(matters))
+	for _, id := range matters {
+		ids = append(ids, string(id))
+	}
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT matter_id, minimum_cents FROM trust_evergreen WHERE matter_id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[domain.ID]domain.Cents{}
+	for rows.Next() {
+		var id string
+		var cents int64
+		if err := rows.Scan(&id, &cents); err != nil {
+			return nil, err
+		}
+		out[domain.ID(id)] = domain.Cents(cents)
+	}
+	return out, rows.Err()
+}
+
+// SaveMatterEvergreen sets the matter's own evergreen minimum as part of a matter write,
+// or clears it when cents is nil so the firm default applies again. It needs the same
+// permission as SetEvergreenMinimum and joins the matter's transaction.
+//
+// It does not take trust's write lock. The matter write already holds the practice store's
+// write lock, and syncBalances takes the two the other way round, so waiting here could
+// deadlock. The minimum is one row, written in one statement; a post running at the same
+// time checks against the value before or after it.
+func (s *Service) SaveMatterEvergreen(ctx context.Context, who domain.Principal, matter domain.ID, cents *domain.Cents) error {
+	if cents != nil && negative(int64(*cents)) {
+		return domain.Invalid("evergreen_minimum_cents", "The minimum can't be negative. Use 0 for none.")
+	}
+	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionTrustDeposit, matter); err != nil {
+		return err
+	}
+	_, err := s.tx(ctx, func(ctx context.Context) error {
+		stored, err := s.MatterEvergreens(ctx, []domain.ID{matter})
+		if err != nil {
+			return err
+		}
+		old, had := stored[matter]
+		oldText, newText := "", ""
+		if had {
+			oldText = old.String()
+		}
+		if cents == nil {
+			if !had {
+				return nil
+			}
+			if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM trust_evergreen WHERE matter_id = $1`, string(matter)); err != nil {
+				return err
+			}
+		} else {
+			if had && old == *cents {
+				return nil
+			}
+			newText = cents.String()
+			if err := s.putEvergreen(ctx, who, matter, int64(*cents)); err != nil {
+				return err
+			}
+		}
+		return s.record(ctx, who, "matter", matter, "trust_evergreen_minimum", oldText, newText, "")
 	})
 	return err
 }

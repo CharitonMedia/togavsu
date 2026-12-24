@@ -109501,7 +109501,9 @@
             "type": "string"
           },
           "state_case_number": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 200,
+            "description": "The state court's number for the case, one line of plain text. Kept apart from case_number."
           },
           "court": {
             "type": "string"
@@ -109641,7 +109643,7 @@
               {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Integer cents, zero or greater."
+                "description": "The matter's own evergreen minimum in trust. 0 means none for this matter; null means the firm default applies."
               },
               {
                 "type": "null"
@@ -109660,7 +109662,7 @@
               {
                 "type": "string",
                 "format": "uuid",
-                "description": "UUIDv7."
+                "description": "The practice area of the matter's newest Also asked about marker. null means none."
               },
               {
                 "type": "null"
@@ -109849,7 +109851,9 @@
             "type": "string"
           },
           "state_case_number": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 200,
+            "description": "The state court's number for the case, one line of plain text. Kept apart from case_number."
           },
           "court": {
             "type": "string"
@@ -109962,7 +109966,7 @@
               {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Integer cents, zero or greater."
+                "description": "The matter's own evergreen minimum in trust. 0 means none for this matter; null means the firm default applies."
               },
               {
                 "type": "null"
@@ -109980,7 +109984,7 @@
               {
                 "type": "string",
                 "format": "uuid",
-                "description": "UUIDv7."
+                "description": "The practice area of the matter's newest Also asked about marker. null means none."
               },
               {
                 "type": "null"
@@ -129659,7 +129663,9 @@
             "type": "string"
           },
           "state_case_number": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 200,
+            "description": "The state court's number for the case, one line of plain text. Kept apart from case_number."
           },
           "court": {
             "type": "string"
@@ -129767,7 +129773,7 @@
               {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Integer cents, zero or greater."
+                "description": "The matter's own evergreen minimum in trust. 0 means none for this matter; null means the firm default applies."
               },
               {
                 "type": "null"
@@ -129785,7 +129791,7 @@
               {
                 "type": "string",
                 "format": "uuid",
-                "description": "UUIDv7."
+                "description": "The practice area of the matter's newest Also asked about marker. null means none."
               },
               {
                 "type": "null"

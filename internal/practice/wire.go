@@ -9,17 +9,19 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// nullableIntake distinguishes an omitted field from an explicit JSON null.
-type nullableIntake struct {
-	value   *string
+// nullable distinguishes an omitted field from an explicit JSON null.
+type nullable[T any] struct {
+	value   *T
 	present bool
 }
 
-func (n *nullableIntake) UnmarshalJSON(raw []byte) error {
+type nullableIntake = nullable[string]
+
+func (n *nullable[T]) UnmarshalJSON(raw []byte) error {
 	n.present = true
 	return json.Unmarshal(raw, &n.value)
 }
-func (n nullableIntake) patch() **string {
+func (n nullable[T]) patch() **T {
 	if !n.present {
 		return nil
 	}
@@ -40,32 +42,32 @@ type customFieldWrite struct {
 }
 
 type matterWrite struct {
-	IntakeDOB             nullableIntake     `json:"intake_dob"`
-	OpposingParty         nullableIntake     `json:"opposing_party"`
-	SituationBrief        nullableIntake     `json:"situation_brief"`
-	IntakeFlags           []string           `json:"intake_flags"`
-	Name                  *string            `json:"name"`
-	PracticeAreaID        *domain.ID         `json:"practice_area_id"`
-	Status                *string            `json:"status"`
-	Stage                 *string            `json:"stage"`
-	CaseNumber            *string            `json:"case_number"`
-	StateCaseNumber       *string            `json:"state_case_number"`
-	Court                 *string            `json:"court"`
-	CountyID              *domain.ID         `json:"county_id"`
-	ClientPosition        *string            `json:"client_position"`
-	OpenedOn              *string            `json:"opened_on"`
-	StatuteOfLimitations  *string            `json:"statute_of_limitations_on"`
-	BillingType           *string            `json:"billing_type"`
-	FlatFeeCents          *int64             `json:"flat_fee_cents"`
-	MatterRateCents       *int64             `json:"matter_rate_cents"`
-	ResponsibleAttorneyID *domain.ID         `json:"responsible_attorney_user_id"`
-	AssignedStaffUserIDs  []domain.ID        `json:"assigned_staff_user_ids"`
-	ReferralSourceID      *domain.ID         `json:"referral_source_id"`
-	EvergreenMinimumCents *int64             `json:"evergreen_minimum_cents"`
-	ProBono               *bool              `json:"pro_bono"`
-	ZeroFee               *bool              `json:"zero_fee"`
-	AlsoAskedAboutAreaID  *domain.ID         `json:"also_asked_about_practice_area_id"`
-	CustomFields          []customFieldWrite `json:"custom_fields"`
+	IntakeDOB             nullableIntake         `json:"intake_dob"`
+	OpposingParty         nullableIntake         `json:"opposing_party"`
+	SituationBrief        nullableIntake         `json:"situation_brief"`
+	IntakeFlags           []string               `json:"intake_flags"`
+	Name                  *string                `json:"name"`
+	PracticeAreaID        *domain.ID             `json:"practice_area_id"`
+	Status                *string                `json:"status"`
+	Stage                 *string                `json:"stage"`
+	CaseNumber            *string                `json:"case_number"`
+	StateCaseNumber       *string                `json:"state_case_number"`
+	Court                 *string                `json:"court"`
+	CountyID              *domain.ID             `json:"county_id"`
+	ClientPosition        *string                `json:"client_position"`
+	OpenedOn              *string                `json:"opened_on"`
+	StatuteOfLimitations  *string                `json:"statute_of_limitations_on"`
+	BillingType           *string                `json:"billing_type"`
+	FlatFeeCents          *int64                 `json:"flat_fee_cents"`
+	MatterRateCents       *int64                 `json:"matter_rate_cents"`
+	ResponsibleAttorneyID *domain.ID             `json:"responsible_attorney_user_id"`
+	AssignedStaffUserIDs  []domain.ID            `json:"assigned_staff_user_ids"`
+	ReferralSourceID      *domain.ID             `json:"referral_source_id"`
+	EvergreenMinimumCents nullable[domain.Cents] `json:"evergreen_minimum_cents"`
+	ProBono               *bool                  `json:"pro_bono"`
+	ZeroFee               *bool                  `json:"zero_fee"`
+	AlsoAskedAboutAreaID  nullable[domain.ID]    `json:"also_asked_about_practice_area_id"`
+	CustomFields          []customFieldWrite     `json:"custom_fields"`
 }
 
 type matterCreateWrite struct {
@@ -96,7 +98,9 @@ func (w matterCreateWrite) input() MatterInput {
 }
 
 func (w matterWrite) input() MatterInput {
-	in := MatterInput{IntakeDOB: w.IntakeDOB.patch(), OpposingParty: w.OpposingParty.patch(), SituationBrief: w.SituationBrief.patch(), IntakeFlags: w.IntakeFlags}
+	in := MatterInput{IntakeDOB: w.IntakeDOB.patch(), OpposingParty: w.OpposingParty.patch(), SituationBrief: w.SituationBrief.patch(), IntakeFlags: w.IntakeFlags,
+		StateCaseNumber: w.StateCaseNumber, ProBono: w.ProBono, ZeroFee: w.ZeroFee,
+		AlsoAskedAboutAreaID: w.AlsoAskedAboutAreaID.patch(), EvergreenMinimumCents: w.EvergreenMinimumCents.patch()}
 	if w.Name != nil {
 		in.Name = *w.Name
 	}
@@ -157,6 +161,8 @@ func (w matterWrite) patch() MatterPatch {
 		CaseNumber: w.CaseNumber, Court: w.Court, CountyID: w.CountyID, ClientPosition: w.ClientPosition,
 		OpenedOn: w.OpenedOn, StatuteOfLimitations: w.StatuteOfLimitations, BillingType: w.BillingType,
 		ResponsibleAttorneyID: w.ResponsibleAttorneyID, ReferralSourceID: w.ReferralSourceID,
+		StateCaseNumber: w.StateCaseNumber, ProBono: w.ProBono, ZeroFee: w.ZeroFee,
+		AlsoAskedAboutAreaID: w.AlsoAskedAboutAreaID.patch(), EvergreenMinimumCents: w.EvergreenMinimumCents.patch(),
 	}
 	if w.FlatFeeCents != nil {
 		cents := domain.Cents(*w.FlatFeeCents)

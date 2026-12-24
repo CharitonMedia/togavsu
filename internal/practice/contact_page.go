@@ -527,7 +527,7 @@ func (h *Handler) drawContact(w http.ResponseWriter, r *http.Request, p domain.P
 			city += ", " + st
 		}
 	}
-	screen.Subline = contactSubline(row, city, h.Svc.clock())
+	screen.Subline = contactSubline(row, city, h.Svc.todayDate(ctx))
 	if err := h.arrangeContact(r, p, &screen, ContactPageID, "/practice/contacts/"+string(id), nil); err != nil {
 		writeErr(w, err)
 		return false
