@@ -102,8 +102,9 @@ func (s *Service) shownDay(ctx context.Context, micros int64, unknown bool) stri
 		return ""
 	}
 	at := domain.FromUnixMicro(micros).UTC()
-	if at.Equal(at.Truncate(24 * time.Hour)) {
-		return at.Format(dateLayout)
+	day := at.Format(dateLayout)
+	if midnight, err := time.Parse(dateLayout, day); err == nil && at.Equal(midnight) {
+		return day
 	}
 	return s.firmDate(ctx, at)
 }
