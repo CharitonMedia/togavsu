@@ -304,3 +304,6 @@ activity and search. Each screen passes its Arranged value; each panel's body is
 {{end}}
 </section>
 {{end}}
+
+{{/* Who wrote a note and when (NoteLine). An imported note names its source's author and date apart from who imported it. */}}
+{{define "note-source"}}<br><span class="muted note-source">{{if .Imported}}Original author: {{.Author}} · Original date: {{.Date}} · Imported by: {{.ImportedBy}} · Imported: {{.ImportedAt}}{{else}}Author: {{.Author}} · Date: {{.Date}}{{end}}</span>{{end}}

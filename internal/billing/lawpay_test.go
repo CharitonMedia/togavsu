@@ -367,7 +367,7 @@ func TestLawPayMissedChargeEmailRecipientsAndContent(t *testing.T) {
 			if !reflect.DeepEqual(msg.To, want) {
 				t.Fatalf("recipients %v", msg.To)
 			}
-			for _, part := range []string{"Cora Client", string(c), "PMS deposit", string(m), dest, pe.TransactionID, f.now.UTC().Format(time.RFC3339)} {
+			for _, part := range []string{"Cora Client", string(c), "PMS deposit", string(m), dest, pe.TransactionID, f.now.UTC().Format(domain.ShownTime)} {
 				if !strings.Contains(msg.Text, part) {
 					t.Fatalf("missing %q in %s", part, msg.Text)
 				}

@@ -1,7 +1,0 @@
-SYNTHETIC ENGAGEMENT LETTER (REHEARSAL FIXTURE ONLY)
-Matter: SYN-2023-001 (Sterling v. Northstar Timber Co.)
-Client: Avery Sterling
-Date: 2023-01-15
-
-This file contains synthetic placeholder text for local API import rehearsal
-and SHA-256 readback verification. It contains no client or firm data.

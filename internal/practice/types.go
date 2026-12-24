@@ -228,6 +228,14 @@ type MatterInput struct {
 	ReferralSourceID      domain.ID
 	Custom                []CustomInput
 	IdempotencyKey        string
+
+	// Nil leaves each of these as it is, on a full update too. The two double pointers
+	// tell a sent null, which clears the value, from a field that was not sent.
+	StateCaseNumber       *string        `json:",omitempty"`
+	ProBono               *bool          `json:",omitempty"`
+	ZeroFee               *bool          `json:",omitempty"`
+	AlsoAskedAboutAreaID  **domain.ID    `json:",omitempty"`
+	EvergreenMinimumCents **domain.Cents `json:",omitempty"`
 }
 
 // PartyInput links a contact to a matter.
@@ -425,6 +433,10 @@ type MatterView struct {
 	Close        *CloseRecord
 	Glance       Glance
 	ClientName   string
+
+	// EvergreenMinimumCents is the matter's own evergreen minimum from trust; nil when the
+	// matter has none and the firm default applies.
+	EvergreenMinimumCents *domain.Cents
 }
 
 // ActivityGroup is one Activities Feed heading.

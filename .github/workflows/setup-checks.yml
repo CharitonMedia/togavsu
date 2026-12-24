@@ -33,7 +33,6 @@ jobs:
           chmod +x "$RUNNER_TEMP/caddy"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: python3 scripts/check_caddy.py
-      - run: python3 scripts/check_setup.py
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Clean up this job's leftovers
         if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'

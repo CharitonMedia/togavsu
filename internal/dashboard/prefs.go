@@ -674,7 +674,7 @@ func (s *Service) mailProblem(ctx context.Context, r ProblemReport) error {
 			who = u.Name + " <" + u.Email + ">"
 		}
 	}
-	body := "A staff member reported a problem in Togavsu. Admins can also find it on Administrative > System.\n\nFrom: " + who + "\nPage: " + r.Page + "\nAt: " + r.CreatedAt.Format(time.RFC3339) + "\n\n" + r.Message + "\n"
+	body := "A staff member reported a problem in Togavsu. Admins can also find it on Administrative > System.\n\nFrom: " + who + "\nPage: " + r.Page + "\nAt: " + r.CreatedAt.In(s.firmZone(ctx)).Format(domain.ShownTime) + "\n\n" + r.Message + "\n"
 	var firstErr error
 	for _, addr := range to {
 		// ponytail: ceiling: a failed send is not retried; the report stays on the
