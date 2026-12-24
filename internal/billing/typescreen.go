@@ -179,6 +179,9 @@ func (h *Handler) feeItemAdd(r *http.Request, p domain.Principal) (string, strin
 func (h *Handler) feeItemsSave(r *http.Request, p domain.Principal) (string, string, error) {
 	const back = "/billing/types"
 	ctx := r.Context()
+	if err := h.Svc.settingsWrite(ctx, p); err != nil {
+		return back, "", err
+	}
 	items, err := h.Svc.FeeItems(ctx, p, nil)
 	if err != nil {
 		return back, "", err
