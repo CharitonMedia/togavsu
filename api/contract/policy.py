@@ -802,7 +802,7 @@ def _file_row_denial(subject: dict, row: dict) -> str | None:
     """None when this caller can read this trusted file row. Caller flags are not the row."""
     if _trusted_file([row], row.get("id")) is None:
         return "not_found"
-    if row.get("attorney_only") is True and not firm_person(subject):
+    if row.get("attorney_only") is True and not firm_person(subject) and subject.get("role") != "client":
         return "not_found"
     if _client_file_denied(subject, row):
         return "not_found"
@@ -1385,9 +1385,10 @@ def _file_record_request(operation: dict, subject: dict) -> bool:
 
 
 def _apply_file_parent(subject: dict, row: dict) -> str | None:
-    """The stored row's matter and restrictions replace caller flags."""
+    """The stored row's matter and restrictions replace caller flags. Sharing alone decides a client's read."""
     matter = row.get("matter_id")
-    subject["attorney_only"] = row["attorney_only"]
+    shared_client = subject.get("role") == "client" and row.get("shared_with_client") is True
+    subject["attorney_only"] = row["attorney_only"] and not shared_client
     if type(row.get("shared_with_client")) is bool:
         subject["shared"] = row["shared_with_client"]
     if matter is None:
@@ -2126,9 +2127,10 @@ def _trusted_file(records: list, file_id) -> dict | None:
 
 
 def _trusted_file_visible(subject: dict, row: dict | None) -> bool:
+    """Sharing alone decides a client's read; attorney_only blocks accountants and a module reading as itself."""
     if row is None:
         return False
-    if row.get("attorney_only") and not firm_person(subject):
+    if row.get("attorney_only") and not firm_person(subject) and subject.get("role") != "client":
         return False
     return not _client_file_denied(subject, row)
 

@@ -1187,7 +1187,8 @@ type Metadata struct {
 }
 
 // UpdateMetadata changes flags, category and placement. A person's category and
-// matter lock those fields. Making a file attorney-only needs attorney access.
+// matter lock those fields. Making a file attorney-only needs attorney access. Moving
+// a file to another matter stops sharing it with the client.
 func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id domain.ID, m Metadata) (FileView, error) {
 	var out FileView
 	err := s.tx(ctx, func(ctx context.Context) error {
@@ -1228,6 +1229,9 @@ func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id dom
 			}
 			next.MatterID = *m.MatterID
 			next.Folder = ""
+			// The new matter can have a different client: sharing starts over there, even
+			// when this same request asks for it.
+			next.SharedWithClient = false
 			lock(&next, "matter")
 		}
 		if m.ContactID != nil {

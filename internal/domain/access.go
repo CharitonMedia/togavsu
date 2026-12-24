@@ -154,9 +154,10 @@ func Decide(p Principal, in AccessInput) Decision {
 	}
 	// Attorneys, staff and admins see the same case and client information, SSN, EIN,
 	// conflict reasons and attorney-only files included. The flag keeps such a record
-	// from clients, accountants and a module's own token; it never walls off the firm's
-	// people. A module token with a staff role keeps the redacted read it always had.
-	if attorneyOnly(in) && !FirmPerson(p) {
+	// from accountants and a module's own token; it never walls off the firm's people. A
+	// client reads a file by SharedWithClient alone. A module token with a staff role
+	// keeps the redacted read it always had.
+	if attorneyOnly(in) && !FirmPerson(p) && !clientReadsFile(p, in) {
 		if in.Resource == ResFile || in.Action != ActionRead || !redactedFieldRead(p) {
 			return Decision{Allow: false, Reason: ReasonAttorneyOnly}
 		}
@@ -167,6 +168,12 @@ func Decide(p Principal, in AccessInput) Decision {
 
 func attorneyOnly(in AccessInput) bool {
 	return in.AttorneyOnly || in.Resource == ResConflictReason || in.Resource == ResSensitiveContact
+}
+
+// clientReadsFile reports whether p reads this file as its client: the file is shared, on
+// the client's own matter or contact, and a client user is signed in.
+func clientReadsFile(p Principal, in AccessInput) bool {
+	return in.Resource == ResFile && !p.UserID.IsZero() && p.HasRole(RoleClient) && roleAllowsOne(RoleClient, in)
 }
 
 // FirmPerson reports whether p is a person at the firm, an attorney, staff member or

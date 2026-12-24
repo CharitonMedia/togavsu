@@ -3605,7 +3605,8 @@ def _files(api: Contract) -> None:
             "person with files:write may change a field another person locked; Doc Tender and other automated "
             "actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get "
             "not_found for an attorney-only file. Moving the file to another matter "
-            "needs access to both matters, and a flag in the request can't stand in for that check. A record file "
+            "needs access to both matters, and a flag in the request can't stand in for that check. A move to another "
+            "matter sets shared_with_client to false, even when the request sets it to true. A record file "
             "can't move to another matter (conflict); one with no matter yet can be filed on one once. record "
             "itself isn't writable here."
         ),

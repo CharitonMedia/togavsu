@@ -129,7 +129,7 @@ func TestPGFolderArchiveLeavesOutHiddenFiles(t *testing.T) {
 		sort.Strings(out)
 		return out
 	}
-	// Attorney-only means firm only: the client's zip leaves the memo out, and the
+	// The memo isn't shared, so the client's zip leaves it out, and the
 	// attorney's and staff's zips hold both files.
 	if got := names(e.client); len(got) != 1 || got[0] != "letter.pdf" {
 		t.Fatalf("client folder zip = %v", got)
