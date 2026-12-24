@@ -148,10 +148,15 @@ func TestOpeningImportPaymentUnknownDate(t *testing.T) {
 	if part := payment(partID); part["received_on"] != nil || part["received_on_unknown"] != true || part["amount_cents"] != float64(40_00) {
 		t.Fatalf("unknown part payment: %v", part)
 	}
+	// The date is the link to the payment's page, which shows Unknown too.
+	payPath := "/billing/payments/" + unknown["id"].(string)
 	for _, path := range []string{"/billing/payments", "/billing/invoices/" + paidID} {
-		if code, page := a.page(f.staff, path); code != http.StatusOK || !strings.Contains(page, `<td data-label="Received">Unknown</td>`) || strings.Contains(page, `<td data-label="Received">2023-06-01</td>`) {
+		if code, page := a.page(f.staff, path); code != http.StatusOK || !strings.Contains(page, `<td data-label="Received"><a href="`+payPath+`">Unknown</a></td>`) || strings.Contains(page, `>2023-06-01</a></td>`) {
 			t.Fatalf("%s payment date: %d\n%s", path, code, page)
 		}
+	}
+	if code, page := a.page(f.staff, payPath); code != http.StatusOK || !strings.Contains(page, `<dt>Received</dt><dd>Unknown</dd>`) || strings.Contains(page, `<dd>2023-06-01</dd>`) {
+		t.Fatalf("payment page date: %d\n%s", code, page)
 	}
 	rep, err := f.svc.PaymentsReport(f.ctx, f.accountant, ReportFilter{FromDate: "2023-06-01", ToDate: "2023-06-01"})
 	if err != nil || len(rep.Rows) != 2 || rep.Rows[0]["received_on"] != nil || rep.Rows[1]["received_on"] != nil {
