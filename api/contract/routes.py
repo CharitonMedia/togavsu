@@ -2774,6 +2774,9 @@ def _trust(api: Contract) -> None:
         include=True,
         replaceable="trust",
     )
+    api.spec["paths"]["/api/v1/trust-accounts/{trust_account_id}"]["patch"]["description"] += (
+        " Setting active to false returns 409 conflict while the account's ledger balance isn't zero."
+    )
     api.resource(
         collection="/api/v1/trust-ledger",
         schema="TrustEntry",

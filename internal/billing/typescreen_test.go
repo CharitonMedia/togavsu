@@ -352,3 +352,118 @@ func TestTypeDeletedBeforeWrite(t *testing.T) {
 		}
 	}
 }
+
+// An admin adds, edits and turns off fee items on the types screen. One bad row saves
+// nothing, and an invoice line made from an item stays as it was.
+func TestFeeItemsScreen(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	area := domain.PracticeArea{Meta: domain.Meta{ID: f.id()}, Name: "Synthetic Probate", Active: true}
+	if err := f.pm.InsertArea(f.ctx, area); err != nil {
+		t.Fatal(err)
+	}
+	code, page := a.page(f.admin, "/billing/types")
+	if code != http.StatusOK || !strings.Contains(page, "Activity, expense, and fee types") || !strings.Contains(page, "No fee items yet.") ||
+		!strings.Contains(page, `action="/billing/types/fee/add"`) || !strings.Contains(page, "Synthetic Probate") {
+		t.Fatalf("types screen %d:\n%s", code, page)
+	}
+	add := func(who domain.Principal, name, amount string, area domain.ID) string {
+		_, loc := a.form(who, "/billing/types/fee/add", url.Values{"name": {name}, "description": {"Two wills"}, "amount": {amount}, "practice_area_id": {string(area)}}, true)
+		return errOf(loc)
+	}
+	if e := add(f.admin, "Will package", "1,450.00", area.ID); e != "" {
+		t.Fatal(e)
+	}
+	if e := add(f.admin, "Deed", "200", ""); e != "" {
+		t.Fatal(e)
+	}
+	if add(f.staff, "Sneaky", "1", "") == "" || add(f.admin, "Bad", "lots", "") == "" || add(f.admin, "Stray", "1", f.id()) == "" {
+		t.Fatal("staff, a bad amount and an unknown practice area must be refused")
+	}
+	items, err := f.svc.FeeItems(f.ctx, f.admin, nil)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("items %+v %v", items, err)
+	}
+	will, deed := items[0], items[1]
+	if will.Name != "Will package" {
+		will, deed = deed, will
+	}
+	if will.DefaultAmountCents != 1450_00 || will.PracticeAreaID != area.ID || !will.Active || will.Description != "Two wills" {
+		t.Fatalf("added item %+v", will)
+	}
+
+	// A draft invoice line takes the item's description and amount.
+	m, _ := f.matter("Fee item matter", "flat", 300_00, 0)
+	invs, err := f.svc.DraftInvoices(f.ctx, f.staff, DraftRequest{MatterID: m.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := f.svc.EditDraft(f.ctx, f.staff, invs[0].ID, DraftEdit{Lines: []LineInput{{Kind: LineFlatFee, FeeItemID: will.ID}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := inv.Lines[0]
+
+	form := func() url.Values {
+		v := url.Values{}
+		for _, it := range []FeeItem{will, deed} {
+			id := string(it.ID)
+			v.Set("name."+id, it.Name)
+			v.Set("description."+id, it.Description)
+			v.Set("amount."+id, it.DefaultAmountCents.String())
+			v.Set("practice_area_id."+id, string(it.PracticeAreaID))
+			v.Set("active."+id, "1")
+		}
+		return v
+	}
+	get := func(id domain.ID) FeeItem {
+		t.Helper()
+		it, err := f.svc.FeeItem(f.ctx, f.admin, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return it
+	}
+	// One bad amount changes no row, whichever row holds it.
+	for _, bad := range []FeeItem{will, deed} {
+		v := form()
+		v.Set("name."+string(will.ID), "Renamed will")
+		v.Set("name."+string(deed.ID), "Renamed deed")
+		v.Set("amount."+string(bad.ID), "-5.00")
+		if _, loc := a.form(f.admin, "/billing/types/fee", v, true); !strings.Contains(errOf(loc), bad.Name) {
+			t.Fatalf("bad amount: %s", loc)
+		}
+		if get(will.ID) != will || get(deed.ID) != deed {
+			t.Fatal("a bad row still changed an item")
+		}
+	}
+	// The service holds the same rule for a caller that skips the screen's checks.
+	name, minus := "Renamed deed", domain.Cents(-1)
+	if _, err := f.svc.UpdateFeeItems(f.ctx, f.admin, []FeeItemEdit{{ID: deed.ID, In: FeeItemInput{Name: &name}}, {ID: will.ID, In: FeeItemInput{DefaultAmountCents: &minus}}}); err == nil || get(deed.ID) != deed {
+		t.Fatalf("a failed batch must change nothing: %v", err)
+	}
+	if _, loc := a.form(f.staff, "/billing/types/fee", form(), true); errOf(loc) == "" {
+		t.Fatal("staff saved fee items")
+	}
+
+	// Edit one and turn it off, and clear its practice area.
+	v := form()
+	id := string(will.ID)
+	v.Set("name."+id, "Estate package")
+	v.Set("amount."+id, "1500.00")
+	v.Set("practice_area_id."+id, "")
+	v.Del("active." + id)
+	if code, loc := a.form(f.admin, "/billing/types/fee", v, true); code != http.StatusSeeOther || errOf(loc) != "" {
+		t.Fatalf("save: %d %s", code, loc)
+	}
+	if got := get(will.ID); got.Name != "Estate package" || got.DefaultAmountCents != 1500_00 || got.Active || !got.PracticeAreaID.IsZero() {
+		t.Fatalf("saved item %+v", got)
+	}
+	if get(deed.ID) != deed {
+		t.Fatal("an unchanged row was rewritten")
+	}
+	after, err := f.svc.Invoice(f.ctx, f.admin, inv.ID)
+	if err != nil || after.Lines[0].Description != line.Description || after.Lines[0].AmountCents != line.AmountCents || after.Lines[0].FeeItemID != will.ID {
+		t.Fatalf("the invoice line changed: %+v %v", after.Lines, err)
+	}
+}

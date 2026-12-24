@@ -10,7 +10,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// typeList is one list on the Activity and expense types screen.
+// typeList is one type list on the Activity, expense, and fee types screen.
 type typeList struct {
 	Slug     string // the URL segment: activity or expense
 	Title    string // the list's heading
@@ -31,13 +31,14 @@ func typeSlug(slug string) (bool, error) {
 }
 
 // typesPage is the admin screen for the activity and expense type lists the time and
-// expense forms pick from. Admins only, like the API writes it backs.
+// expense forms pick from, and the fee items invoices pick from. Admins only, like the API
+// writes it backs.
 func (h *Handler) typesPage(_ http.ResponseWriter, r *http.Request, p domain.Principal, pg *page) (string, error) {
 	ctx := r.Context()
 	if err := h.Svc.settingsWrite(ctx, p); err != nil {
 		return "", err
 	}
-	pg.Title = "Activity and expense types"
+	pg.Title = "Activity, expense, and fee types"
 	pg.MarkupOn = h.Svc.markupOn(ctx)
 	for _, l := range []typeList{
 		{Slug: "activity", Title: "Activity types", Singular: "activity type"},
@@ -51,6 +52,12 @@ func (h *Handler) typesPage(_ http.ResponseWriter, r *http.Request, p domain.Pri
 		l.Rows = rows
 		pg.TypeLists = append(pg.TypeLists, l)
 	}
+	items, err := h.Svc.FeeItems(ctx, p, nil)
+	if err != nil {
+		return "", err
+	}
+	sort.SliceStable(items, func(i, j int) bool { return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name) })
+	pg.FeeItems, pg.PracticeAreas = items, h.Svc.d.Practice.Areas()
 	return "types.html", nil
 }
 
@@ -69,6 +76,8 @@ func (h *Handler) typeRoutes(post func(string, func(*http.Request, domain.Princi
 		return back, row.Name + " added.", nil
 	})
 	post("POST /billing/types/{list}", h.typesSave)
+	post("POST /billing/types/fee/add", h.feeItemAdd)
+	post("POST /billing/types/fee", h.feeItemsSave)
 	post("POST /billing/types/{list}/{id}/delete", func(r *http.Request, p domain.Principal) (string, string, error) {
 		const back = "/billing/types"
 		expense, err := typeSlug(r.PathValue("list"))
@@ -144,6 +153,96 @@ func (h *Handler) typesSave(r *http.Request, p domain.Principal) (string, string
 		word = "Expense"
 	}
 	return back, word + " types saved.", nil
+}
+
+// feeItemAdd adds a fee item from the types screen.
+func (h *Handler) feeItemAdd(r *http.Request, p domain.Principal) (string, string, error) {
+	const back = "/billing/types"
+	name, desc := strings.TrimSpace(r.FormValue("name")), strings.TrimSpace(r.FormValue("description"))
+	amount, err := formCents(r, "amount")
+	if err != nil {
+		return back, "", err
+	}
+	area := domain.ID(r.FormValue("practice_area_id"))
+	if err := h.feeArea(area); err != nil {
+		return back, "", err
+	}
+	row, err := h.Svc.CreateFeeItem(r.Context(), p, FeeItemInput{Name: &name, Description: &desc, DefaultAmountCents: &amount, PracticeAreaID: &area})
+	if err != nil {
+		return back, "", err
+	}
+	return back, row.Name + " added.", nil
+}
+
+// feeItemsSave saves the fee item list as typesSave saves a type list: every row is
+// checked first, then the changed items save in one write, so all change or none does.
+func (h *Handler) feeItemsSave(r *http.Request, p domain.Principal) (string, string, error) {
+	const back = "/billing/types"
+	ctx := r.Context()
+	if err := h.Svc.settingsWrite(ctx, p); err != nil {
+		return back, "", err
+	}
+	items, err := h.Svc.FeeItems(ctx, p, nil)
+	if err != nil {
+		return back, "", err
+	}
+	var edits []FeeItemEdit
+	for _, it := range items {
+		id := string(it.ID)
+		if _, sent := r.PostForm["name."+id]; !sent {
+			continue // an item added since the page loaded
+		}
+		var in FeeItemInput
+		changed := false
+		if name := strings.TrimSpace(r.PostForm.Get("name." + id)); name != it.Name {
+			if name == "" {
+				return back, "", domain.Invalid("name", "Every fee item needs a name. To take one off invoices, untick Active.")
+			}
+			in.Name, changed = &name, true
+		}
+		if desc := strings.TrimSpace(r.PostForm.Get("description." + id)); desc != it.Description {
+			in.Description, changed = &desc, true
+		}
+		amount, err := formCents(r, "amount."+id)
+		if err != nil || negative(int64(amount)) {
+			return back, "", domain.Invalid("default_amount_cents", it.Name+": enter an amount such as 1500.00.")
+		}
+		if amount != it.DefaultAmountCents {
+			in.DefaultAmountCents, changed = &amount, true
+		}
+		if area := domain.ID(r.PostForm.Get("practice_area_id." + id)); area != it.PracticeAreaID {
+			if err := h.feeArea(area); err != nil {
+				return back, "", err
+			}
+			in.PracticeAreaID, changed = &area, true
+		}
+		if active := r.PostForm.Get("active."+id) != ""; active != it.Active {
+			in.Active, changed = &active, true
+		}
+		if changed {
+			edits = append(edits, FeeItemEdit{ID: it.ID, In: in})
+		}
+	}
+	if len(edits) == 0 {
+		return back, "Nothing changed.", nil
+	}
+	if _, err := h.Svc.UpdateFeeItems(ctx, p, edits); err != nil {
+		return back, "", err
+	}
+	return back, "Fee items saved.", nil
+}
+
+// feeArea checks that a fee item's practice area is one the firm has. Blank is any area.
+func (h *Handler) feeArea(id domain.ID) error {
+	if id.IsZero() {
+		return nil
+	}
+	for _, a := range h.Svc.d.Practice.Areas() {
+		if a.ID == id {
+			return nil
+		}
+	}
+	return domain.Invalid("practice_area_id", "That practice area doesn't exist.")
 }
 
 // markupBox reads one type's Markup % box: blank clears the type's own markup.

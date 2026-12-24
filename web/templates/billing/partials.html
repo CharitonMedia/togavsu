@@ -66,6 +66,7 @@ panel's buttons and the hidden panels. A screen's panel bodies are its bp-* temp
 {{else if eq $k "billing-types/about"}}{{template "bp-types-about" .Pg}}
 {{else if eq $k "billing-types/activity"}}{{template "bp-type-list" (.Pg.TypeList "activity")}}
 {{else if eq $k "billing-types/expense"}}{{template "bp-type-list" (.Pg.TypeList "expense")}}
+{{else if eq $k "billing-types/fee"}}{{template "bp-fee-items" .Pg}}
 {{else if eq $k "billing-invoices/overdue"}}{{template "bp-overdue" .Pg}}
 {{else if eq $k "billing-invoices/invoices"}}{{template "bp-invoices" .Pg}}
 {{else if eq $k "billing-invoice/summary"}}{{template "bp-invoice-summary" .Pg}}

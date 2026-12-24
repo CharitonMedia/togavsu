@@ -29,6 +29,7 @@ type Practice interface {
 	Addresses(contact domain.ID) []domain.ContactAddress
 	User(ctx context.Context, id domain.ID) (domain.User, error)
 	MatterMarkers(matter domain.ID) []practice.MatterMarker
+	Areas() []domain.PracticeArea
 }
 
 // InvoiceMirror receives every invoice after it commits, so the practice close screen and

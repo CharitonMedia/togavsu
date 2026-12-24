@@ -488,13 +488,20 @@ func (s *Service) CreateAccount(ctx context.Context, who domain.Principal, in Ac
 	return out, nil
 }
 
-// UpdateAccount patches an account. Only an admin may. Ledger rows are not touched.
+// UpdateAccount patches an account. Only an admin may. Ledger rows are not touched. An
+// account that still holds money can't be made inactive.
 func (s *Service) UpdateAccount(ctx context.Context, who domain.Principal, id domain.ID, p AccountPatch) (Account, error) {
 	if err := s.allow(ctx, who, domain.ResSettings, domain.ActionWrite, ""); err != nil {
 		return Account{}, err
 	}
 	var out Account
 	joined, err := s.tx(ctx, func(ctx context.Context) error {
+		if p.Active != nil && !*p.Active {
+			// No entry posts between the balance check below and this change's commit.
+			if err := s.lock(ctx); err != nil {
+				return err
+			}
+		}
 		a, err := s.account(ctx, id)
 		if err != nil {
 			return err
@@ -523,6 +530,15 @@ func (s *Service) UpdateAccount(ctx context.Context, who domain.Principal, id do
 		}
 		if p.Active != nil {
 			a.Active = *p.Active
+		}
+		if old.Active && !a.Active {
+			held, err := s.sum(ctx, `trust_account_id = $1`, string(id))
+			if err != nil {
+				return err
+			}
+			if positive(held) || negative(held) {
+				return domain.Conflict("This account still holds " + domain.Cents(held).String() + ".")
+			}
 		}
 		a.UpdatedAt = s.now()
 		if _, err := s.q(ctx).ExecContext(ctx, `UPDATE trust_accounts SET bank = $1, name = $2, iolta = CASE WHEN $3 THEN 1 ELSE 0 END, last_four = $4,

@@ -58,11 +58,13 @@ The values below are the defaults.
 - Late interest: off. Turn it on and set the yearly percent.
 - The default message on invoices.
 
-**Activity and expense types** at the top of this tab opens the lists that time entries and expenses pick from. A new install starts with Call, Meeting, Research, Drafting, Court appearance, and Travel for time, and Filing fee, Copies, Postage, Mileage, and Service of process for expenses. Keep them, rename them, or add your own.
+**Activity, expense, and fee types** at the top of this tab opens the lists that time entries, expenses, and invoice fee lines pick from. A new install starts with Call, Meeting, Research, Drafting, Court appearance, and Travel for time, and Filing fee, Copies, Postage, Mileage, and Service of process for expenses. Keep them, rename them, or add your own.
 
 ## Trust {#admin-trust}
 <!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | keywords: trust accounts, flag recipients, evergreen, reconciliation day -->
 Trust flag emails always go to the admins and the matter's lead attorney. Add other addresses here. Set the default evergreen minimum for new matters; leave it blank for none. The reconciliation reminder goes out on the 5th of each month by default, and you can pick any day from 1 to 28. It goes to each account whose reconciliation for last month isn't signed, and stops once it is.
+
+Add and edit the trust accounts themselves on Money > Trust > Bank statements.
 
 ## Calendar {#admin-calendar}
 <!-- tab: calendar | path: /admin?tab=calendar | where: Administrative > Calendar | keywords: reminder offsets, ical, available dates -->
