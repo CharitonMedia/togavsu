@@ -920,9 +920,12 @@ func (m *Memory) AuditsByID(ids []domain.ID) map[domain.ID]storedAudit {
 	out := make(map[domain.ID]storedAudit, len(want))
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for i := len(m.audits) - 1; i >= 0 && len(out) < len(want); i-- {
-		if id := m.audits[i].Entry.ID; want[id] {
-			out[id] = m.audits[i]
+	for _, row := range slices.Backward(m.audits) {
+		if len(out) == len(want) {
+			break
+		}
+		if want[row.Entry.ID] {
+			out[row.Entry.ID] = row
 		}
 	}
 	return out
