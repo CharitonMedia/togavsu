@@ -673,7 +673,13 @@ func (s *Service) PaymentsReport(ctx context.Context, p domain.Principal, f Repo
 				number = inv.Number
 			}
 		}
-		r.Rows = append(r.Rows, map[string]any{"payment_id": pay.ID, "received_on": pay.ReceivedOn, "matter_id": pay.MatterID,
+		// A stand-in date still places the payment in its period, but is not reported as
+		// the day the money arrived.
+		var received any = pay.ReceivedOn
+		if pay.ReceivedOnUnknown {
+			received = nil
+		}
+		r.Rows = append(r.Rows, map[string]any{"payment_id": pay.ID, "received_on": received, "matter_id": pay.MatterID,
 			"matter_number": s.matterNumber(ctx, pay.MatterID), "contact": s.clientName(ctx, pay.ContactID), "method": pay.Method,
 			"destination": pay.Destination, "reference_number": pay.ReferenceNumber, "invoice_number": number, "amount_cents": int64(pay.AmountCents)})
 	}

@@ -399,6 +399,7 @@ func (s *Service) importOne(t *txn, in InvoiceImport, i int, numbers map[string]
 			inv.SentAt = now.UnixMicro()
 			inv.SentAtUnknown = true
 		}
+		inv.PaidAtUnknown = isZero(paidMicro)
 		switch {
 		case !isZero(paidMicro):
 			inv.PaidAt = paidMicro
@@ -447,7 +448,7 @@ func (s *Service) importOne(t *txn, in InvoiceImport, i int, numbers map[string]
 		if !isZero(paidMicro) {
 			receivedOn = domain.FromUnixMicro(paidMicro).UTC().Format(time.DateOnly)
 		}
-		if err := s.postImportedPayment(t, inv, paid, receivedOn); err != nil {
+		if err := s.postImportedPayment(t, inv, paid, receivedOn, isZero(paidMicro)); err != nil {
 			return Invoice{}, err
 		}
 	}
@@ -465,7 +466,8 @@ func (s *Service) importOne(t *txn, in InvoiceImport, i int, numbers map[string]
 
 // postImportedPayment records the amount-paid-to-date as one method=other payment marked
 // imported, without moving money or re-applying cents already on the invoice (CORE-37).
-func (s *Service) postImportedPayment(t *txn, inv Invoice, amount domain.Cents, receivedOn string) error {
+// unknown marks receivedOn as a stand-in for a date the source did not have.
+func (s *Service) postImportedPayment(t *txn, inv Invoice, amount domain.Cents, receivedOn string, unknown bool) error {
 	clients := s.clientParties(inv.MatterID)
 	if len(clients) == 0 {
 		return domain.Invalid("matter_id", "matter has no client party for the imported payment")
@@ -474,7 +476,7 @@ func (s *Service) postImportedPayment(t *txn, inv Invoice, amount domain.Cents, 
 	if err != nil {
 		return err
 	}
-	row := Payment{ReceivedOn: receivedOn, Imported: true}
+	row := Payment{ReceivedOn: receivedOn, ReceivedOnUnknown: unknown, Imported: true}
 	row.Payment = domain.Payment{
 		Meta: meta, ContactID: clients[0], MatterID: inv.MatterID, AmountCents: amount,
 		Destination: DestOperating, Method: "other", ReferenceNumber: "imported:" + inv.Number,

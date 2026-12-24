@@ -34,6 +34,14 @@ class ImportFinancialHistoryContractTest(unittest.TestCase):
         self.assertNotIn("source_status", inv_client["properties"])
         self.assertNotIn("due_on", inv_client["properties"])
 
+        # Unknown import dates are flagged to staff and null for everyone.
+        for flag in ("sent_at_unknown", "paid_at_unknown"):
+            self.assertEqual(inv_staff["properties"][flag]["type"], "boolean")
+            self.assertNotIn(flag, inv_client["properties"])
+        payment = self.schemas["Payment"]["properties"]
+        self.assertEqual(payment["received_on_unknown"]["type"], "boolean")
+        Draft202012Validator(payment["received_on"]).validate(None)
+
         write = _validator(self.spec, "InvoiceWrite")
         mid = "018f1a00-7b3c-7d4e-8a11-111111111111"
         cid = "018f1a00-7b3c-7d4e-8a11-222222222222"

@@ -2,9 +2,10 @@
 {{template "billing-panels" .}}
 
 {{define "bp-invoice-summary"}}{{with .Invoice}}
-<p class="meta"><a href="/practice/matters/{{.MatterID}}">{{.MatterNum}} {{.MatterName}}</a> · Issued {{.IssuedOn}} · Due {{.DueOn}} ·
+<p class="meta"><a href="/practice/matters/{{.MatterID}}">{{.MatterNum}} {{.MatterName}}</a> · Issued {{.IssuedOn}} · Due {{.DueOn}}{{with $.SentOn}} · Sent {{.}}{{end}}{{with $.PaidOn}} · Paid {{.}}{{end}} ·
 <span class="tag tag-{{.Status}}">{{.Status}}{{if and (eq .Status "draft") .Approved}} · approved{{end}}{{if .Imported}} · Imported{{end}}</span>
-{{if and .Imported .DocumentOfRecordFileID}}· <a href="/billing/invoices/{{.ID}}/pdf">Document of record</a>
+{{if and $.Staff .SourceStatus}}· Source status: {{.SourceStatus}}
+{{end}}{{if and .Imported .DocumentOfRecordFileID}}· <a href="/billing/invoices/{{.ID}}/pdf">Document of record</a>
 {{else}}· <a href="/billing/invoices/{{.ID}}/pdf">Download PDF</a>{{end}}</p>
 <div class="scroll"><table>
 <thead><tr><th>Line</th><th>Kind</th><th class="num">Amount</th></tr></thead>
@@ -150,7 +151,7 @@
 {{end}}
 
 {{define "bp-invoice-payments"}}<div class="scroll"><table><thead><tr><th>Received</th><th>Method</th><th>Reference</th><th>Status</th><th class="num">Amount</th></tr></thead>
-<tbody>{{range .Payments}}<tr><td data-label="Received">{{.ReceivedOn}}</td><td data-label="Method">{{.Method}}</td><td data-label="Reference">{{.ReferenceNumber}}</td><td data-label="Status">{{.Status}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td></tr>{{end}}</tbody></table></div>
+<tbody>{{range .Payments}}<tr><td data-label="Received">{{if .ReceivedOnUnknown}}Unknown{{else}}{{.ReceivedOn}}{{end}}</td><td data-label="Method">{{.Method}}</td><td data-label="Reference">{{.ReferenceNumber}}</td><td data-label="Status">{{.Status}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td></tr>{{end}}</tbody></table></div>
 {{end}}
 
 {{define "bp-invoice-void"}}{{$inv := .Invoice}}<form method="post" action="/billing/invoices/{{$inv.ID}}/void">

@@ -112303,7 +112303,7 @@
               {
                 "type": "string",
                 "format": "date-time",
-                "description": "UTC timestamp."
+                "description": "When the invoice was sent. Null when it has not been sent or sent_at_unknown is true."
               },
               {
                 "type": "null"
@@ -112315,12 +112315,20 @@
               {
                 "type": "string",
                 "format": "date-time",
-                "description": "UTC timestamp."
+                "description": "When the invoice was paid in full. Null when it has not been or paid_at_unknown is true."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "sent_at_unknown": {
+            "type": "boolean",
+            "description": "True when the invoice was imported as sent with no known sent date."
+          },
+          "paid_at_unknown": {
+            "type": "boolean",
+            "description": "True when the invoice was imported as paid with no known paid date."
           },
           "client_message": {
             "type": "string"
@@ -113144,9 +113152,20 @@
             "description": "manual, api, lawpay, or a module id."
           },
           "received_on": {
-            "type": "string",
-            "format": "date",
-            "description": "Calendar date the payment was received, YYYY-MM-DD."
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "description": "Calendar date the payment was received, YYYY-MM-DD. Null only when received_on_unknown is true."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "received_on_unknown": {
+            "type": "boolean",
+            "description": "True for an opening invoice import's amount-paid payment when the import gave no paid date."
           },
           "refunded_cents": {
             "type": "integer",

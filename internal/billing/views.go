@@ -142,6 +142,8 @@ type invoiceJSON struct {
 	DisputeNotes              string     `json:"dispute_notes"`
 	SentAt                    *string    `json:"sent_at"`
 	PaidAt                    *string    `json:"paid_at"`
+	SentAtUnknown             bool       `json:"sent_at_unknown"`
+	PaidAtUnknown             bool       `json:"paid_at_unknown"`
 	ClientMessage             string     `json:"client_message"`
 	InternalNotes             string     `json:"internal_notes"`
 	Imported                  bool       `json:"imported,omitempty"`
@@ -173,17 +175,27 @@ type invoiceClientJSON struct {
 	DocumentOfRecordVersionID *domain.ID `json:"document_of_record_version_id,omitempty"`
 }
 
+// knownMicro is a stored time for the API: null when unset, or when it only stands in for
+// a date the import did not have.
+func knownMicro(micros int64, unknown bool) *string {
+	if unknown {
+		return nil
+	}
+	return microOrNil(micros)
+}
+
 func invoiceView(i Invoice, client bool) any {
+	sent, paid := knownMicro(i.SentAt, i.SentAtUnknown), knownMicro(i.PaidAt, i.PaidAtUnknown)
 	dor := idOrNil(i.DocumentOfRecordFileID)
 	if client {
 		return invoiceClientJSON{i.ID, i.MatterID, i.Number, i.IssuedOn, i.Status, linesView(i.Lines), int64(i.SubtotalCents),
 			int64(i.AdjustmentCents), int64(i.InterestCents), int64(i.TotalCents), int64(i.AmountPaidCents),
-			int64(i.BalanceDueCents), microOrNil(i.SentAt), microOrNil(i.PaidAt), i.ClientMessage, i.Imported, dor, idOrNil(i.DocumentOfRecordVersionID)}
+			int64(i.BalanceDueCents), sent, paid, i.ClientMessage, i.Imported, dor, idOrNil(i.DocumentOfRecordVersionID)}
 	}
 	return invoiceJSON{metaOf(i.Meta), i.MatterID, i.Number, i.IssuedOn, i.DueOn, i.Status, i.SourceStatus, linesView(i.Lines), int64(i.SubtotalCents),
 		int64(i.AdjustmentCents), i.AdjustmentReason, int64(i.InterestCents), int64(i.TotalCents), int64(i.AmountPaidCents),
 		int64(i.BalanceDueCents), int64(i.WriteOffCents), i.WriteOffReason, i.VoidReason, i.DisputeStatus, i.DisputeNotes,
-		microOrNil(i.SentAt), microOrNil(i.PaidAt), i.ClientMessage, i.InternalNotes, i.Imported, i.ImportSource, i.ExternalRef, dor, idOrNil(i.DocumentOfRecordVersionID)}
+		sent, paid, i.SentAtUnknown, i.PaidAtUnknown, i.ClientMessage, i.InternalNotes, i.Imported, i.ImportSource, i.ExternalRef, dor, idOrNil(i.DocumentOfRecordVersionID)}
 }
 
 type paymentJSON struct {
@@ -201,7 +213,8 @@ type paymentJSON struct {
 	TrustAccountID         *domain.ID `json:"trust_account_id"`
 	TrustEntryID           *domain.ID `json:"trust_entry_id"`
 	Source                 string     `json:"source"`
-	ReceivedOn             string     `json:"received_on"`
+	ReceivedOn             *string    `json:"received_on"`
+	ReceivedOnUnknown      bool       `json:"received_on_unknown"`
 	RefundedCents          int64      `json:"refunded_cents"`
 	RefundState            string     `json:"refund_state"`
 	ReplenishmentRequestID *domain.ID `json:"replenishment_request_id"`
@@ -221,8 +234,12 @@ func paymentView(p Payment) paymentJSON {
 	if state == "" {
 		state = RefundNone
 	}
+	received := &p.ReceivedOn
+	if p.ReceivedOnUnknown {
+		received = nil
+	}
 	return paymentJSON{p.FeeType, p.IsProBono, metaOf(p.Meta), p.ContactID, idOrNil(p.MatterID), int64(p.AmountCents), p.Destination, p.Method, p.ReferenceNumber,
-		p.Status, idOrNil(p.InvoiceID), idOrNil(acct), idOrNil(p.TrustEntryID), p.Source, p.ReceivedOn,
+		p.Status, idOrNil(p.InvoiceID), idOrNil(acct), idOrNil(p.TrustEntryID), p.Source, received, p.ReceivedOnUnknown,
 		int64(p.RefundedCents), state, idOrNil(p.ReplenishmentRequestID), p.Imported,
 		idOrNil(p.PlanID), p.PlanApplications, int64(p.UnappliedCents)}
 }

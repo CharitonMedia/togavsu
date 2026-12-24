@@ -456,7 +456,7 @@ func (s *Service) applyToInvoiceOn(t *txn, id domain.ID, amount domain.Cents, re
 			latest := receivedOn
 			if existing, _, lerr := findOf[Payment](t.ctx, s.d.Store, kindPayment, Where{InvoiceID: id}); lerr == nil {
 				for _, p := range existing {
-					if p.InvoiceID == id && p.Status == PayCompleted && p.ReceivedOn > latest {
+					if p.InvoiceID == id && p.Status == PayCompleted && !p.ReceivedOnUnknown && p.ReceivedOn > latest {
 						latest = p.ReceivedOn
 					}
 				}

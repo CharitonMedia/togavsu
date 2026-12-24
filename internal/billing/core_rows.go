@@ -49,8 +49,9 @@ id, created_at, updated_at, created_by, matter_id, number, issued_on, status,
 subtotal_cents, adjustment_cents, adjustment_reason, interest_cents, total_cents,
 amount_paid_cents, balance_due_cents, write_off_cents, write_off_reason, void_reason,
 dispute_status, dispute_notes, sent_at, paid_at, client_message, internal_notes,
-imported, import_source, external_ref, document_of_record_file_id, document_of_record_version_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)
+imported, import_source, external_ref, document_of_record_file_id, document_of_record_version_id,
+sent_at_unknown, paid_at_unknown)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
 ON CONFLICT (id) DO UPDATE SET
 updated_at = EXCLUDED.updated_at, matter_id = EXCLUDED.matter_id, number = EXCLUDED.number,
 issued_on = EXCLUDED.issued_on, status = EXCLUDED.status, subtotal_cents = EXCLUDED.subtotal_cents,
@@ -63,14 +64,16 @@ dispute_notes = EXCLUDED.dispute_notes, sent_at = EXCLUDED.sent_at, paid_at = EX
 client_message = EXCLUDED.client_message, internal_notes = EXCLUDED.internal_notes,
 imported = EXCLUDED.imported, import_source = EXCLUDED.import_source, external_ref = EXCLUDED.external_ref,
 document_of_record_file_id = EXCLUDED.document_of_record_file_id,
-document_of_record_version_id = EXCLUDED.document_of_record_version_id`,
+document_of_record_version_id = EXCLUDED.document_of_record_version_id,
+sent_at_unknown = EXCLUDED.sent_at_unknown, paid_at_unknown = EXCLUDED.paid_at_unknown`,
 		string(inv.ID), inv.CreatedAt.UnixMicro(), inv.UpdatedAt.UnixMicro(), string(by),
 		string(inv.MatterID), inv.Number, inv.IssuedOn, inv.Status,
 		int64(inv.SubtotalCents), int64(inv.AdjustmentCents), inv.AdjustmentReason, int64(inv.InterestCents),
 		int64(inv.TotalCents), int64(inv.AmountPaidCents), int64(inv.BalanceDueCents),
 		int64(inv.WriteOffCents), inv.WriteOffReason, inv.VoidReason, inv.DisputeStatus, inv.DisputeNotes,
 		inv.SentAt, inv.PaidAt, inv.ClientMessage, inv.InternalNotes,
-		imported, inv.ImportSource, inv.ExternalRef, string(inv.DocumentOfRecordFileID), string(inv.DocumentOfRecordVersionID))
+		imported, inv.ImportSource, inv.ExternalRef, string(inv.DocumentOfRecordFileID), string(inv.DocumentOfRecordVersionID),
+		expenseBillableFlag(inv.SentAtUnknown), expenseBillableFlag(inv.PaidAtUnknown))
 	if err != nil {
 		return err
 	}

@@ -18,7 +18,9 @@ class ImportIdentityHistoryContractTest(unittest.TestCase):
     def test_payment_schemas_include_received_on(self):
         payment = self.schemas["Payment"]
         self.assertIn("received_on", payment["properties"])
-        self.assertEqual(payment["properties"]["received_on"]["format"], "date")
+        # Null only when an opening import had no paid date.
+        self.assertEqual(payment["properties"]["received_on"]["anyOf"][0]["format"], "date")
+        self.assertEqual(payment["properties"]["received_on"]["anyOf"][1], {"type": "null"})
         self.assertIn("received_on", payment["required"])
 
         write = self.schemas["PaymentWrite"]
