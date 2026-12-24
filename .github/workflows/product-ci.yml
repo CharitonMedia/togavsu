@@ -1,10 +1,13 @@
 name: Product CI
 on:
+  # A draft pull request gets format and vet only. The full suite runs when the pull request is
+  # marked ready for review, and on each commit pushed to it after that.
   # The full race matrix and update load test run on scheduled, manual, batch2 and tag runs.
   push:
     branches: [batch2]
     tags: ['v*']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: '17 8 * * *' # Daily 02:17 CST / 03:17 CDT
   workflow_dispatch:
@@ -24,12 +27,16 @@ jobs:
     name: Product test routing
     runs-on: ubuntu-latest
     outputs:
-      review_only: ${{ steps.plan.outputs.review_only }}
+      review_only: ${{ steps.draft.outputs.review_only }}
       focused: ${{ steps.plan.outputs.focused }}
       api: ${{ steps.plan.outputs.api }}
       backup: ${{ steps.plan.outputs.backup }}
       certify: ${{ steps.release.outputs.certify }}
     steps:
+      - name: Draft pull request, format and vet only
+        id: draft
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
+        run: echo "review_only=true" >> "$GITHUB_OUTPUT"
       - name: Full integration and release testing
         id: release
         env:
@@ -37,7 +44,7 @@ jobs:
         run: echo "certify=$CERTIFY" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: base
-        if: steps.release.outputs.certify != 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        if: steps.draft.outputs.review_only != 'true' && steps.release.outputs.certify != 'true' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         with:
           ref: ${{ github.event.pull_request.base.sha }}
@@ -349,7 +356,7 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-lint:
-    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    if: ${{ !cancelled() }}
     needs: scope
     name: Core format and vet
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
