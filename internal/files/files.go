@@ -72,16 +72,18 @@ type ImportMetadata struct {
 
 // FileView is the File contract shape after access checks.
 type FileView struct {
-	ID               domain.ID  `json:"id"`
-	CreatedAt        string     `json:"created_at"`
-	CreatedBy        domain.ID  `json:"created_by"`
-	UpdatedAt        string     `json:"updated_at"`
-	Name             string     `json:"name"`
-	Extension        string     `json:"extension"`
-	MatterID         *domain.ID `json:"matter_id"`
-	ContactID        *domain.ID `json:"contact_id"`
-	FolderID         *domain.ID `json:"folder_id"`
-	CategoryID       *string    `json:"category_id"`
+	ID         domain.ID  `json:"id"`
+	CreatedAt  string     `json:"created_at"`
+	CreatedBy  domain.ID  `json:"created_by"`
+	UpdatedAt  string     `json:"updated_at"`
+	Name       string     `json:"name"`
+	Extension  string     `json:"extension"`
+	MatterID   *domain.ID `json:"matter_id"`
+	ContactID  *domain.ID `json:"contact_id"`
+	FolderID   *domain.ID `json:"folder_id"`
+	CategoryID *string    `json:"category_id"`
+	// DocumentTypeID is the document type staff set, a document_types key.
+	DocumentTypeID   *string    `json:"document_type_id"`
 	Status           *string    `json:"status"`
 	Origin           string     `json:"origin"`
 	FinancialClass   *string    `json:"financial_classification"`
@@ -101,6 +103,26 @@ type FileView struct {
 	MarkdownName string `json:"markdown_name,omitempty"`
 	// ImportMetadata carries historical import metadata on firm reads (IMPORT-06).
 	ImportMetadata *ImportMetadata `json:"import_metadata,omitempty"`
+	// DocTenderLabels is Doc Tender's own output, on firm API reads of a file it has
+	// published (Handler.Labels). It is not what staff set.
+	DocTenderLabels *DocLabels `json:"doc_tender_labels,omitempty"`
+}
+
+// DocLabels is what Doc Tender's label says about a document beyond its name, summary
+// and category, as stored on the result. An empty value means the label didn't say.
+type DocLabels struct {
+	Status     string        `json:"status"`
+	Provenance string        `json:"provenance"`
+	Parties    []string      `json:"parties"`
+	DocType    string        `json:"doc_type"`
+	Discovery  *DocDiscovery `json:"discovery"`
+}
+
+// DocDiscovery is a discovery document's tags; nil on any other document.
+type DocDiscovery struct {
+	Role  string `json:"role"`
+	Phase string `json:"phase"`
+	Kind  string `json:"kind"`
 }
 
 func optID(id domain.ID) *domain.ID {
@@ -124,7 +146,7 @@ func view(f fileRow, warnings []string) FileView {
 	v := FileView{
 		ID: f.ID, CreatedAt: domain.FormatUTC(f.CreatedAt), CreatedBy: f.CreatedBy, UpdatedAt: domain.FormatUTC(f.UpdatedAt),
 		Name: f.Name, Extension: f.Extension, MatterID: optID(f.MatterID), ContactID: optID(f.ContactID),
-		FolderID: optID(domain.ID(f.Folder)), CategoryID: optString(f.Category), Status: optString(f.Status),
+		FolderID: optID(domain.ID(f.Folder)), CategoryID: optString(f.Category), DocumentTypeID: optString(f.DocumentTypeID), Status: optString(f.Status),
 		Origin: f.Origin, AttorneyOnly: f.AttorneyOnly, SharedWithClient: f.SharedWithClient, Library: f.Library,
 		Source: f.Source, ArrivedAs: f.ArrivedName, LockedFields: lockedFields(f), CurrentVersionID: optID(f.CurrentVersionID),
 		TrashedBy: optID(f.TrashedBy), Record: f.Record, Warnings: warnings, MarkdownName: MarkdownName(f.Name),
@@ -779,15 +801,20 @@ type ListQuery struct {
 	FolderID  *domain.ID
 	Trashed   bool
 	Library   *bool
-	Text      string
-	Cursor    domain.ID
-	Limit     int
+	// CategoryID and DocumentTypeID match a catalog row's key or id.
+	CategoryID     string
+	DocumentTypeID string
+	AttorneyOnly   *bool
+	Text           string
+	Cursor         domain.ID
+	Limit          int
 }
 
 // List returns the files the caller may see, in id order, with the next cursor.
 // Every row passes the same role, client-scope and attorney-only check as a direct read.
 func (s *Service) List(ctx context.Context, p domain.Principal, q ListQuery) ([]FileView, domain.ID, error) {
-	fq := fileQuery{MatterID: q.MatterID, ContactID: q.ContactID, Trashed: q.Trashed, Library: q.Library, Text: q.Text, After: q.Cursor}
+	fq := fileQuery{MatterID: q.MatterID, ContactID: q.ContactID, Trashed: q.Trashed, Library: q.Library, Text: q.Text, After: q.Cursor,
+		Category: q.CategoryID, DocumentType: q.DocumentTypeID, AttorneyOnly: q.AttorneyOnly}
 	if q.FolderID != nil {
 		folder := string(*q.FolderID)
 		fq.Folder = &folder
@@ -1182,11 +1209,13 @@ type Metadata struct {
 	AttorneyOnly     *bool      `json:"attorney_only"`
 	SharedWithClient *bool      `json:"shared_with_client"`
 	CategoryID       *string    `json:"category_id"`
+	DocumentTypeID   *string    `json:"document_type_id"`
 	MatterID         *domain.ID `json:"matter_id"`
 	ContactID        *domain.ID `json:"contact_id"`
 }
 
-// UpdateMetadata changes flags, category and placement. A person's category and
+// UpdateMetadata changes flags, category, document type and placement. The document type
+// is a value from the firm's catalog; "" clears it. A person's category and
 // matter lock those fields. Making a file attorney-only needs attorney access.
 func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id domain.ID, m Metadata) (FileView, error) {
 	var out FileView
@@ -1217,6 +1246,18 @@ func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id dom
 			}
 			next.Category = *m.CategoryID
 			lock(&next, "category")
+		}
+		if m.DocumentTypeID != nil && *m.DocumentTypeID != f.DocumentTypeID {
+			if *m.DocumentTypeID != "" {
+				ok, err := s.st.documentTypeActive(ctx, *m.DocumentTypeID)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return domain.Invalid("document_type_id", "unknown or retired document type")
+				}
+			}
+			next.DocumentTypeID = *m.DocumentTypeID
 		}
 		if m.MatterID != nil && *m.MatterID != f.MatterID {
 			// A record file with no matter yet can be filed on one; once filed it stays.
@@ -1249,6 +1290,7 @@ func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id dom
 			{"attorney_only", fmt.Sprint(f.AttorneyOnly), fmt.Sprint(next.AttorneyOnly)},
 			{"shared_with_client", fmt.Sprint(f.SharedWithClient), fmt.Sprint(next.SharedWithClient)},
 			{"category", f.Category, next.Category},
+			{"document_type_id", f.DocumentTypeID, next.DocumentTypeID},
 			{"matter_id", string(f.MatterID), string(next.MatterID)},
 			{"contact_id", string(f.ContactID), string(next.ContactID)},
 		} {

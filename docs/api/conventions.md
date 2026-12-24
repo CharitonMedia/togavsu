@@ -211,7 +211,9 @@ Storage keys never appear in the API. Every download checks the SHA-256; a misma
 
 `createPleading` (`POST /api/v1/matters/{matter_id}/pleadings`, `editor:run`) does what New pleading on a matter does: it takes `type` (motion, notice, answer, or petition) and `title`, and returns the new DOCX file with 201.
 
-`updateFileMetadata` changes `attorney_only`, `shared_with_client`, category, and matter on an existing file without adding a version.
+`updateFileMetadata` changes `attorney_only`, `shared_with_client`, category, document type, and matter on an existing file without adding a version.
+
+`document_type_id` is a key from the firm's own document type list (`listDocumentType`). Staff set it; an empty string clears it, and a retired or unknown key is refused. The text an importer brought in stays in `import_metadata.document_type`. `doc_tender_labels` on `getFile`, `listFile`, and `updateFileMetadata` is Doc Tender's own output, for firm staff; a token needs `doc_tender:read` as well as `files:read`.
 
 ### Downloads and quarantine
 

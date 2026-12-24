@@ -63,6 +63,8 @@ the user id is written to `saved_by`/`made_by`, which reference `users`).
   when either `folder` or `category` is locked. It never changes a file's matter. A name clash in the
   matter becomes `-2`, `-3`; clash resolution holds a per-matter lock, so files filed at once never share a name. `Folder` is the category's folder name; the matter folder
   is created when missing.
+- `document_type_id` is a `document_types` key only staff set (`UpdateMetadata`); the imported
+  `document_type` text is source metadata and never changes.
 - A person's `Rename` locks `name`; `UpdateMetadata` locks `category` and `matter`;
   `MoveToFolder` locks `folder`.
 - `ApplyTender`, `Rename`, `MoveToFolder`, `MarkStatus`, `Trash`, `Restore`,

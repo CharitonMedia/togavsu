@@ -180,11 +180,11 @@ func (s *Service) FileResult(ctx context.Context, p domain.Principal, fileID dom
 		return Result{}, err
 	}
 	var r Result
-	var parts, fields, conf string
+	var parts, fields, conf, labels string
 	var cat, matter, rendition string
 	err = s.row(ctx, `SELECT id, file_version_id, name_parts, summary, COALESCE(category, ''), category_how, critical_fields, COALESCE(matter_id, ''),
-COALESCE(markdown_rendition_id, ''), confidences FROM doc_tender_results WHERE file_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`, f.ID).Scan(
-		&r.ID, &r.FileVersionID, &parts, &r.Summary, &cat, &r.CategorySource, &fields, &matter, &rendition, &conf)
+COALESCE(markdown_rendition_id, ''), confidences, labels FROM doc_tender_results WHERE file_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`, f.ID).Scan(
+		&r.ID, &r.FileVersionID, &parts, &r.Summary, &cat, &r.CategorySource, &fields, &matter, &rendition, &conf, &labels)
 	if err != nil {
 		return Result{}, notFoundRow(err, "doc_tender_result")
 	}
@@ -192,6 +192,7 @@ COALESCE(markdown_rendition_id, ''), confidences FROM doc_tender_results WHERE f
 	_ = json.Unmarshal([]byte(parts), &r.NameParts)
 	_ = json.Unmarshal([]byte(fields), &r.Fields)
 	_ = json.Unmarshal([]byte(conf), &r.Confidences)
+	r.Labels = parseLabels(labels)
 	if r.Fields == nil {
 		r.Fields = []CitedField{}
 	}
@@ -449,6 +450,36 @@ func (h *Handler) Routes() *http.ServeMux {
 		}
 		return h.Svc.UpdateCategory(r.Context(), p, domain.ID(r.PathValue("category_id")), in)
 	}))
+	m.HandleFunc("GET /api/v1/doc-tender/document-types", h.op(ok, func(r *http.Request, p domain.Principal) (any, error) {
+		var active *bool
+		if q := r.URL.Query(); q.Has("active") {
+			v := q.Get("active") == "true"
+			active = &v
+		}
+		rows, err := h.Svc.DocumentTypes(r.Context(), p, active)
+		return paged(rows, "", len(rows)), err
+	}))
+	m.HandleFunc("POST /api/v1/doc-tender/document-types", h.op(created, func(r *http.Request, p domain.Principal) (any, error) {
+		var in DocumentTypeWrite
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		out, err := h.Svc.CreateDocumentTypes(r.Context(), p, []DocumentTypeWrite{in})
+		if err != nil {
+			return nil, err
+		}
+		return out[zero], nil
+	}))
+	m.HandleFunc("GET /api/v1/doc-tender/document-types/{document_type_id}", h.op(ok, func(r *http.Request, p domain.Principal) (any, error) {
+		return h.Svc.GetDocumentType(r.Context(), p, domain.ID(r.PathValue("document_type_id")))
+	}))
+	m.HandleFunc("PATCH /api/v1/doc-tender/document-types/{document_type_id}", h.op(ok, func(r *http.Request, p domain.Principal) (any, error) {
+		var in DocumentTypeWrite
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		return h.Svc.UpdateDocumentType(r.Context(), p, domain.ID(r.PathValue("document_type_id")), in)
+	}))
 	m.HandleFunc("GET /api/v1/doc-tender/naming", h.op(ok, func(r *http.Request, p domain.Principal) (any, error) {
 		return h.Svc.GetNaming(r.Context(), p)
 	}))
@@ -476,6 +507,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	m.HandleFunc("GET /admin/doc-tender", h.adminPage)
 	m.HandleFunc("POST /admin/doc-tender/naming", h.namingForm)
 	m.HandleFunc("POST /admin/doc-tender/categories", h.categoryForm)
+	m.HandleFunc("POST /admin/doc-tender/document-types", h.documentTypeForm)
 	m.HandleFunc("GET /doc-tender/guide", h.guidePage)
 	m.HandleFunc("GET /admin/doc-tender/category-training.jsonl", h.trainingFile)
 	m.HandleFunc("POST /doc-tender/files/{file_id}/run", h.runForm)
@@ -631,6 +663,9 @@ type pageData struct {
 	Item      *itemRow
 	Naming    Naming
 	Cats      []Category
+	DocTypes  []DocumentType
+	// TypesText is a refused document type list, kept in the form to fix.
+	TypesText string
 	Spend     []SpendRow
 	Enabled   bool
 	Choices   map[string][]string
@@ -834,6 +869,11 @@ func (h *Handler) renderAdmin(w http.ResponseWriter, r *http.Request, p domain.P
 		h.pageErr(w, r, err)
 		return
 	}
+	types, err := h.Svc.DocumentTypes(ctx, p, nil)
+	if err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	spend, err := h.Svc.Spend(ctx, p, SpendQuery{})
 	if err != nil {
 		h.pageErr(w, r, err)
@@ -843,7 +883,7 @@ func (h *Handler) renderAdmin(w http.ResponseWriter, r *http.Request, p domain.P
 	count, _ := h.Svc.OpenCount(ctx, p)
 	choices := map[string][]string{TaskLabeling: ChoicesForTask(TaskLabeling), TaskCategorizing: ChoicesForTask(TaskCategorizing)}
 	data := pageData{Title: "Doc Tender", CSRF: csrfOf(r), Admin: true, Reviewer: true, Error: errMsg, Notice: notice,
-		Naming: naming, Cats: cats, Spend: spend, Enabled: on, OpenCount: count, Choices: choices}
+		Naming: naming, Cats: cats, DocTypes: types, TypesText: r.PostFormValue("types"), Spend: spend, Enabled: on, OpenCount: count, Choices: choices}
 	if err := h.arrange(r, p, &data, "admin.html"); err != nil {
 		h.pageErr(w, r, err)
 		return
@@ -908,6 +948,40 @@ func (h *Handler) categoryForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/admin/doc-tender?notice="+url.QueryEscape("Category saved"), http.StatusSeeOther)
+}
+
+// documentTypeForm adds the list typed on the settings page, or retires or restores one
+// type.
+func (h *Handler) documentTypeForm(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.who(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		h.pageErr(w, r, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
+		return
+	}
+	f := r.PostForm
+	var err error
+	if id := f.Get("id"); id != "" {
+		active := f.Get("active") == "true"
+		_, err = h.Svc.UpdateDocumentType(r.Context(), p, domain.ID(id), DocumentTypeWrite{Active: &active})
+	} else {
+		var list []DocumentTypeWrite
+		if list, err = documentTypeLines(f.Get("types")); err == nil {
+			_, err = h.Svc.CreateDocumentTypes(r.Context(), p, list)
+		}
+	}
+	if err != nil {
+		var api *domain.APIError
+		if errors.As(err, &api) && (api.Code == domain.CodeValidation || api.Code == domain.CodeConflict) {
+			h.renderAdmin(w, r, p, "The document types were not saved: "+api.Message, "", http.StatusUnprocessableEntity)
+			return
+		}
+		h.pageErr(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/admin/doc-tender?notice="+url.QueryEscape("Document types saved"), http.StatusSeeOther)
 }
 
 func (h *Handler) guidePage(w http.ResponseWriter, r *http.Request) {

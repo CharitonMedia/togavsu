@@ -96,40 +96,44 @@ type fileRow struct {
 	ImportSummary           string
 	SourceStatus            string
 	SourceUnavailableReason string
+	// DocumentTypeID is the document_types key staff set (migration 2530), "" for none.
+	// DocumentType above is only the imported source text.
+	DocumentTypeID string
 }
 
 const fileCols = `id, created_at, updated_at, created_by, name, extension, matter_id, contact_id, folder, category,
 status, origin, attorney_only, shared_with_client, source, arrived_name, locked_fields, current_version_id,
 trashed_at, trashed_by, financial_class, purged_at, purged_by, library, record, imported, source_date,
-source_category, document_type, import_summary, source_status, source_unavailable_reason`
+source_category, document_type, import_summary, source_status, source_unavailable_reason, document_type_id`
 
 func scanFile(sc interface{ Scan(...any) error }) (fileRow, error) {
 	var f fileRow
-	var matter, contact, category, trashedBy, purgedBy nullString
+	var matter, contact, category, trashedBy, purgedBy, docType nullString
 	var ao, shared int
 	err := sc.Scan(&f.ID, ts(&f.CreatedAt), ts(&f.UpdatedAt), &f.CreatedBy, &f.Name, &f.Extension, &matter, &contact,
 		&f.Folder, &category, &f.Status, &f.Origin, &ao, &shared, &f.Source, &f.ArrivedName, &f.LockedFields,
 		&f.CurrentVersionID, &f.TrashedAt, &trashedBy, &f.FinancialClass, &f.PurgedAt, &purgedBy, &f.Library, &f.Record,
-		&f.Imported, &f.SourceDate, &f.SourceCategory, &f.DocumentType, &f.ImportSummary, &f.SourceStatus, &f.SourceUnavailableReason)
+		&f.Imported, &f.SourceDate, &f.SourceCategory, &f.DocumentType, &f.ImportSummary, &f.SourceStatus, &f.SourceUnavailableReason, &docType)
 	if err != nil {
 		return fileRow{}, notFound(err)
 	}
-	f.MatterID, f.ContactID, f.Category = matter.id(), contact.id(), category.String
+	f.MatterID, f.ContactID, f.Category, f.DocumentTypeID = matter.id(), contact.id(), category.String, docType.String
 	f.TrashedBy, f.PurgedBy = trashedBy.id(), purgedBy.id()
 	f.AttorneyOnly, f.SharedWithClient = ao != int(zero), shared != int(zero)
 	return f, nil
 }
 
 func (s *store) insertFile(ctx context.Context, f fileRow) error {
-	return s.exec(ctx, `INSERT INTO files (`+fileCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	return s.exec(ctx, `INSERT INTO files (`+fileCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		f.ID, us(f.CreatedAt), us(f.UpdatedAt), f.CreatedBy, f.Name, f.Extension, nullID(f.MatterID), nullID(f.ContactID),
-		f.Folder, nullCategory(f.Category), f.Status, f.Origin, flag(f.AttorneyOnly), flag(f.SharedWithClient), f.Source,
+		f.Folder, nullKey(f.Category), f.Status, f.Origin, flag(f.AttorneyOnly), flag(f.SharedWithClient), f.Source,
 		f.ArrivedName, f.LockedFields, f.CurrentVersionID, f.TrashedAt, nullID(f.TrashedBy), f.FinancialClass,
 		f.PurgedAt, nullID(f.PurgedBy), f.Library, f.Record, f.Imported, f.SourceDate, f.SourceCategory, f.DocumentType,
-		f.ImportSummary, f.SourceStatus, f.SourceUnavailableReason)
+		f.ImportSummary, f.SourceStatus, f.SourceUnavailableReason, nullKey(f.DocumentTypeID))
 }
 
-func nullCategory(c string) any {
+// nullKey stores an empty catalog key as NULL.
+func nullKey(c string) any {
 	if c == "" {
 		return nil
 	}
@@ -140,10 +144,10 @@ func nullCategory(c string) any {
 func (s *store) updateFile(ctx context.Context, f fileRow) error {
 	return s.exec(ctx, `UPDATE files SET updated_at = ?, name = ?, extension = ?, matter_id = ?, contact_id = ?, folder = ?,
 category = ?, status = ?, attorney_only = ?, shared_with_client = ?, locked_fields = ?, current_version_id = ?,
-trashed_at = ?, trashed_by = ?, financial_class = ?, purged_at = ?, purged_by = ? WHERE id = ?`,
-		us(f.UpdatedAt), f.Name, f.Extension, nullID(f.MatterID), nullID(f.ContactID), f.Folder, nullCategory(f.Category),
+trashed_at = ?, trashed_by = ?, financial_class = ?, purged_at = ?, purged_by = ?, document_type_id = ? WHERE id = ?`,
+		us(f.UpdatedAt), f.Name, f.Extension, nullID(f.MatterID), nullID(f.ContactID), f.Folder, nullKey(f.Category),
 		f.Status, flag(f.AttorneyOnly), flag(f.SharedWithClient), f.LockedFields, f.CurrentVersionID, f.TrashedAt,
-		nullID(f.TrashedBy), f.FinancialClass, f.PurgedAt, nullID(f.PurgedBy), f.ID)
+		nullID(f.TrashedBy), f.FinancialClass, f.PurgedAt, nullID(f.PurgedBy), nullKey(f.DocumentTypeID), f.ID)
 }
 
 func (s *store) getFile(ctx context.Context, id domain.ID) (fileRow, error) {
@@ -177,10 +181,14 @@ type fileQuery struct {
 	Folder    *string
 	Trashed   bool
 	Library   *bool
-	Text      string
-	IDs       []domain.ID
-	After     domain.ID
-	Limit     int
+	// Category and DocumentType match a catalog row's key or id.
+	Category     string
+	DocumentType string
+	AttorneyOnly *bool
+	Text         string
+	IDs          []domain.ID
+	After        domain.ID
+	Limit        int
 }
 
 func likePattern(text string) string {
@@ -204,6 +212,17 @@ func (s *store) listFiles(ctx context.Context, fq fileQuery) ([]fileRow, error) 
 	}
 	if fq.Library != nil {
 		where, args = append(where, "library = ?"), append(args, *fq.Library)
+	}
+	if fq.Category != "" {
+		where = append(where, "(category = ? OR category IN (SELECT name FROM doc_categories WHERE id = ?))")
+		args = append(args, fq.Category, fq.Category)
+	}
+	if fq.DocumentType != "" {
+		where = append(where, "(document_type_id = ? OR document_type_id IN (SELECT name FROM document_types WHERE id = ?))")
+		args = append(args, fq.DocumentType, fq.DocumentType)
+	}
+	if fq.AttorneyOnly != nil {
+		where, args = append(where, "attorney_only = ?"), append(args, flag(*fq.AttorneyOnly))
 	}
 	if fq.Folder != nil {
 		where, args = append(where, "folder = ?"), append(args, *fq.Folder)
@@ -883,4 +902,31 @@ func (s *store) categoryExists(ctx context.Context, name string) (bool, error) {
 	var n int
 	err := s.row(ctx, `SELECT COUNT(*) FROM doc_categories WHERE name = ?`, name).Scan(&n)
 	return n != int(zero), err
+}
+
+func (s *store) documentTypeActive(ctx context.Context, key string) (bool, error) {
+	var n int
+	err := s.row(ctx, `SELECT COUNT(*) FROM document_types WHERE name = ? AND active = 1`, key).Scan(&n)
+	return n != int(zero), err
+}
+
+// DocumentTypeOption is one document type the file page offers.
+type DocumentTypeOption struct{ Key, Description string }
+
+// documentTypes lists the active types, and current even when it is retired.
+func (s *store) documentTypes(ctx context.Context, current string) ([]DocumentTypeOption, error) {
+	rows, err := s.query(ctx, `SELECT name, description FROM document_types WHERE active = 1 OR name = ? ORDER BY name`, current)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DocumentTypeOption
+	for rows.Next() {
+		var o DocumentTypeOption
+		if err := rows.Scan(&o.Key, &o.Description); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }

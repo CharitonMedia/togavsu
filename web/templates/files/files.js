@@ -94,4 +94,18 @@
         .then(function () { window.location.reload(); }, function (err) { window.alert(err.message); });
     });
   }
+
+  // The file page's document type. A refused change puts the old type back.
+  var type = document.querySelector("select[data-document-type]");
+  if (type) {
+    var saved = type.value;
+    type.addEventListener("change", function () {
+      type.disabled = true;
+      api("PATCH", type.dataset.documentType, {document_type_id: type.value}).then(function (f) {
+        saved = f.document_type_id || "";
+      }, function (err) {
+        window.alert(err.message);
+      }).then(function () { type.value = saved; type.disabled = false; });
+    });
+  }
 })();

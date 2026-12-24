@@ -68,6 +68,7 @@ var screenDecls = []screenDecl{
 			dtPanel("status", "Doc Tender status"),
 			dtPanel("naming", "Naming pattern"),
 			dtPanel("categories", "Categories"),
+			dtPanel("document-types", "Document types"),
 			dtPanel("spend", "AI spend by day, matter, and file type"),
 		}},
 		tpl: "admin.html",
@@ -109,10 +110,10 @@ func screenBack(r *http.Request) string {
 	for _, k := range []string{"edit", "notice", "error"} {
 		q.Del(k)
 	}
-	// Naming and category forms POST to their own paths and, on a validation error,
+	// Naming, category and document type forms POST to their own paths and, on a validation error,
 	// draw this screen in place. Layout controls must return to the admin page's GET.
 	path := r.URL.Path
-	if path == "/admin/doc-tender/naming" || path == "/admin/doc-tender/categories" {
+	if path == "/admin/doc-tender/naming" || path == "/admin/doc-tender/categories" || path == "/admin/doc-tender/document-types" {
 		path = "/admin/doc-tender"
 	}
 	u := url.URL{Path: path, RawQuery: q.Encode()}

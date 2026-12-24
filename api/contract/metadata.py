@@ -350,6 +350,10 @@ CORE_EXTENSION_EXCLUSIONS = {
         'billing catalog. PRD 8.15: "the admin keeps the firm\'s standard flat-fee items ... Picking one on an invoice line '
         '... fills in the text and amount". Invoices, which hold the copied lines, are the target.',
     ),
+    "DocumentType": (
+        "document_types",
+        "admin catalog that isn't a PRD section 5 record: the firm's own document type list. The file that carries a type is the target.",
+    ),
     "MarkerDefinition": (
         "marker definitions",
         'admin catalog. PRD 8.12: "The admin adds firm markers with a label and a color". The marker placed on a matter, '

@@ -3482,7 +3482,7 @@ def _files(api: Contract) -> None:
         update=False,
         include=True,
         csv=True,
-        filters=["matter_id", "contact_id", "folder_id", "q", "trashed", "attorney_only", "category_id", "library"],
+        filters=["matter_id", "contact_id", "folder_id", "q", "trashed", "attorney_only", "category_id", "document_type_id", "library"],
         extra_access=SHARED,
     )
     api.add(
@@ -3601,7 +3601,7 @@ def _files(api: Contract) -> None:
         operation_id="updateFileMetadata",
         summary="Update file metadata",
         description=(
-            "Sets attorney_only, shared_with_client, category, matter, or contact without adding a version. A "
+            "Sets attorney_only, shared_with_client, category, document type, matter, or contact without adding a version. A "
             "person with files:write may change a field another person locked; Doc Tender and other automated "
             "actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get "
             "not_found for an attorney-only file. Moving the file to another matter "
@@ -4552,6 +4552,20 @@ def _doc_tender(api: Contract) -> None:
         include=True,
         filters=["active"],
         events={"created": "doc_tender.category_updated", "updated": "doc_tender.category_updated"},
+    )
+    api.resource(
+        collection="/api/v1/doc-tender/document-types",
+        schema="DocumentType",
+        id_param="document_type_id",
+        tag="Doc Tender",
+        feature="doc-tender",
+        singular="document type",
+        read_roles=STAFF,
+        write_roles=ADMIN,
+        read_scope="doc_tender:read",
+        write_scope="doc_tender:write",
+        filters=["active"],
+        events={"created": "doc_tender.document_type_updated", "updated": "doc_tender.document_type_updated"},
     )
     api.add(
         "get",

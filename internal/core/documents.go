@@ -373,6 +373,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 		return out, nil
 	}
 	fh.Summaries = dt.SummaryMap
+	fh.Labels = dt.FileLabels
 	fh.DocViewer = func(ctx context.Context, p domain.Principal, id domain.ID) (files.DocViewer, error) {
 		t, err := dt.Tender(ctx, p, id)
 		if err != nil {
