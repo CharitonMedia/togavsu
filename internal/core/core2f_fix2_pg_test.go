@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
@@ -21,7 +20,7 @@ func TestCoreUpdate2FFix2ClientOwnContactAfterAccessWindow(t *testing.T) {
 	client := wrapClient(cli)
 	f.admin.must(http.StatusOK, "POST", "/api/v1/matters/"+matter+"/close", map[string]any{"reason": "done", "acknowledge": true})
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/client_access.days_after_close", map[string]any{"value": 0})
-	yesterday := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
+	yesterday := firmYesterday(t, f)
 	if _, err := f.app.Pool.Exec(`UPDATE practice_records SET body=jsonb_set(body::jsonb,'{ClosedOn}',to_jsonb($1::text))::text WHERE kind='matter' AND id=$2`, yesterday, matter); err != nil {
 		t.Fatal(err)
 	}
