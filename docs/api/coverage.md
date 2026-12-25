@@ -340,7 +340,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-assistant | `GET` | `/api/v1/pasu/assistant/runs/{run_id}` | `getPasuAssistantRun` | required:getPasuAssistantRun | admin, attorney, staff | pasu_assistant:read |
 | pasu-assistant | `GET` | `/api/v1/pasu/assistant/runs/{run_id}/stages/{stage_id}/orientation` | `getPasuAssistantOrientation` | required:getPasuAssistantOrientation | admin, attorney, staff | pasu_assistant:read |
 | pasu-assistant | `POST` | `/api/v1/pasu/assistant/stages/{stage_id}/execute` | `executePasuAssistantStage` | required:executePasuAssistantStage | admin, attorney, staff | pasu_assistant:write, pasu_assistant:read, pasu_tasks:read, pasu_tasks:write, files:read, files:write |
-| pasu-assistant | `POST` | `/api/v1/pasu/assistant/stages/{stage_id}/review` | `reviewPasuAssistantStage` | required:reviewPasuAssistantStage | admin, attorney | pasu_assistant:write, pasu_tasks:read, pasu_tasks:write |
+| pasu-assistant | `POST` | `/api/v1/pasu/assistant/stages/{stage_id}/review` | `reviewPasuAssistantStage` | required:reviewPasuAssistantStage | admin, attorney, staff | pasu_assistant:write, pasu_tasks:read, pasu_tasks:write |
 | files | `GET` | `/api/v1/files` | `listFile` | required:listFile | admin, attorney, staff, accountant, client | files:read |
 | files, file-uploads | `POST` | `/api/v1/files` | `publishFile` | required:publishFile | admin, attorney, staff, client | files:write |
 | files | `GET` | `/api/v1/files/{file_id}` | `getFile` | required:getFile | admin, attorney, staff, accountant, client | files:read |

@@ -720,9 +720,9 @@ func TestPGPasu09IntegratedFreshMindWalkCheckpointsAndReviewGate(t *testing.T) {
 	}
 	artV1 := str(t, artVers1[0], "id")
 
-	// Staff cannot review; attorney rejects Stage 1 -> failed review gate pauses the run.
-	d.staff.must(http.StatusForbidden, "POST", "/api/v1/pasu/assistant/stages/"+stage1ID+"/review", map[string]any{"decision": "approve"})
-	rejected := d.atty.must(http.StatusOK, "POST", "/api/v1/pasu/assistant/stages/"+stage1ID+"/review", map[string]any{"decision": "reject"}).json
+	// An accountant cannot review; staff rejects Stage 1 -> failed review gate pauses the run.
+	d.acct.must(http.StatusForbidden, "POST", "/api/v1/pasu/assistant/stages/"+stage1ID+"/review", map[string]any{"decision": "approve"})
+	rejected := d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/assistant/stages/"+stage1ID+"/review", map[string]any{"decision": "reject"}).json
 	if rejected["state"] != "failed" {
 		t.Fatalf("rejected stage unexpected state: %v", rejected)
 	}

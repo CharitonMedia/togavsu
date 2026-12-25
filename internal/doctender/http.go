@@ -224,7 +224,7 @@ const (
 )
 
 // FileTender is what the file viewer shows for Doc Tender: the file's state, the open
-// items naming what failed, and the one button an admin or attorney may press.
+// items naming what failed, and the one button an admin, attorney or staff member may press.
 type FileTender struct {
 	Status FileStatus
 	// Attention is the open items: the file needs attention while it has any.

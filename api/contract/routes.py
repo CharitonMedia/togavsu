@@ -2657,7 +2657,7 @@ def _billing(api: Contract) -> None:
         operation_id="createPaymentRefund",
         summary="Create a payment refund",
         description=(
-            "Records a refund on a completed payment. Admin and attorney only, with payments:write; a trust "
+            "Records a refund on a completed payment. Admin, attorney, and staff, with payments:write; a trust "
             "destination also needs trust:withdraw, checked before any ledger write. Called with a viewer and an "
             "Idempotency-Key. Payments made through built-in LawPay refuse refunds, reversals, and status changes "
             "here; staff use the LawPay console. An amount of zero, or more than the payment minus its pending "

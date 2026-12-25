@@ -83,8 +83,8 @@ CREATE VIEW contact_notes AS
 	}
 }
 
-// TestPGSampleTargetWriteNeedsRole: the sample module saves a target for firm staff but
-// only an attorney or admin writes its attorney-only note; staff saves keep the note.
+// TestPGSampleTargetWriteNeedsRole: the sample module saves a target and its
+// attorney-only note for an attorney and for staff.
 func TestPGSampleTargetWriteNeedsRole(t *testing.T) {
 	e := newEnv(t)
 	e.installSample()
@@ -100,11 +100,8 @@ func TestPGSampleTargetWriteNeedsRole(t *testing.T) {
 	if code := post("attorney", url.Values{"monthly_target_tenths": {"30"}, "note": {"attorney-only note"}}); code != http.StatusNoContent {
 		t.Fatalf("attorney save: %d", code)
 	}
-	if code := post("staff", url.Values{"monthly_target_tenths": {"40"}, "note": {"staff note"}}); code != http.StatusForbidden {
-		t.Fatalf("staff writing the note: %d", code)
-	}
-	if code := post("staff", url.Values{"monthly_target_tenths": {"50"}}); code != http.StatusNoContent {
-		t.Fatalf("staff target save: %d", code)
+	if code := post("staff", url.Values{"monthly_target_tenths": {"50"}, "note": {"staff note"}}); code != http.StatusNoContent {
+		t.Fatalf("staff save with a note: %d", code)
 	}
 	dep := e.rt.Last("matter-clock")
 	mdb := e.moduleDB(dep.Secrets["togavsu_db_role"], dep.Secrets["togavsu_db_password"])
@@ -113,7 +110,7 @@ func TestPGSampleTargetWriteNeedsRole(t *testing.T) {
 	if err := mdb.QueryRowContext(e.ctx, `SELECT monthly_target_tenths, note FROM matter_targets WHERE matter_id = $1`, string(e.open.ID)).Scan(&tenths, &note); err != nil {
 		t.Fatal(err)
 	}
-	if tenths != 50 || note != "attorney-only note" {
+	if tenths != 50 || note != "staff note" {
 		t.Fatalf("after the staff save: %d %q", tenths, note)
 	}
 }

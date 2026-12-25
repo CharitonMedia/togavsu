@@ -675,7 +675,7 @@ func (s *Service) visibleFlags(ctx context.Context, who domain.Principal, f Flag
 	return rows, nil
 }
 
-// ResolveFlag closes an open flag with a note. Only an attorney or admin may. The ledger
+// ResolveFlag closes an open flag with a note. An admin, attorney or staff member may. The ledger
 // entry that raised it stays as it is.
 func (s *Service) ResolveFlag(ctx context.Context, who domain.Principal, id domain.ID, note string) (Flag, error) {
 	note = trimmed(note)

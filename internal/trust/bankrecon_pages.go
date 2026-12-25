@@ -279,7 +279,7 @@ func (h *Handler) bankLinesPage(w http.ResponseWriter, r *http.Request) {
 
 // newEntryLink opens the ledger's new-entry form filled from a bank line. It is blank
 // when the viewer can't post the entry the line needs: money out is a withdrawal, which
-// only an attorney or admin posts.
+// not every viewer may post.
 func newEntryLink(account domain.ID, l BankLine, canDeposit, canWithdraw bool) string {
 	q := url.Values{"prefill": {"1"}, "trust_account_id": {string(account)}, "bank_line_id": {string(l.ID)},
 		"description": {l.Description}, "effective_on": {l.PostedOn}}

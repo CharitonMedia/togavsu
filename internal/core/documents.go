@@ -177,9 +177,9 @@ func usersWithRole(ctx context.Context, pool *sql.DB, roles ...domain.Role) ([]p
 	return out, rows.Err()
 }
 
-// reviewNotices raises Doc Tender's review-queue notification for each admin and
-// attorney in the shared notifications table (the bell and GET /api/v1/notifications).
-// Every admin and attorney reaches every matter, so each one gets the notice.
+// reviewNotices raises Doc Tender's review-queue notification for each admin, attorney
+// and staff member in the shared notifications table (the bell and GET
+// /api/v1/notifications). Each of them reaches every matter, so each one gets the notice.
 type reviewNotices struct {
 	pool *sql.DB
 	now  func() time.Time
