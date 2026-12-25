@@ -56,10 +56,12 @@ func TestModuleTokenReissueKeepsSavedRequests(t *testing.T) {
 		c.LawPayGateway = func(string, string) adapters.LawPay { return g }
 	})
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
-	desk := installDesk(t, x, "intake-desk", true)
+	// The sample module under its own id: its help pages name that id, and turning a
+	// module on again checks them.
+	desk := installDesk(t, x, "matter-clock", true)
 	lawPaySettings(x)
 	matter, contact := x.matter("Reissue Estate", "reissue@client.example", nil)
-	staffTok := deskViewer(t, x, x.staff, "intake-desk")
+	staffTok := deskViewer(t, x, x.staff, "matter-clock")
 	send := func(tok, path string, body any, key string) resp {
 		t.Helper()
 		return desk.do("POST", path, body, modules.ContextHeader, tok, "Idempotency-Key", key)
@@ -70,8 +72,8 @@ func TestModuleTokenReissueKeepsSavedRequests(t *testing.T) {
 			body: map[string]any{"contact_id": contact, "matter_id": matter, "amount_cents": 15000, "destination": "operating", "method": "check"}},
 		{name: "event", path: "/api/v1/calendar-events", id: "id", count: `SELECT count(*) FROM core.calendar_events`,
 			body: map[string]any{"title": "Sample consult", "kind": "client_meeting", "starts_at": starts.Format(time.RFC3339), "ends_at": starts.Add(time.Hour).Format(time.RFC3339), "matter_id": matter}},
-		{name: "timeline", path: "/api/v1/events", id: "id", count: `SELECT count(*) FROM core.events WHERE action = 'intake-desk.call_taken'`,
-			body: map[string]any{"action": "intake-desk.call_taken", "record_type": "matter", "record_id": matter, "matter_id": matter, "summary": "Intake call taken", "client_visible": false}},
+		{name: "timeline", path: "/api/v1/events", id: "id", count: `SELECT count(*) FROM core.events WHERE action = 'matter-clock.call_taken'`,
+			body: map[string]any{"action": "matter-clock.call_taken", "record_type": "matter", "record_id": matter, "matter_id": matter, "summary": "Intake call taken", "client_visible": false}},
 		{name: "charge", path: operatingPayPath, id: "payment_id", count: `SELECT count(*) FROM core.billing_records WHERE kind = 'operating_payment'`,
 			body: map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "expected_amount_cents": 17500, "intake_reference": "reissue-1"}},
 	}
@@ -95,11 +97,11 @@ func TestModuleTokenReissueKeepsSavedRequests(t *testing.T) {
 	// Turn the module off and on: it comes back with a new token.
 	oldToken := desk.bearer
 	for _, action := range []string{"disable", "enable"} {
-		if _, problem := x.tabForm(x.admin, action, url.Values{"module_id": {"intake-desk"}}, nil); problem != "" {
+		if _, problem := x.tabForm(x.admin, action, url.Values{"module_id": {"matter-clock"}}, nil); problem != "" {
 			t.Fatalf("%s: %s", action, problem)
 		}
 	}
-	desk.bearer = x.rt.Last("intake-desk").Secrets["togavsu_api_token"]
+	desk.bearer = x.rt.Last("matter-clock").Secrets["togavsu_api_token"]
 	if desk.bearer == "" || desk.bearer == oldToken {
 		t.Fatal("the module did not get a new token")
 	}
@@ -108,7 +110,7 @@ func TestModuleTokenReissueKeepsSavedRequests(t *testing.T) {
 	if r := stale.do("GET", "/api/v1/matters/"+matter, nil); r.code != http.StatusUnauthorized && r.code != http.StatusForbidden {
 		t.Fatalf("the old token still works: %d %s", r.code, r.body)
 	}
-	staffTok = deskViewer(t, x, x.staff, "intake-desk")
+	staffTok = deskViewer(t, x, x.staff, "matter-clock")
 
 	for _, k := range kinds {
 		before := x.count(k.count)
@@ -126,7 +128,7 @@ func TestModuleTokenReissueKeepsSavedRequests(t *testing.T) {
 	if n := x.count(`SELECT count(*) FROM core.payments WHERE amount_cents = 15000 AND matter_id = $1`, matter); n != 1 {
 		t.Errorf("%d payments of the amount on the matter, want 1", n)
 	}
-	if n := x.count(`SELECT count(*) FROM core.core_idempotency WHERE operation = 'chargeOperatingFee' AND idem_key = $1 AND actor = $2`, kinds[3].key(), x.staffID+"|intake-desk|"); n != 1 {
+	if n := x.count(`SELECT count(*) FROM core.core_idempotency WHERE operation = 'chargeOperatingFee' AND idem_key = $1 AND actor = $2`, kinds[3].key(), x.staffID+"|matter-clock|"); n != 1 {
 		t.Errorf("%d saved charges under the person and the module with no token, want 1", n)
 	}
 }
