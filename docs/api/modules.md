@@ -517,7 +517,7 @@ A blocked connection raises notification kind `module_egress_denied`: one notifi
 
 The marketplace answer has `status` (`rescan_queued` or `received_protected`), a boolean `hidden`, and an optional `message`. A listing inside its 30-day clean-image protection records the report without being hidden again. The core also accepts `under_review` from older marketplaces.
 
-The core checks the marketplace for alerts on installed modules. Each new alert goes to every active admin, by default as a notification and an email with the operator's note; each admin can turn either off in their notification settings. No alert turns off a module on its own.
+The core checks the marketplace for alerts on installed modules. It leaves out a module installed from a file unless the built-in Chariton Media key signed it, so the marketplace never gets that module's id and the module gets no alerts. Each new alert goes to every active admin, by default as a notification and an email with the operator's note; each admin can turn either off in their notification settings. No alert turns off a module on its own.
 
 | Alert | What happened |
 |---|---|

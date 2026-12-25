@@ -705,7 +705,7 @@ Authors verify their email before publishing and pay a one-time $20 registration
 
 ### 10.5 Firms already running it
 
-- Each core checks the marketplace daily, and when an admin opens the modules screen, for flags and pulls on installed modules.
+- Each core checks the marketplace daily, and when an admin opens the modules screen, for flags and pulls on installed modules. A module installed from a local file is left out unless the Chariton Media module key signed it: the core doesn't send its id to the marketplace, and it gets no alerts.
 - On a new flag or pull: a module alert on the admin dashboard and an email to every admin, carrying the warning text and the operator's note.
 - Nothing is switched off remotely. The firm admin decides: keep running it, disable it, update it, remove it, or patch it and run their own signed build.
 

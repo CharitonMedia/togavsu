@@ -325,7 +325,7 @@ SETTINGS: list[dict] = [
         "Most items in one bulk request. If any item fails, nothing in the batch is saved.",
         minimum=1,
     ),
-    _s('modules.marketplace_address', 'string', 'modules', 'togavsu-marketplace', "Where Togavsu looks for modules. Enter an https address. For the marketplace that runs beside Togavsu, enter http://togavsu-marketplace:8090; it installs only modules signed by your trusted local keys. The starting value, togavsu-marketplace, isn't an address, so no marketplace is used until you enter one."),
+    _s('modules.marketplace_address', 'string', 'modules', 'togavsu-marketplace', "Where Togavsu looks for modules. Enter an https address. For the marketplace that runs beside Togavsu, enter http://togavsu-marketplace:8090; it installs only modules signed by a key under Trusted signing keys. The starting value, togavsu-marketplace, isn't an address, so no marketplace is used until you enter one."),
     _s('modules.alert_check', 'string', 'modules', 'daily', 'How often Togavsu checks installed modules for flags and pulls. Default daily. After a failed check, it tries again sooner.', allowed=['hourly', 'daily', 'weekly']),
     _s(
         "modules.inbound_webhook_max_bytes",

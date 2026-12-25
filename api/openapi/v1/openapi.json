@@ -138646,7 +138646,7 @@
       "default": "togavsu-marketplace",
       "secret": false,
       "locked": false,
-      "help": "Where Togavsu looks for modules. Enter an https address. For the marketplace that runs beside Togavsu, enter http://togavsu-marketplace:8090; it installs only modules signed by your trusted local keys. The starting value, togavsu-marketplace, isn't an address, so no marketplace is used until you enter one."
+      "help": "Where Togavsu looks for modules. Enter an https address. For the marketplace that runs beside Togavsu, enter http://togavsu-marketplace:8090; it installs only modules signed by a key under Trusted signing keys. The starting value, togavsu-marketplace, isn't an address, so no marketplace is used until you enter one."
     },
     {
       "key": "modules.alert_check",
