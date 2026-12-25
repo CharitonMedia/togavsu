@@ -61,6 +61,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
+          cache: ${{ runner.environment == 'github-hosted' }}
       # The supervisor suite runs in the supervisor test image (scripts/ci/supervisor-test-image):
       # sudo, a real sshd, a non-root user and the Docker CLI, the same container anyone can run
       # locally with this script, instead of whatever the runner happens to have installed.
@@ -87,6 +88,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
+          cache: ${{ runner.environment == 'github-hosted' }}
       - run: sh scripts/ci/test-bootstrap.sh
       - run: sh scripts/ci/test-core-image-gate.sh
       - run: sh scripts/ci/pending-gate.sh
@@ -124,6 +126,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
+          cache: ${{ runner.environment == 'github-hosted' }}
       - run: sh scripts/ci/update-load.sh
       - name: Clean up this job's leftovers
         if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
@@ -209,6 +212,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
+          cache: ${{ runner.environment == 'github-hosted' }}
       - name: Install Postgres 17 client
         run: |
           sudo apt-get update
@@ -355,6 +359,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
+          cache: ${{ runner.environment == 'github-hosted' }}
       - run: sh scripts/ci/test-core.sh lint
       - name: Clean up this job's leftovers
         if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
@@ -403,6 +408,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
+          cache: ${{ runner.environment == 'github-hosted' }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: core-tools
@@ -458,6 +464,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
+          cache: ${{ runner.environment == 'github-hosted' }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: core-tools
@@ -507,6 +514,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
+          cache: ${{ runner.environment == 'github-hosted' }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: core-tools
@@ -556,6 +564,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
+          cache: ${{ runner.environment == 'github-hosted' }}
       # The same build as scripts/ci/build-core-image.sh, reading LawCraft and the runtime layers
       # from GitHub's build cache, which "Core image build" writes. This job does not wait for
       # that one, so it starts at once; when the cache has nothing yet (the first run after
@@ -609,6 +618,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
+          cache: ${{ runner.environment == 'github-hosted' }}
       - name: First run on one Compose up
         run: |
           if [ "${{ runner.environment }}" = github-hosted ]; then
@@ -698,6 +708,7 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: "1.27"
+          cache: ${{ runner.environment == 'github-hosted' }}
       - name: API contract tests
         run: sh scripts/ci/test-api.sh
       - name: Clean up this job's leftovers
