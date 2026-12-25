@@ -9,6 +9,12 @@ import (
 
 // Store is the practice persistence seam. Memory satisfies it.
 // A Postgres adapter can implement the same methods over the tables in migration 0001.
+//
+// Every list comes back in the same order on every call: by creation time, then id.
+// Parties lists primary parties first, then in that order. Values is by field id, and
+// Markers and PartyRoles by id. Notes alone is in no set order; ListNotes orders it.
+// API lists show the order and callers take the first row that fits, so an adapter's
+// queries need the same ORDER BY.
 type Store interface {
 	PutUser(_ context.Context, row domain.User) error
 	User(_ context.Context, id domain.ID) (domain.User, error)

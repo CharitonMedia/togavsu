@@ -699,6 +699,9 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/practice/http.go"):
 		// One custom value, and a CSRF token of 32 bytes.
 		return fn == "csrf" || fn == "oneCustomValue"
+	case strings.HasSuffix(slash, "internal/practice/memindex.go"):
+		// A comparator's result: a primary party sorts before the others.
+		return fn == "compare"
 	case strings.HasSuffix(slash, "internal/practice/matters.go"):
 		// Close-warning sentinels, glance zeros, YYYY-NNNN width, matter sort indexes, and
 		// a matter page's offset and size checks.

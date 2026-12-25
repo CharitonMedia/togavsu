@@ -73,6 +73,11 @@ type Memory struct {
 	// picks is every matter's MatterPick ordered by number then id (MatterPicksByNumber),
 	// kept and dropped with keys. Matter data only, never an access decision.
 	picks []MatterPick
+	// matterIDs and contactIDs are every matter's and every contact's id in list order
+	// (creation time, then id), so Matters and Contacts sort once per write, not once per
+	// call. Each is built on first use and dropped on any write to its collection and on
+	// reload.
+	matterIDs, contactIDs []domain.ID
 }
 
 // NewMemory returns an empty store.
@@ -136,7 +141,7 @@ func (m *Memory) InsertContact(ctx context.Context, row domain.Contact) error {
 		return repository.ErrConflict
 	}
 	m.contacts[row.ID] = row
-	m.sidx = nil
+	m.sidx, m.contactIDs = nil, nil
 	return nil
 }
 
@@ -150,7 +155,7 @@ func (m *Memory) UpdateContact(ctx context.Context, row domain.Contact) error {
 		return repository.ErrNotFound
 	}
 	m.contacts[row.ID] = row
-	m.sidx = nil
+	m.sidx, m.contactIDs = nil, nil
 	return nil
 }
 
@@ -164,15 +169,19 @@ func (m *Memory) Contact(_ context.Context, id domain.ID) (domain.Contact, error
 	return row, nil
 }
 
-// allValues preserves a non-nil empty slice for lists serialized as JSON arrays.
-func allValues[T any](rows map[domain.ID]T) []T {
-	return slices.AppendSeq(make([]T, 0, len(rows)), maps.Values(rows))
+// allValues is every row in created order (memindex.go). It preserves a non-nil empty
+// slice for lists serialized as JSON arrays.
+func allValues[T any](rows map[domain.ID]T, key func(*T) orderKey) []T {
+	if out := ordered(rows, nil, key); out != nil {
+		return out
+	}
+	return []T{}
 }
 
 func (m *Memory) Contacts() []domain.Contact {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return allValues(m.contacts)
+	return inOrder(m.contacts, m.contactOrder())
 }
 
 func (m *Memory) InsertAddress(ctx context.Context, row domain.ContactAddress) error {
@@ -206,7 +215,7 @@ func (m *Memory) Addresses(contact domain.ID) []domain.ContactAddress {
 	if !contact.IsZero() {
 		return pick(m.addresses, m.children().addresses[contact])
 	}
-	return slices.Collect(maps.Values(m.addresses))
+	return ordered(m.addresses, nil, func(r *domain.ContactAddress) orderKey { return created(&r.Meta) })
 }
 
 func (m *Memory) InsertEmail(ctx context.Context, row domain.ContactEmail) error {
@@ -240,7 +249,7 @@ func (m *Memory) Emails(contact domain.ID) []domain.ContactEmail {
 	if !contact.IsZero() {
 		return pick(m.emails, m.children().emails[contact])
 	}
-	return slices.Collect(maps.Values(m.emails))
+	return ordered(m.emails, nil, func(r *domain.ContactEmail) orderKey { return created(&r.Meta) })
 }
 
 func (m *Memory) InsertPhone(ctx context.Context, row domain.ContactPhone) error {
@@ -284,7 +293,7 @@ func (m *Memory) Phones(contact domain.ID) []domain.ContactPhone {
 	if !contact.IsZero() {
 		return pick(m.phones, m.children().phones[contact])
 	}
-	return slices.Collect(maps.Values(m.phones))
+	return ordered(m.phones, nil, func(r *domain.ContactPhone) orderKey { return created(&r.Meta) })
 }
 
 func (m *Memory) InsertTag(ctx context.Context, row domain.ContactTag) error {
@@ -332,7 +341,7 @@ func (m *Memory) Tags(contact domain.ID) []domain.ContactTag {
 	if !contact.IsZero() {
 		return pick(m.tags, m.children().tags[contact])
 	}
-	return slices.Collect(maps.Values(m.tags))
+	return ordered(m.tags, nil, func(r *domain.ContactTag) orderKey { return created(&r.Meta) })
 }
 
 func (m *Memory) InsertMatter(ctx context.Context, row domain.Matter, assign func([]string) (string, error)) (domain.Matter, error) {
@@ -361,7 +370,7 @@ func (m *Memory) InsertMatter(ctx context.Context, row domain.Matter, assign fun
 		}
 	}
 	m.matters[row.ID] = row
-	m.sidx, m.keys, m.picks = nil, nil, nil
+	m.sidx, m.keys, m.picks, m.matterIDs = nil, nil, nil, nil
 	return row, nil
 }
 
@@ -380,7 +389,7 @@ func (m *Memory) UpdateMatter(ctx context.Context, row domain.Matter) error {
 		}
 	}
 	m.matters[row.ID] = row
-	m.sidx, m.keys, m.picks = nil, nil, nil
+	m.sidx, m.keys, m.picks, m.matterIDs = nil, nil, nil, nil
 	return nil
 }
 
@@ -433,7 +442,7 @@ type MatterPick struct {
 
 // MatterPicks lists every matter's pick-list fields: a form's matter picker over 20,000
 // matters copies these instead of whole matters (AC-017). Callers still check access to
-// each matter they show.
+// each matter they show. The list is in no set order; MatterPicksByNumber is the ordered one.
 func (m *Memory) MatterPicks() []MatterPick {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -481,7 +490,8 @@ func matterKeyOf(id domain.ID, row *domain.Matter) MatterKey {
 
 // MatterKeys lists every matter's key: a count over 20,000 matters reads these, not
 // whole matters. The slice is shared by every caller until the next matter write and
-// must not be modified.
+// must not be modified. It is in no set order: its readers count the keys, look a matter
+// up in them, or put them in an order of their own that ends on the id.
 func (m *Memory) MatterKeys() []MatterKey {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -499,7 +509,7 @@ func (m *Memory) MatterKeys() []MatterKey {
 func (m *Memory) Matters() []domain.Matter {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return allValues(m.matters)
+	return inOrder(m.matters, m.matterOrder())
 }
 
 func (m *Memory) InsertParty(ctx context.Context, row domain.MatterParty) error {
@@ -551,27 +561,30 @@ func (m *Memory) Party(_ context.Context, id domain.ID) (domain.MatterParty, err
 	return row, nil
 }
 
+// Parties lists a matter's parties, a contact's, the parties that are both, or with neither
+// id every party: the primary ones first, then by creation time, then by id. Callers pick
+// a party by its place in this list (a module that sends a document to the first client),
+// so the order is fixed here, where every caller gets it.
 func (m *Memory) Parties(matter, contact domain.ID) []domain.MatterParty {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	src := m.parties
 	switch {
 	case !matter.IsZero():
-		src = indexed(m.parties, m.children().partiesByMatter[matter])
+		rows := pick(m.parties, m.children().partiesByMatter[matter])
+		if contact.IsZero() {
+			return rows
+		}
+		var out []domain.MatterParty
+		for _, row := range rows {
+			if row.ContactID == contact {
+				out = append(out, row)
+			}
+		}
+		return out
 	case !contact.IsZero():
-		src = indexed(m.parties, m.children().partiesByCon[contact])
+		return pick(m.parties, m.children().partiesByCon[contact])
 	}
-	var out []domain.MatterParty
-	for _, row := range src {
-		if !matter.IsZero() && row.MatterID != matter {
-			continue
-		}
-		if !contact.IsZero() && row.ContactID != contact {
-			continue
-		}
-		out = append(out, row)
-	}
-	return out
+	return ordered(m.parties, nil, partyKey)
 }
 
 func (m *Memory) InsertArea(ctx context.Context, row domain.PracticeArea) error {
@@ -610,7 +623,7 @@ func (m *Memory) Area(_ context.Context, id domain.ID) (domain.PracticeArea, err
 func (m *Memory) Areas() []domain.PracticeArea {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return allValues(m.areas)
+	return allValues(m.areas, func(r *domain.PracticeArea) orderKey { return created(&r.Meta) })
 }
 
 func (m *Memory) InsertCounty(ctx context.Context, row domain.County) error {
@@ -639,7 +652,7 @@ func (m *Memory) UpdateCounty(ctx context.Context, row domain.County) error {
 func (m *Memory) Counties() []domain.County {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return allValues(m.counties)
+	return allValues(m.counties, func(r *domain.County) orderKey { return created(&r.Meta) })
 }
 
 func (m *Memory) County(_ context.Context, id domain.ID) (domain.County, error) {
@@ -678,7 +691,7 @@ func (m *Memory) UpdateReferral(ctx context.Context, row domain.ReferralSource) 
 func (m *Memory) Referrals() []domain.ReferralSource {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return allValues(m.referrals)
+	return allValues(m.referrals, func(r *domain.ReferralSource) orderKey { return created(&r.Meta) })
 }
 
 func (m *Memory) Referral(_ context.Context, id domain.ID) (domain.ReferralSource, error) {
@@ -724,10 +737,12 @@ func (m *Memory) Note(_ context.Context, id domain.ID) (domain.Note, error) {
 	return row, nil
 }
 
+// Notes lists every note in no set order: ListNotes, its one reader, puts them in an order
+// of its own that ends on the id, so sorting 20,000 notes here first would be wasted.
 func (m *Memory) Notes() []domain.Note {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return allValues(m.notes)
+	return slices.AppendSeq(make([]domain.Note, 0, len(m.notes)), maps.Values(m.notes))
 }
 
 func (m *Memory) InsertNoteTag(ctx context.Context, row domain.NoteTag) error {
@@ -756,13 +771,8 @@ func (m *Memory) DeleteNoteTag(ctx context.Context, id domain.ID) error {
 func (m *Memory) NoteTags(note domain.ID) []domain.NoteTag {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []domain.NoteTag
-	for _, row := range m.noteTags {
-		if note.IsZero() || row.NoteID == note {
-			out = append(out, row)
-		}
-	}
-	return out
+	return ordered(m.noteTags, func(r *domain.NoteTag) bool { return note.IsZero() || r.NoteID == note },
+		func(r *domain.NoteTag) orderKey { return created(&r.Meta) })
 }
 
 func (m *Memory) ReplaceNoteTags(ctx context.Context, note domain.ID, rows []domain.NoteTag) error {
@@ -818,7 +828,7 @@ func (m *Memory) Conflict(_ context.Context, id domain.ID) (domain.ConflictRecor
 func (m *Memory) ConflictRecords() []domain.ConflictRecord {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return allValues(m.conflicts)
+	return allValues(m.conflicts, func(r *domain.ConflictRecord) orderKey { return created(&r.Meta) })
 }
 
 func (m *Memory) InsertReview(ctx context.Context, row domain.ConflictReview) error {
@@ -860,7 +870,7 @@ func (m *Memory) PutInvoice(ctx context.Context, row domain.Invoice) error {
 func (m *Memory) Invoices() []domain.Invoice {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return allValues(m.invoices)
+	return allValues(m.invoices, func(r *domain.Invoice) orderKey { return created(&r.Meta) })
 }
 
 func (m *Memory) PutTrust(ctx context.Context, row domain.TrustBalance) error {
@@ -877,7 +887,7 @@ func (m *Memory) PutTrust(ctx context.Context, row domain.TrustBalance) error {
 func (m *Memory) TrustBalances() []domain.TrustBalance {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return allValues(m.trust)
+	return allValues(m.trust, func(r *domain.TrustBalance) orderKey { return created(&r.Meta) })
 }
 
 func (m *Memory) AppendAudit(ctx context.Context, rows []storedAudit, events []domain.Event) error {
@@ -993,9 +1003,9 @@ func (m *Memory) Field(_ context.Context, id domain.ID) (FieldDef, error) {
 func (m *Memory) Fields() []FieldDef {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]FieldDef, 0, len(m.fields))
-	for _, row := range m.fields {
-		out = append(out, copyField(row))
+	out := allValues(m.fields, func(r *FieldDef) orderKey { return orderKey{at: r.CreatedAt, id: r.ID} })
+	for i := range out {
+		out[i] = copyField(out[i])
 	}
 	return out
 }
@@ -1028,16 +1038,13 @@ func (m *Memory) DeleteValues(ctx context.Context, record domain.ID) error {
 	return nil
 }
 
+// Values lists a record's custom field values by field id: a value has no creation time or
+// id of its own.
 func (m *Memory) Values(record domain.ID) []FieldValue {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []FieldValue
-	for _, row := range m.values {
-		if row.RecordID == record {
-			out = append(out, row)
-		}
-	}
-	return out
+	return ordered(m.values, func(r *FieldValue) bool { return r.RecordID == record },
+		func(r *FieldValue) orderKey { return orderKey{id: r.DefinitionID} })
 }
 
 func (m *Memory) EnsureMarkers(ctx context.Context, labels []string, at time.Time, actor domain.ID, ids func() (domain.ID, error)) error {
@@ -1175,13 +1182,8 @@ func (m *Memory) PutMatterMarker(ctx context.Context, row MatterMarker) error {
 func (m *Memory) MatterMarkers(matter domain.ID) []MatterMarker {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []MatterMarker
-	for _, row := range m.pinned {
-		if matter.IsZero() || row.MatterID == matter {
-			out = append(out, row)
-		}
-	}
-	return out
+	return ordered(m.pinned, func(r *MatterMarker) bool { return matter.IsZero() || r.MatterID == matter },
+		func(r *MatterMarker) orderKey { return orderKey{at: r.CreatedAt, id: r.ID} })
 }
 
 func (m *Memory) AppendClose(ctx context.Context, row CloseRecord) error {
