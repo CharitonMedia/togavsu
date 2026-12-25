@@ -105,6 +105,15 @@ const (
 	KeyHintMinChars        = 8
 )
 
+// IntakeAdoptionMaxRequests is the most saved requests one adoptIntakeWorkflow call names.
+// It is the contract's maxItems, not a firm setting.
+const IntakeAdoptionMaxRequests = 50
+
+// IntakeAdoptionChargeWait is how long a card charge's reservation counts as a request
+// still running. adoptIntakeWorkflow refuses to move a younger one and asks for a retry;
+// an older one has no outcome on record and moves as it is.
+const IntakeAdoptionChargeWait = 2 * time.Minute
+
 // Pasu task and handoff wire bounds, not firm settings.
 const (
 	PasuTaskInitialVersion = 1

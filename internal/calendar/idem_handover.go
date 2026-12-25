@@ -38,11 +38,13 @@ func (s *Service) IdemHolders(ctx context.Context, method, path, key string) ([]
 	var out []IdemHolder
 	for scope, rec := range rows {
 		// User and token ids and module ids hold no "|"; the route and key come last.
-		parts := strings.SplitN(scope, "|", 4)
-		if len(parts) != 4 || parts[3] != method+" "+path+"|"+key {
+		user, rest, _ := strings.Cut(scope, "|")
+		_, rest, _ = strings.Cut(rest, "|")
+		module, rest, _ := strings.Cut(rest, "|")
+		if rest != method+" "+path+"|"+key {
 			continue
 		}
-		out = append(out, IdemHolder{Scope: scope, User: domain.ID(parts[0]), Module: parts[2], Rec: rec})
+		out = append(out, IdemHolder{Scope: scope, User: domain.ID(user), Module: module, Rec: rec})
 	}
 	return out, nil
 }

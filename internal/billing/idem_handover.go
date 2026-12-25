@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -74,7 +75,7 @@ func (s *Service) IdemMove(ctx context.Context, id string, saved IdemSaved) erro
 
 // IdemMark leaves the handed-over mark under id.
 func (s *Service) IdemMark(ctx context.Context, id string) error {
-	return s.d.Store.Put(ctx, kindIdem, id, idemRecord{Fingerprint: idemHandedOver, Status: 409, Body: json.RawMessage("null")})
+	return s.d.Store.Put(ctx, kindIdem, id, idemRecord{Fingerprint: idemHandedOver, Status: http.StatusConflict, Body: json.RawMessage("null")})
 }
 
 // IdemClear removes whatever is under id.

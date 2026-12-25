@@ -25,7 +25,6 @@ import (
 
 const (
 	adoptIntakeOperation = "adoptIntakeWorkflow"
-	adoptIntakeMax       = 50
 
 	adoptAdopted  = "adopted"
 	adoptNotFound = "not_found"
@@ -87,8 +86,8 @@ func (a *App) adoptIntakeWorkflowJSON(w http.ResponseWriter, r *http.Request) {
 	case len(body.Requests) == 0:
 		writeErr(w, domain.Invalid("requests", "requests needs at least one saved request"))
 		return
-	case len(body.Requests) > adoptIntakeMax:
-		writeErr(w, domain.Invalid("requests", "requests holds at most "+strconv.Itoa(adoptIntakeMax)+" saved requests"))
+	case len(body.Requests) > domain.IntakeAdoptionMaxRequests:
+		writeErr(w, domain.Invalid("requests", "requests holds at most "+strconv.Itoa(domain.IntakeAdoptionMaxRequests)+" saved requests"))
 		return
 	}
 	items := make([]*adoptItem, 0, len(body.Requests))
@@ -122,7 +121,7 @@ func (a *App) adoptIntakeWorkflowJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	adopted := 0
+	var adopted int
 	for _, item := range items {
 		if item.Status == adoptAdopted {
 			adopted++
@@ -261,13 +260,15 @@ func (a *App) adoptIntake(ctx context.Context, p domain.Principal, from domain.I
 				return err
 			}
 		}
-		moved := 0
+		var moved int
+		changed := false
 		for _, item := range items {
 			if item.moved {
 				moved++
+				changed = true
 			}
 		}
-		if moved == 0 {
+		if !changed {
 			return nil
 		}
 		id, err := domain.NewID()
@@ -363,11 +364,12 @@ type coreIdemRow struct {
 
 // idemActorParts splits idempotencyActor's value into the person, the module and the token.
 func idemActorParts(actor string) (user domain.ID, module string, ok bool) {
-	parts := strings.SplitN(actor, "|", 3)
-	if len(parts) != 3 {
+	person, rest, ok := strings.Cut(actor, "|")
+	if !ok {
 		return "", "", false
 	}
-	return domain.ID(parts[0]), parts[1], true
+	module, _, ok = strings.Cut(rest, "|")
+	return domain.ID(person), module, ok
 }
 
 func (a *App) coreIdemRows(ctx context.Context, op, key string) ([]coreIdemRow, error) {
@@ -438,6 +440,8 @@ func (a *App) adoptCoreIdem(ctx context.Context, p domain.Principal, from domain
 				dstMarked = dstMarked || (ok && user == p.UserID)
 			case !ok:
 				return errAdoptOwner()
+			case chargeRunning(*row, now):
+				return domain.RequestRunning("A card charge for one of these requests is still running. Nothing was handed over. Try again in a moment.")
 			case user == from:
 				held = row
 			default:
@@ -456,8 +460,10 @@ func (a *App) adoptCoreIdem(ctx context.Context, p domain.Principal, from domain
 			_, err := tx.ExecContext(ctx, q, op, item.Key, likeLiteral(string(user)+"|"+p.ModuleID+"|")+"%")
 			return err
 		}
+		// put replaces a row past retention that is still in the table under the same name.
 		put := func(who domain.Principal, hash string, status int, response string, at int64) error {
-			_, err := tx.ExecContext(ctx, `INSERT INTO core_idempotency (actor, operation, idem_key, request_hash, status, response, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+			_, err := tx.ExecContext(ctx, `INSERT INTO core_idempotency (actor, operation, idem_key, request_hash, status, response, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
+ON CONFLICT (actor, operation, idem_key) DO UPDATE SET request_hash = EXCLUDED.request_hash, status = EXCLUDED.status, response = EXCLUDED.response, created_at = EXCLUDED.created_at`,
 				idempotencyActor(who), op, item.Key, hash, status, response, at)
 			return err
 		}
@@ -502,6 +508,18 @@ func (a *App) adoptCoreIdem(ctx context.Context, p domain.Principal, from domain
 		}
 	}
 	return nil
+}
+
+// chargeRunning reports whether row is the reservation a card charge (idempotentCharge)
+// commits before it calls the processor, young enough that the charge may still be
+// running. That charge stores its outcome under the first person's name, so moving the
+// row now would lose the outcome.
+func chargeRunning(row coreIdemRow, now time.Time) bool {
+	var res chargeResponse
+	if json.Unmarshal([]byte(row.response), &res) != nil || res.Attempt == "" {
+		return false
+	}
+	return domain.FromUnixMicro(row.at).Add(domain.IntakeAdoptionChargeWait).After(now)
 }
 
 // likeLiteral escapes s for a LIKE pattern.
