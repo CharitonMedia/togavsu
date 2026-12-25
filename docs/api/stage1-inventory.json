@@ -79,10 +79,10 @@
     "runtime_fixtures": 46
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "40d362de6f740ab43089af741359d4f60b27d1288cc7f995030aa4d51310eba3",
+    "api/openapi/v1/openapi.json": "9846e6aed8ba711c4f17643665830be48bf9a9f3d1afd226cadea903d1cc322e",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
-    "api/openapi/v1/mcp-tools.json": "f4f02a904336f42eadf3916fec64f138b54c88525bd141f13bb5b85149abe20d",
-    "docs/api/coverage.md": "4631dbf439d9bb0c2f6b0b9a5cabc3eb82c2d35ed1fe4e054fc04cf9858b129e"
+    "api/openapi/v1/mcp-tools.json": "94f9f6fcb5786220fde579308f1253dc01966f928f012c54537ebe6e224bc4f4",
+    "docs/api/coverage.md": "d644da25534ed4f056b1c9659fc1c2887ea6e0f5efa18a31268af7079ccccdc9"
   },
   "intentional_generated_deltas": [
     {
@@ -329,6 +329,15 @@
         "api/openapi/v1/mcp-tools.json"
       ],
       "change": "createContactAddress takes a module service principal with contacts:write, and settings add modules.service_call_limit.createContactAddress."
+    },
+    {
+      "id": "intake-workflow-adoption",
+      "files": [
+        "api/openapi/v1/openapi.json",
+        "api/openapi/v1/mcp-tools.json",
+        "docs/api/coverage.md"
+      ],
+      "change": "adoptIntakeWorkflow is added at POST /api/v1/intake-workflow-adoptions, and ModuleManifest adds staff_operations."
     },
     {
       "id": "invoice-history-dates",

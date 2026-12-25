@@ -3,6 +3,7 @@ package calendar
 import (
 	"context"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,6 +59,12 @@ type Store interface {
 	IdemGet(ctx context.Context, key string) (IdemRecord, bool, error)
 	// IdemPut stores a response; inside audit.Service.Atomic it commits with the write.
 	IdemPut(ctx context.Context, key string, rec IdemRecord) error
+	// IdemEnding lists the stored responses whose key ends with suffix.
+	IdemEnding(ctx context.Context, suffix string) (map[string]IdemRecord, error)
+	// IdemSet stores a response, replacing one already under key.
+	IdemSet(ctx context.Context, key string, rec IdemRecord) error
+	// IdemDelete removes the response under key.
+	IdemDelete(ctx context.Context, key string) error
 }
 
 // IdemRecord is a stored response for an Idempotency-Key.
@@ -347,5 +354,28 @@ func (m *Memory) IdemPut(_ context.Context, key string, rec IdemRecord) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.idem[key] = rec
+	return nil
+}
+
+func (m *Memory) IdemEnding(_ context.Context, suffix string) (map[string]IdemRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := map[string]IdemRecord{}
+	for key, rec := range m.idem {
+		if strings.HasSuffix(key, suffix) {
+			out[key] = rec
+		}
+	}
+	return out, nil
+}
+
+func (m *Memory) IdemSet(ctx context.Context, key string, rec IdemRecord) error {
+	return m.IdemPut(ctx, key, rec)
+}
+
+func (m *Memory) IdemDelete(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.idem, key)
 	return nil
 }

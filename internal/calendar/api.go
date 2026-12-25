@@ -385,11 +385,11 @@ func (h *Handler) idempotent(w http.ResponseWriter, r *http.Request, p domain.Pr
 		writeJSON(w, status, out)
 		return
 	}
-	scope := string(p.UserID) + "|" + string(p.TokenID) + "|" + p.ModuleID + "|" + r.Method + " " + r.URL.Path + "|" + key
+	scope := idemScope(p.UserID, p.TokenID, p.ModuleID, r.Method, r.URL.Path, key)
 	sum := sha256.Sum256(body)
 	hash := hex.EncodeToString(sum[:])
-	h.idemMu.Lock()
-	defer h.idemMu.Unlock()
+	h.Svc.idemMu.Lock()
+	defer h.Svc.idemMu.Unlock()
 	store := h.Svc.d.Store
 	rec, ok, err := store.IdemGet(r.Context(), scope)
 	if err != nil {

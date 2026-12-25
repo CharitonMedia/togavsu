@@ -81676,6 +81676,232 @@
         }
       }
     },
+    "/api/v1/intake-workflow-adoptions": {
+      "post": {
+        "operationId": "adoptIntakeWorkflow",
+        "summary": "Hand an unfinished intake's saved requests to another staff member",
+        "description": "For a module finishing an intake that another staff member started. The core keeps each write's answer under its Idempotency-Key and the person who sent it. This moves those saved requests from original_user_id to the signed-in person, so that person's identical request replays the first answer and makes no second record. A changed body is still a conflict, and the first person's repeat is refused. Nothing else changes: no record gets a new creator or author, and no payment is touched. Only a module token with a context token for a signed-in admin, attorney, or staff member may call it, the module must list adoptIntakeWorkflow under staff_operations in its manifest, and it needs matters:write. A client, an accountant, a person's own session or token, a module with no person, and a public page's step get 403. Each saved request is named by its method, path, and Idempotency-Key. Covered: POST /api/v1/contacts, contact-phones, contact-emails, contact-addresses, matters, matter-parties, notes, conflict-records, events, client-access, payments, payments/processor-initializations, operating/pay, operating/payments/{payment_id}/attach, and every write under /api/v1/calendar-events. Only a request this module sent for original_user_id moves. A key that another module or another person holds refuses the whole call with 403; payments and processor initializations can't show that, so there such a key reads not_found. A key the core has no record of, or a route that saves no answer, is reported not_found and does not stop the rest. The signed-in person must be able to open every contact and matter the saved answers name, or the call gets 403. A request that is still running refuses the call with 409 request_in_progress: send the same call again. All requests move in one transaction, or none do. Sending the same body again gives the same answer and changes nothing. One audit entry records the first person, the new person, and how many requests moved. It holds no request bodies. requests holds 1 to 50 entries with no duplicates.",
+        "tags": [
+          "Modules"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "original_user_id": {
+                      "type": "string"
+                    },
+                    "user_id": {
+                      "type": "string",
+                      "description": "The signed-in person, who now holds the adopted requests."
+                    },
+                    "adopted": {
+                      "type": "integer",
+                      "description": "How many of the requests this person now holds."
+                    },
+                    "requests": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "method": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "idempotency_key": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "adopted",
+                              "not_found"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "method",
+                          "path",
+                          "idempotency_key",
+                          "status"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "original_user_id",
+                    "user_id",
+                    "adopted",
+                    "requests"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "modules"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "matters:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer",
+          "event_exemption": "Writes an audit row only. It changes who may repeat saved requests, and no firm record.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "adoptIntakeWorkflow",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "forbidden",
+          "scope_denied",
+          "validation",
+          "conflict",
+          "request_in_progress"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "original_user_id": {
+                    "type": "string"
+                  },
+                  "requests": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "method": {
+                          "type": "string",
+                          "description": "The saved request's HTTP method in capitals, like POST."
+                        },
+                        "path": {
+                          "type": "string",
+                          "description": "The saved request's path under /api/v1/, with no query."
+                        },
+                        "idempotency_key": {
+                          "type": "string",
+                          "maxLength": 200,
+                          "description": "The Idempotency-Key the request was sent with."
+                        }
+                      },
+                      "required": [
+                        "method",
+                        "path",
+                        "idempotency_key"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "original_user_id",
+                  "requests"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/matters/{matter_id}/conflict-audit-records": {
       "get": {
         "operationId": "listConflictAuditRecords",
@@ -128365,6 +128591,13 @@
               "type": "string"
             },
             "description": "operationIds a public-page step token may call."
+          },
+          "staff_operations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "operationIds the module may call for a signed-in staff member only because it lists them here. adoptIntakeWorkflow is one."
           },
           "staff_banner": {
             "type": "object",

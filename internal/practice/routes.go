@@ -283,7 +283,7 @@ func (h *Handler) createPhoneJSON(w http.ResponseWriter, r *http.Request, p doma
 	if phone == "" {
 		phone = body.Phone
 	}
-	row, err := h.Svc.AddPhone(r.Context(), p, body.ContactID, body.Label, phone, body.From, body.Primary)
+	row, err := h.Svc.AddPhoneOnce(r.Context(), p, r.Header.Get("Idempotency-Key"), body.ContactID, body.Label, phone, body.From, body.Primary)
 	writeDoc(w, http.StatusCreated, row, err, phoneDoc)
 }
 
@@ -298,7 +298,7 @@ func (h *Handler) createEmailJSON(w http.ResponseWriter, r *http.Request, p doma
 	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
-	row, err := h.Svc.AddEmail(r.Context(), p, body.ContactID, body.Label, body.Email, body.From, body.Primary)
+	row, err := h.Svc.AddEmailOnce(r.Context(), p, r.Header.Get("Idempotency-Key"), body.ContactID, body.Label, body.Email, body.From, body.Primary)
 	writeDoc(w, http.StatusCreated, row, err, emailDoc)
 }
 
@@ -434,7 +434,7 @@ func (h *Handler) createPartyJSON(w http.ResponseWriter, r *http.Request, p doma
 	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
-	row, err := h.Svc.AddParty(r.Context(), p, body.MatterID, body.input())
+	row, err := h.Svc.AddPartyOnce(r.Context(), p, r.Header.Get("Idempotency-Key"), body.MatterID, body.input())
 	writeDoc(w, http.StatusCreated, row, err, partyDoc)
 }
 
@@ -484,7 +484,7 @@ func (h *Handler) createNoteJSON(w http.ResponseWriter, r *http.Request, p domai
 	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
-	row, err := h.Svc.CreateNote(r.Context(), p, body.input())
+	row, err := h.Svc.CreateNoteOnce(r.Context(), p, r.Header.Get("Idempotency-Key"), body.input())
 	writeDoc(w, http.StatusCreated, row, err, h.noteDoc)
 }
 
@@ -498,7 +498,7 @@ func (h *Handler) createConflictJSON(w http.ResponseWriter, r *http.Request, p d
 	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
-	row, err := h.Svc.CreateConflict(r.Context(), p, body.input())
+	row, err := h.Svc.CreateConflictOnce(r.Context(), p, r.Header.Get("Idempotency-Key"), body.input())
 	writeDoc(w, http.StatusCreated, row, err, conflictDoc)
 }
 

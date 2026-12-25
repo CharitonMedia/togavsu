@@ -291,6 +291,10 @@ The core sets an HttpOnly CSRF cookie and passes a matching HMAC-signed token to
 
 Each public-page request gets a core-signed credential, `X-Togavsu-Public-Step`. A call back to the core from that request presents it as `Authorization: Bearer` (preferred), or as `X-Togavsu-Public-Step` next to the module's install token. The core then allows only the module's `public_operations`, on every route, including runtime secrets and settings, contract calls, and viewer-delegated calls. Each operation's scopes still have to be in the module's approved install scopes. A step token forged with the webhook secret is refused.
 
+### Handing an unfinished intake to another staff member
+
+A module that lists `adoptIntakeWorkflow` under `staff_operations` in its manifest, and has `matters:write` approved, can call `POST /api/v1/intake-workflow-adoptions`. It calls with its install token and a context token for the signed-in attorney, staff member, or admin who is finishing the intake. The body names the staff member who started it (`original_user_id`) and up to 50 saved requests, each by `method`, `path`, and `idempotency_key`. The core moves the right to repeat those requests to the signed-in person, all of them or none. Afterward that person's identical request returns the first answer and writes nothing, and the first person's repeat is refused. No record changes its creator or author. A key the core holds no saved request for comes back as `not_found`. A key that belongs to another module or person refuses the whole call. A request that is still running, or a card charge started in the last two minutes with no outcome yet, refuses it with `request_in_progress`; try again.
+
 Kit helpers: `IssueStepToken`, `VerifyStepToken`, `IssueSignedPublicCSRF`, and `CheckSignedPublicCSRF`.
 
 ## Forms kit

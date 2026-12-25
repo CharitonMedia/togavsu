@@ -59,6 +59,9 @@ type Manifest struct {
 	PublicPages []PublicPage `json:"public_pages"`
 	// PublicOperations limits service calls from a public-page step token (CORE-32).
 	PublicOperations []string `json:"public_operations"`
+	// StaffOperations lists the operations the module may call for a signed-in staff
+	// member only because it names them here. adoptIntakeWorkflow is one.
+	StaffOperations []string `json:"staff_operations"`
 	// StaffBanner reserves a slot above every staff page (CORE-34).
 	StaffBanner *StaffBanner `json:"staff_banner"`
 	// LayoutPages are the module's screens whose panels each user arranges (PRD 8.6).
@@ -675,6 +678,23 @@ func (m Manifest) validatePublicPages(ok func(error) bool) bool {
 			return false
 		}
 	}
+	staffOps := map[string]bool{}
+	for i, op := range m.StaffOperations {
+		f := fmt.Sprintf("staff_operations[%d]", i)
+		if !opID.MatchString(op) {
+			if !ok(invalid(f, "staff_operations names an OpenAPI operationId")) {
+				return false
+			}
+			continue
+		}
+		if staffOps[op] {
+			if !ok(invalid(f, "duplicate staff operation "+op)) {
+				return false
+			}
+			continue
+		}
+		staffOps[op] = true
+	}
 	return true
 }
 
@@ -743,6 +763,16 @@ func (m Manifest) PublicPagePath(path string) bool {
 	for _, pg := range m.PublicPages {
 		base := "/" + strings.TrimPrefix(pg.Path, "/")
 		if path == base || strings.HasPrefix(path, strings.TrimSuffix(base, "/")+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowsStaffOperation reports whether operationId is listed under staff_operations.
+func (m Manifest) AllowsStaffOperation(operationID string) bool {
+	for _, op := range m.StaffOperations {
+		if op == operationID {
 			return true
 		}
 	}

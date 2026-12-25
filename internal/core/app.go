@@ -170,6 +170,8 @@ type App struct {
 	mux     *http.ServeMux
 	ready   atomic.Bool
 	mailMu  sync.Mutex
+	// adoptMu is held for the whole of one intake hand-over (adoptIntake).
+	adoptMu sync.Mutex
 	// planDraftMu guards planDrafts. Customize returns only the opaque id. A draft is
 	// updated when navigation comes back to its id, and a different visit does not replace it.
 	planDraftMu sync.Mutex

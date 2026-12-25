@@ -587,3 +587,37 @@ func (p *Postgres) IdemPut(ctx context.Context, key string, rec IdemRecord) erro
 VALUES ($1,$2,$3,$4) ON CONFLICT (idem_key) DO NOTHING`, key, rec.Hash, rec.Status, string(rec.Body))
 	return err
 }
+
+// IdemEnding lists the stored responses whose key ends with suffix. The table has no
+// index for it: a handover reads it a few times, and nothing else does.
+func (p *Postgres) IdemEnding(ctx context.Context, suffix string) (map[string]IdemRecord, error) {
+	rows, err := p.q(ctx).QueryContext(ctx, `SELECT idem_key, request_hash, status, body FROM calendar_idempotency WHERE right(idem_key, char_length($1)) = $1`, suffix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]IdemRecord{}
+	for rows.Next() {
+		var key, body string
+		var rec IdemRecord
+		if err := rows.Scan(&key, &rec.Hash, &rec.Status, &body); err != nil {
+			return nil, err
+		}
+		rec.Body = []byte(body)
+		out[key] = rec
+	}
+	return out, rows.Err()
+}
+
+// IdemSet stores a response for key, replacing one already there.
+func (p *Postgres) IdemSet(ctx context.Context, key string, rec IdemRecord) error {
+	_, err := p.q(ctx).ExecContext(ctx, `INSERT INTO calendar_idempotency (idem_key, request_hash, status, body)
+VALUES ($1,$2,$3,$4) ON CONFLICT (idem_key) DO UPDATE SET request_hash = EXCLUDED.request_hash, status = EXCLUDED.status, body = EXCLUDED.body`, key, rec.Hash, rec.Status, string(rec.Body))
+	return err
+}
+
+// IdemDelete removes the response under key.
+func (p *Postgres) IdemDelete(ctx context.Context, key string) error {
+	_, err := p.q(ctx).ExecContext(ctx, `DELETE FROM calendar_idempotency WHERE idem_key = $1`, key)
+	return err
+}

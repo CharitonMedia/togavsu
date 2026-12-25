@@ -1039,6 +1039,9 @@ EVENT_EXEMPTIONS = {
         "Writes an audit row only. The restore never started, so nothing changed in the firm's records; "
         "getRestoreNotice shows users that it was called off."
     ),
+    "adoptIntakeWorkflow": (
+        "Writes an audit row only. It changes who may repeat saved requests, and no firm record."
+    ),
     "saveCalendarAccount": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
     "deleteCalendarAccount": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
     "saveCalendarLink": "Writes an audit row only. A linked calendar is sync wiring, not a firm record.",

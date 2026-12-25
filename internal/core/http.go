@@ -63,6 +63,7 @@ func (a *App) routes() {
 	m.HandleFunc("GET /api/v1/contacts/lookup-phone", a.lookupPhoneJSON)
 	a.booksRoutes(m)
 	a.clientAccessRoutes(m)
+	a.intakeAdoptionRoutes(m)
 	a.portalRoutes(m)
 	a.portalLinkRoutes(m)
 	a.lawPayRoutes(m)
