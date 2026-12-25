@@ -64,7 +64,9 @@ type Deps struct {
 	Installed Installed
 	// Client defaults to one that reads modules.marketplace_address on each request.
 	Client *Client
-	Now    func() time.Time
+	// HTTP is the default Client's HTTP client; nil is a plain one.
+	HTTP *http.Client
+	Now  func() time.Time
 	// Logf, when set, receives failures that have no caller to return to.
 	Logf func(format string, args ...any)
 }
@@ -88,7 +90,7 @@ func New(d Deps) (*Service, error) {
 	}
 	s := &Service{d: d, builtIn: releaseKey()}
 	if s.d.Client == nil {
-		s.d.Client = &Client{Address: func(ctx context.Context) string { return s.setting(ctx, "modules.marketplace_address") }}
+		s.d.Client = &Client{Address: func(ctx context.Context) string { return s.setting(ctx, "modules.marketplace_address") }, HTTP: d.HTTP}
 	}
 	return s, nil
 }

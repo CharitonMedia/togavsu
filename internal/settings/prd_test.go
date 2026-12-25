@@ -139,7 +139,7 @@ func TestPRDDefaults(t *testing.T) {
 		"ai.timeout":                                           "30s",
 		"ai.labeling_model":                                    "gpt-6.1-sol",
 		"ai.categorizing_model":                                "gpt-6.1-sol",
-		"modules.marketplace_address":                          "togavsu-marketplace",
+		"modules.marketplace_address":                          "https://marketplace.togavsu.com",
 		"modules.alert_check":                                  "daily",
 		"modules.inbound_webhook_max_bytes":                    "1048576",
 		"modules.inbound_webhook_rate_per_minute":              "120",

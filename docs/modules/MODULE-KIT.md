@@ -110,7 +110,7 @@ go run github.com/CharitonMedia/togavsu/cmd/togavsu-module package -installable 
 go run github.com/CharitonMedia/togavsu/cmd/togavsu-module verify -file <id>.signed.json -pub signing.pub
 go run github.com/CharitonMedia/togavsu/cmd/togavsu-module key -key signing.key > signing.pub
 go run github.com/CharitonMedia/togavsu/cmd/togavsu-module key -key signing.key -prove "<proof_message>"
-go run github.com/CharitonMedia/togavsu/cmd/togavsu-module publish -market http://togavsu-marketplace:8090 -key signing.key -name "Your Name" -email you@example.com -password-file password.txt <id>.signed.json
+go run github.com/CharitonMedia/togavsu/cmd/togavsu-module publish -market https://marketplace.togavsu.com -key signing.key -name "Your Name" -email you@example.com -password-file password.txt <id>.signed.json
 go run github.com/CharitonMedia/togavsu/cmd/togavsu-module pending -dir package -field 'sidebar[*].section' -core CORE-08 -reason "File the entry under Money."
 go run github.com/CharitonMedia/togavsu/cmd/togavsu-module accepts
 ```
@@ -616,6 +616,10 @@ notification preferences.
 
 ## Submitting to the marketplace
 
+The public Togavsu marketplace is `https://marketplace.togavsu.com`. A new Togavsu install
+looks for modules there with no setup, and <https://marketplace.togavsu.com/publish> lists
+the steps below in short. Send real submissions to that address.
+
 The marketplace (`marketplace/`, API in `marketplace/README.md`) lists signed packages
 after an automatic scan. No person reviews or approves a submission. Before publishing,
 verify your author email through the emailed link and, when the marketplace has fees
@@ -636,6 +640,21 @@ version never changes, so ship a fix as a new version. The first listing takes t
 manifest's `price` (a string or structured) as provider information; the legacy
 `price_note` is used only when the manifest has no price. Later packages keep the author's
 listed price, which the author changes through the price endpoint.
+
+A real submission is one command, run from your module's repository with your release
+key. `togavsu-module` is `go run github.com/CharitonMedia/togavsu/cmd/togavsu-module`:
+
+```sh
+togavsu-module package -installable -dir package -key signing.key -out <id>.signed.json
+togavsu-module publish -market https://marketplace.togavsu.com -key signing.key -name "Your Name" \
+  -email you@example.com -password-file password.txt <id>.signed.json
+```
+
+Open the link the marketplace emails you, then run `publish` again if it was refused with
+`email_unverified`. What the dry run below says about `publish`, the scan, and the
+listing holds for the public marketplace too.
+
+### A local dry run
 
 For a dry run, use the Compose `marketplace` profile beside the firm stack. It starts the
 marketplace and the scanner that clears uploads; `deploy/marketplace/README.md` covers it.
@@ -692,13 +711,16 @@ togavsu-module verify -file served.json -pub signing.pub
 ```
 
 A firm's admin then installs it from the marketplace (`POST /api/v1/modules` with
-`{"source": "marketplace", "listing_id": "documents"}`). Over https or loopback, the firm
-trusts the keys the marketplace publishes. Over `http://togavsu-marketplace:8090`, it
-fetches none of them; add `signing.pub` under Trusted signing keys on
+`{"source": "marketplace", "listing_id": "documents"}`). Over https, as on the public
+marketplace, or loopback, the firm trusts the keys the marketplace publishes, so the admin
+adds no key. Over `http://togavsu-marketplace:8090`, it fetches none of them; set
+Marketplace address to that address and add `signing.pub` under Trusted signing keys on
 Administrative > Modules and marketplace. Permissions are approved as for a file install.
 
-A `coretest` suite can install from any marketplace its test process reaches. As
-`c.Admin`, send `PATCH /api/v1/settings/modules.marketplace_address` with
+A `coretest` suite can install from any marketplace its test process reaches, except the
+public one. A test never calls `https://marketplace.togavsu.com`: in a test process the
+core treats that address, its default, as not configured. As `c.Admin`, send
+`PATCH /api/v1/settings/modules.marketplace_address` with
 `{"value": "<marketplace address>"}`, then post the install. Plain http works only for a
 loopback address or `togavsu-marketplace`.
 

@@ -37,6 +37,5 @@ The SQL stays free of Postgres-only features so a later SQLite dialect can reuse
 - Practice, billing, trust, calendar, files, editor, and Doc Tender behavior beyond the records and interfaces.
 - Database immutability for `audit_log`, `events`, `trust_ledger`, `file_versions`, `file_renditions`, and `ai_call_log`. Interfaces omit update and delete. Raw SQL can still change those rows.
 - Admin screens that edit the registry (ui).
-- A real marketplace hostname. The setting default is the sentinel `togavsu-marketplace`.
 - Loading every county for the firm's state at first run. Synthetic seed inserts one county.
 - Product acceptance of AC-001, AC-029, AC-030, and AC-035. Those IDs are covered here only as far as the contracts and unit tests go.

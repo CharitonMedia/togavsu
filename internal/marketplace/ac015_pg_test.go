@@ -702,8 +702,8 @@ func TestPGHTTPRoutes(t *testing.T) {
 	if code, _ := get("/api/v1/marketplace/listings?limit=999999"); code != http.StatusBadRequest {
 		t.Fatalf("limit over the cap %d", code)
 	}
-	// A fresh install keeps the sentinel address; browsing answers with the contract code.
-	w.set.set("modules.marketplace_address", "togavsu-marketplace")
+	// With no address, browsing answers with the contract code.
+	w.set.set("modules.marketplace_address", "")
 	if code, p := get("/api/v1/marketplace/listings"); code != http.StatusServiceUnavailable || p["code"] != "marketplace_unconfigured" {
 		t.Fatalf("unconfigured marketplace %d %v", code, p)
 	}
@@ -855,7 +855,7 @@ func TestComposeMarketplaceHTTPTrust(t *testing.T) {
 	_ = pkg
 }
 
-// TestCachedMarketplaceKeysSurviveUnsetAddress: an empty or placeholder Marketplace
+// TestCachedMarketplaceKeysSurviveUnsetAddress: an empty or refused Marketplace
 // Address keeps the cached marketplace keys, so Install from a file still verifies a
 // package signed by a marketplace-published key.
 func TestCachedMarketplaceKeysSurviveUnsetAddress(t *testing.T) {
@@ -864,7 +864,7 @@ func TestCachedMarketplaceKeysSurviveUnsetAddress(t *testing.T) {
 	if _, err := w.svc.FetchForInstall(w.ctx, w.admin, "matter-clock", "0.1.0"); err != nil {
 		t.Fatal(err)
 	}
-	for _, addr := range []string{"", "togavsu-marketplace"} {
+	for _, addr := range []string{"", "not an address"} {
 		w.set.set("modules.marketplace_address", addr)
 		v, err := w.svc.VerifyLocal(w.ctx, w.admin, pkg, marketplace.Sign(w.priv, pkg), w.keyID)
 		if err != nil || v.Signer.Source != "marketplace" {

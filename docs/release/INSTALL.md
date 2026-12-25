@@ -77,6 +77,18 @@ Open Help & Training > Getting started > Admin next. It walks through every admi
 - Administrative > Notifications and mail. Until SMTP is set, Togavsu can't email trust flags, reminders, invoices, password resets, or the failure notices described below. Togavsu sends over STARTTLS, usually on port 587, or implicit TLS on port 465. Mail encryption (`mail.smtp_security`) picks by port on its default, auto.
 - Administrative > AI and inference. Doc Tender reads no files until this tab has a key for Anthropic, OpenAI, or an OpenAI-compatible endpoint, or the address of a local model picked as the primary provider. Files still come in and wait.
 
+## Install modules
+
+Modules add features such as email, a client portal, and intake. They install from Administrative > Modules and marketplace. A new install looks for them on the public Togavsu marketplace, `https://marketplace.togavsu.com`, with no setup, so the server needs to reach that address over https.
+
+1. Open Administrative > Modules and marketplace and search the marketplace.
+2. Click **Install** on the module you want.
+3. Approve each permission it asks for, then click **Save decisions**. A required permission you decline cancels the install.
+
+The second way is from a file. Use it when the server can't reach the marketplace or the module isn't listed there. Download the module's `<id>.signed.json`, pick it under **Install from a file** on the same tab, and click **Install**. A file signed by anyone other than Chariton Media installs only after you add the maker's public key under **Trusted signing keys**.
+
+To use a different marketplace, change **Marketplace address** on that tab. A saved address stays through updates.
+
 ## Certificates
 
 Setting up optional Pasu models? See [Pasu HTTPS setup for one computer or a small office](PASU-HTTPS.md). The model connection uses its own HTTPS endpoint and does not have to be available to install Togavsu.

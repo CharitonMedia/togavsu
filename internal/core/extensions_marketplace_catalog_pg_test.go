@@ -61,10 +61,12 @@ func TestExtensionsMarketplaceCatalog(t *testing.T) {
 		t.Fatal("Install button missing")
 	}
 
-	// Unreachable placeholder address.
-	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": "togavsu-marketplace"})
+	// An address nothing answers at: a local test server that has been closed.
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": closed.URL})
 	down := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(down.body, "The marketplace isn't reachable at togavsu-marketplace.") {
+	if !strings.Contains(down.body, "The marketplace isn't reachable at "+closed.URL+".") {
 		t.Fatalf("unreachable message: %s", down.body)
 	}
 	if !strings.Contains(down.body, `href="/admin?tab=modules#s-modules.marketplace_address"`) {

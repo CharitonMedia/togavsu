@@ -5,8 +5,11 @@ package core
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
@@ -63,6 +66,25 @@ func TestPublicDemoServiceBoundaries(t *testing.T) {
 	t.Setenv("TOGAVSU_DEMO_CATALOG", "")
 	if _, err := (&marketplace.Client{Address: func(context.Context) string { return "https://marketplace.example.test" }}).Listings(ctx, ""); !errors.Is(err, marketplace.ErrNotConfigured) {
 		t.Fatal(err)
+	}
+	// Whatever the address holds, the public marketplace or a server that would answer,
+	// no marketplace call leaves a demo build.
+	asked := 0
+	market := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked++ }))
+	defer market.Close()
+	for _, addr := range []string{market.URL, domain.MarketplaceAddress} {
+		mc := &marketplace.Client{Address: func(context.Context) string { return addr }, HTTP: market.Client()}
+		_, _ = mc.Listings(ctx, "")
+		_, _ = mc.Listing(ctx, "matter-clock")
+		_, _ = mc.Package(ctx, "matter-clock", "1.0.0")
+		_, _ = mc.Alerts(ctx, []string{"matter-clock"}, time.Time{})
+		_, _ = mc.SigningKeys(ctx)
+		if _, err := mc.Report(ctx, "matter-clock", "1.0.0", "synthetic"); err == nil || !strings.Contains(err.Error(), demo.Unavailable) {
+			t.Fatal("demo report:", err)
+		}
+	}
+	if asked != 0 {
+		t.Fatal("the demo build called the marketplace", asked)
 	}
 	if !demo.PreloadedModule("matter-wiki") || demo.PreloadedModule("email") || !demo.VisitorInstallable("quick-notes") || demo.VisitorInstallable(demo.ClientPortal) {
 		t.Fatal("demo module lists")

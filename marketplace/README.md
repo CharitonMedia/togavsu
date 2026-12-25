@@ -232,7 +232,7 @@ Operator API endpoints need the operator bearer token:
 | POST | `/v1/operator/listings/{id}/restore` | None. Lifts an operator pull; see Pull and restore for what it refuses. |
 | POST | `/v1/operator/authors/{id}/unban` | None. Keys stay revoked. |
 
-Pages: `/` (search), `/listings/{id}` (listing and report form), and `/operator`. Forms post to `/listings/{id}/report`, `/operator/login`, `/operator/logout`, `/operator/listings/{id}/flag`, `/operator/listings/{id}/pull`, `/operator/listings/{id}/restore`, and `/operator/authors/{id}/unban`.
+Pages: `/` (search), `/listings/{id}` (listing and report form), `/publish` (how an author publishes here; it names `public_url` in the publish command and mentions the author fee only when one is due), and `/operator`. Forms post to `/listings/{id}/report`, `/operator/login`, `/operator/logout`, `/operator/listings/{id}/flag`, `/operator/listings/{id}/pull`, `/operator/listings/{id}/restore`, and `/operator/authors/{id}/unban`.
 
 Per-address limits cover signup, author sign-in, and operator sign-in (`ip_requests_per_minute`, 20 a minute together), plus the report routes (their own 20 a minute). Over the limit answers HTTP 429 `rate_limited`.
 

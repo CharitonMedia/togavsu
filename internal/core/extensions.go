@@ -62,7 +62,7 @@ type extensions struct {
 // openMarketplace wires the marketplace component on the core pool: the firm's trust
 // root (trusted local keys and keys published through the marketplace), browsing,
 // verified downloads and the flag and pull alerts for installed modules.
-func (a *App) openMarketplace(now func() time.Time) (*extensions, error) {
+func (a *App) openMarketplace(now func() time.Time, hc *http.Client) (*extensions, error) {
 	users, ok := a.Users.(marketplace.Users)
 	if !ok {
 		return nil, errors.New("core: the user store cannot list users")
@@ -77,7 +77,7 @@ func (a *App) openMarketplace(now func() time.Time) (*extensions, error) {
 		return x.Modules.InstalledModules(ctx)
 	})
 	market, err := marketplace.New(marketplace.Deps{DB: a.Pool, Audit: a.Audit, Settings: a.Settings, Users: users, Installed: installed, Now: now,
-		Logf: log.Printf})
+		HTTP: hc, Logf: log.Printf})
 	if err != nil {
 		return nil, err
 	}
