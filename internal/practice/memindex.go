@@ -27,10 +27,7 @@ func (a orderKey) compare(b orderKey) int {
 		}
 		return 1
 	}
-	if c := a.at.Compare(b.at); c != 0 {
-		return c
-	}
-	return cmp.Compare(a.id, b.id)
+	return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.id, b.id))
 }
 
 func created(m *domain.Meta) orderKey { return orderKey{at: m.CreatedAt, id: m.ID} }
@@ -62,9 +59,6 @@ func ordered[K comparable, T any](rows map[K]T, keep func(*T) bool, key func(*T)
 	}
 	if len(vals) == 0 {
 		return nil
-	}
-	if len(vals) == 1 {
-		return vals
 	}
 	slices.SortFunc(keys, orderKey.compare)
 	out := make([]T, len(vals))
@@ -120,9 +114,7 @@ func inOrder[T any](rows map[domain.ID]T, ids []domain.ID) []T {
 // sortChildren puts each parent's child ids in key order.
 func sortChildren(index map[domain.ID][]domain.ID, key func(domain.ID) orderKey) {
 	for _, ids := range index {
-		if len(ids) > 1 {
-			slices.SortFunc(ids, func(a, b domain.ID) int { return key(a).compare(key(b)) })
-		}
+		slices.SortFunc(ids, func(a, b domain.ID) int { return key(a).compare(key(b)) })
 	}
 }
 
