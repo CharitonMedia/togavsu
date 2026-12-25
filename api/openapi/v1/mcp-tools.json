@@ -16329,7 +16329,6 @@
         "arguments": [
           "path",
           "query",
-          "idempotency_key",
           "headers",
           "context_token",
           "body"

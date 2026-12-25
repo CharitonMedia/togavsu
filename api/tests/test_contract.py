@@ -992,7 +992,13 @@ class ContractTest(unittest.TestCase):
             if operation["x-togavsu-mcp"]["parity"] == "transport":
                 continue
             parameters = [self.spec["components"]["parameters"][parameter["$ref"].rsplit("/", 1)[1]] if "$ref" in parameter else parameter for parameter in operation["parameters"]]
-            self.assertTrue(any(parameter.get("in") == "header" and parameter.get("name") == "Idempotency-Key" for parameter in parameters), f"{method} {path}")
+            keyed = any(parameter.get("in") == "header" and parameter.get("name") == "Idempotency-Key" for parameter in parameters)
+            if operation["operationId"] == "createFileArchive":
+                # A zip download: nothing is stored to replay, so it takes no key.
+                self.assertFalse(keyed, f"{method} {path}")
+                self.assertNotIn("idempotency_key", operation["x-togavsu-mcp"]["transfer"]["arguments"])
+                continue
+            self.assertTrue(keyed, f"{method} {path}")
 
     def test_list_operations_use_cursor_pages(self):
         for _method, path, operation in _ops(self.spec):
