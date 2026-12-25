@@ -126,17 +126,17 @@
     reset();
   }
 
-  // Early alpha notice: shown until this browser closes it.
-  var alpha = document.getElementById("alpha-notice");
-  if (alpha) {
-    var alphaKey = "togavsu.alphaNoticeClosed";
-    var alphaClosed = false;
-    try { alphaClosed = window.localStorage.getItem(alphaKey) === "1"; } catch (e) { alphaClosed = false; }
-    if (!alphaClosed) alpha.removeAttribute("hidden");
-    var alphaClose = alpha.querySelector(".alpha-close");
-    if (alphaClose) alphaClose.addEventListener("click", function () {
-      alpha.setAttribute("hidden", "");
-      try { window.localStorage.setItem(alphaKey, "1"); } catch (e) { /* closes for this page only */ }
+  // Beta notice: shown until this browser closes it.
+  var beta = document.getElementById("beta-notice");
+  if (beta) {
+    var betaKey = "togavsu.betaNoticeClosed";
+    var betaClosed = false;
+    try { betaClosed = window.localStorage.getItem(betaKey) === "1"; } catch (e) { betaClosed = false; }
+    if (!betaClosed) beta.removeAttribute("hidden");
+    var betaClose = beta.querySelector(".beta-close");
+    if (betaClose) betaClose.addEventListener("click", function () {
+      beta.setAttribute("hidden", "");
+      try { window.localStorage.setItem(betaKey, "1"); } catch (e) { /* closes for this page only */ }
     });
   }
   // Popouts (Timers, Log time): a link with data-popout opens that fragment in the

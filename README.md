@@ -36,9 +36,9 @@ The setting is under Administrative > Security. By default, no role needs it.
 
 A release install updates its core each night between 2 and 4 a.m. by default, in the firm's time zone; a source build never updates itself. An admin can move the window or pause updates on the admin page. Staff don't restart anything. Before an update, the supervisor backs up the database and refuses any core image that lacks a valid Togavsu release signature. There's no tested way to update a source build yet.
 
-## Early alpha: back up before every update
+## Beta: back up before every update
 
-Expect bugs and missing features. An update can break an install. Test it with invented clients before a real client's file goes in.
+Expect some bugs and changes. An update can break an install. Test it with invented clients before a real client's file goes in.
 
 By default, Togavsu backs itself up every night at 1 a.m. in the firm's time zone. An admin can change the time on the admin page. Keep a copy of those backups, plus a written copy of the passphrase you set at first-run setup, somewhere other than the Togavsu computer. A restore won't run without that passphrase.
 
@@ -56,7 +56,9 @@ Follow [the install guide](docs/release/INSTALL.md), or have Claude Code or Code
 - Codex: open this repository and ask it to install Togavsu. [AGENTS.md](AGENTS.md) points it at the skill.
 - Any other agent: give it the `skills/togavsu-setup` folder from this repository.
 
-## Sixteen modules, all free and signed
+## Modules: install ours or build one
+
+Anyone can build a module. An admin adds the maker's signing key under Administrative > Modules and marketplace, then installs the signed package from a file. Chariton Media's modules are free, and their key is already trusted.
 
 Modules add features such as email, a client portal, intake, and QuickBooks sync. Each signed release of the core carries every module's signed package as `<id>.signed.json`, matched to that core version. Each package is also attached to its own release in its `CharitonMedia/togavsu-<module>` repository. A source build has no signed packages, so it runs without modules until a signed release is out.
 

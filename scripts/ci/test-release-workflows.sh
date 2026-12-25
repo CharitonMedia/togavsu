@@ -72,7 +72,7 @@ assert '--clobber' not in upload
 install_command = 'bash scripts/release/package-install.sh "$TAG" "$RUNNER_TEMP/compose.yaml" "$RUNNER_TEMP/togavsu-install-$TAG.zip"'
 assert install_command in core_workflow
 assert core_workflow.index('      - name: Render release compose\n') < core_workflow.index(install_command) < core_workflow.index(upload)
-notes = next(line for line in core_workflow.splitlines() if 'alpha-notice.md' in line)
+notes = next(line for line in core_workflow.splitlines() if 'beta-notice.md' in line)
 assert 'unsigned' not in notes and 'togavsu-install-$TAG.zip' in notes, notes
 assert 'module packages are signed with the Togavsu release key' not in notes and 'every module package is signed with the Chariton Media module key (deploy/release/module-key.pub)' in notes and 'images are signed with the Togavsu release key (deploy/release/cosign.pub)' in notes, notes
 assert '/blob/$TAG/docs/release/INSTALL.md' in notes, notes
