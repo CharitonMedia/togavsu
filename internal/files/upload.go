@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
@@ -231,6 +232,9 @@ func ParseContentRange(h string) (start, end, total int64, err error) {
 // per-upload file lock and advance the offset in a short transaction. trigger:
 // concurrent uploads wait on the connection pool or a chunk takes over 30 seconds.
 func (s *Service) PutChunk(ctx context.Context, p domain.Principal, id domain.ID, start, end, total int64, body io.Reader) (Upload, error) {
+	// A chunk sent with an Idempotency-Key writes the staged file outside the row
+	// lock (receiveChunk), so both kinds take the upload's hold.
+	defer s.holdUpload(id)()
 	var out Upload
 	err := s.tx(ctx, func(ctx context.Context) error {
 		u, err := s.ownUpload(ctx, p, id, true)
@@ -241,16 +245,8 @@ func (s *Service) PutChunk(ctx context.Context, p domain.Principal, id domain.ID
 			return domain.Conflict("this upload is " + u.Status)
 		}
 		n := end - start + 1
-		switch {
-		case total != u.SizeBytes:
-			return domain.Invalid("Content-Range", fmt.Sprintf("total must be %d", u.SizeBytes))
-		case start != u.ReceivedBytes:
-			return &domain.APIError{Code: domain.CodeConflict, Field: "Content-Range",
-				Message: fmt.Sprintf("the next chunk starts at byte %d", u.ReceivedBytes)}
-		case n > u.ChunkBytes:
-			return domain.Invalid("Content-Range", fmt.Sprintf("a chunk is at most %d bytes", u.ChunkBytes))
-		case end >= u.SizeBytes:
-			return domain.Invalid("Content-Range", "range runs past the declared size")
+		if err := checkChunk(u, start, end, total); err != nil {
+			return err
 		}
 		f, err := os.OpenFile(s.stagingPath(u.ID), os.O_WRONLY, fs.ModePerm&0o600)
 		if err != nil {
@@ -284,6 +280,13 @@ func (s *Service) PutChunk(ctx context.Context, p domain.Principal, id domain.ID
 // CompleteUpload hashes the staged bytes. A declared SHA-256 that does not match
 // discards the bytes and the upload starts again at byte 0.
 func (s *Service) CompleteUpload(ctx context.Context, p domain.Principal, id domain.ID) (Upload, error) {
+	return s.completeUpload(ctx, p, id, true)
+}
+
+// completeUpload is CompleteUpload. With discard false, bytes that do not match the
+// declared SHA-256 are left as they are and the answer is errSHAMismatch, for a caller
+// whose transaction would not outlive the refusal.
+func (s *Service) completeUpload(ctx context.Context, p domain.Principal, id domain.ID, discard bool) (Upload, error) {
 	var out Upload
 	var mismatch error
 	err := s.tx(ctx, func(ctx context.Context) error {
@@ -310,6 +313,9 @@ func (s *Service) CompleteUpload(ctx context.Context, p domain.Principal, id dom
 		}
 		u.UpdatedAt = s.now().UTC()
 		if u.DeclaredSHA256 != "" && h.Sum() != u.DeclaredSHA256 {
+			if !discard {
+				return errSHAMismatch
+			}
 			u.ReceivedBytes = zero
 			if err := os.Truncate(s.stagingPath(u.ID), zero); err != nil {
 				return err
@@ -379,7 +385,9 @@ func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publ
 	if in.UploadID == "" {
 		return FileView{}, domain.Invalid("upload_id", "upload_id is required; stage the file upload before publishing")
 	}
-	u, err := s.ownUpload(ctx, p, in.UploadID, false)
+	// Inside a caller's transaction the upload row is locked before its status is read
+	// (inTx), so a publish that lost the race never gets as far as writing rows.
+	u, err := s.ownUpload(ctx, p, in.UploadID, s.inTx(ctx))
 	if err != nil {
 		return FileView{}, err
 	}
@@ -483,7 +491,15 @@ func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publ
 
 // AddUploadedVersion is addFileVersion: a staged upload becomes the next version.
 func (s *Service) AddUploadedVersion(ctx context.Context, p domain.Principal, fileID, uploadID domain.ID) (VersionView, error) {
-	u, err := s.ownUpload(ctx, p, uploadID, false)
+	locked := s.inTx(ctx)
+	if locked {
+		// saveVersion locks the file and then claims the upload. Taking the two rows in
+		// that order here keeps this from deadlocking with a save outside a transaction.
+		if _, err := s.st.lockFile(ctx, fileID); err != nil && !errors.Is(err, repository.ErrNotFound) {
+			return VersionView{}, err
+		}
+	}
+	u, err := s.ownUpload(ctx, p, uploadID, locked)
 	if err != nil {
 		return VersionView{}, err
 	}
@@ -514,6 +530,15 @@ func (s *Service) AddUploadedVersion(ctx context.Context, p domain.Principal, fi
 	}
 	s.removeStaged(ctx, u.ID)
 	return v, nil
+}
+
+// inTx reports whether ctx already carries a transaction that this call would join.
+// There, a lost claim (errUploadTaken) cannot undo the file and version rows written
+// before it: they would commit with the caller's transaction, pointing at bytes that
+// create has already dropped. So a publish inside a transaction locks the upload row
+// first, as PublishBatch does, and waits for the other publish to finish.
+func (s *Service) inTx(ctx context.Context) bool {
+	return audit.Tx(ctx, s.st.pool) != nil
 }
 
 // errUploadTaken aborts a publish whose upload another publish already took.

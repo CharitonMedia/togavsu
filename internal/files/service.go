@@ -137,6 +137,8 @@ type Service struct {
 	adapters map[domain.ID]cached
 	running  map[domain.ID]bool
 	drops    map[string]dropSeen
+	// uploads holds one lock per upload whose staged bytes are being written (holdUpload).
+	uploads map[domain.ID]*uploadHold
 	// removeDrop deletes a taken drop file; a test makes it fail like a share without
 	// delete permission.
 	removeDrop func(string) error
@@ -146,6 +148,13 @@ type Service struct {
 	beforeMoveCommit func(object domain.ID)
 	// readBytes, when a test sets it, gets the count of each read from storage.
 	readBytes func(n int)
+}
+
+// uploadHold is one upload's write lock and the number of callers holding or waiting
+// for it.
+type uploadHold struct {
+	mu      sync.Mutex
+	waiting int64
 }
 
 type cached struct {

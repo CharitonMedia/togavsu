@@ -4098,13 +4098,15 @@ def _files(api: Contract) -> None:
             "isn't true, the call returns quarantine_confirmation_required and no zip. Every entry is checked as "
             "the viewer before the first byte, and one hidden entry makes the whole archive not_found. "
             "Credentials, the context token included, are checked once at the start, and the response finishes "
-            "streaming even if the token expires midway."
+            "streaming even if the token expires midway. This call takes no Idempotency-Key: a repeat builds the "
+            "zip again."
         ),
         tag="Files",
         features=["files"],
         roles=BILLING + ["client"],
         scopes=["files:read"],
         body="FileArchiveRequest",
+        idempotency_key=False,
         response_content={"application/zip": {"schema": {"type": "string", "contentMediaType": "application/zip"}}},
         events=["file.downloaded"],
         error_codes=["quarantine_confirmation_required"],

@@ -448,6 +448,7 @@ class Contract:
         extra_responses: dict | None = None,
         extra_parameters: list[dict] | None = None,
         domain_dispatch: dict | None = None,
+        idempotency_key: bool = True,
     ) -> None:
         method = method.lower()
         if operation_id in self.operation_ids:
@@ -497,7 +498,10 @@ class Contract:
                 parameter["required"] = True
             parameters.append(parameter)
         if method in UNSAFE and mcp != "transport":
-            parameters.append({"$ref": "#/components/parameters/idempotencyKey"})
+            # idempotency_key is False for an unsafe-method call that changes nothing
+            # to repeat, such as a download whose answer is a stream.
+            if idempotency_key:
+                parameters.append({"$ref": "#/components/parameters/idempotencyKey"})
             if not public:
                 parameters.append({"$ref": "#/components/parameters/csrfToken"})
         parameters.extend(extra_parameters or [])

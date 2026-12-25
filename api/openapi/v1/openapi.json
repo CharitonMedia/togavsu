@@ -53986,14 +53986,11 @@
       "post": {
         "operationId": "createFileArchive",
         "summary": "Download a zip of files",
-        "description": "Zips a folder, a file_ids selection, or entries (a version or rendition with a checked relative path). Each included file is written to the audit log and the case timeline as file.downloaded, and a client download is highlighted. If any selected version is quarantined and confirm_quarantine isn't true, the call returns quarantine_confirmation_required and no zip. Every entry is checked as the viewer before the first byte, and one hidden entry makes the whole archive not_found. Credentials, the context token included, are checked once at the start, and the response finishes streaming even if the token expires midway.",
+        "description": "Zips a folder, a file_ids selection, or entries (a version or rendition with a checked relative path). Each included file is written to the audit log and the case timeline as file.downloaded, and a client download is highlighted. If any selected version is quarantined and confirm_quarantine isn't true, the call returns quarantine_confirmation_required and no zip. Every entry is checked as the viewer before the first byte, and one hidden entry makes the whole archive not_found. Credentials, the context token included, are checked once at the start, and the response finishes streaming even if the token expires midway. This call takes no Idempotency-Key: a repeat builds the zip again.",
         "tags": [
           "Files"
         ],
         "parameters": [
-          {
-            "$ref": "#/components/parameters/idempotencyKey"
-          },
           {
             "$ref": "#/components/parameters/csrfToken"
           }
@@ -54140,7 +54137,6 @@
             "arguments": [
               "path",
               "query",
-              "idempotency_key",
               "headers",
               "context_token",
               "body"

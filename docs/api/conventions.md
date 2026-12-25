@@ -176,7 +176,7 @@ Reports and lists that take `format=csv` return `text/csv` with every matching r
 
 `include` takes a comma-separated list of `module-id.view` names, such as `matter-clock.targets`. The core joins those module views to the records, inside the caller's access. A module table that isn't keyed to the core record is refused.
 
-Writes accept `Idempotency-Key` (1 to 200 characters). The same key and body replay the stored response for `api.idempotency_retention_hours` (24 by default). The same key with a different body returns `idempotency_conflict`.
+Writes accept `Idempotency-Key` (1 to 200 characters), except `createFileArchive`, which is a download and takes none. The same key and body replay the stored response for `api.idempotency_retention_hours` (24 by default). The same key with a different body returns `idempotency_conflict`.
 
 Routers match a literal path before a parameter. `/api/v1/settings/appearance` is the appearance object, not a setting named `appearance`. A colon path such as `/api/v1/contacts:bulk` is one literal segment.
 
