@@ -24312,6 +24312,54 @@
       }
     },
     {
+      "name": "adoptIntakeWorkflow",
+      "method": "POST",
+      "path": "/api/v1/intake-workflow-adoptions",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "matters:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
       "name": "listConflictAuditRecords",
       "method": "GET",
       "path": "/api/v1/matters/{matter_id}/conflict-audit-records",

@@ -89,7 +89,7 @@ func TestClientMatterReadsAndAccessWindow(t *testing.T) {
 
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/client_access.days_after_close", map[string]any{"value": 0})
 	// practice_records is the durable source of truth; the matters table is a projection.
-	yesterday := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
+	yesterday := firmYesterday(t, f)
 	res, err := f.app.Pool.Exec(`
 UPDATE practice_records
 SET body = jsonb_set(body::jsonb, '{ClosedOn}', to_jsonb($1::text))::text
@@ -128,4 +128,17 @@ WHERE kind = 'matter' AND id = $2`, yesterday, older)
 	if mcp.code != http.StatusOK || !strings.Contains(mcp.body, mine) || strings.Contains(mcp.body, other) {
 		t.Fatalf("mcp list: %s", mcp.body)
 	}
+}
+
+// firmYesterday is yesterday's date in the firm's time zone. The client access window
+// counts days on the firm's date, and from midnight UTC until midnight at the firm
+// yesterday in UTC is still today there.
+func firmYesterday(t *testing.T, f *fin) string {
+	t.Helper()
+	zone := str(t, f.admin.must(http.StatusOK, "GET", "/api/v1/settings/firm.time_zone", nil).json, "value")
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return time.Now().In(loc).AddDate(0, 0, -1).Format(time.DateOnly)
 }

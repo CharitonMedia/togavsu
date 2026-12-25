@@ -262,7 +262,14 @@ func (a *App) intSetting(ctx context.Context, key string) (int, error) {
 	return strconv.Atoi(raw)
 }
 
+// idempotencyActor names the caller a saved answer belongs to: the person, the module and
+// the token. A module gets a new token when it is updated or enabled again, so a caller
+// acting through a module is named by the person and the module, with the token left
+// empty, and its repeat after either still finds the first answer.
 func idempotencyActor(p domain.Principal) string {
+	if p.ModuleID != "" {
+		return string(p.UserID) + "|" + p.ModuleID + "|"
+	}
 	return string(p.UserID) + "|" + p.ModuleID + "|" + string(p.TokenID)
 }
 

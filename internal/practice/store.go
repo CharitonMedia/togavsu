@@ -111,6 +111,8 @@ type Store interface {
 	IdemComplete(ctx context.Context, key string, rec idemRecord) error
 	IdemAbort(key string, rec idemRecord)
 	IdemPut(ctx context.Context, key string, rec idemRecord) error
+	// IdemHandOver changes the owner of saved requests, all of them or none.
+	IdemHandOver(ctx context.Context, from, to domain.ID, items []IdemHandover, apply bool) ([]IdemHandoverResult, error)
 	PurgeIntakeReplays(ctx context.Context, matter domain.ID) error
 }
 

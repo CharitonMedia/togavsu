@@ -523,6 +523,11 @@ def write_stage1_documents() -> None:
                 "change": "createContactAddress takes a module service principal with contacts:write, and settings add modules.service_call_limit.createContactAddress.",
             },
             {
+                "id": "intake-workflow-adoption",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
+                "change": "adoptIntakeWorkflow is added at POST /api/v1/intake-workflow-adoptions, and ModuleManifest adds staff_operations.",
+            },
+            {
                 "id": "invoice-history-dates",
                 "files": ["api/openapi/v1/openapi.json"],
                 "change": "Invoice adds sent_at_unknown and paid_at_unknown, and Payment adds received_on_unknown. When a flag is true the date the import did not have is null instead of a stand-in, so Payment.received_on is nullable. InvoiceClient returns the same null dates and no flag.",
