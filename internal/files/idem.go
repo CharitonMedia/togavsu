@@ -528,12 +528,9 @@ func (h *Handler) completeOnce(r *http.Request, p domain.Principal, key string) 
 		return http.StatusOK, v, err
 	})
 	if errors.Is(err, errSHAMismatch) {
-		if _, err = h.Svc.CompleteUpload(ctx, p, id); err == nil {
+		if _, err = h.completeDiscarding(r, p); err == nil {
 			// The bytes changed in between and now match.
 			return h.completeOnce(retried(r, raw), p, key)
-		}
-		if forget := h.Idem.Forget(ctx, p, keyed{op: "putFileChunk", target: []string{"upload_id"}}.name(r)); forget != nil {
-			return 0, nil, forget
 		}
 		return 0, nil, err
 	}
@@ -541,6 +538,20 @@ func (h *Handler) completeOnce(r *http.Request, p domain.Principal, key string) 
 		err = h.againUpload(r, p)
 	}
 	return status, out, err
+}
+
+// completeDiscarding is completeFileUpload with no Idempotency-Key, and the step of the
+// keyed one that discards bytes that do not match the declared SHA-256. Whenever it
+// fails, the answers kept for that upload's keyed chunks are dropped: after a mismatch
+// their bytes are gone, and the same chunk keys must be able to send them again.
+func (h *Handler) completeDiscarding(r *http.Request, p domain.Principal) (Upload, error) {
+	v, err := h.Svc.CompleteUpload(r.Context(), p, pathID(r, "upload_id"))
+	if err != nil && h.Idem != nil {
+		if forget := h.Idem.Forget(r.Context(), p, keyed{op: "putFileChunk", target: []string{"upload_id"}}.name(r)); forget != nil {
+			return v, forget
+		}
+	}
+	return v, err
 }
 
 // retried is r with its body, already read, to read again.

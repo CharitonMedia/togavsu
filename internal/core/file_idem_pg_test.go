@@ -437,6 +437,12 @@ func TestFileChunkWithKeyStreamsOutsideATransaction(t *testing.T) {
 // do not match the declared SHA-256, the refusal is not kept for the key and the
 // chunk keys work again, so the same save can send the right bytes and finish.
 func TestFileChunkKeysAreFreeAfterAMismatch(t *testing.T) {
+	t.Run("complete with a key", func(t *testing.T) { chunkKeysFreeAfterMismatch(t, true) })
+	// The chunks were sent with keys and the completion that discards them was not.
+	t.Run("complete with no key", func(t *testing.T) { chunkKeysFreeAfterMismatch(t, false) })
+}
+
+func chunkKeysFreeAfterMismatch(t *testing.T, keyedComplete bool) {
 	d := newDocs(t)
 	matter, _ := d.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
 	good, bad := []byte("0123456789abcdef"), []byte("0123456789abcdeX")
@@ -450,6 +456,9 @@ func TestFileChunkKeysAreFreeAfterAMismatch(t *testing.T) {
 		return d.staff.raw("PUT", path, b, "Content-Type", "application/octet-stream", "Content-Range", "bytes 0-15/16", "Idempotency-Key", "mismatch/chunk")
 	}
 	complete := func() resp {
+		if !keyedComplete {
+			return d.staff.do("POST", path+"/complete", map[string]any{})
+		}
 		return d.staff.do("POST", path+"/complete", map[string]any{}, "Idempotency-Key", "mismatch/complete")
 	}
 	if r := put(bad); r.code != http.StatusOK {

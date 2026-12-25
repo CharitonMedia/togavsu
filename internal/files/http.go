@@ -268,9 +268,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	}))
 	// The two upload steps that read or discard staged bytes keep their own keyed paths.
 	m.HandleFunc("PUT /api/v1/file-uploads/{upload_id}", h.answered(h.putChunkOnce, op(h, ok, h.putChunk)))
-	m.HandleFunc("POST /api/v1/file-uploads/{upload_id}/complete", h.answered(h.completeOnce, op(h, ok, func(r *http.Request, p domain.Principal) (Upload, error) {
-		return h.Svc.CompleteUpload(r.Context(), p, id(r, "upload_id"))
-	})))
+	m.HandleFunc("POST /api/v1/file-uploads/{upload_id}/complete", h.answered(h.completeOnce, op(h, ok, h.completeDiscarding)))
 	m.HandleFunc("POST /api/v1/file-archives", h.archive)
 	m.HandleFunc("GET /api/v1/folders", op(h, ok, func(r *http.Request, p domain.Principal) (map[string]any, error) {
 		matter := domain.ID(r.URL.Query().Get("matter_id"))
