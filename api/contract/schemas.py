@@ -4645,6 +4645,10 @@ SCHEMAS = _register(
                 "consumes": _arr(_obj({"contract": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$"}}, ["contract"]), "Needs contracts:call."),
                 "public_pages": _arr(_obj({"path": {"type": "string", "pattern": "^/"}}, ["path"]), "Paths served at /p/{module_id}/ with no sign-in. Needs public_pages:serve."),
                 "public_operations": _arr({"type": "string"}, "operationIds a public-page step token may call."),
+                "staff_operations": _arr(
+                    {"type": "string"},
+                    "operationIds the module may call for a signed-in staff member only because it lists them here. adoptIntakeWorkflow is one.",
+                ),
                 "staff_banner": _obj(
                     {"path": {"type": "string", "pattern": "^/"}, "height": {"type": "integer", "minimum": 1, "maximum": 400}},
                     ["path", "height"],

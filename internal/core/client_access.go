@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -12,6 +14,9 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
+
+// grantClientAccessOperation names grantClientAccess answers in core_idempotency.
+const grantClientAccessOperation = "grantClientAccess"
 
 // clientAccessRoutes mounts CORE-14 client portal access management.
 func (a *App) clientAccessRoutes(m *http.ServeMux) {
@@ -175,6 +180,23 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("contact_id", "contact_id is required"))
 		return
 	}
+	// A repeat with the same Idempotency-Key answers the first grant: no second
+	// temporary password and no second email.
+	idemKey := r.Header.Get("Idempotency-Key")
+	idemBody, err := json.Marshal(body)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if idemKey != "" && a.Pool != nil {
+		if res, ok, err := a.idemStored(r.Context(), p, grantClientAccessOperation, idemKey, idemBody); err != nil {
+			writeErr(w, err)
+			return
+		} else if ok {
+			writeJSON(w, res.Status, res.Body)
+			return
+		}
+	}
 	moduleGrant := p.ModuleID != "" && p.UserID.IsZero()
 	if moduleGrant {
 		id, err := domain.ParseID(string(body.ContactID))
@@ -261,9 +283,19 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	mailStatus := a.mailClientAccess(r.Context(), u.Email, temp)
 	_ = a.publish(r.Context(), p, "client_access.granted", "user", u.ID, "Client portal access granted")
-	writeJSON(w, http.StatusOK, map[string]any{
+	answer := map[string]any{
 		"user_id": u.ID, "created": created, "email": u.Email, "mail_status": mailStatus,
-	})
+	}
+	if idemKey != "" && a.Pool != nil {
+		// The grant is already made, so the answer is kept after it, not with it. A
+		// crash in between leaves no saved answer, and a repeat then sets a new password.
+		if _, _, err := a.idempotentTx(context.WithoutCancel(r.Context()), p, grantClientAccessOperation, idemKey, idemBody, func(context.Context) (idemResult, error) {
+			return idemResult{Status: http.StatusOK, Body: answer}, nil
+		}); err != nil {
+			log.Printf("client access: the answer for an Idempotency-Key was not saved: %v", err)
+		}
+	}
+	writeJSON(w, http.StatusOK, answer)
 }
 
 func (a *App) tempPasswordClientAccessJSON(w http.ResponseWriter, r *http.Request) {

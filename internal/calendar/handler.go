@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -28,7 +27,6 @@ type Handler struct {
 	// Layouts keeps each user's arrangement and named setups of the calendar pages;
 	// nil draws each page's default arrangement with no setup bar.
 	Layouts pagelayout.Layouts
-	idemMu  sync.Mutex
 }
 
 // NewHandler parses templates from fsys (web/templates/calendar). A nil fsys

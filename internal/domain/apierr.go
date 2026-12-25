@@ -19,6 +19,9 @@ const (
 	CodeRateLimited       = "rate_limited"
 	// CodeIdempotencyConflict is an Idempotency-Key reused with a different body.
 	CodeIdempotencyConflict = "idempotency_conflict"
+	// CodeRequestRunning is a refusal because an earlier request has not finished. Nothing
+	// changed, and the same call can be sent again.
+	CodeRequestRunning = "request_in_progress"
 	// CodeDuplicateEmail is an email address another user already has.
 	CodeDuplicateEmail = "duplicate_email"
 	// CodeFieldLocked is a field the caller's grant or capability does not let it set.
@@ -78,7 +81,7 @@ func (e *APIError) HTTPStatus() int {
 		return http.StatusNotFound
 	case CodeValidation, CodeRefundExceeds:
 		return http.StatusBadRequest
-	case CodeConflict, CodeMailNotConfigured, CodeAppendOnly, CodeIdempotencyConflict, CodeDuplicateEmail:
+	case CodeConflict, CodeMailNotConfigured, CodeAppendOnly, CodeIdempotencyConflict, CodeDuplicateEmail, CodeRequestRunning:
 		return http.StatusConflict
 	case CodeMergePending:
 		return http.StatusServiceUnavailable
@@ -141,6 +144,11 @@ func FieldLocked(field, message string) *APIError {
 // Conflict constructs a 409 error.
 func Conflict(message string) *APIError {
 	return &APIError{Code: CodeConflict, Message: message}
+}
+
+// RequestRunning is the retryable 409 for work an earlier request has not finished.
+func RequestRunning(message string) *APIError {
+	return &APIError{Code: CodeRequestRunning, Message: message}
 }
 
 // AppendOnly constructs a 409 error for a ledger or version that cannot change.

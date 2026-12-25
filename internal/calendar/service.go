@@ -100,6 +100,8 @@ type Service struct {
 	DeadlineHolders func(ctx context.Context, id domain.ID) ([]string, error)
 	// wmu serializes calendar writes in commit, so an undo never overwrites a later write.
 	wmu sync.Mutex
+	// idemMu serializes every Idempotency-Key request and the handover of saved requests.
+	idemMu sync.Mutex
 }
 
 // New checks the required dependencies and returns a service.

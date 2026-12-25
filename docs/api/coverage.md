@@ -578,6 +578,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `GET` | `/api/v1/matters/{matter_id}/payability` | `getMatterPayability` | required:getMatterPayability | admin, attorney, staff, client | matters:read |
 | payments | `GET` | `/api/v1/payments/consult-fees` | `getConsultFees` | required:getConsultFees | admin, attorney, staff, accountant | settings:read |
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/attach` | `attachOperatingIntakePayment` | required:attachOperatingIntakePayment | admin, attorney, staff | payments:write |
+| modules | `POST` | `/api/v1/intake-workflow-adoptions` | `adoptIntakeWorkflow` | required:adoptIntakeWorkflow | admin, attorney, staff | matters:write |
 | conflicts | `GET` | `/api/v1/matters/{matter_id}/conflict-audit-records` | `listConflictAuditRecords` | required:listConflictAuditRecords | admin, attorney, staff | conflicts:read, matters:read |
 | payments | `GET` | `/api/v1/operating/payments/{payment_id}` | `getOperatingIntakePayment` | required:getOperatingIntakePayment | admin, attorney, staff | payments:read |
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
@@ -649,4 +650,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 643.
+Operations: 644.

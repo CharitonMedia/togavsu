@@ -7186,6 +7186,70 @@ def _payments(api: Contract) -> None:
     operating["responses"]["409"] = {"description": "The fee changed, or the idempotency key conflicts or has an unconfirmed payment outcome.", "content": {"application/json": {"schema": {"oneOf": [{"$ref":"#/components/schemas/ConsultFeeChanged"}, {"type":"object", "properties":{"code":{"enum":["idempotency_conflict","payment_outcome_unknown"]}}, "required":["code"], "additionalProperties":True}]}}}}
     api.add("get", "/api/v1/payments/consult-fees", operation_id="getConsultFees", summary="Read consultation fees for every intake channel", description="Signed-in staff may read. Modules require settings:read and may use a delegated viewer or service principal. Public steps must list getConsultFees in public_operations. Admins must save whole-dollar fees of at least $1; blank and zero values are refused without changing saved amounts. Legacy blank fees saved before validation are null. A consultation charge needing a legacy blank fee returns consult_fee_unset: Set the consultation fee in Admin > Payments. When off, consultation charges return consult_fee_off before LawPay or a processor runs. Manual and bulk entries keep entered amounts. Consultation processor initialization uses the configured fee and completion keeps the authorized amount. Trust deposits and other payments keep their existing behavior. Currency is USD.", tag="Billing", features=["payments"], roles=BILLING, scopes=["settings:read"], response_schema=obj({"enabled":{"type":"boolean"},"standard_cents":{"type":["integer","null"]},"emergency_cents":{"type":["integer","null"]},"currency":{"type":"string","const":"usd"}},["enabled","standard_cents","emergency_cents","currency"]), extra_access={"module_delegation":"delegated_viewer_or_service_principal"})
     api.add("post", "/api/v1/operating/payments/{payment_id}/attach", operation_id="attachOperatingIntakePayment", summary="Attach an approved intake receipt to its matter", events=["payment.created","payment.completed"], description="Only the originating module with payments:write may attach its approved operating receipt. Delegated viewer and service principal supported. Matter and contact access apply. Repeating the same attachment returns the same payment. A different matter or contact returns 409. No new gateway charge. Requires Idempotency-Key.", tag="Billing", features=["payments"], roles=STAFF, scopes=["payments:write"], body_schema=obj({"matter_id":ident,"contact_id":ident},["matter_id","contact_id"]), response_schema=obj({"ok":{"type":"boolean"},"payment_id":ident,"lawpay_transaction_id":ident,"amount_cents":{"type":"integer"},"status":{"type":"string"}},["ok","payment_id","lawpay_transaction_id","amount_cents","status"]), extra_access={**MATTER,"module_delegation":"delegated_viewer_or_service_principal"})
+    saved_request = obj(
+        {
+            "method": {"type": "string", "description": "The saved request's HTTP method in capitals, like POST."},
+            "path": {"type": "string", "description": "The saved request's path under /api/v1/, with no query."},
+            "idempotency_key": {"type": "string", "maxLength": 200, "description": "The Idempotency-Key the request was sent with."},
+        },
+        ["method", "path", "idempotency_key"],
+    )
+    api.add(
+        "post",
+        "/api/v1/intake-workflow-adoptions",
+        operation_id="adoptIntakeWorkflow",
+        summary="Hand an unfinished intake's saved requests to another staff member",
+        description=(
+            "For a module finishing an intake that another staff member started. The core keeps each write's answer "
+            "under its Idempotency-Key and the person who sent it. This moves those saved requests from "
+            "original_user_id to the signed-in person, so that person's identical request replays the first answer "
+            "and makes no second record. A changed body is still a conflict, and the first person's repeat is "
+            "refused. Nothing else changes: no record gets a new creator or author, and no payment is touched. "
+            "Only a module token with a context token for a signed-in admin, attorney, or staff member may call "
+            "it, the module must list adoptIntakeWorkflow under staff_operations in its manifest, and it needs "
+            "matters:write. A client, an accountant, a person's own session or token, a module with no person, and "
+            "a public page's step get 403. Each saved request is named by its method, path, and Idempotency-Key. "
+            "Covered: POST /api/v1/contacts, contact-phones, contact-emails, contact-addresses, matters, "
+            "matter-parties, notes, events, client-access, payments, payments/processor-initializations, "
+            "operating/pay, operating/payments/{payment_id}/attach, and every write under /api/v1/calendar-events. "
+            "Only a request this module sent for original_user_id moves. A key that another module or another "
+            "person holds refuses the whole call with 403; payments and processor initializations can't show "
+            "that, so there such a key reads not_found. A key the core has no record of, or a route that saves no "
+            "answer, is reported not_found and does not stop the rest. The signed-in person must be able to open "
+            "every contact and matter the saved answers name, or the call gets 403. A request that is still "
+            "running refuses the call with 409 request_in_progress: send the same call again. All requests move "
+            "in one transaction, or none do. Sending the same body again gives the same answer and changes "
+            "nothing. One audit entry records the first person, the new person, and how many requests moved. It "
+            "holds no request bodies. requests holds 1 to 50 entries with no duplicates."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=STAFF,
+        scopes=["matters:write"],
+        body_schema=obj({"original_user_id": ident, "requests": {"type": "array", "minItems": 1, "maxItems": 50, "items": saved_request}}, ["original_user_id", "requests"]),
+        response_schema=obj(
+            {
+                "original_user_id": ident,
+                "user_id": {**ident, "description": "The signed-in person, who now holds the adopted requests."},
+                "adopted": {"type": "integer", "description": "How many of the requests this person now holds."},
+                "requests": {
+                    "type": "array",
+                    "items": obj(
+                        {
+                            "method": {"type": "string"},
+                            "path": {"type": "string"},
+                            "idempotency_key": {"type": "string"},
+                            "status": {"type": "string", "enum": ["adopted", "not_found"]},
+                        },
+                        ["method", "path", "idempotency_key", "status"],
+                    ),
+                },
+            },
+            ["original_user_id", "user_id", "adopted", "requests"],
+        ),
+        error_codes=["forbidden", "scope_denied", "validation", "conflict", "request_in_progress"],
+        extra_access={"module_delegation": "delegated_viewer"},
+    )
     attach = api.spec["paths"]["/api/v1/operating/payments/{payment_id}/attach"]["post"]
     attach["parameters"] = [{"name":"Idempotency-Key", "in":"header", "required":True, "schema":{"type":"string"}} if parameter.get("$ref", "").endswith("/idempotencyKey") else parameter for parameter in attach["parameters"]]
     api.add("get", "/api/v1/matters/{matter_id}/conflict-audit-records", operation_id="listConflictAuditRecords", summary="Read sealed No-Go audit records and appended login attempts", description="Only attorneys get conflict_reason; every other role gets [redacted]. Staff can read refund outcomes and errors. Sealed records never change, except that rejected sign-ins by the deactivated No-Go Client account are appended.", tag="Practice", features=["conflicts"], roles=STAFF, scopes=["conflicts:read", "matters:read"], paginate=True, response_schema=result, extra_access={**MATTER, "module_delegation":"delegated_viewer"})
