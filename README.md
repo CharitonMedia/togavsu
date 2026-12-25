@@ -58,15 +58,21 @@ Follow [the install guide](docs/release/INSTALL.md), or have Claude Code or Code
 
 ## Modules: install ours or build one
 
-Anyone can build a module. An admin adds the maker's signing key under Administrative > Modules and marketplace, then installs the signed package from a file. Chariton Media's modules are free, and their key is already trusted.
+Anyone can build a module and [publish it on the Togavsu marketplace](https://marketplace.togavsu.com/publish). A module installed from the marketplace needs no key step. The maker's signing key only has to be added by hand, under Administrative > Modules and marketplace, when the module is installed from a file. Chariton Media's modules are free, and their key is already trusted.
 
 Modules add features such as email, a client portal, intake, and QuickBooks sync. Each signed release of the core carries every module's signed package as `<id>.signed.json`, matched to that core version. Each package is also attached to its own release in its `CharitonMedia/togavsu-<module>` repository. A source build has no signed packages, so it runs without modules until a signed release is out.
 
-To install a module once a signed release is listed:
+Modules install from Administrative > Modules and marketplace. A new install looks for them on the public Togavsu marketplace, <https://marketplace.togavsu.com>, with no setup:
 
-1. Download its `<id>.signed.json` from the core release page.
-2. Open Administrative > Modules and marketplace. Under **Install from a file**, pick the file and click **Install**.
+1. Open Administrative > Modules and marketplace and search the marketplace.
+2. Click **Install** on the module you want.
 3. Approve each permission it asks for, then click **Save decisions**. A required permission you decline cancels the install.
+
+The second way is from a file, for a server that can't reach the marketplace or a module that isn't listed there:
+
+1. Download the module's `<id>.signed.json` from the core release page.
+2. Open Administrative > Modules and marketplace. Under **Install from a file**, pick the file and click **Install**.
+3. Approve its permissions the same way.
 
 ## Apache-2.0: free to self-host or host commercially
 

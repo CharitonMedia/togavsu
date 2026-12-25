@@ -89,6 +89,7 @@ func (s *Server) Handler() http.Handler {
 	// Pages.
 	m.HandleFunc("GET /{$}", s.pageSearch)
 	m.HandleFunc("GET /listings/{listing_id}", s.pageListing)
+	m.HandleFunc("GET /publish", s.pagePublish)
 	m.HandleFunc("GET /operator", s.pageOperator)
 	m.HandleFunc("POST /operator/login", s.formLogin)
 	m.HandleFunc("POST /operator/logout", s.formLogout)
@@ -571,6 +572,24 @@ func (s *Server) pageSearch(w http.ResponseWriter, r *http.Request) {
 		listings = append(listings, searchListing{Listing: l, Disclaimer: ProviderDisclaimer(l.Author)})
 	}
 	s.render(w, http.StatusOK, "search.html", map[string]any{"Q": q, "Listings": listings, "Notice": shared.Notice, "FlagWarning": shared.FlagWarning})
+}
+
+// ModuleKitGuide is the author's guide the publish page links to.
+const ModuleKitGuide = "https://github.com/CharitonMedia/togavsu/blob/main/docs/modules/MODULE-KIT.md"
+
+// pagePublish tells an author how to publish here. It is public and reads only config:
+// the publish command names public_url, and the fee step shows only when a fee is due.
+func (s *Server) pagePublish(w http.ResponseWriter, _ *http.Request) {
+	cfg := s.M.config()
+	market := strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/")
+	data := map[string]any{"Guide": ModuleKitGuide, "Notice": shared.Notice, "Market": market, "HasAddress": market != "", "Fee": ""}
+	if market == "" {
+		data["Market"] = "<this marketplace's address>"
+	}
+	if cfg.FeeMode != "off" && cfg.AuthorFeeCents > 0 {
+		data["Fee"] = strings.ToUpper(cfg.AuthorFeeCurrency) + " " + formatMajorMinor(cfg.AuthorFeeCents, cfg.CentsPerMajorUnit)
+	}
+	s.render(w, http.StatusOK, "publish.html", data)
 }
 
 func (s *Server) pageListing(w http.ResponseWriter, r *http.Request) {

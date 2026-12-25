@@ -138644,10 +138644,10 @@
       "key": "modules.marketplace_address",
       "type": "string",
       "tab": "modules",
-      "default": "togavsu-marketplace",
+      "default": "https://marketplace.togavsu.com",
       "secret": false,
       "locked": false,
-      "help": "Where Togavsu looks for modules. Enter an https address. For the marketplace that runs beside Togavsu, enter http://togavsu-marketplace:8090; it installs only modules signed by your trusted local keys. The starting value, togavsu-marketplace, isn't an address, so no marketplace is used until you enter one."
+      "help": "Where Togavsu looks for modules. It starts at the public Togavsu marketplace. To use another one, enter its https address. For a marketplace that runs beside Togavsu, enter http://togavsu-marketplace:8090; it installs only modules signed by your trusted local keys."
     },
     {
       "key": "modules.alert_check",

@@ -1,0 +1,20 @@
+{{template "head" "Publish a module"}}
+<h1>Publish a module</h1>
+<p>Anyone can publish a module here. Publishing is done from the command line with the Togavsu module kit. The <a href="{{.Guide}}" rel="noopener noreferrer">module kit guide</a> covers each step in full.</p>
+<p class="notice">{{.Notice}}</p>
+<ol>
+<li><strong>Build the module with the module kit.</strong> The kit's <code>check</code> command tells you what a package still needs before a firm can install it.</li>
+<li><strong>Push the container image to a public registry.</strong> Put the image name and its real digest in the manifest. The scan pulls the image from there, and it rejects an image it can't pull or whose digest doesn't match.</li>
+<li><strong>Make a signing key.</strong> A key file is any 32 random bytes in base64. Keep it out of your repository, and use the same key for later versions.
+<pre class="key">openssl rand -base64 32 &gt; signing.key</pre></li>
+<li><strong>Package the module.</strong> This checks the package and signs it with your key.
+<pre class="key">togavsu-module package -installable -dir package -key signing.key -out my-module.signed.json</pre></li>
+<li><strong>Publish it to this marketplace.</strong> The command creates your author account if you don't have one, registers and proves your key, and uploads the signed file. The password needs at least 12 characters.
+<pre class="key" id="publish-command">togavsu-module publish -market {{.Market}} -key signing.key -name "Your Name" -email you@example.com -password-file password.txt my-module.signed.json</pre>
+{{if not .HasAddress}}<p>The operator hasn't set this marketplace's public address. Use the address you reached this page at.</p>{{end}}</li>
+<li><strong>Verify your email address.</strong> The marketplace emails you a link. Open it, then run the publish command again if it was refused with <code>email_unverified</code>.</li>
+{{if .Fee}}<li id="author-fee"><strong>Pay the author registration fee.</strong> The fee is {{.Fee}}, paid once for each author. If publishing is refused with <code>fee_unpaid</code>, pay the fee and run the publish command again. The module kit guide shows how to get the checkout link.</li>
+{{end}}<li><strong>Wait for the scan.</strong> A new upload reads <code>pending scan</code>. The module is listed once its scan passes. A flagged result is listed with a warning, and a rejected one is never listed.</li>
+</ol>
+<p><code>togavsu-module</code> is short for <code>go run github.com/CharitonMedia/togavsu/cmd/togavsu-module</code>.</p>
+{{template "foot"}}

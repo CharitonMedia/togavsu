@@ -60,6 +60,8 @@ def main(base, state_file, pkg, pub):
         state = json.load(f)
     c = Client(base, state["cookies"])
     c.csrf = state["csrf"]
+    # A test never calls the public marketplace: clear the address before any install.
+    c.must(200, "PATCH", "/api/v1/settings/modules.marketplace_address", {"value": ""})
     with open(pub) as f:
         c.must(201, "POST", "/api/v1/trusted-signing-keys", {"name": "Compose sample key", "public_key_pem": f.read()})
     status, doc = upload(c, "/api/v1/modules", pkg)

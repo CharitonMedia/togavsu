@@ -10,15 +10,18 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // Client errors. A caller maps them to API errors; none of them means a module is unsafe.
 var (
 	// ErrNotConfigured: modules.marketplace_address is not an https URL (or http on a
-	// loopback host or the compose service name togavsu-marketplace).
+	// loopback host or the compose service name togavsu-marketplace). A test binary
+	// gets it for the public marketplace too (see Client.base).
 	ErrNotConfigured = errors.New("marketplace address is not configured")
 	// ErrUnavailable: the marketplace could not be reached or answered with nonsense.
 	ErrUnavailable = errors.New("unavailable")
@@ -80,7 +83,7 @@ func httpHostAllowed(host string) bool {
 // TrustsMarketplaceKeys reports whether marketplace-published signing keys may be
 // fetched and used to verify installs for addr. Only plain http to togavsu-marketplace
 // loses that trust (only trusted local keys verify there). Every other address keeps
-// today's behavior: https and loopback fetch and trust keys, and an empty, placeholder
+// today's behavior: https and loopback fetch and trust keys, and an empty
 // or refused address keeps and trusts the last cached keys.
 //
 // ponytail: ceiling: over http://togavsu-marketplace listings, packages and alerts are
@@ -98,6 +101,25 @@ func IsComposeMarketplaceHTTP(addr string) bool {
 	return err == nil && u.Scheme == "http" && u.Hostname() == ComposeMarketplaceHost
 }
 
+// base is the address one call goes to. A test binary never calls the public
+// marketplace: the default address reads there as not configured, so a test that
+// browses or installs has to set the address of its own test server.
+func (c *Client) base(ctx context.Context) (*url.URL, error) {
+	u, err := BaseURL(c.Address(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if testing.Testing() && isPublicMarketplace(u) {
+		return nil, ErrNotConfigured
+	}
+	return u, nil
+}
+
+func isPublicMarketplace(u *url.URL) bool {
+	public, err := url.Parse(domain.MarketplaceAddress)
+	return err == nil && strings.EqualFold(u.Hostname(), public.Hostname())
+}
+
 func (c *Client) do(ctx context.Context, path string, q url.Values, dst any) error {
 	return c.read(ctx, path, q, fixed.MaxResponseBytes, dst)
 }
@@ -109,7 +131,7 @@ func (c *Client) read(ctx context.Context, path string, q url.Values, limit int6
 	if c == nil || c.Address == nil {
 		return ErrNotConfigured
 	}
-	base, err := BaseURL(c.Address(ctx))
+	base, err := c.base(ctx)
 	if err != nil {
 		return err
 	}

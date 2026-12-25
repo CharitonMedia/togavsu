@@ -17,7 +17,8 @@ var ErrListedConflict = errors.New("modulekit: that version is already listed wi
 
 // PublishRequest is one author's submission of signed package files to a marketplace.
 type PublishRequest struct {
-	// Market is the marketplace base URL (http://127.0.0.1:8090 or http://togavsu-marketplace:8090).
+	// Market is the marketplace base URL (https://marketplace.togavsu.com, or for a dry
+	// run http://127.0.0.1:8090 or http://togavsu-marketplace:8090).
 	Market string
 	// Priv is the author's Ed25519 signing key.
 	Priv ed25519.PrivateKey

@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 func testPackage(t *testing.T, id, version string, perms ...any) []byte {
@@ -283,9 +285,9 @@ func TestClientStatuses(t *testing.T) {
 	if err := c.do(ctx, "/v1/broken", nil, &x); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("broken body: %v", err)
 	}
-	none := &Client{Address: func(context.Context) string { return "togavsu-marketplace" }}
+	none := &Client{Address: func(context.Context) string { return "" }}
 	if _, err := none.Listings(ctx, ""); !errors.Is(err, ErrNotConfigured) {
-		t.Errorf("sentinel address: %v", err)
+		t.Errorf("empty address: %v", err)
 	}
 	srv.Close()
 	if _, err := c.Listings(ctx, ""); !errors.Is(err, ErrUnavailable) {
@@ -304,3 +306,46 @@ func TestAlertPeriodAndWarning(t *testing.T) {
 		t.Fatal("applies")
 	}
 }
+
+// TestDefaultAddressIsThePublicMarketplace: a new install starts at the public
+// marketplace, a valid https address whose published keys are trusted.
+func TestDefaultAddressIsThePublicMarketplace(t *testing.T) {
+	if domain.MarketplaceAddress != "https://marketplace.togavsu.com" {
+		t.Fatalf("default address %q", domain.MarketplaceAddress)
+	}
+	u, err := BaseURL(domain.MarketplaceAddress)
+	if err != nil || u.Scheme != "https" || !TrustsMarketplaceKeys(domain.MarketplaceAddress) || IsComposeMarketplaceHTTP(domain.MarketplaceAddress) {
+		t.Fatalf("default address %v %v", u, err)
+	}
+}
+
+// TestNoTestCallsThePublicMarketplace: in a test binary every call to the public
+// marketplace is refused as not configured before a request is made, whatever the path
+// or letter case of the address. dial fails the test if a connection is tried.
+func TestNoTestCallsThePublicMarketplace(t *testing.T) {
+	ctx := context.Background()
+	dial := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("a test called %s", r.URL)
+		return nil, errors.New("refused")
+	})}
+	for _, addr := range []string{domain.MarketplaceAddress, domain.MarketplaceAddress + "/", "https://MARKETPLACE.togavsu.com/mirror", "https://marketplace.togavsu.com:443"} {
+		c := &Client{Address: func(context.Context) string { return addr }, HTTP: dial}
+		calls := map[string]func() error{
+			"listings": func() error { _, err := c.Listings(ctx, ""); return err },
+			"listing":  func() error { _, err := c.Listing(ctx, "matter-clock"); return err },
+			"package":  func() error { _, err := c.Package(ctx, "matter-clock", "1.0.0"); return err },
+			"alerts":   func() error { _, err := c.Alerts(ctx, []string{"matter-clock"}, time.Time{}); return err },
+			"keys":     func() error { _, err := c.SigningKeys(ctx); return err },
+			"report":   func() error { _, err := c.Report(ctx, "matter-clock", "1.0.0", "synthetic"); return err },
+		}
+		for name, call := range calls {
+			if err := call(); !errors.Is(err, ErrNotConfigured) {
+				t.Errorf("%s at %s: %v", name, addr, err)
+			}
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

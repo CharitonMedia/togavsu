@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// Patrick approved this wording on Dec 5, 2026. The staff shell shows it on every page
-// until the browser closes it, and the release notes open with the longer notice.
+// The staff shell shows this on every page until the browser closes it, and the release
+// notes open with the longer notice.
 const betaBanner = "Beta: expect some bugs and changes. Back up before every update."
 
 func TestShellCarriesBetaNotice(t *testing.T) {

@@ -104,6 +104,9 @@ type Config struct {
 	// in process. Production leaves them nil.
 	ModuleRuntime modules.Runtime
 	ModuleBackups modules.Backups
+	// MarketplaceHTTP is the HTTP client for marketplace calls. Nil is the default
+	// client; a test gives one that trusts its local https marketplace's certificate.
+	MarketplaceHTTP *http.Client
 	// HelpFiles overrides the files service behind help images and videos (tests).
 	HelpFiles help.Files
 	// CalendarProviders signs in to each outside calendar service by name
@@ -546,7 +549,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	// The module runtime and the marketplace serve beside the other domains, ahead of
 	// practice, which answers the rest.
-	ext, err := app.openMarketplace(now)
+	ext, err := app.openMarketplace(now, cfg.MarketplaceHTTP)
 	if err != nil {
 		return fail(err)
 	}

@@ -22,7 +22,7 @@ func (c *Client) Report(ctx context.Context, module, version, reason string) (ma
 	if c == nil || c.Address == nil {
 		return nil, ErrNotConfigured
 	}
-	base, err := BaseURL(c.Address(ctx))
+	base, err := c.base(ctx)
 	if err != nil {
 		return nil, err
 	}

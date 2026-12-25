@@ -580,6 +580,15 @@ func extCalendarModule(t *testing.T) (http.Handler, *[]http.Header) {
 // operator call helper and the author's private key.
 func publishSample(t *testing.T) (string, func(method, path, token string, body any) (int, []byte), ed25519.PrivateKey) {
 	t.Helper()
+	market, call, priv := publishSampleOn(t, httptest.NewServer)
+	return market.URL, call, priv
+}
+
+// publishSampleOn is publishSample on the server start makes (httptest.NewServer for
+// plain http, httptest.NewTLSServer for https). It returns the server, whose Client
+// trusts its certificate.
+func publishSampleOn(t *testing.T, start func(http.Handler) *httptest.Server) (*httptest.Server, func(method, path, token string, body any) (int, []byte), ed25519.PrivateKey) {
+	t.Helper()
 	cfg := service.Defaults()
 	// Synthetic mail and registry fixtures retain the real verification gate.
 	cfg.SMTPHost = "smtp.example.test"
@@ -596,7 +605,7 @@ func publishSample(t *testing.T) (string, func(method, path, token string, body 
 	if err != nil {
 		t.Fatal(err)
 	}
-	market := httptest.NewServer(srv.Handler())
+	market := start(srv.Handler())
 	t.Cleanup(market.Close)
 	call := func(method, path, token string, body any) (int, []byte) {
 		t.Helper()
@@ -606,7 +615,7 @@ func publishSample(t *testing.T) (string, func(method, path, token string, body 
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
-		res, err := http.DefaultClient.Do(req)
+		res, err := market.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -638,10 +647,48 @@ func publishSample(t *testing.T) (string, func(method, path, token string, body 
 	if code, b := call("POST", "/v1/authors/me/packages", tok.Token, map[string]any{"package_base64": base64.StdEncoding.EncodeToString(pkg), "signature": marketplace.Sign(priv, pkg), "key_id": k.KeyID}); code != http.StatusAccepted {
 		t.Fatalf("publish: %d %s", code, b)
 	}
-	return market.URL, call, priv
+	return market, call, priv
 }
 
 const extOperatorToken = "synthetic-operator-token-0123456789abcdef"
+
+// TestExtensionsHTTPSMarketplaceNeedsNoKey: a new install's address is the public
+// marketplace, which a test never calls. With the address saved as a local https test
+// marketplace, an admin browses, installs and approves permissions with no trusted
+// local key: the key the marketplace publishes over https verifies the package.
+func TestExtensionsHTTPSMarketplaceNeedsNoKey(t *testing.T) {
+	market, _, _ := publishSampleOn(t, httptest.NewTLSServer)
+	if !strings.HasPrefix(market.URL, "https://") {
+		t.Fatalf("test marketplace is not https: %s", market.URL)
+	}
+	x := newExt(t, func(c *Config) { c.MarketplaceHTTP = market.Client() })
+
+	// The default is the public marketplace. This test binary refuses to call it, so the
+	// tab reports it unreachable and the local server stays the only one ever reached.
+	if got := str(t, x.admin.must(http.StatusOK, "GET", "/api/v1/settings/modules.marketplace_address", nil).json, "value"); got != domain.MarketplaceAddress {
+		t.Fatalf("default marketplace address %q", got)
+	}
+	if tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil); !strings.Contains(tab.body, "The marketplace isn't reachable at https://marketplace.togavsu.com.") || strings.Contains(tab.body, `id="listing-matter-clock"`) {
+		t.Fatalf("a test reached past the default address: %s", tab.body)
+	}
+
+	// A saved address wins over the default.
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": market.URL})
+	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	if !strings.Contains(tab.body, `id="listing-matter-clock"`) || !strings.Contains(tab.body, ">Install<") || strings.Contains(tab.body, "The marketplace isn't reachable") {
+		t.Fatalf("browse over https: %s", tab.body)
+	}
+	if _, problem := x.tabForm(x.admin, "install-listing", url.Values{"listing_id": {"matter-clock"}, "version": {"1.0.0"}}, nil); problem != "" {
+		t.Fatalf("install over https: %s", problem)
+	}
+	x.approveOnTab("matter-clock")
+	if x.count(`SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND source = 'marketplace' AND enabled = 1`) != 1 {
+		t.Fatal("the marketplace install did not run")
+	}
+	if n := x.count(`SELECT COUNT(*) FROM core.trusted_signing_keys`); n != 0 {
+		t.Fatalf("the install needed %d trusted local key(s)", n)
+	}
+}
 
 // TestExtensionsMarketplaceAlerts is the marketplace-alerts phase case (AC-015) against
 // the real marketplace service: browsing from the admin tab, a flag's warning on the
