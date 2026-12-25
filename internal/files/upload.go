@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
@@ -384,7 +385,9 @@ func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publ
 	if in.UploadID == "" {
 		return FileView{}, domain.Invalid("upload_id", "upload_id is required; stage the file upload before publishing")
 	}
-	u, err := s.ownUpload(ctx, p, in.UploadID, false)
+	// Inside a caller's transaction the upload row is locked before its status is read
+	// (inTx), so a publish that lost the race never gets as far as writing rows.
+	u, err := s.ownUpload(ctx, p, in.UploadID, s.inTx(ctx))
 	if err != nil {
 		return FileView{}, err
 	}
@@ -488,7 +491,15 @@ func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publ
 
 // AddUploadedVersion is addFileVersion: a staged upload becomes the next version.
 func (s *Service) AddUploadedVersion(ctx context.Context, p domain.Principal, fileID, uploadID domain.ID) (VersionView, error) {
-	u, err := s.ownUpload(ctx, p, uploadID, false)
+	locked := s.inTx(ctx)
+	if locked {
+		// saveVersion locks the file and then claims the upload. Taking the two rows in
+		// that order here keeps this from deadlocking with a save outside a transaction.
+		if _, err := s.st.lockFile(ctx, fileID); err != nil && !errors.Is(err, repository.ErrNotFound) {
+			return VersionView{}, err
+		}
+	}
+	u, err := s.ownUpload(ctx, p, uploadID, locked)
 	if err != nil {
 		return VersionView{}, err
 	}
@@ -519,6 +530,15 @@ func (s *Service) AddUploadedVersion(ctx context.Context, p domain.Principal, fi
 	}
 	s.removeStaged(ctx, u.ID)
 	return v, nil
+}
+
+// inTx reports whether ctx already carries a transaction that this call would join.
+// There, a lost claim (errUploadTaken) cannot undo the file and version rows written
+// before it: they would commit with the caller's transaction, pointing at bytes that
+// create has already dropped. So a publish inside a transaction locks the upload row
+// first, as PublishBatch does, and waits for the other publish to finish.
+func (s *Service) inTx(ctx context.Context) bool {
+	return audit.Tx(ctx, s.st.pool) != nil
 }
 
 // errUploadTaken aborts a publish whose upload another publish already took.

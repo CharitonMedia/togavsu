@@ -627,3 +627,109 @@ func TestEmailFilingInterruptedAfterEveryStepFilesEachPartOnce(t *testing.T) {
 		}
 	}
 }
+
+// staged is an upload of data on the matter that is complete and not yet published.
+func (d *docs) staged(c *client, matter, name string, data []byte) string {
+	d.t.Helper()
+	up := c.must(http.StatusCreated, "POST", "/api/v1/file-uploads", map[string]any{"file_name": name, "matter_id": matter, "size_bytes": len(data), "media_type": "text/plain", "sha256": sha(data)})
+	upload := str(d.t, up.json, "id")
+	if r := c.raw("PUT", "/api/v1/file-uploads/"+upload, data, "Content-Type", "application/octet-stream", "Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(data)-1, len(data))); r.code != http.StatusOK {
+		d.t.Fatalf("chunk: %d %s", r.code, r.body)
+	}
+	c.must(http.StatusOK, "POST", "/api/v1/file-uploads/"+upload+"/complete", map[string]any{})
+	return upload
+}
+
+// publishRaceRounds is how many uploads each race test publishes twice at once. One
+// round does not always interleave the two publishes.
+const publishRaceRounds = 12
+
+// bothAtOnce sends the same request twice together, once under each key; an empty key
+// sends no Idempotency-Key. Both must answer 201 with the same id, which it returns.
+func (d *docs) bothAtOnce(method, path string, body map[string]any, keys [2]string) string {
+	d.t.Helper()
+	var out [2]resp
+	var wg sync.WaitGroup
+	for i, key := range keys {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if key == "" {
+				out[i] = d.staff.do(method, path, body)
+				return
+			}
+			out[i] = d.staff.do(method, path, body, "Idempotency-Key", key)
+		}()
+	}
+	wg.Wait()
+	for i, r := range out {
+		if r.code != http.StatusCreated {
+			d.t.Fatalf("%s %s with key %q: %d %s", method, path, keys[i], r.code, r.body)
+		}
+	}
+	first, second := str(d.t, out[0].json, "id"), str(d.t, out[1].json, "id")
+	if first != second {
+		d.t.Fatalf("%s %s answered %s under key %q and %s under key %q", method, path, first, keys[0], second, keys[1])
+	}
+	return first
+}
+
+// publishRaceKeys are the pairs of callers that publish one upload at once: two
+// different keys, and one key against no key.
+func publishRaceKeys(round int) map[string][2]string {
+	return map[string][2]string{
+		"two keys":         {fmt.Sprintf("race-%d/a", round), fmt.Sprintf("race-%d/b", round)},
+		"a key and no key": {fmt.Sprintf("race-%d/c", round), ""},
+		"no key and a key": {"", fmt.Sprintf("race-%d/d", round)},
+	}
+}
+
+// TestPublishFileOfOneUploadAtOnceMakesOneReadableFile: one staged upload published by
+// two requests at once, at least one of them with an Idempotency-Key, makes one file
+// with one version whose bytes download, and both requests get that file.
+func TestPublishFileOfOneUploadAtOnceMakesOneReadableFile(t *testing.T) {
+	d := newDocs(t)
+	matter, _ := d.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
+	files := 0
+	for round := range publishRaceRounds {
+		for name, keys := range publishRaceKeys(round) {
+			data := []byte(fmt.Sprintf("A synthetic letter published twice at once, round %d, %s.\n", round, name))
+			upload := d.staged(d.staff, matter, "letter.txt", data)
+			file := d.bothAtOnce("POST", "/api/v1/files", map[string]any{"upload_id": upload, "matter_id": matter, "name": "letter.txt"}, keys)
+			files++
+			if n := d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter); n != files {
+				t.Fatalf("round %d, %s: files on the matter = %d, want %d", round, name, n, files)
+			}
+			if n := d.count(`SELECT count(*) FROM file_versions WHERE file_id = $1`, file); n != 1 {
+				t.Fatalf("round %d, %s: versions of the file = %d, want 1", round, name, n)
+			}
+			version := str(t, d.staff.must(http.StatusOK, "GET", "/api/v1/files/"+file, nil).json, "current_version_id")
+			if code, got := d.download(d.staff, file, version); code != http.StatusOK || string(got) != string(data) {
+				t.Fatalf("round %d, %s: download = %d %q, want the published bytes", round, name, code, got)
+			}
+		}
+	}
+}
+
+// TestAddFileVersionOfOneUploadAtOnceMakesOneReadableVersion is the same race on
+// addFileVersion: one new version whose bytes download, and both requests get it.
+func TestAddFileVersionOfOneUploadAtOnceMakesOneReadableVersion(t *testing.T) {
+	d := newDocs(t)
+	matter, _ := d.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
+	file := str(t, d.upload(d.staff, matter, "letter.txt", "text/plain", []byte("The first version.\n"), nil), "id")
+	versions := 1
+	for round := range publishRaceRounds {
+		for name, keys := range publishRaceKeys(round) {
+			data := []byte(fmt.Sprintf("A synthetic version added twice at once, round %d, %s.\n", round, name))
+			upload := d.staged(d.staff, matter, "letter.txt", data)
+			version := d.bothAtOnce("POST", "/api/v1/files/"+file+"/versions", map[string]any{"upload_id": upload}, keys)
+			versions++
+			if n := d.count(`SELECT count(*) FROM file_versions WHERE file_id = $1`, file); n != versions {
+				t.Fatalf("round %d, %s: versions of the file = %d, want %d", round, name, n, versions)
+			}
+			if code, got := d.download(d.staff, file, version); code != http.StatusOK || string(got) != string(data) {
+				t.Fatalf("round %d, %s: download = %d %q, want the added bytes", round, name, code, got)
+			}
+		}
+	}
+}
