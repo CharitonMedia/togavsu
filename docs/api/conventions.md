@@ -46,7 +46,7 @@ Every signed-in admin, attorney, and staff user sees every matter. An accountant
 `x-togavsu-access.access_inherits` marks the operations that take their access from another record, and names it:
 
 - `matter` hides a record whose matter the caller can't read.
-- `file` hides a record whose file sits on a matter the caller can't read, and also hides an attorney-only file from staff. Every file read and write uses `file`, including rename, move, status, trash, versions, locks, editor runs, and conversions.
+- `file` hides a record whose file sits on a matter the caller can't read, and also hides an attorney-only file from a caller who can't read it ([Attorney-only data](#attorney-only-data)). Every file read and write uses `file`, including rename, move, status, trash, versions, locks, editor runs, and conversions.
 - `underlying_record` is on `getNavContext`: each sidebar badge counts only records the viewer can read.
 
 A bulk write checks every record it names first. One inaccessible matter fails the whole request with `not_found` before any row is written.

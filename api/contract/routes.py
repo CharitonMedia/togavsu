@@ -3660,8 +3660,8 @@ def _files(api: Contract) -> None:
         description=(
             "Sets attorney_only, shared_with_client, category, document type, matter, or contact without adding a version. A "
             "person with files:write may change a field another person locked; Doc Tender and other automated "
-            "actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get "
-            "not_found for an attorney-only file. Moving the file to another matter "
+            "actors get field_locked. Rename and move change the name and folder. The edit is audited. A caller who "
+            "can't read an attorney-only file gets not_found. Moving the file to another matter "
             "needs access to both matters, and a flag in the request can't stand in for that check. A move to another "
             "matter sets shared_with_client to false, even when the request sets it to true. A record file "
             "can't move to another matter (conflict); one with no matter yet can be filed on one once. record "
@@ -3737,7 +3737,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/history",
         operation_id="historyFile",
         summary="File edit and version history",
-        description="Field edits and version saves for this file, newest first. Anyone at the firm who can read the file can read its history; a client is refused with forbidden. The admin audit log is separate. Attorney-only values are redacted. Staff get not_found for an attorney-only file.",
+        description="Field edits and version saves for this file, newest first. Anyone at the firm who can read the file can read its history; a client is refused with forbidden. The admin audit log is separate. Attorney-only values are redacted. A caller who can't read an attorney-only file gets not_found.",
         tag="Files",
         features=["files", "edit-history"],
         roles=BILLING,
@@ -4233,7 +4233,7 @@ def _files(api: Contract) -> None:
         description=(
             "Creates a new file in the requested format and a conversion_of link to the source, and returns both. "
             "The new file's first version emits file.version_created after the commit. A failed conversion writes "
-            "no file and emits nothing. Staff get not_found for an attorney-only source."
+            "no file and emits nothing. A caller who can't read an attorney-only source gets not_found."
         ),
         tag="Editor",
         features=["conversions"],
