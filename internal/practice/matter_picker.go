@@ -213,8 +213,8 @@ func (s *Service) clientNameMatters(q []byte) map[domain.ID]bool {
 
 // clientName is the name of the matter's client that clientBefore puts first: its primary
 // client, or, when none is primary, the client added first. Empty when it has no client.
-// The store gives parties in no set order, so the choice must not hang on that order, or
-// the client a picker shows could change from one search to the next.
+// The choice is made here by rule, not by a party's place in the store's list, so the
+// client a picker shows cannot change from one search to the next.
 func (s *Service) clientName(ctx context.Context, matter domain.ID) string {
 	parties := s.db.Parties(matter, domain.ID(""))
 	var pick *domain.MatterParty

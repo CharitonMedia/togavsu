@@ -1,11 +1,137 @@
 package practice
 
-import "github.com/CharitonMedia/togavsu/internal/domain"
+import (
+	"cmp"
+	"slices"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// orderKey is a row's place in a list: by creation time, then id. Memory keeps its rows in
+// maps, and a map ranges in a different order every time, so each list it hands out is put
+// in this order first. API lists show it, and callers take the first row that fits.
+type orderKey struct {
+	// late puts a row behind the others whatever its time: a party that is not primary.
+	late bool
+	at   time.Time
+	id   domain.ID
+	// i is the row's position before the sort.
+	i int
+}
+
+func (a orderKey) compare(b orderKey) int {
+	if a.late != b.late {
+		if b.late {
+			return -1
+		}
+		return 1
+	}
+	if c := a.at.Compare(b.at); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.id, b.id)
+}
+
+func created(m *domain.Meta) orderKey { return orderKey{at: m.CreatedAt, id: m.ID} }
+
+// partyKey lists primary parties first, then by creation time, then id.
+func partyKey(r *domain.MatterParty) orderKey {
+	return orderKey{late: !r.Primary, at: r.CreatedAt, id: r.ID}
+}
+
+// ordered returns the rows keep passes (nil passes every row) in key order, nil when there
+// are none. It sorts the keys and then copies each row once: a matter or contact is too
+// large to move around in a sort (AC-017).
+func ordered[K comparable, T any](rows map[K]T, keep func(*T) bool, key func(*T) orderKey) []T {
+	var vals []T
+	var keys []orderKey
+	if keep == nil {
+		vals, keys = make([]T, 0, len(rows)), make([]orderKey, 0, len(rows))
+	}
+	for _, r := range rows {
+		vals = append(vals, r)
+		row := &vals[len(vals)-1]
+		if keep != nil && !keep(row) {
+			vals = vals[:len(vals)-1]
+			continue
+		}
+		k := key(row)
+		k.i = len(keys)
+		keys = append(keys, k)
+	}
+	if len(vals) == 0 {
+		return nil
+	}
+	if len(vals) == 1 {
+		return vals
+	}
+	slices.SortFunc(keys, orderKey.compare)
+	out := make([]T, len(vals))
+	for i, k := range keys {
+		out[i] = vals[k.i]
+	}
+	return out
+}
+
+// orderedIDs is the ids of rows in key order, for a list Memory keeps between writes.
+func orderedIDs[T any](rows map[domain.ID]T, key func(*T) orderKey) []domain.ID {
+	keys := make([]orderKey, 0, len(rows))
+	for _, r := range rows {
+		keys = append(keys, key(&r))
+	}
+	slices.SortFunc(keys, orderKey.compare)
+	out := make([]domain.ID, len(keys))
+	for i, k := range keys {
+		out[i] = k.id
+	}
+	return out
+}
+
+// matterOrder is every matter's id in list order, built if a write dropped it. The caller
+// holds m.mu.
+func (m *Memory) matterOrder() []domain.ID {
+	if m.matterIDs == nil {
+		m.matterIDs = orderedIDs(m.matters, func(r *domain.Matter) orderKey { return created(&r.Meta) })
+	}
+	return m.matterIDs
+}
+
+// contactOrder is matterOrder for contacts.
+func (m *Memory) contactOrder() []domain.ID {
+	if m.contactIDs == nil {
+		m.contactIDs = orderedIDs(m.contacts, func(r *domain.Contact) orderKey { return created(&r.Meta) })
+	}
+	return m.contactIDs
+}
+
+// inOrder is every row of rows, in the order of ids. It is never nil: these lists are
+// serialized as JSON arrays.
+func inOrder[T any](rows map[domain.ID]T, ids []domain.ID) []T {
+	out := make([]T, 0, len(ids))
+	for _, id := range ids {
+		if r, ok := rows[id]; ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// sortChildren puts each parent's child ids in key order.
+func sortChildren(index map[domain.ID][]domain.ID, key func(domain.ID) orderKey) {
+	for _, ids := range index {
+		if len(ids) > 1 {
+			slices.SortFunc(ids, func(a, b domain.ID) int { return key(a).compare(key(b)) })
+		}
+	}
+}
 
 // childIndex maps a contact or matter to the ids of its child rows, so a screen that
 // asks for every contact's phones or every matter's parties does not scan the whole
-// collection once per parent (AC-017: 20,000 matters and their contacts). Memory builds
-// it on first use and drops it on any write to those collections; m.mu guards it.
+// collection once per parent (AC-017: 20,000 matters and their contacts). Each parent's
+// ids are in list order: by creation time then id, and for parties the primary ones first.
+// Memory builds it on first use and drops it on any write to those collections; m.mu
+// guards it.
 type childIndex struct {
 	addresses, emails, phones, tags map[domain.ID][]domain.ID
 	partiesByMatter, partiesByCon   map[domain.ID][]domain.ID
@@ -36,27 +162,25 @@ func (m *Memory) children() *childIndex {
 		x.partiesByMatter[r.MatterID] = append(x.partiesByMatter[r.MatterID], id)
 		x.partiesByCon[r.ContactID] = append(x.partiesByCon[r.ContactID], id)
 	}
+	// The maps above range in a different order on every build, so the ids are sorted
+	// here, once, and every list read through the index comes out the same.
+	sortChildren(x.addresses, func(id domain.ID) orderKey { r := m.addresses[id]; return created(&r.Meta) })
+	sortChildren(x.emails, func(id domain.ID) orderKey { r := m.emails[id]; return created(&r.Meta) })
+	sortChildren(x.phones, func(id domain.ID) orderKey { r := m.phones[id]; return created(&r.Meta) })
+	sortChildren(x.tags, func(id domain.ID) orderKey { r := m.tags[id]; return created(&r.Meta) })
+	party := func(id domain.ID) orderKey { r := m.parties[id]; return partyKey(&r) }
+	sortChildren(x.partiesByMatter, party)
+	sortChildren(x.partiesByCon, party)
 	m.idx = x
 	return x
 }
 
-// pick returns the rows of src named by ids.
+// pick returns the rows of src named by ids, in the order of ids.
 func pick[T any](src map[domain.ID]T, ids []domain.ID) []T {
 	var out []T
 	for _, id := range ids {
 		if r, ok := src[id]; ok {
 			out = append(out, r)
-		}
-	}
-	return out
-}
-
-// indexed is the sub-map of src named by ids.
-func indexed[T any](src map[domain.ID]T, ids []domain.ID) map[domain.ID]T {
-	out := make(map[domain.ID]T, len(ids))
-	for _, id := range ids {
-		if r, ok := src[id]; ok {
-			out[id] = r
 		}
 	}
 	return out
@@ -92,6 +216,8 @@ func (m *Memory) MatterGlance(matter domain.ID) (invoices int, trust []domain.Ce
 // lowercasing every name, email and phone on every request. It holds text only: every
 // hit is still checked for role and client scope by the caller on every request. Memory builds
 // it on first search and drops it on any contact, email, phone, matter or invoice write.
+// Each list is by creation time then id, so the same search gives its matches in the same
+// order: the callers sort them on fields that tie, then keep only the first few.
 type searchIndex struct {
 	matters, contacts, invoices []searchRow
 }
@@ -111,14 +237,16 @@ func (m *Memory) search() *searchIndex {
 		contacts: make([]searchRow, 0, len(m.contacts)),
 		invoices: make([]searchRow, 0, len(m.invoices)),
 	}
-	for id, row := range m.matters {
+	for _, id := range m.matterOrder() {
+		row := m.matters[id]
 		hay := appendLower(nil, row.Name)
 		hay = appendLower(append(hay, ' '), row.Number)
 		hay = appendLower(append(hay, ' '), row.CaseNumber)
 		x.matters = append(x.matters, searchRow{id: id, hay: hay})
 	}
 	c := m.children()
-	for id, row := range m.contacts {
+	for _, id := range m.contactOrder() {
+		row := m.contacts[id]
 		hay := appendLower(nil, row.FullName)
 		for _, f := range []string{row.GivenName, row.FamilyName, row.PreferredName, row.AlsoKnownAs} {
 			hay = appendLower(append(hay, ' '), f)
@@ -135,8 +263,8 @@ func (m *Memory) search() *searchIndex {
 		}
 		x.contacts = append(x.contacts, searchRow{id: id, hay: hay})
 	}
-	for id, row := range m.invoices {
-		x.invoices = append(x.invoices, searchRow{id: id, hay: appendLower(nil, row.Number)})
+	for _, id := range orderedIDs(m.invoices, func(r *domain.Invoice) orderKey { return created(&r.Meta) }) {
+		x.invoices = append(x.invoices, searchRow{id: id, hay: appendLower(nil, m.invoices[id].Number)})
 	}
 	m.sidx = x
 	return x
