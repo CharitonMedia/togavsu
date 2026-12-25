@@ -256,10 +256,10 @@ func (s *Service) mattersByNumber() []domain.Matter {
 }
 
 // ApplyFlatFee moves the confirmed flat fee from the client's trust funds to operating at the
-// earning milestone. Only an attorney or admin can post it, as with any trust withdrawal. The
-// fee is billed on a flat-fee invoice, or on the invoice that already bills it with expenses or
-// time, and the transfer is marked as the fee's, so the row shows Collected and a second apply
-// is refused even while the invoice's other lines are unpaid.
+// earning milestone. An admin, attorney or staff member can post it, as with any trust
+// withdrawal. The fee is billed on a flat-fee invoice, or on the invoice that already bills it
+// with expenses or time, and the transfer is marked as the fee's, so the row shows Collected
+// and a second apply is refused even while the invoice's other lines are unpaid.
 func (s *Service) ApplyFlatFee(ctx context.Context, p domain.Principal, matter, client, account domain.ID, amount domain.Cents) (TrustPosted, Invoice, error) {
 	if err := amountField("amount_cents", amount); err != nil {
 		return TrustPosted{}, Invoice{}, err

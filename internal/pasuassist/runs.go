@@ -972,16 +972,14 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 	return s.projectStageRun(ctx, stageID)
 }
 
-// ReviewStage is the stage review gate: only an attorney or an admin decides,
-// and only for a stage whose attempt passed its checks and awaits review.
+// ReviewStage is the stage review gate: an admin, attorney or staff member
+// decides, and only for a stage whose attempt passed its checks and awaits
+// review. authorize refuses every other caller.
 // Approving completes the linked task; rejecting fails the stage and reopens
 // the run for a corrected attempt.
 func (s *Service) ReviewStage(ctx context.Context, p domain.Principal, rawStage domain.ID, in ReviewInput) (StageRun, error) {
 	if err := authorize(p, planWrite); err != nil {
 		return StageRun{}, err
-	}
-	if !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleAdmin) {
-		return StageRun{}, domain.Forbidden("only an attorney or an admin can review a stage")
 	}
 	if in.Decision != "approve" && in.Decision != "reject" {
 		return StageRun{}, domain.Invalid("decision", "choose approve or reject")

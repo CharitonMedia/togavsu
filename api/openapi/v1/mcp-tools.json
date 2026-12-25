@@ -14705,7 +14705,8 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff"
       ],
       "transfer": {
         "shape": "path_query_body",

@@ -32663,7 +32663,7 @@
       "post": {
         "operationId": "createPaymentRefund",
         "summary": "Create a payment refund",
-        "description": "Records a refund on a completed payment. Admin and attorney only, with payments:write; a trust destination also needs trust:withdraw, checked before any ledger write. Called with a viewer and an Idempotency-Key. Payments made through built-in LawPay refuse refunds, reversals, and status changes here; staff use the LawPay console. An amount of zero, or more than the payment minus its pending and completed refunds, returns 400 refund_exceeds_payment. A payment that isn't completed returns conflict. status is pending (the default) or completed. Completing a trust refund posts one trust ledger entry of type refund in the same transaction. An operating refund on an invoice lowers the amount paid and can move the invoice from paid back to sent. A pending refund on a payment a module recorded sends refund_authorization to that module in payment.refund_authorized.",
+        "description": "Records a refund on a completed payment. Admin, attorney, and staff, with payments:write; a trust destination also needs trust:withdraw, checked before any ledger write. Called with a viewer and an Idempotency-Key. Payments made through built-in LawPay refuse refunds, reversals, and status changes here; staff use the LawPay console. An amount of zero, or more than the payment minus its pending and completed refunds, returns 400 refund_exceeds_payment. A payment that isn't completed returns conflict. status is pending (the default) or completed. Completing a trust refund posts one trust ledger entry of type refund in the same transaction. An operating refund on an invoice lowers the amount paid and can move the invoice from paid back to sent. A pending refund on a payment a module recorded sends refund_authorization to that module in payment.refund_authorized.",
         "tags": [
           "Billing"
         ],
@@ -48896,7 +48896,7 @@
       "post": {
         "operationId": "reviewPasuAssistantStage",
         "summary": "Review a stage that awaits review",
-        "description": "Only an attorney or an admin decides a stage whose attempt passed its checks and awaits review. Approve completes the stage and, when it carries a linked Kanban task, completes that task; reject fails the stage with a sanitized marker and reopens the run for a corrected attempt. The stage state machine fences duplicates, so this operation refuses an Idempotency-Key. A personal API token also needs pasu_tasks:read and pasu_tasks:write when approving a stage with a linked task.",
+        "description": "An admin, attorney or staff member decides a stage whose attempt passed its checks and awaits review. Approve completes the stage and, when it carries a linked Kanban task, completes that task; reject fails the stage with a sanitized marker and reopens the run for a corrected attempt. The stage state machine fences duplicates, so this operation refuses an Idempotency-Key. A personal API token also needs pasu_tasks:read and pasu_tasks:write when approving a stage with a linked task.",
         "tags": [
           "Pasu"
         ],
@@ -48961,7 +48961,8 @@
         "x-togavsu-access": {
           "roles": [
             "admin",
-            "attorney"
+            "attorney",
+            "staff"
           ],
           "scopes": [
             "pasu_assistant:write",

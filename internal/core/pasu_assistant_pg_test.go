@@ -415,8 +415,23 @@ func TestPGPasuAssistantStageExecutionPauseResume(t *testing.T) {
 		t.Fatalf("run after review stage: %v", completed)
 	}
 
-	// A review rejection pauses the run for a corrected attempt.
-	rejected := d.admin.must(http.StatusOK, "POST", "/api/v1/pasu/assistant/stages/"+summaryStage+"/review",
+	// Clients and accountants cannot review; the stage stays in review.
+	cli, _ := enrollUser(t, d.app, d.srv.URL, d.admin, "Review Client", "review.client@example.com", domain.RoleClient)
+	for who, c := range map[string]*client{"client": cli, "accountant": d.acct} {
+		for _, decision := range []string{"approve", "reject"} {
+			r := c.do("POST", "/api/v1/pasu/assistant/stages/"+summaryStage+"/review",
+				map[string]any{"decision": decision})
+			if r.code != http.StatusForbidden {
+				t.Fatalf("%s %s: %d %s", who, decision, r.code, r.body)
+			}
+		}
+	}
+	if after := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json; after["state"] != "completed" {
+		t.Fatalf("run after refused reviews: %v", after)
+	}
+
+	// A staff member's rejection pauses the run for a corrected attempt.
+	rejected := d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/assistant/stages/"+summaryStage+"/review",
 		map[string]any{"decision": "reject"}).json
 	if rejected["state"] != "failed" {
 		t.Fatalf("rejected stage: %v", rejected)
@@ -424,13 +439,6 @@ func TestPGPasuAssistantStageExecutionPauseResume(t *testing.T) {
 	rejectedRun := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
 	if rejectedRun["state"] != "paused" || rejectedRun["pause_reason"] != `stage "Summary" was rejected in review` {
 		t.Fatalf("rejected run: %v", rejectedRun)
-	}
-
-	// A staff member cannot review; only an attorney or an admin can.
-	staffDenied := d.staff.do("POST", "/api/v1/pasu/assistant/stages/"+summaryStage+"/review",
-		map[string]any{"decision": "approve"})
-	if staffDenied.code != http.StatusForbidden || staffDenied.json["message"] != "only an attorney or an admin can review a stage" {
-		t.Fatalf("staff review: %d %s", staffDenied.code, staffDenied.body)
 	}
 
 	// Re-executing with another approved model writes a NEW version; the first
@@ -451,8 +459,8 @@ func TestPGPasuAssistantStageExecutionPauseResume(t *testing.T) {
 		t.Fatalf("second version content: %d %q", code, body)
 	}
 
-	// Approving the corrected attempt completes the stage and its task.
-	approved := d.admin.must(http.StatusOK, "POST", "/api/v1/pasu/assistant/stages/"+summaryStage+"/review",
+	// A staff member's approval of the corrected attempt completes the stage and its task.
+	approved := d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/assistant/stages/"+summaryStage+"/review",
 		map[string]any{"decision": "approve"}).json
 	if approved["state"] != "completed" {
 		t.Fatalf("approved stage: %v", approved)
