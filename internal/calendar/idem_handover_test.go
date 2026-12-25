@@ -66,3 +66,15 @@ func TestIdemHandoverMovesAStoredResponse(t *testing.T) {
 		t.Fatalf("holders after the move: %+v %v", holders, err)
 	}
 }
+
+// A caller acting through a module is named without its token, so the module's next
+// token finds the same stored response. Any other caller is still named with its token.
+func TestIdemScopeLeavesOutAModulesToken(t *testing.T) {
+	const path = "/api/v1/calendar-events"
+	if got := IdemScope("u1", "tok-1", "intake", http.MethodPost, path, "k"); got != IdemScope("u1", "tok-2", "intake", http.MethodPost, path, "k") || got != "u1||intake|POST "+path+"|k" {
+		t.Errorf("a module's token is in the scope: %q", got)
+	}
+	if got := IdemScope("u1", "tok-1", "", http.MethodPost, path, "k"); got != "u1|tok-1||POST "+path+"|k" {
+		t.Errorf("a person's own token is not in the scope: %q", got)
+	}
+}

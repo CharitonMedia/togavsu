@@ -341,7 +341,7 @@ func (h *Handler) writeClaimed(w http.ResponseWriter, r *http.Request, p domain.
 		respond(w, code, body, err)
 		return
 	}
-	id := idemID(p.UserID, p.TokenID, r.Method, r.URL.Path, key)
+	id := idemID(p.UserID, p.TokenID, p.ModuleID, r.Method, r.URL.Path, key)
 	sumBody := sha256.Sum256(raw)
 	fp := hex.EncodeToString(sumBody[:])
 	var rec idemRecord

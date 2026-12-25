@@ -24,6 +24,7 @@ const adoptScopes = "  - scope: contacts:read\n    reason: Read contacts.\n" +
 	"  - scope: matters:write\n    reason: Write matters.\n" +
 	"  - scope: calendar:write\n    reason: Write events.\n" +
 	"  - scope: notes:write\n    reason: Write notes.\n" +
+	"  - scope: conflicts:write\n    reason: Write conflict records.\n" +
 	"  - scope: events:write\n    reason: Write the timeline.\n" +
 	"  - scope: payments:write\n    reason: Record payments.\n" +
 	"  - scope: client_access:write\n    reason: Invite clients.\n"
@@ -129,6 +130,7 @@ func TestAdoptIntakeWorkflow(t *testing.T) {
 	partyBody := map[string]any{"matter_id": matter, "contact_id": second, "role": "client", "primary": false}
 	eventBody := map[string]any{"title": "Sample consult", "kind": "client_meeting", "starts_at": starts, "ends_at": ends, "matter_id": matter}
 	noteBody := map[string]any{"matter_id": matter, "title": "Intake call", "body": "Called about the estate."}
+	conflictBody := map[string]any{"name": "Riley Opponent", "relationship": "opposing party", "matter_id": matter}
 	timelineBody := map[string]any{"action": "intake-desk.call_taken", "record_type": "matter", "record_id": matter, "matter_id": matter, "summary": "Intake call taken", "client_visible": false}
 	portalBody := map[string]any{"contact_id": contact, "email": "handover@client.example"}
 	paymentBody := map[string]any{"contact_id": contact, "matter_id": matter, "amount_cents": 15000, "destination": "operating", "method": "check"}
@@ -142,6 +144,7 @@ func TestAdoptIntakeWorkflow(t *testing.T) {
 		{"party", "/api/v1/matter-parties", partyBody, with(partyBody, "primary", true), "id", practiceCount("party")},
 		{"event", "/api/v1/calendar-events", eventBody, with(eventBody, "title", "Changed consult"), "id", `SELECT count(*) FROM core.calendar_events`},
 		{"note", "/api/v1/notes", noteBody, with(noteBody, "title", "Changed call"), "id", practiceCount("note")},
+		{"conflict", "/api/v1/conflict-records", conflictBody, with(conflictBody, "name", "Rowan Opponent"), "id", practiceCount("conflict")},
 		{"timeline", "/api/v1/events", timelineBody, with(timelineBody, "summary", "Changed summary"), "id", `SELECT count(*) FROM core.events WHERE action = 'intake-desk.call_taken'`},
 		{"portal", "/api/v1/client-access", portalBody, with(portalBody, "email", "changed.handover@client.example"), "user_id", `SELECT count(*) FROM core.users`},
 		{"payment", "/api/v1/payments", paymentBody, with(paymentBody, "amount_cents", 15001), "id", `SELECT count(*) FROM core.payments`},

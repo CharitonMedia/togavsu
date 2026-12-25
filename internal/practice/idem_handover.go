@@ -11,10 +11,11 @@ import (
 // bind it to the calling module. Contacts, matters and addresses came first and keep the
 // bare key.
 const (
-	opCreatePhone = "create_contact_phone"
-	opCreateEmail = "create_contact_email"
-	opCreateParty = "create_matter_party"
-	opCreateNote  = "create_note"
+	opCreatePhone    = "create_contact_phone"
+	opCreateEmail    = "create_contact_email"
+	opCreateParty    = "create_matter_party"
+	opCreateNote     = "create_note"
+	opCreateConflict = "create_conflict_record"
 )
 
 // idemScoped is the stored key of a request whose operation has its own key space, so one
@@ -90,6 +91,13 @@ func (s *Service) CreateNoteOnce(ctx context.Context, p domain.Principal, key st
 	})
 }
 
+// CreateConflictOnce is CreateConflict for a request with an Idempotency-Key.
+func (s *Service) CreateConflictOnce(ctx context.Context, p domain.Principal, key string, in ConflictInput) (domain.ConflictRecord, error) {
+	return once(ctx, s, p, key, opCreateConflict, in, func(ctx context.Context) (domain.ConflictRecord, error) {
+		return s.CreateConflict(ctx, p, in)
+	})
+}
+
 // IdemHandover names one saved request to hand from one person to another.
 type IdemHandover struct {
 	// Key is the stored key and Op the operation that saved it.
@@ -122,6 +130,8 @@ func IdemHandoverFor(method, path, key, module string) (IdemHandover, bool) {
 		return IdemHandover{Key: idemScoped(opCreateParty, key), Op: opCreateParty, Module: module}, true
 	case "/api/v1/notes":
 		return IdemHandover{Key: idemScoped(opCreateNote, key), Op: opCreateNote, Module: module}, true
+	case "/api/v1/conflict-records":
+		return IdemHandover{Key: idemScoped(opCreateConflict, key), Op: opCreateConflict, Module: module}, true
 	}
 	return IdemHandover{}, false
 }

@@ -18,8 +18,8 @@ func TestIdemHandoverMovesASavedPayment(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("payment %d %s", code, first)
 	}
-	src := IdemID(f.staff.UserID, f.staff.TokenID, "POST", path, "handover-1:pay")
-	dst := IdemID(f.staff2.UserID, f.staff2.TokenID, "POST", path, "handover-1:pay")
+	src := IdemID(f.staff.UserID, f.staff.TokenID, f.staff.ModuleID, "POST", path, "handover-1:pay")
+	dst := IdemID(f.staff2.UserID, f.staff2.TokenID, f.staff2.ModuleID, "POST", path, "handover-1:pay")
 	held, err := f.svc.IdemTake(f.ctx, src)
 	if err != nil || !held.Found || held.HandedOver || !bytes.Equal(bytes.TrimSpace(held.Answer), bytes.TrimSpace(first)) {
 		t.Fatalf("the first person's saved request: %+v %v", held, err)
@@ -58,5 +58,26 @@ func TestIdemHandoverMovesASavedPayment(t *testing.T) {
 	}
 	if got, err := f.svc.IdemTake(f.ctx, src); err != nil || got.Found || got.HandedOver {
 		t.Fatalf("after clearing: %+v %v", got, err)
+	}
+}
+
+// A caller acting through a module is named by the module, so the module's next token
+// finds the same saved request. Any other caller is still named by its token.
+func TestIdemIDLeavesOutAModulesToken(t *testing.T) {
+	const path = "/api/v1/payments"
+	if IdemID("u1", "tok-1", "intake", "POST", path, "k") != IdemID("u1", "tok-2", "intake", "POST", path, "k") {
+		t.Error("a module's two tokens name two saved requests")
+	}
+	if IdemID("u1", "tok-1", "intake", "POST", path, "k") == IdemID("u1", "tok-1", "other", "POST", path, "k") {
+		t.Error("two modules name one saved request")
+	}
+	if IdemID("u1", "tok-1", "intake", "POST", path, "k") == IdemID("u2", "tok-1", "intake", "POST", path, "k") {
+		t.Error("two people name one saved request")
+	}
+	if IdemID("u1", "tok-1", "", "POST", path, "k") == IdemID("u1", "tok-2", "", "POST", path, "k") {
+		t.Error("a person's two tokens name one saved request")
+	}
+	if IdemID("u1", "tok-1", "", "POST", path, "k") == IdemID("u1", "tok-1", "intake", "POST", path, "k") {
+		t.Error("a person's own token and a module name one saved request")
 	}
 }

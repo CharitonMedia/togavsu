@@ -498,7 +498,7 @@ func (h *Handler) createConflictJSON(w http.ResponseWriter, r *http.Request, p d
 	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
-	row, err := h.Svc.CreateConflict(r.Context(), p, body.input())
+	row, err := h.Svc.CreateConflictOnce(r.Context(), p, r.Header.Get("Idempotency-Key"), body.input())
 	writeDoc(w, http.StatusCreated, row, err, conflictDoc)
 }
 

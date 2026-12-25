@@ -8,8 +8,8 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// TestCreatesReplayByIdempotencyKey: a retried phone, email, party or note create makes
-// one row and answers it again; the same key with another body conflicts; and one key
+// TestCreatesReplayByIdempotencyKey: a retried phone, email, party, note or conflict
+// record create makes one row and answers it again; the same key with another body conflicts; and one key
 // sent to two routes is two saved requests.
 func TestCreatesReplayByIdempotencyKey(t *testing.T) {
 	svc, db := newSvc(t)
@@ -32,6 +32,7 @@ func TestCreatesReplayByIdempotencyKey(t *testing.T) {
 		{"email", "/api/v1/contact-emails", map[string]any{"contact_id": contact.ID, "label": "home", "email": "pat.lee@client.example"}, map[string]any{"contact_id": contact.ID, "label": "home", "email": "pat.other@client.example"}},
 		{"party", "/api/v1/matter-parties", map[string]any{"matter_id": matter.ID, "contact_id": contact.ID, "role": "client", "primary": true}, map[string]any{"matter_id": matter.ID, "contact_id": contact.ID, "role": "client", "primary": false}},
 		{"note", "/api/v1/notes", map[string]any{"matter_id": matter.ID, "title": "Intake call", "body": "Called about the estate."}, map[string]any{"matter_id": matter.ID, "title": "Another call", "body": "Called again."}},
+		{"conflict record", "/api/v1/conflict-records", map[string]any{"name": "Riley Opponent", "relationship": "opposing party", "matter_id": matter.ID}, map[string]any{"name": "Rowan Opponent", "relationship": "opposing party", "matter_id": matter.ID}},
 	}
 	for _, tc := range cases {
 		// One key for every route: each route keeps its own saved request.
@@ -54,6 +55,9 @@ func TestCreatesReplayByIdempotencyKey(t *testing.T) {
 	}
 	if n := len(db.Emails(contact.ID)); n != 1 {
 		t.Fatalf("%d emails, want 1", n)
+	}
+	if n := len(db.ConflictRecords()); n != 1 {
+		t.Fatalf("%d conflict records, want 1", n)
 	}
 }
 
@@ -184,5 +188,43 @@ func TestHandOverIdem(t *testing.T) {
 		if again[i].Found != want || again[i].Moved {
 			t.Fatalf("second call, item %d: %+v", i, again[i])
 		}
+	}
+}
+
+// TestHandOverConflictRecord: a conflict record's saved request is handed over like the
+// others. The new person's repeat answers the first record, the first person's is
+// refused, and there is one record.
+func TestHandOverConflictRecord(t *testing.T) {
+	svc, db := newSvc(t)
+	ctx := context.Background()
+	attorney := person(tid(2), domain.RoleAttorney)
+	staff := person(tid(3), domain.RoleStaff)
+	putUser(t, db, attorney, "Ada Attorney")
+	const module = "intake-a"
+	staff.ModuleID, attorney.ModuleID = module, module
+	in := ConflictInput{Name: "Riley Opponent", Relationship: "opposing party"}
+	first, err := svc.CreateConflictOnce(ctx, staff, "k:conflict", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, ok := IdemHandoverFor(http.MethodPost, "/api/v1/conflict-records", "k:conflict", module)
+	if !ok {
+		t.Fatal("a conflict record create keeps no saved request")
+	}
+	if _, err := svc.HandOverIdem(ctx, staff.UserID, attorney.UserID, []IdemHandover{{Key: item.Key, Op: item.Op, Module: "intake-b"}}); !isCode(err, domain.CodeForbidden) {
+		t.Fatalf("another module's hand-over: %v", err)
+	}
+	moved, err := svc.HandOverIdem(ctx, staff.UserID, attorney.UserID, []IdemHandover{item})
+	if err != nil || !moved[0].Moved {
+		t.Fatalf("hand-over: %+v %v", moved, err)
+	}
+	if again, err := svc.CreateConflictOnce(ctx, attorney, "k:conflict", in); err != nil || again.ID != first.ID {
+		t.Fatalf("the new person's repeat: %+v %v, want record %s", again, err, first.ID)
+	}
+	if _, err := svc.CreateConflictOnce(ctx, staff, "k:conflict", in); !isCode(err, domain.CodeConflict) {
+		t.Fatalf("the first person's repeat after the hand-over: %v", err)
+	}
+	if n := len(db.ConflictRecords()); n != 1 {
+		t.Fatalf("%d conflict records, want 1", n)
 	}
 }

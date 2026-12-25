@@ -8,8 +8,13 @@ import (
 )
 
 // idemScope is the key a stored response is kept under: the person, the token, the
-// module, the route and the Idempotency-Key.
+// module, the route and the Idempotency-Key. A module gets a new token when it is updated
+// or enabled again, so for a caller acting through a module the token is left empty, and
+// its repeat after either still finds the stored response.
 func idemScope(user, token domain.ID, module, method, path, key string) string {
+	if module != "" {
+		token = ""
+	}
 	return string(user) + "|" + string(token) + "|" + module + "|" + method + " " + path + "|" + key
 }
 

@@ -13,15 +13,21 @@ import (
 )
 
 // idemID is the id a write's saved request is kept under: the person, the token, the
-// route and the Idempotency-Key. It names no module; a module's token does.
-func idemID(user, token domain.ID, method, path, key string) string {
-	sum := sha256.Sum256([]byte(string(user) + "|" + string(token) + "|" + method + "|" + path + "|" + key))
+// route and the Idempotency-Key. A module gets a new token when it is updated or enabled
+// again, so for a caller acting through a module the module's id takes the token's place,
+// and its repeat after either still finds the saved request.
+func idemID(user, token domain.ID, module, method, path, key string) string {
+	who := string(token)
+	if module != "" {
+		who = "module:" + module
+	}
+	sum := sha256.Sum256([]byte(string(user) + "|" + who + "|" + method + "|" + path + "|" + key))
 	return hex.EncodeToString(sum[:])
 }
 
 // IdemID is the id of the saved request for this caller, route and Idempotency-Key.
-func IdemID(user, token domain.ID, method, path, key string) string {
-	return idemID(user, token, method, path, key)
+func IdemID(user, token domain.ID, module, method, path, key string) string {
+	return idemID(user, token, module, method, path, key)
 }
 
 // idemHandedOver is the fingerprint of a saved request that was handed to another

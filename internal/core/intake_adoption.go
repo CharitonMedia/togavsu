@@ -196,12 +196,16 @@ func errAdoptBoth() error {
 	return domain.Conflict("Both people already hold a saved request for one of these keys. Nothing was handed over.")
 }
 
-// adoptIntake moves every saved request in items from one person to p, or none. It takes
-// each store's own lock, in the order those stores' writes take them: the calendar's
-// request lock, then the transaction with the core's key locks and billing's key rows,
-// then the practice store's write lock. One transaction holds every row, and the audit
-// entry is written only when something moved.
+// adoptIntake moves every saved request in items from one person to p, or none. It holds
+// adoptMu from start to finish, through the commit or rollback and the practice store's
+// reload after a rollback, so two hand-overs never overlap: the second sees what the first
+// committed and nothing else. Inside that it takes each store's own lock, in the order
+// those stores' writes take them: the calendar's request lock, then the transaction with
+// the core's key locks and billing's key rows, then the practice store's write lock. One
+// transaction holds every row, and the audit entry is written only when something moved.
 func (a *App) adoptIntake(ctx context.Context, p domain.Principal, from domain.ID, items []*adoptItem) error {
+	a.adoptMu.Lock()
+	defer a.adoptMu.Unlock()
 	keep, err := a.idemKeep(ctx)
 	if err != nil {
 		return err
@@ -362,7 +366,8 @@ type coreIdemRow struct {
 	at                    int64
 }
 
-// idemActorParts splits idempotencyActor's value into the person, the module and the token.
+// idemActorParts splits idempotencyActor's value into the person and the module. The
+// token after them is empty for a caller acting through a module.
 func idemActorParts(actor string) (user domain.ID, module string, ok bool) {
 	person, rest, ok := strings.Cut(actor, "|")
 	if !ok {
@@ -587,8 +592,8 @@ func (a *App) adoptCalendarIdem(ctx context.Context, p domain.Principal, from do
 }
 
 // adoptBillingIdem moves the answers billing saved for payments and processor
-// initializations. Billing keeps each under a hash of the person, the module's token, the
-// route and the key, so a key held under another module or person cannot be seen here: it
+// initializations. Billing keeps each under a hash of the person, the module, the route
+// and the key, so a key held under another module or person cannot be seen here: it
 // reads as not found, and nothing of it moves.
 func (a *App) adoptBillingIdem(ctx context.Context, p domain.Principal, from domain.ID, items []*adoptItem) error {
 	type pair struct {
@@ -598,7 +603,7 @@ func (a *App) adoptBillingIdem(ctx context.Context, p domain.Principal, from dom
 	pairs := make([]pair, 0, len(items))
 	var ids []string
 	for _, item := range items {
-		pr := pair{item, billing.IdemID(from, p.TokenID, item.Method, item.Path, item.Key), billing.IdemID(p.UserID, p.TokenID, item.Method, item.Path, item.Key)}
+		pr := pair{item, billing.IdemID(from, p.TokenID, p.ModuleID, item.Method, item.Path, item.Key), billing.IdemID(p.UserID, p.TokenID, p.ModuleID, item.Method, item.Path, item.Key)}
 		pairs = append(pairs, pr)
 		ids = append(ids, pr.src, pr.dst)
 	}

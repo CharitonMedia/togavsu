@@ -113,3 +113,23 @@ func TestAdoptIntakeChargeRunning(t *testing.T) {
 		t.Error("another route's answer counts as a running charge")
 	}
 }
+
+// A caller acting through a module is named without its token, so the module's next
+// token finds the same saved answers. Any other caller is still named with its token.
+func TestIdempotencyActorLeavesOutAModulesToken(t *testing.T) {
+	through := func(token domain.ID) domain.Principal {
+		return domain.Principal{UserID: "u1", ModuleID: "intake", TokenID: token}
+	}
+	if a, b := idempotencyActor(through("tok-1")), idempotencyActor(through("tok-2")); a != b || a != "u1|intake|" {
+		t.Errorf("a module's two tokens name %q and %q, want u1|intake| for both", a, b)
+	}
+	if user, module, ok := idemActorParts(idempotencyActor(through("tok-1"))); !ok || user != "u1" || module != "intake" {
+		t.Errorf("idemActorParts read %q %q %v", user, module, ok)
+	}
+	if got := idempotencyActor(domain.Principal{UserID: "u1", TokenID: "tok-1"}); got != "u1||tok-1" {
+		t.Errorf("a person's own token names %q, want u1||tok-1", got)
+	}
+	if got := idempotencyActor(domain.Principal{UserID: "u1"}); got != "u1||" {
+		t.Errorf("a person's session names %q, want u1||", got)
+	}
+}
