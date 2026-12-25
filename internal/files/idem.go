@@ -347,7 +347,7 @@ func (s *Service) holdUpload(id domain.ID) (release func()) {
 	return func() {
 		h.mu.Unlock()
 		s.mu.Lock()
-		if h.waiting--; h.waiting == 0 {
+		if h.waiting--; h.waiting == zero {
 			delete(s.uploads, id)
 		}
 		s.mu.Unlock()

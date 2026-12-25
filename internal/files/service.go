@@ -154,7 +154,7 @@ type Service struct {
 // for it.
 type uploadHold struct {
 	mu      sync.Mutex
-	waiting int
+	waiting int64
 }
 
 type cached struct {
