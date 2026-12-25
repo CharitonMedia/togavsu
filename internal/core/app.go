@@ -530,6 +530,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.CalSync = docs.CalSync
 	docs.calSyncH.Idem = app.calSyncIdem
 	docs.editorH.Idem = app.editorIdem
+	docs.filesH.Idem = fileIdem{app}
 	// First match wins: trust and billing own their reports ahead of practice's mirrored
 	// ones, the editor's pages go before files', and practice answers the rest.
 	handlers := []http.Handler{fin.trustH, fin.billH}

@@ -265,3 +265,32 @@ func (a *App) intSetting(ctx context.Context, key string) (int, error) {
 func idempotencyActor(p domain.Principal) string {
 	return string(p.UserID) + "|" + p.ModuleID + "|" + string(p.TokenID)
 }
+
+// fileIdem is the files handler's Idempotency-Key store (files.Idem): this store, for
+// every file, upload, folder and storage write the contract lists with the header.
+type fileIdem struct{ a *App }
+
+// Once is idempotentTx.
+func (f fileIdem) Once(ctx context.Context, p domain.Principal, op, key string, request []byte, fn func(ctx context.Context) (int, any, error)) (int, any, bool, error) {
+	res, replay, err := f.a.idempotentTx(ctx, p, op, key, request, func(ctx context.Context) (idemResult, error) {
+		status, out, err := fn(ctx)
+		return idemResult{Status: status, Body: out}, err
+	})
+	return res.Status, res.Body, replay, err
+}
+
+// Stored is idemLookup. An upload chunk compares the hash of the bytes it streams with
+// the stored one, so the chunk is never kept.
+func (f fileIdem) Stored(ctx context.Context, p domain.Principal, op, key string) (files.StoredAnswer, bool, error) {
+	hash, res, found, err := f.a.idemLookup(ctx, p, op, key)
+	if err != nil || !found {
+		return files.StoredAnswer{}, false, err
+	}
+	return files.StoredAnswer{Status: res.Status, Body: res.Body, Same: func(request []byte) bool { return idemHash(request) == hash }}, true, nil
+}
+
+// Forget deletes the caller's stored answers for op.
+func (f fileIdem) Forget(ctx context.Context, p domain.Principal, op string) error {
+	_, err := audit.Conn(ctx, f.a.Pool).ExecContext(ctx, `DELETE FROM core_idempotency WHERE actor = $1 AND operation = $2`, idempotencyActor(p), op)
+	return err
+}

@@ -231,6 +231,9 @@ func ParseContentRange(h string) (start, end, total int64, err error) {
 // per-upload file lock and advance the offset in a short transaction. trigger:
 // concurrent uploads wait on the connection pool or a chunk takes over 30 seconds.
 func (s *Service) PutChunk(ctx context.Context, p domain.Principal, id domain.ID, start, end, total int64, body io.Reader) (Upload, error) {
+	// A chunk sent with an Idempotency-Key writes the staged file outside the row
+	// lock (receiveChunk), so both kinds take the upload's hold.
+	defer s.holdUpload(id)()
 	var out Upload
 	err := s.tx(ctx, func(ctx context.Context) error {
 		u, err := s.ownUpload(ctx, p, id, true)
@@ -241,16 +244,8 @@ func (s *Service) PutChunk(ctx context.Context, p domain.Principal, id domain.ID
 			return domain.Conflict("this upload is " + u.Status)
 		}
 		n := end - start + 1
-		switch {
-		case total != u.SizeBytes:
-			return domain.Invalid("Content-Range", fmt.Sprintf("total must be %d", u.SizeBytes))
-		case start != u.ReceivedBytes:
-			return &domain.APIError{Code: domain.CodeConflict, Field: "Content-Range",
-				Message: fmt.Sprintf("the next chunk starts at byte %d", u.ReceivedBytes)}
-		case n > u.ChunkBytes:
-			return domain.Invalid("Content-Range", fmt.Sprintf("a chunk is at most %d bytes", u.ChunkBytes))
-		case end >= u.SizeBytes:
-			return domain.Invalid("Content-Range", "range runs past the declared size")
+		if err := checkChunk(u, start, end, total); err != nil {
+			return err
 		}
 		f, err := os.OpenFile(s.stagingPath(u.ID), os.O_WRONLY, fs.ModePerm&0o600)
 		if err != nil {
@@ -284,6 +279,13 @@ func (s *Service) PutChunk(ctx context.Context, p domain.Principal, id domain.ID
 // CompleteUpload hashes the staged bytes. A declared SHA-256 that does not match
 // discards the bytes and the upload starts again at byte 0.
 func (s *Service) CompleteUpload(ctx context.Context, p domain.Principal, id domain.ID) (Upload, error) {
+	return s.completeUpload(ctx, p, id, true)
+}
+
+// completeUpload is CompleteUpload. With discard false, bytes that do not match the
+// declared SHA-256 are left as they are and the answer is errSHAMismatch, for a caller
+// whose transaction would not outlive the refusal.
+func (s *Service) completeUpload(ctx context.Context, p domain.Principal, id domain.ID, discard bool) (Upload, error) {
 	var out Upload
 	var mismatch error
 	err := s.tx(ctx, func(ctx context.Context) error {
@@ -310,6 +312,9 @@ func (s *Service) CompleteUpload(ctx context.Context, p domain.Principal, id dom
 		}
 		u.UpdatedAt = s.now().UTC()
 		if u.DeclaredSHA256 != "" && h.Sum() != u.DeclaredSHA256 {
+			if !discard {
+				return errSHAMismatch
+			}
 			u.ReceivedBytes = zero
 			if err := os.Truncate(s.stagingPath(u.ID), zero); err != nil {
 				return err

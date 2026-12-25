@@ -64,6 +64,9 @@ type Handler struct {
 	// People, when set, lists the firm's users, so the file page names who saved a
 	// version or made a change. Nil shows the kind of actor only.
 	People func(ctx context.Context) ([]domain.User, error)
+	// Idem, when set, is the core's Idempotency-Key store. Every write the contract
+	// lists with the header replays its first answer through it. Nil ignores the header.
+	Idem Idem
 }
 
 // CategoryOption is one category a person can file a document under.
@@ -147,6 +150,15 @@ func (h *Handler) Routes() *http.ServeMux {
 	file := func(run func(r *http.Request, p domain.Principal, id domain.ID) (FileView, error)) http.HandlerFunc {
 		return op(h, ok, func(r *http.Request, p domain.Principal) (FileView, error) { return run(r, p, id(r, "file_id")) })
 	}
+	// Each write the contract lists with Idempotency-Key names its operation, the path
+	// values it changes, and the access check a repeat passes (keyed).
+	onFile := func(name string) keyed { return keyed{op: name, target: []string{"file_id"}, again: h.againFile} }
+	onVersion := func(name string) keyed {
+		return keyed{op: name, target: []string{"file_id", "version_id"}, again: h.againFile}
+	}
+	fileWrite := func(name string, run func(r *http.Request, p domain.Principal, id domain.ID) (FileView, error)) http.HandlerFunc {
+		return write(h, onFile(name), ok, func(r *http.Request, p domain.Principal) (FileView, error) { return run(r, p, id(r, "file_id")) })
+	}
 	type nameBody struct {
 		Name string `json:"name"`
 	}
@@ -177,37 +189,37 @@ func (h *Handler) Routes() *http.ServeMux {
 		MatterID  *domain.ID `json:"matter_id"`
 	}
 	m.HandleFunc("GET /api/v1/files", op(h, ok, h.list))
-	m.HandleFunc("POST /api/v1/files", opBody(h, created, func(r *http.Request, p domain.Principal, in Publish) (FileView, error) {
+	m.HandleFunc("POST /api/v1/files", writeBody(h, keyed{op: "publishFile", again: h.againPublish}, created, func(r *http.Request, p domain.Principal, in Publish) (FileView, error) {
 		return h.Svc.PublishUpload(r.Context(), p, in)
 	}))
 	m.HandleFunc("GET /api/v1/files/{file_id}", file(func(r *http.Request, p domain.Principal, f domain.ID) (FileView, error) {
 		v, err := h.Svc.Get(r.Context(), p, f)
 		return h.labeled(r, p, v, err)
 	}))
-	m.HandleFunc("PATCH /api/v1/files/{file_id}", opBody(h, ok, func(r *http.Request, p domain.Principal, in Metadata) (FileView, error) {
+	m.HandleFunc("PATCH /api/v1/files/{file_id}", writeBody(h, onFile("updateFileMetadata"), ok, func(r *http.Request, p domain.Principal, in Metadata) (FileView, error) {
 		v, err := h.Svc.UpdateMetadata(r.Context(), p, id(r, "file_id"), in)
 		return h.labeled(r, p, v, err)
 	}))
-	m.HandleFunc("POST /api/v1/files/{file_id}/rename", opBody(h, ok, func(r *http.Request, p domain.Principal, in nameBody) (FileView, error) {
+	m.HandleFunc("POST /api/v1/files/{file_id}/rename", writeBody(h, onFile("renameFile"), ok, func(r *http.Request, p domain.Principal, in nameBody) (FileView, error) {
 		return h.Svc.Rename(r.Context(), p, id(r, "file_id"), in.Name)
 	}))
-	m.HandleFunc("POST /api/v1/files/{file_id}/move", opBody(h, ok, func(r *http.Request, p domain.Principal, in folderBody) (FileView, error) {
+	m.HandleFunc("POST /api/v1/files/{file_id}/move", writeBody(h, onFile("moveFile"), ok, func(r *http.Request, p domain.Principal, in folderBody) (FileView, error) {
 		var folder domain.ID
 		if in.FolderID != nil {
 			folder = *in.FolderID
 		}
 		return h.Svc.MoveToFolder(r.Context(), p, id(r, "file_id"), folder)
 	}))
-	m.HandleFunc("POST /api/v1/files/{file_id}/status", opBody(h, ok, func(r *http.Request, p domain.Principal, in statusBody) (FileView, error) {
+	m.HandleFunc("POST /api/v1/files/{file_id}/status", writeBody(h, keyed{op: "markFileStatus", target: []string{"file_id"}, again: h.againStatus}, ok, func(r *http.Request, p domain.Principal, in statusBody) (FileView, error) {
 		return h.Svc.MarkStatus(r.Context(), p, id(r, "file_id"), in.Status)
 	}))
-	m.HandleFunc("POST /api/v1/files/{file_id}/trash", file(func(r *http.Request, p domain.Principal, f domain.ID) (FileView, error) {
+	m.HandleFunc("POST /api/v1/files/{file_id}/trash", fileWrite("trashFile", func(r *http.Request, p domain.Principal, f domain.ID) (FileView, error) {
 		return h.Svc.Trash(r.Context(), p, f)
 	}))
-	m.HandleFunc("POST /api/v1/files/{file_id}/restore", file(func(r *http.Request, p domain.Principal, f domain.ID) (FileView, error) {
+	m.HandleFunc("POST /api/v1/files/{file_id}/restore", fileWrite("restoreFile", func(r *http.Request, p domain.Principal, f domain.ID) (FileView, error) {
 		return h.Svc.Restore(r.Context(), p, f)
 	}))
-	m.HandleFunc("POST /api/v1/files/{file_id}/purge", opBody(h, http.StatusNoContent, func(r *http.Request, p domain.Principal, in purgeBody) (none, error) {
+	m.HandleFunc("POST /api/v1/files/{file_id}/purge", writeBody(h, keyed{op: "purgeFile", target: []string{"file_id"}, again: h.againPurge}, http.StatusNoContent, func(r *http.Request, p domain.Principal, in purgeBody) (none, error) {
 		return none{}, h.Svc.Purge(r.Context(), p, id(r, "file_id"), in.ConfirmName)
 	}))
 	m.HandleFunc("GET /api/v1/files/{file_id}/history", op(h, ok, func(r *http.Request, p domain.Principal) (map[string]any, error) {
@@ -216,14 +228,14 @@ func (h *Handler) Routes() *http.ServeMux {
 	m.HandleFunc("GET /api/v1/files/{file_id}/versions", op(h, ok, func(r *http.Request, p domain.Principal) (map[string]any, error) {
 		return listed(h.Svc.Versions(r.Context(), p, id(r, "file_id")))
 	}))
-	m.HandleFunc("POST /api/v1/files/{file_id}/versions", opBody(h, created, func(r *http.Request, p domain.Principal, in AddVersion) (VersionView, error) {
+	m.HandleFunc("POST /api/v1/files/{file_id}/versions", writeBody(h, keyed{op: "addFileVersion", target: []string{"file_id"}, again: h.againVersion}, created, func(r *http.Request, p domain.Principal, in AddVersion) (VersionView, error) {
 		return h.Svc.AddUploadedVersion(r.Context(), p, id(r, "file_id"), in.UploadID)
 	}))
 	m.HandleFunc("GET /api/v1/files/{file_id}/versions/{version_id}/download", h.download)
-	m.HandleFunc("POST /api/v1/files/{file_id}/versions/{version_id}/restore", op(h, created, func(r *http.Request, p domain.Principal) (VersionView, error) {
+	m.HandleFunc("POST /api/v1/files/{file_id}/versions/{version_id}/restore", write(h, onVersion("restoreFileVersion"), created, func(r *http.Request, p domain.Principal) (VersionView, error) {
 		return h.Svc.RestoreVersion(r.Context(), p, id(r, "file_id"), id(r, "version_id"))
 	}))
-	m.HandleFunc("POST /api/v1/files/{file_id}/versions/{version_id}/quarantine", opBody(h, ok, func(r *http.Request, p domain.Principal, in quarantineBody) (VersionView, error) {
+	m.HandleFunc("POST /api/v1/files/{file_id}/versions/{version_id}/quarantine", writeBody(h, onVersion("quarantineFileVersion"), ok, func(r *http.Request, p domain.Principal, in quarantineBody) (VersionView, error) {
 		if in.Quarantined == nil {
 			return VersionView{}, domain.Invalid("quarantined", "quarantined is required")
 		}
@@ -236,10 +248,10 @@ func (h *Handler) Routes() *http.ServeMux {
 	m.HandleFunc("GET /api/v1/files/{file_id}/links", op(h, ok, func(r *http.Request, p domain.Principal) (map[string]any, error) {
 		return listed(h.Svc.Links(r.Context(), p, id(r, "file_id")))
 	}))
-	m.HandleFunc("POST /api/v1/files/{file_id}/links", opBody(h, created, func(r *http.Request, p domain.Principal, in linkBody) (LinkView, error) {
+	m.HandleFunc("POST /api/v1/files/{file_id}/links", writeBody(h, keyed{op: "createFileLink", target: []string{"file_id"}, again: h.againLink}, created, func(r *http.Request, p domain.Principal, in linkBody) (LinkView, error) {
 		return h.Svc.Link(r.Context(), p, id(r, "file_id"), in.ToFileID, in.Relationship)
 	}))
-	m.HandleFunc("POST /api/v1/files:bulk", opBody(h, created, func(r *http.Request, p domain.Principal, in struct {
+	m.HandleFunc("POST /api/v1/files:bulk", writeBody(h, keyed{op: "bulkFile", again: h.againBulk}, created, func(r *http.Request, p domain.Principal, in struct {
 		Items []BulkItem `json:"items"`
 	}) (map[string]any, error) {
 		rows, err := h.Svc.PublishBatch(r.Context(), p, in.Items)
@@ -248,16 +260,17 @@ func (h *Handler) Routes() *http.ServeMux {
 	m.HandleFunc("POST /api/v1/files/publication-grants", opBody(h, created, func(r *http.Request, p domain.Principal, in GrantRequest) (GrantView, error) {
 		return h.Svc.IssueGrant(r.Context(), p, in, r.Header.Get("Idempotency-Key"))
 	}))
-	m.HandleFunc("POST /api/v1/file-uploads", opBody(h, created, func(r *http.Request, p domain.Principal, in UploadRequest) (Upload, error) {
+	m.HandleFunc("POST /api/v1/file-uploads", writeBody(h, keyed{op: "createFileUpload", again: h.againNewUpload}, created, func(r *http.Request, p domain.Principal, in UploadRequest) (Upload, error) {
 		return h.Svc.CreateUpload(r.Context(), p, in)
 	}))
 	m.HandleFunc("GET /api/v1/file-uploads/{upload_id}", op(h, ok, func(r *http.Request, p domain.Principal) (Upload, error) {
 		return h.Svc.GetUpload(r.Context(), p, id(r, "upload_id"))
 	}))
-	m.HandleFunc("PUT /api/v1/file-uploads/{upload_id}", op(h, ok, h.putChunk))
-	m.HandleFunc("POST /api/v1/file-uploads/{upload_id}/complete", op(h, ok, func(r *http.Request, p domain.Principal) (Upload, error) {
+	// The two upload steps that read or discard staged bytes keep their own keyed paths.
+	m.HandleFunc("PUT /api/v1/file-uploads/{upload_id}", h.answered(h.putChunkOnce, op(h, ok, h.putChunk)))
+	m.HandleFunc("POST /api/v1/file-uploads/{upload_id}/complete", h.answered(h.completeOnce, op(h, ok, func(r *http.Request, p domain.Principal) (Upload, error) {
 		return h.Svc.CompleteUpload(r.Context(), p, id(r, "upload_id"))
-	}))
+	})))
 	m.HandleFunc("POST /api/v1/file-archives", h.archive)
 	m.HandleFunc("GET /api/v1/folders", op(h, ok, func(r *http.Request, p domain.Principal) (map[string]any, error) {
 		matter := domain.ID(r.URL.Query().Get("matter_id"))
@@ -266,41 +279,41 @@ func (h *Handler) Routes() *http.ServeMux {
 		}
 		return listed(h.Svc.Folders(r.Context(), p, matter))
 	}))
-	m.HandleFunc("POST /api/v1/folders", opBody(h, created, func(r *http.Request, p domain.Principal, in newFolderBody) (FolderView, error) {
+	m.HandleFunc("POST /api/v1/folders", writeBody(h, keyed{op: "createFolder", again: h.againNewFolder}, created, func(r *http.Request, p domain.Principal, in newFolderBody) (FolderView, error) {
 		return h.Svc.CreateFolder(r.Context(), p, in.MatterID, in.Name, in.SortOrder)
 	}))
 	m.HandleFunc("GET /api/v1/folders/{folder_id}", op(h, ok, func(r *http.Request, p domain.Principal) (FolderView, error) {
 		return h.Svc.GetFolder(r.Context(), p, id(r, "folder_id"))
 	}))
-	m.HandleFunc("PATCH /api/v1/folders/{folder_id}", opBody(h, ok, func(r *http.Request, p domain.Principal, in folderPatch) (FolderView, error) {
+	m.HandleFunc("PATCH /api/v1/folders/{folder_id}", writeBody(h, keyed{op: "updateFolder", target: []string{"folder_id"}, again: h.againFolder}, ok, func(r *http.Request, p domain.Principal, in folderPatch) (FolderView, error) {
 		return h.Svc.UpdateFolder(r.Context(), p, id(r, "folder_id"), in.Name, in.SortOrder)
 	}))
-	m.HandleFunc("DELETE /api/v1/folders/{folder_id}", op(h, http.StatusNoContent, func(r *http.Request, p domain.Principal) (none, error) {
+	m.HandleFunc("DELETE /api/v1/folders/{folder_id}", write(h, keyed{op: "deleteFolder", target: []string{"folder_id"}, again: h.againDeletedFolder}, http.StatusNoContent, func(r *http.Request, p domain.Principal) (none, error) {
 		return none{}, h.Svc.DeleteFolder(r.Context(), p, id(r, "folder_id"))
 	}))
 	m.HandleFunc("GET /api/v1/storage-backends", op(h, ok, func(r *http.Request, p domain.Principal) (map[string]any, error) {
 		return listed(h.Svc.Backends(r.Context(), p))
 	}))
-	m.HandleFunc("POST /api/v1/storage-backends", opBody(h, created, func(r *http.Request, p domain.Principal, in BackendWrite) (BackendView, error) {
+	m.HandleFunc("POST /api/v1/storage-backends", writeBody(h, keyed{op: "createStorageBackend", again: h.againAdmin}, created, func(r *http.Request, p domain.Principal, in BackendWrite) (BackendView, error) {
 		return h.Svc.CreateBackend(r.Context(), p, in)
 	}))
 	m.HandleFunc("GET /api/v1/storage-backends/{storage_backend_id}", op(h, ok, func(r *http.Request, p domain.Principal) (BackendView, error) {
 		return h.Svc.GetBackend(r.Context(), p, id(r, "storage_backend_id"))
 	}))
-	m.HandleFunc("PATCH /api/v1/storage-backends/{storage_backend_id}", opBody(h, ok, func(r *http.Request, p domain.Principal, in BackendWrite) (BackendView, error) {
+	m.HandleFunc("PATCH /api/v1/storage-backends/{storage_backend_id}", writeBody(h, keyed{op: "updateStorageBackend", target: []string{"storage_backend_id"}, again: h.againBackend}, ok, func(r *http.Request, p domain.Principal, in BackendWrite) (BackendView, error) {
 		return h.Svc.UpdateBackend(r.Context(), p, id(r, "storage_backend_id"), in)
 	}))
-	m.HandleFunc("POST /api/v1/storage-backends/{storage_backend_id}/test", op(h, ok, func(r *http.Request, p domain.Principal) (BackendView, error) {
+	m.HandleFunc("POST /api/v1/storage-backends/{storage_backend_id}/test", write(h, keyed{op: "testStorageBackend", target: []string{"storage_backend_id"}, again: h.againBackend}, ok, func(r *http.Request, p domain.Principal) (BackendView, error) {
 		return h.Svc.TestBackend(r.Context(), p, id(r, "storage_backend_id"))
 	}))
 	m.HandleFunc("GET /api/v1/storage-moves", op(h, ok, func(r *http.Request, p domain.Principal) (map[string]any, error) {
 		return listed(h.Svc.Moves(r.Context(), p))
 	}))
-	m.HandleFunc("POST /api/v1/storage-moves", opBody(h, created, h.createMove))
+	m.HandleFunc("POST /api/v1/storage-moves", writeBody(h, keyed{op: "createStorageMove", again: h.againAdmin}, created, h.createMove))
 	m.HandleFunc("GET /api/v1/storage-moves/{storage_move_id}", op(h, ok, func(r *http.Request, p domain.Principal) (MoveView, error) {
 		return h.Svc.GetMove(r.Context(), p, id(r, "storage_move_id"))
 	}))
-	m.HandleFunc("POST /api/v1/storage-moves/{storage_move_id}/confirm", op(h, ok, func(r *http.Request, p domain.Principal) (MoveView, error) {
+	m.HandleFunc("POST /api/v1/storage-moves/{storage_move_id}/confirm", write(h, keyed{op: "confirmStorageMove", target: []string{"storage_move_id"}, again: h.againMove}, ok, func(r *http.Request, p domain.Principal) (MoveView, error) {
 		return h.Svc.ConfirmMove(r.Context(), p, id(r, "storage_move_id"))
 	}))
 	if h.Templates != nil {
@@ -660,7 +673,13 @@ func (h *Handler) createMove(r *http.Request, p domain.Principal, in MoveRequest
 	if ctx == nil {
 		ctx = context.WithoutCancel(r.Context())
 	}
-	h.Background(func() { _ = h.Svc.RunMove(ctx, v.ID) })
+	run := func() { h.Background(func() { _ = h.Svc.RunMove(ctx, v.ID) }) }
+	if b := batchOf(r.Context()); b != nil {
+		// A keyed request's transaction has not committed the move yet.
+		b.commit = append(b.commit, func(context.Context) { run() })
+		return v, nil
+	}
+	run()
 	return v, nil
 }
 

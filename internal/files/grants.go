@@ -414,6 +414,9 @@ func (s *Service) PublishBatch(ctx context.Context, p domain.Principal, items []
 		}
 		seen[it.UploadID] = true
 	}
+	// outer is a caller's own enclosing transaction (AfterCommit), which decides when
+	// this batch's after-commit work runs.
+	outer := batchOf(ctx)
 	b := &batch{}
 	after := ctx
 	ctx = context.WithValue(ctx, batchKey{}, b)
@@ -445,6 +448,11 @@ func (s *Service) PublishBatch(ctx context.Context, p domain.Principal, items []
 			f(after)
 		}
 		return nil, err
+	}
+	if outer != nil {
+		outer.commit = append(outer.commit, b.commit...)
+		outer.rollback = append(outer.rollback, b.rollback...)
+		return out, nil
 	}
 	for _, f := range b.commit {
 		f(after)

@@ -1430,6 +1430,17 @@ func (s *Service) Purge(ctx context.Context, p domain.Principal, id domain.ID, c
 	if err != nil {
 		return err
 	}
+	if b := batchOf(ctx); b != nil {
+		// The enclosing transaction has not committed yet: the bytes go once it has.
+		b.commit = append(b.commit, func(after context.Context) { s.dropPurged(context.WithoutCancel(after), objs) })
+		return nil
+	}
+	s.dropPurged(ctx, objs)
+	return nil
+}
+
+// dropPurged deletes every stored copy of a purged file's objects.
+func (s *Service) dropPurged(ctx context.Context, objs []object) {
 	for _, o := range objs {
 		loc, err := s.st.location(ctx, o.ID, o.Home)
 		if err == nil {
@@ -1448,7 +1459,6 @@ func (s *Service) Purge(ctx context.Context, p domain.Principal, id domain.ID, c
 		}
 		_ = s.st.closeMoveCopies(context.WithoutCancel(ctx), o.ID)
 	}
-	return nil
 }
 
 // objectsOf lists a file's stored objects: every version and rendition.
