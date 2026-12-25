@@ -265,7 +265,7 @@ func courtReaders(pool *sql.DB, matters *practice.Service) func(context.Context,
 	}
 }
 
-// courtNoticeReaders notifies the active admins and attorneys the lookup returned,
+// courtNoticeReaders notifies the active admins, attorneys and staff the lookup returned,
 // with the roles stored for each user. A responsible attorney who is not in that
 // lookup is not given an attorney role.
 func courtNoticeReaders(people []person) []domain.Principal {

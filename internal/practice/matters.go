@@ -371,9 +371,9 @@ type replayMatter struct {
 }
 
 // ReopenMatter restores the pre-close status. The close date and reason stay.
-// PRD 8.12 and the OpenAPI reopen roles are admin and attorney. domain.Policy has no
-// reopen action. ActionConflictDecide is the existing decision that allows those two
-// roles, denies staff, and still applies client scope.
+// The OpenAPI reopen roles are admin, attorney and staff. domain.Policy has no reopen
+// action. ActionConflictDecide is the existing decision that allows those three roles
+// and still applies client scope.
 func (s *Service) ReopenMatter(ctx context.Context, p domain.Principal, id domain.ID, reason string) (_ domain.Matter, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()

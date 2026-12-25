@@ -870,7 +870,7 @@ func (s *Service) setBilled(t *txn, kind string, id, invoice domain.ID, number s
 	return nil
 }
 
-// ApproveInvoice records an attorney or admin approval of a draft.
+// ApproveInvoice records an admin, attorney or staff approval of a draft.
 func (s *Service) ApproveInvoice(ctx context.Context, p domain.Principal, id domain.ID) (Invoice, error) {
 	var out Invoice
 	err := s.write(ctx, p, func(t *txn) error {

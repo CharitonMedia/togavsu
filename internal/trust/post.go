@@ -610,10 +610,10 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 	for _, f := range flags {
 		lines = append(lines, fmt.Sprintf("- %s balance: %s", f.Scope, domain.Cents(f.BalanceCents)))
 	}
-	text := fmt.Sprintf("A trust %s of %s on matter %s %s took a balance below zero. The entry was not blocked.\n\n%s\n\nAn attorney or admin clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
+	text := fmt.Sprintf("A trust %s of %s on matter %s %s took a balance below zero. The entry was not blocked.\n\n%s\n\nAn admin, attorney or staff member clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
 		e.EntryType, absCents(e.Signed), matter.Number, matter.Name, strings.Join(lines, "\n"), link)
 	if cause.restored {
-		text = fmt.Sprintf("Trust records brought back from a backup left a balance below zero on matter %s %s. Nothing was blocked; the flag points to the matter's newest entry.\n\n%s\n\nAn attorney or admin clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
+		text = fmt.Sprintf("Trust records brought back from a backup left a balance below zero on matter %s %s. Nothing was blocked; the flag points to the matter's newest entry.\n\n%s\n\nAn admin, attorney or staff member clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
 			matter.Number, matter.Name, strings.Join(lines, "\n"), link)
 	}
 	for _, addr := range s.flagAddresses(ctx, people) {

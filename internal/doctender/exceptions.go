@@ -264,7 +264,7 @@ type ExceptionQuery struct {
 	Limit  int
 }
 
-// Exceptions lists the review queue for an admin or attorney. Items on files the caller
+// Exceptions lists the review queue for an admin, attorney or staff member. Items on files the caller
 // can't see (attorney-only) are left out.
 func (s *Service) Exceptions(ctx context.Context, p domain.Principal, q ExceptionQuery) ([]Exception, domain.ID, error) {
 	if !reviewer(p) {

@@ -446,7 +446,7 @@ Takes LawPay card and ACH payments into the firm's operating and trust accounts,
 ### 9.3 Screens
 
 - Home tabs: Fee agreements and LawPay reconciliation (transactions by state and kind; every open exception has Resolve with a required note).
-- Matter tab Payments and signing; panel Fee agreement; actions Send fee agreement, Take payment and Refund (attorney and admin only).
+- Matter tab Payments and signing; panel Fee agreement; actions Send fee agreement, Take payment and Refund (admin, attorney and staff).
 - Widgets: Fee agreements awaiting signature, and Payment and signing exceptions (admin and attorney).
 - Sidebar LawPay in Money (icon payment, order 400).
 - Client tabs `pay` and `sign`, kept out of the portal nav and opened only from the client portal's links.
@@ -466,7 +466,7 @@ Schema `mod_lawpay_docuseal`: received_events, processor_grants, lawpay_charges 
 
 ### 9.6 Permissions, events and settings
 
-- **Required scopes:** matters:read, matters:write, contacts:read, invoices:read, payments:read, payments:write, trust:read, trust:write, trust:withdraw (the core still requires an attorney or admin), files:read, files:write, events:read, events:write, notifications:write, conflicts:read, mail:send, books:read, client_access:read. Manifest also declares `payment_processor` (operating and trust) and inbound webhooks `lawpay` and `docuseal`.
+- **Required scopes:** matters:read, matters:write, contacts:read, invoices:read, payments:read, payments:write, trust:read, trust:write, trust:withdraw (the core still requires an admin, attorney or staff member), files:read, files:write, events:read, events:write, notifications:write, conflicts:read, mail:send, books:read, client_access:read. Manifest also declares `payment_processor` (operating and trust) and inbound webhooks `lawpay` and `docuseal`.
 - **Events:** invoice.sent, invoice.updated, invoice.voided, payment.completed, payment.reversed, payment.processor_authorized, payment.refund_authorized, fee_agreement.updated, conflict_check.decided, trust.replenishment_requested, file.background_authorized. Notification kinds `lawpay-docuseal.exception` and `lawpay-docuseal.refund_proposed` (in-app and email).
 - **Settings:** LawPay secret key (secret), public key, operating account id, trust account id, the Togavsu trust account for LawPay deposits, API address (default https://api.8am.com/v1), webhook URL token (secret); smallest charge (100 cents), largest charge (5,000,000 cents); invoice payment destination (trust); pay page minutes (30); card attempts per window (3) and window minutes (10); sweep minutes (60); retries before an exception (3); pending ACH check days (14); DocuSeal address, API key (secret), webhook token (secret), fee agreement template id, firm signer name and email; days before an unsigned agreement expires (0, never).
 - **Outside service adapters:** LawPay (charge, refund, read transaction) and DocuSeal (create submission, read submission, current PDF, completed PDF, archive) interfaces with HTTP adapters built only from settings at runtime, a table-driven status map, and in-memory fakes with scripted outcomes (decline, network error, 404, delayed settlement, dashboard refund, client declines, expired submission) that generate webhook bodies. Card data never touches the module; hosted fields return a token, and fakes use placeholder tokens.
