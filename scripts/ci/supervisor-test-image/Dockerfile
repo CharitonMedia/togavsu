@@ -7,7 +7,26 @@
 # tests otherwise download. It is Ubuntu 26.04 from the QA image's pin and mirror list, the release
 # of GitHub's ubuntu-latest runner. The build context is scripts/ci;
 # scripts/ci/test-supervisor-container.sh builds and runs it. A CI image only: nothing ships it.
-FROM golang:1.27-bookworm AS go
+# The official Go release from go.dev/dl, pinned by version and SHA-256 per architecture, the
+# same release and the same way as the supervisor image (Dockerfile).
+FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c AS go
+ARG TARGETARCH
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
+    && case "$arch" in \
+         amd64) sum="$GO_SHA256_AMD64" ;; \
+         arm64) sum="$GO_SHA256_ARM64" ;; \
+         *) echo "no pinned Go for $arch" >&2; exit 1 ;; \
+       esac \
+    && for i in 1 2 3 4 5; do apt-get update && break; [ "$i" -lt 5 ] || exit 1; sleep $((i * 10)); done \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL --retry 5 --retry-all-errors -o /tmp/go.tgz "https://go.dev/dl/go${GO_VERSION}.linux-${arch}.tar.gz" \
+    && echo "$sum  /tmp/go.tgz" | sha256sum -c - \
+    && tar -C /usr/local -xzf /tmp/go.tgz \
+    && rm /tmp/go.tgz
 FROM docker:27.5.1-cli AS dockercli
 FROM caddy:2.10.2-alpine AS caddy
 
