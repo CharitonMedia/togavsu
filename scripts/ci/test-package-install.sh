@@ -34,7 +34,7 @@ revision=$(git rev-parse HEAD)
 cat > "$work/compose.yaml" <<'YAML'
 services:
   bootstrap:
-    image: postgres:17
+    image: ghcr.io/charitonmedia/togavsu-postgres:v1.0.0-alpha.1
     volumes:
       - ./deploy/bootstrap/boot.sh:/boot.sh:ro
       - appsecrets:/appsecrets

@@ -7,7 +7,7 @@
 # synthetic data. A page fails on an unexpected status, a console or page error, a failed
 # request or a CSP violation. The documents screens run in scripts/ci/test-core-image-cases.sh,
 # which has the image's editor build. Any skip or missing PASS fails.
-# Needs Docker (a disposable postgres:17 when TOGAVSU_TEST_DATABASE_URL is unset), Go,
+# Needs Docker (a disposable postgres:17-alpine when TOGAVSU_TEST_DATABASE_URL is unset), Go,
 # Node with npm, and Chrome or Chromium (CHROME overrides). TOGAVSU_UI_QC_ARTIFACTS, when
 # set, receives the screenshots and results.
 set -eu
@@ -40,7 +40,7 @@ fi
 if [ -z "${TOGAVSU_TEST_DATABASE_URL:-}" ]; then
   pg=togavsu-ui-qc-$$
   docker run -d --rm --name "$pg" -e POSTGRES_USER=togavsu -e POSTGRES_PASSWORD=synthetic-ui-qc \
-    -e POSTGRES_DB=togavsu -p 127.0.0.1::5432 postgres:17 \
+    -e POSTGRES_DB=togavsu -p 127.0.0.1::5432 postgres:17-alpine \
     -c max_connections=100 -c max_prepared_transactions=100 >/dev/null
   i=0
   until docker exec "$pg" pg_isready -U togavsu -d togavsu -h 127.0.0.1 >/dev/null 2>&1; do
