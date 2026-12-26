@@ -17,15 +17,22 @@ SENSITIVE = re.compile(
     r"login|signin|password|passkey|totp|security|grant|rbac|authoriz|acl\b", re.I
 )
 # A policy change can live in a generic handler. Inspect added AND removed lines.
+# HTML/ARIA role="..." attributes are markup, not authorization checks.
 POLICY = re.compile(
     rb"^[+-](?![+-]{2})(?:.*?)(?:RequireRole|HasRole|CheckAccess|Permission|"
     rb"Authorize|IsAdmin|IsClient|IsStaff|CanAccess|CurrentUser|access\.|identity\.|"
-    rb"\brole\b|GrantScope|trust\.|TrustAccount|Backup|Restore|Migration)", re.I | re.M
+    rb"user_role|actor_role|role_id|\brole\b(?!=[\"'])|GrantScope|trust\.|TrustAccount|"
+    rb"Backup|Restore|Migrat|TwoPhaseReady)", re.I | re.M
 )
 
 
 def database_change(path):
-    return path.endswith(".sql") or any(s in path.lower() for s in ("migrat", "backup", "restore"))
+    lowered = path.lower()
+    return (
+        path.endswith(".sql")
+        or any(s in lowered for s in ("migrat", "backup", "restore"))
+        or lowered.startswith(("internal/modules/schema", "internal/modules/twophase"))
+    )
 
 
 def recursive(paths):

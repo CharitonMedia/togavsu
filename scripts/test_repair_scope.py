@@ -64,6 +64,46 @@ class RepairScope(unittest.TestCase):
             with self.assertRaises(OSError):
                 scope['recursive'](['internal/core/page.go'])
 
+    def test_module_schema_migration_files_are_critical_and_backup(self):
+        with patch('subprocess.check_output', return_value=b'+ // comment'):
+            for path in ('internal/modules/schema.go', 'internal/modules/twophase.go'):
+                with self.subTest(path=path):
+                    self.assertTrue(scope['recursive']([path]))
+                    selected = plan([path])
+                    self.assertTrue(selected['backup'])
+                    self.assertTrue(selected['go'])
+        self.assertFalse(plan(['internal/billing/invoice.go'])['backup'])
+        self.assertFalse(plan(['api/contract/schemas.py'])['backup'])
+
+    def test_generic_file_migration_logic_is_recursive(self):
+        with patch('subprocess.check_output') as diff:
+            for line in (b'+ INSERT INTO schema_migrations', b'+ func Migrate(ctx context.Context)',
+                         b'+ if err := s.TwoPhaseReady(ctx); err != nil {'):
+                diff.return_value = line
+                self.assertTrue(scope['recursive'](['internal/core/page.go']))
+
+    def test_omitted_go_list_imports_do_not_select_transitive_test_importers(self):
+        pkgs = {
+            'internal/a': dict(ImportPath='a'),
+            'internal/b': dict(ImportPath='b', Imports=['a'], Deps=['a']),
+            'internal/c': dict(ImportPath='c', XTestImports=['b']),
+        }
+        self.assertEqual(affected(['internal/a/x.go'], pkgs, recursive=False), {'a', 'b'})
+        self.assertEqual(affected(['internal/a/x.go'], pkgs, recursive=True), {'a', 'b', 'c'})
+
+    def test_aria_role_attributes_are_not_authorization_checks(self):
+        with patch('subprocess.check_output') as diff:
+            for line in (b'+ <div role="status">Saved</div>', b'- <p role="alert">Invalid date</p>',
+                         b'+ <div role="dialog">Edit</div>', b'+ <button role="button">Save</button>'):
+                diff.return_value = line
+                self.assertFalse(scope['recursive'](['internal/calendar/event.go']))
+                self.assertFalse(scope['recursive'](['web/templates/calendar.html']))
+            for line in (b'+ if actor.Role == "client" {', b'- if role == "admin" {', b'+ role := userRole',
+                         b'+ if user.Role != "" {', b'+ role = "admin"', b'+ {{.Role}}',
+                         b'+ user_role = actor_role', b'+ role_id := 1'):
+                diff.return_value = line
+                self.assertTrue(scope['recursive'](['internal/calendar/event.go']))
+
     def test_matrix_shard_numbers_match_total(self):
         text = (ROOT / '.github/workflows/product-ci.yml').read_text()
         block = text.split('\n  core-go:', 1)[1].split('\n    services:', 1)[0]

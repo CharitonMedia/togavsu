@@ -30,8 +30,8 @@ def affected(changed, packages, *, recursive=True):
             production.add(name)
     for name, pkg in by_path.items():
         direct = set(pkg.get("TestImports", []) + pkg.get("XTestImports", []))
-        if not recursive and "Imports" in pkg:
-            if (set(pkg["Imports"]) | direct) & production:
+        if not recursive and ("Imports" in pkg or "Deps" not in pkg):
+            if (set(pkg.get("Imports", [])) | direct) & production:
                 selected.add(name)
             continue
         needs = set(pkg.get("Deps", [])) | direct
