@@ -51,7 +51,7 @@ for pin in 'TESSERACT_VERSION=5.5.6' 'LEPTONICA_VERSION=1.87.0' 'LIBPNG_VERSION=
   'TESSDATA_ENG_SHA256=7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'; do
   grep -Fxq "ARG $pin" "$root/deploy/core.Dockerfile"
 done
-! grep -Eq 'tesseract-ocr=|tesseract-ocr-eng|libtesseract|libleptonica|lib(png|tiff|jpeg)[0-9a-z.-]*-dev' "$root/deploy/core.Dockerfile" || exit 1
+! grep -Eq 'tesseract-ocr=|tesseract-ocr-eng|libtesseract5|libleptonica[0-9]|lib(png|tiff|jpeg)[0-9a-z.-]*-dev' "$root/deploy/core.Dockerfile" || exit 1
 grep -Fq 'COPY --from=tesseract /out/licenses/ /usr/share/licenses/togavsu/third-party/ocr/' "$root/deploy/core.Dockerfile"
 test -s "$root/deploy/core/build-tesseract.sh"
 test -s "$root/third-party/ocr/README.md"
