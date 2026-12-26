@@ -1,0 +1,79 @@
+"""Regression checks for PR scope and the matching Actions matrix."""
+from pathlib import Path
+import json
+import os
+import re
+import runpy
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+CI = ROOT / 'scripts' / 'ci'
+scope = runpy.run_path(str(CI / 'repair_scope.py'))
+affected = runpy.run_path(str(CI / 'affected-go-packages.py'))['affected']
+plan = runpy.run_path(str(CI / 'product-test-plan.py'))['plan']
+
+
+class RepairScope(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, {"GITHUB_REF": "refs/pull/999/merge"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.pkgs = {
+            'internal/a': dict(ImportPath='a', Imports=[]),
+            'internal/b': dict(ImportPath='b', Imports=['a'], Deps=['a']),
+            'internal/c': dict(ImportPath='c', Imports=['b'], Deps=['a', 'b']),
+            'internal/d': dict(ImportPath='d', Imports=[], TestImports=['a']),
+            'internal/e': dict(ImportPath='e', Imports=[], XTestImports=['b']),
+        }
+
+    def test_critical_repair_ids(self):
+        for number in [*range(455, 463), 464, 477]:
+            with patch.dict(os.environ, {"GITHUB_REF": f"refs/pull/{number}/merge"}):
+                self.assertTrue(scope["recursive"](["internal/core/page.go"]))
+
+    def test_direct_plus_direct_test_imports(self):
+        self.assertEqual(affected(['internal/a/x.go'], self.pkgs, recursive=False), {'a', 'b', 'd'})
+        self.assertEqual(affected(['internal/a/x_test.go'], self.pkgs, recursive=False), {'a'})
+        self.assertEqual(affected(['internal/a/x.go'], self.pkgs, recursive=True), set('abcde'))
+        self.assertEqual(affected(['go.sum'], self.pkgs, recursive=False), set('abcde'))
+
+    def test_mixed_critical_changes_never_narrow(self):
+        for path in ('internal/trust/post.go', 'internal/billing/invoice.go',
+                     'internal/core/migrations/1.sql', 'internal/identity/password.go',
+                     'internal/access/gate.go', 'internal/core/client_access.go',
+                     'internal/modules/permissions.go', 'internal/core/pasu_chat_store.go',
+                     'internal/files/backup.go', 'internal/supervisor/restore.go',
+                     'internal/db/db.go', 'internal/audit/a.go', 'internal/settings/a.go'):
+            with self.subTest(path=path):
+                self.assertTrue(scope['recursive'](['internal/a/x.go', path]))
+
+    def test_migrations_and_backup_trigger_integration(self):
+        for path in ('internal/core/migrations/004.sql', 'internal/core/backup_upload.go'):
+            self.assertTrue(plan([path])['backup'])
+            self.assertTrue(plan([path])['go'])
+
+    def test_added_or_removed_policy_in_generic_handler(self):
+        with patch('subprocess.check_output') as diff:
+            for line in (b'- if checkPermission(actor) {', b'+ identity.RequireRole(x)', b'- user.IsAdmin'):
+                diff.return_value = line
+                self.assertTrue(scope['recursive'](['internal/core/page.go']))
+            diff.return_value = b'+ title = "Calendar"'
+            self.assertFalse(scope['recursive'](['internal/calendar/event.go']))
+            diff.side_effect = OSError
+            with self.assertRaises(OSError):
+                scope['recursive'](['internal/core/page.go'])
+
+    def test_matrix_shard_numbers_match_total(self):
+        text = (ROOT / '.github/workflows/product-ci.yml').read_text()
+        block = text.split('\n  core-go:', 1)[1].split('\n    services:', 1)[0]
+        for full, go, recursive, count in [('true', '', '', 6), ('false', 'true', 'true', 12),
+                                            ('false', 'true', 'false', 6), ('false', 'true', '', 12),
+                                            ('false', 'false', 'false', 1)]:
+            values = dict(full=full, go=go, recursive=recursive)
+            result = {}
+            for key, expr in re.findall(r' +([a-z]+): .*?fromJSON\((.+)\) }}', block):
+                expr = re.sub(r'needs.scope.outputs.(\w+)', lambda m: repr(values[m[1]]), expr)
+                result[key] = json.loads(eval(expr.replace('&&', ' and ').replace('||', ' or '),
+                                              {'__builtins__': {}}))
+            self.assertEqual(result, dict(total=[count], shard=list(range(1, count+1))))
