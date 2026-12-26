@@ -1,0 +1,158 @@
+package doctender
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/settings"
+)
+
+func TestRouterFallsBackOnMalformedChatContent(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		asked = append(asked, body.Model)
+		mu.Unlock()
+		if body.Model == "gpt-primary" {
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":{"text":"52"}}}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"52"}}]}`)
+	}))
+	defer srv.Close()
+	reg, err := settings.New(settings.NewMemory(), quiet{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	admin := newAdmin(t)
+	set := func(k, v string) {
+		t.Helper()
+		if _, err := reg.Set(ctx, k, v, admin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("ai.openai_api_key", "o")
+	set("ai.compatible_api_key", "c")
+	set("ai.compatible_base_url", srv.URL)
+	set("ai.primary_provider", "openai")
+	set("ai.primary_strong_model", "gpt-primary")
+	set("ai.primary_fast_model", "gpt-fast")
+	set("ai.secondary_provider", "compatible")
+	set("ai.secondary_strong_model", "gpt-secondary")
+	r := &Router{Settings: reg, BaseURLs: map[string]string{ProviderOpenAI: srv.URL, ProviderCompatible: srv.URL}}
+
+	resp, err := r.Call(ctx, Request{Task: TaskOCR, System: "read"})
+	if err != nil || resp.Text != "52" || !resp.FellBack || resp.Model != "gpt-secondary" {
+		t.Fatalf("malformed object content did not fall back: %+v %v asked=%v", resp, err, asked)
+	}
+
+	asked = nil
+	srvNumber := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		asked = append(asked, body.Model)
+		mu.Unlock()
+		if body.Model == "gpt-primary" {
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"content":52}}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"52"}}]}`)
+	}))
+	defer srvNumber.Close()
+	r.BaseURLs = map[string]string{ProviderOpenAI: srvNumber.URL, ProviderCompatible: srvNumber.URL}
+	set("ai.compatible_base_url", srvNumber.URL)
+	resp, err = r.Call(ctx, Request{Task: TaskOCR, System: "read"})
+	if err != nil || resp.Text != "52" || !resp.FellBack || resp.Model != "gpt-secondary" {
+		t.Fatalf("malformed number content did not fall back: %+v %v asked=%v", resp, err, asked)
+	}
+}
+
+func TestAnthropicHonorsConfiguredMaxTokens(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		_, _ = io.WriteString(w, `{"content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	defer srv.Close()
+	reg, err := settings.New(settings.NewMemory(), quiet{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	admin := newAdmin(t)
+	if _, err := reg.Set(ctx, "ai.anthropic_api_key", "k", admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Set(ctx, "ai.primary_provider", "anthropic", admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Set(ctx, "ai.primary_strong_model", "claude-strong", admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Set(ctx, "ai.primary_fast_model", "claude-fast", admin); err != nil {
+		t.Fatal(err)
+	}
+	r := &Router{Settings: reg, BaseURLs: map[string]string{ProviderAnthropic: srv.URL}}
+	resp, err := r.Call(ctx, Request{Task: TaskOCR, System: "read", MaxTokens: 512})
+	if err != nil || resp.Text != "ok" {
+		t.Fatalf("anthropic call = %+v %v", resp, err)
+	}
+	if got["max_tokens"] != float64(512) {
+		t.Fatalf("anthropic max_tokens = %v, want configured 512", got["max_tokens"])
+	}
+}
+
+func TestChatRetriesUnsupportedMaxTokensWithoutDroppingAcceptedCap(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		if _, ok := body["max_tokens"]; ok {
+			http.Error(w, `{"error":{"message":"max_tokens is not supported","param":"max_tokens","code":"unsupported_parameter"}}`, http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	reg, err := settings.New(settings.NewMemory(), quiet{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	admin := newAdmin(t)
+	set := func(k, v string) {
+		t.Helper()
+		if _, err := reg.Set(ctx, k, v, admin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("ai.openai_api_key", "o")
+	set("ai.primary_provider", "openai")
+	set("ai.primary_strong_model", "gpt-primary")
+	set("ai.primary_fast_model", "gpt-fast")
+	r := &Router{Settings: reg, BaseURLs: map[string]string{ProviderOpenAI: srv.URL}}
+	resp, err := r.Call(ctx, Request{Task: TaskOCR, System: "read", MaxTokens: 300})
+	if err != nil || resp.Text != "ok" {
+		t.Fatalf("openai-compatible max_tokens rejection = %+v %v", resp, err)
+	}
+	if len(bodies) < 2 || bodies[0]["max_tokens"] != float64(300) {
+		t.Fatalf("configured max_tokens was not sent before compatibility retry: %v", bodies)
+	}
+}

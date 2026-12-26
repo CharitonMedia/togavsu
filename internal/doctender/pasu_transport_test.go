@@ -453,13 +453,76 @@ func TestPasuTransportAcceptsArrayContent(t *testing.T) {
 }
 
 func TestChatContentText(t *testing.T) {
-	if got := chatContentText([]byte(`"52"`)); got != "52" {
-		t.Fatalf("string content = %q", got)
+	if got, err := chatContentText([]byte(`"52"`)); err != nil || got != "52" {
+		t.Fatalf("string content = %q err %v", got, err)
 	}
-	if got := chatContentText([]byte(`[{"type":"text","text":"5"},{"type":"text","text":"2"}]`)); got != "52" {
-		t.Fatalf("array content = %q", got)
+	if got, err := chatContentText([]byte(`[{"type":"text","text":"5"},{"type":"text","text":"2"}]`)); err != nil || got != "52" {
+		t.Fatalf("array content = %q err %v", got, err)
 	}
-	if got := chatContentText([]byte(`null`)); got != "" {
-		t.Fatalf("null content = %q", got)
+	if got, err := chatContentText([]byte(`null`)); err != nil || got != "" {
+		t.Fatalf("null content = %q err %v", got, err)
+	}
+	if got, err := chatContentText(nil); err != nil || got != "" {
+		t.Fatalf("absent content = %q err %v", got, err)
+	}
+	for _, raw := range []string{`{"text":"52"}`, `52`, `true`} {
+		if got, err := chatContentText([]byte(raw)); err == nil {
+			t.Fatalf("malformed content %s returned %q with no error", raw, got)
+		}
+	}
+}
+
+func TestPasuTransportRetriesUnsupportedMaxTokens(t *testing.T) {
+	var bodies []map[string]any
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		bodies = append(bodies, body)
+		if _, ok := body["max_tokens"]; ok {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.","type":"invalid_request_error","param":"max_tokens","code":"unsupported_parameter"}}`))
+			return
+		}
+		if body["max_completion_tokens"] != float64(512) {
+			t.Errorf("retry max_completion_tokens = %v, want 512", body["max_completion_tokens"])
+		}
+		_, _ = w.Write([]byte(`{"model":"reasoner","choices":[{"message":{"content":"synthetic answer"}}]}`))
+	}))
+	defer server.Close()
+	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
+	ans, _, err := tr.Call(t.Context(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "reasoner"},
+		func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}, MaxTokens: 512})
+	if err != nil || ans.Text != "synthetic answer" {
+		t.Fatalf("max_tokens rejection retry = %#v err %v", ans, err)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("provider calls = %d, want 2", len(bodies))
+	}
+	if bodies[0]["max_tokens"] != float64(512) {
+		t.Fatalf("first request omitted configured max_tokens: %v", bodies[0])
+	}
+}
+
+func TestPasuTransportKeepsMaxTokensWhenAccepted(t *testing.T) {
+	var got map[string]any
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		_, _ = w.Write([]byte(`{"model":"plain","choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	defer server.Close()
+	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
+	if _, _, err := tr.Call(t.Context(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "plain"},
+		func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}, MaxTokens: 256}); err != nil {
+		t.Fatal(err)
+	}
+	if got["max_tokens"] != float64(256) {
+		t.Fatalf("accepted provider max_tokens = %v, want 256", got["max_tokens"])
+	}
+	if _, present := got["max_completion_tokens"]; present {
+		t.Fatalf("accepted provider unexpectedly received max_completion_tokens: %v", got)
 	}
 }

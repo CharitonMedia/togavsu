@@ -608,6 +608,10 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 	if err := a.pasuBotCheckRoute(ctx, p, bundle.class, connID, connRev, model, effort); err != nil {
 		return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, err
 	}
+	maxTokens := bot.MaxTokens
+	if maxTokens <= none || (pol.MaxTokensPerRun > none && maxTokens > pol.MaxTokensPerRun) {
+		maxTokens = pol.MaxTokensPerRun
+	}
 	maxSeconds := bot.MaxRunSeconds
 	if maxSeconds <= none || (pol.MaxRunSeconds > none && maxSeconds > pol.MaxRunSeconds) {
 		maxSeconds = pol.MaxRunSeconds
@@ -630,7 +634,8 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 			{Text: bundle.prompt},
 			{Text: promptText},
 		},
-		Effort: effort,
+		Effort:    effort,
+		MaxTokens: maxTokens,
 	}
 	if bundle.project.MatterID != "" {
 		req.MatterID = domain.ID(bundle.project.MatterID)

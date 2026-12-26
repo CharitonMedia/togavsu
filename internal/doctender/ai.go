@@ -585,42 +585,89 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 		} `json:"usage"`
 	}
 	if err := r.postJSON(ctx, base+"/chat/completions", rt.Provider, key, body, &out); err != nil {
-		return Response{}, err
+		if req.MaxTokens <= zero || !chatUnsupportedTokenParam(err, "max_tokens") {
+			return Response{}, err
+		}
+		delete(body, "max_tokens")
+		body["max_completion_tokens"] = req.MaxTokens
+		if err = r.postJSON(ctx, base+"/chat/completions", rt.Provider, key, body, &out); err != nil {
+			if !chatUnsupportedTokenParam(err, "max_completion_tokens") {
+				return Response{}, err
+			}
+			delete(body, "max_completion_tokens")
+			if err = r.postJSON(ctx, base+"/chat/completions", rt.Provider, key, body, &out); err != nil {
+				return Response{}, err
+			}
+		}
 	}
 	if len(out.Choices) == 0 {
 		return Response{}, errors.New("model returned no choices")
 	}
-	return Response{Text: chatContentText(out.Choices[0].Message.Content), PromptTokens: out.Usage.PromptTokens, CompletionTokens: out.Usage.CompletionTokens}, nil
+	text, err := chatContentText(out.Choices[0].Message.Content)
+	if err != nil {
+		return Response{}, err
+	}
+	return Response{Text: text, PromptTokens: out.Usage.PromptTokens, CompletionTokens: out.Usage.CompletionTokens}, nil
+}
+
+// chatUnsupportedTokenParam reports an explicit 400 that names the token-cap
+// field as unsupported, so a compatibility retry does not hide other failures.
+func chatUnsupportedTokenParam(err error, param string) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if !strings.HasPrefix(msg, "400 ") {
+		return false
+	}
+	lower := strings.ToLower(msg)
+	if !strings.Contains(lower, strings.ToLower(param)) {
+		return false
+	}
+	return strings.Contains(lower, "unsupported") ||
+		strings.Contains(lower, "not supported") ||
+		strings.Contains(lower, "unknown parameter") ||
+		strings.Contains(lower, "unrecognized") ||
+		strings.Contains(lower, "unexpected") ||
+		strings.Contains(lower, "max_completion_tokens")
 }
 
 // chatContentText accepts the OpenAI string form and the later content-part
 // array form so a usable answer is not dropped during response normalization.
-func chatContentText(raw json.RawMessage) string {
+// Unsupported JSON shapes stay decode errors so Doc Tender can fall back.
+func chatContentText(raw json.RawMessage) (string, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || string(raw) == "null" {
-		return ""
+		return "", nil
 	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return text
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &parts) != nil {
-		return ""
-	}
-	var b strings.Builder
-	for _, part := range parts {
-		if part.Text == "" {
-			continue
+	switch raw[0] {
+	case '"':
+		var text string
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return "", err
 		}
-		if part.Type == "" || part.Type == "text" || part.Type == "output_text" {
-			b.WriteString(part.Text)
+		return text, nil
+	case '[':
+		var parts []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
 		}
+		if err := json.Unmarshal(raw, &parts); err != nil {
+			return "", err
+		}
+		var b strings.Builder
+		for _, part := range parts {
+			if part.Text == "" {
+				continue
+			}
+			if part.Type == "" || part.Type == "text" || part.Type == "output_text" {
+				b.WriteString(part.Text)
+			}
+		}
+		return b.String(), nil
+	default:
+		return "", fmt.Errorf("unsupported message.content shape")
 	}
-	return b.String()
 }
 
 // anthropic speaks the Anthropic messages wire.

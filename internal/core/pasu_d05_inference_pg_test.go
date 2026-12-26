@@ -140,12 +140,20 @@ func d05WaitChat(t *testing.T, c *client, thread, asstID string) map[string]any 
 
 func d05ChatTurn(t *testing.T, d *docs) map[string]any {
 	t.Helper()
+	msg, _, _ := d05ChatTurnIDs(t, d)
+	return msg
+}
+
+func d05ChatTurnIDs(t *testing.T, d *docs) (map[string]any, string, string) {
+	t.Helper()
 	conv := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json
-	thread := "/api/v1/pasu/chat/conversations/" + str(t, conv, "id")
+	convID := str(t, conv, "id")
+	thread := "/api/v1/pasu/chat/conversations/" + convID
 	sent := d.staff.must(http.StatusCreated, "POST", thread+"/messages", map[string]any{
 		"text": d05Prompt, "connection_id": "d05-conn", "connection_revision": 1, "model": d05Model,
 	}).json
-	return d05WaitChat(t, d.staff, thread, str(t, sent["assistant"].(map[string]any), "id"))
+	asstID := str(t, sent["assistant"].(map[string]any), "id")
+	return d05WaitChat(t, d.staff, thread, asstID), convID, asstID
 }
 
 func d05BotTurn(t *testing.T, d *docs, botID string) map[string]any {
@@ -179,20 +187,23 @@ func TestPGD05ChatAssistantAndWorkerReturnSameAnswer(t *testing.T) {
 	d := d05Setup(t, p)
 	personalID, workerID := d05PersonalAndWorker(t, d)
 
-	chat := d05ChatTurn(t, d)
+	chat, convID, asstID := d05ChatTurnIDs(t, d)
 	if str(t, chat, "state") != "complete" || str(t, chat, "body") != "52" || str(t, chat, "model") != d05Model {
 		t.Fatalf("chat terminal result = %v", chat)
 	}
+	d05AssertPersistedChatTerminalCount(t, d, convID, asstID, 1)
 
 	personal := d05BotTurn(t, d, personalID)
 	if str(t, personal, "state") != "complete" || d05Text(personal, "output") != "52" || str(t, personal, "model") != d05Model {
 		t.Fatalf("personal assistant terminal result = %v", personal)
 	}
+	d05AssertPersistedBotTerminalCount(t, d, personalID, str(t, personal, "id"), 1)
 
 	worker := d05BotTurn(t, d, workerID)
 	if str(t, worker, "state") != "complete" || d05Text(worker, "output") != "52" || str(t, worker, "model") != d05Model {
 		t.Fatalf("published worker terminal result = %v", worker)
 	}
+	d05AssertPersistedBotTerminalCount(t, d, workerID, str(t, worker, "id"), 1)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -203,23 +214,44 @@ func TestPGD05ChatAssistantAndWorkerReturnSameAnswer(t *testing.T) {
 		if model != d05Model {
 			t.Fatalf("call %d selected model %q, want %q", i, model, d05Model)
 		}
-		if _, sent := p.bodies[i]["max_tokens"]; sent {
-			t.Fatalf("call %d sent max_tokens on the shared OpenAI-compatible route: %v", i, p.bodies[i])
+	}
+	if _, sent := p.bodies[0]["max_tokens"]; sent {
+		t.Fatalf("chat unexpectedly sent max_tokens: %v", p.bodies[0])
+	}
+	for i := 1; i < len(p.bodies); i++ {
+		if p.bodies[i]["max_tokens"] != float64(domain.PasuBotDefaultMaxTokens) {
+			t.Fatalf("bot call %d max_tokens = %v, want configured %d", i, p.bodies[i]["max_tokens"], domain.PasuBotDefaultMaxTokens)
 		}
 	}
 }
 
-func TestPGD05SharedRouteAcceptsArrayContentAndOmitsMaxTokens(t *testing.T) {
+func TestPGD05SharedRouteAcceptsArrayContentAndRetriesRejectedMaxTokens(t *testing.T) {
 	p := newD05Provider(t)
 	d := d05Setup(t, p)
 	personalID, workerID := d05PersonalAndWorker(t, d)
 
 	p.mode.Store("reject-max-tokens")
-	chat := d05ChatTurn(t, d)
+	chat, convID, asstID := d05ChatTurnIDs(t, d)
 	personal := d05BotTurn(t, d, personalID)
 	worker := d05BotTurn(t, d, workerID)
 	if d05Text(chat, "body") != "52" || d05Text(personal, "output") != "52" || d05Text(worker, "output") != "52" {
 		t.Fatalf("max_tokens rejection broke a surface: chat=%v personal=%v worker=%v", chat, personal, worker)
+	}
+	d05AssertPersistedChatTerminalCount(t, d, convID, asstID, 1)
+	d05AssertPersistedBotTerminalCount(t, d, personalID, str(t, personal, "id"), 1)
+	d05AssertPersistedBotTerminalCount(t, d, workerID, str(t, worker, "id"), 1)
+
+	p.mu.Lock()
+	sentConfigured := false
+	for _, body := range p.bodies {
+		if body["max_tokens"] == float64(domain.PasuBotDefaultMaxTokens) {
+			sentConfigured = true
+			break
+		}
+	}
+	p.mu.Unlock()
+	if !sentConfigured {
+		t.Fatal("bot surfaces omitted the configured max_tokens cap before the provider rejected it")
 	}
 
 	p.mode.Store("array")
@@ -367,4 +399,67 @@ func d05WaitPendingOrFail(t *testing.T, c *client, thread, asstID string) map[st
 func d05Text(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return v
+}
+
+func d05TerminalState(state string) bool {
+	return state == "complete" || state == "failed" || state == "cancelled"
+}
+
+func d05AssertPersistedChatTerminalCount(t *testing.T, d *docs, convID, asstID string, want int) {
+	t.Helper()
+	rows, err := d.app.pasuChatRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, found, err := rows.getConv(t.Context(), domain.ID(convID))
+	if err != nil || !found {
+		t.Fatalf("persisted chat conversation %s: found=%v err=%v", convID, found, err)
+	}
+	n := 0
+	matched := 0
+	for _, m := range rec.Messages {
+		if m.Role != "assistant" || !d05TerminalState(m.State) {
+			continue
+		}
+		n++
+		if string(m.ID) == asstID {
+			matched++
+		}
+	}
+	if n != want || matched != want {
+		t.Fatalf("persisted chat terminal results for %s = %d (matched %s = %d), want %d", convID, n, asstID, matched, want)
+	}
+}
+
+func d05AssertPersistedBotTerminalCount(t *testing.T, d *docs, botID, runID string, want int) {
+	t.Helper()
+	rows, err := d.app.pasuBotRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := rows.getRunIndex(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	matched := 0
+	for _, e := range entries {
+		if string(e.BotID) != botID {
+			continue
+		}
+		rec, found, err := rows.getRun(t.Context(), e.ID)
+		if err != nil || !found {
+			t.Fatalf("persisted bot run %s: found=%v err=%v", e.ID, found, err)
+		}
+		if !d05TerminalState(rec.State) {
+			continue
+		}
+		n++
+		if string(rec.ID) == runID {
+			matched++
+		}
+	}
+	if n != want || matched != want {
+		t.Fatalf("persisted bot terminal results for %s = %d (matched %s = %d), want %d", botID, n, runID, matched, want)
+	}
 }

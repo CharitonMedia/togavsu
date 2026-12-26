@@ -99,9 +99,10 @@ func (a *App) openPasuAssistant() {
 				Operation:          inference.BotStage,
 			}
 			prompt := doctender.Request{
-				Task:   "pasu_assistant",
-				System: assistantWorkerSystem,
-				Parts:  []doctender.Part{{Text: assistantStagePrompt(in)}},
+				Task:      "pasu_assistant",
+				System:    assistantWorkerSystem,
+				Parts:     []doctender.Part{{Text: assistantStagePrompt(in)}},
+				MaxTokens: pol.MaxTokensPerRun,
 			}
 			if in.MatterID != nil {
 				prompt.MatterID = *in.MatterID

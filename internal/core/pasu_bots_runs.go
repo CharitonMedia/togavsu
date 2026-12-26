@@ -1398,11 +1398,19 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 					parts = append(parts, doctender.Part{Text: icmContext})
 				}
 				parts = append(parts, doctender.Part{Text: run.Input})
+				maxTokens := run.MaxTokens
+				if bot.MaxTokens > none && (maxTokens <= none || bot.MaxTokens < maxTokens) {
+					maxTokens = bot.MaxTokens
+				}
+				if pol.MaxTokensPerRun > none && (maxTokens <= none || pol.MaxTokensPerRun < maxTokens) {
+					maxTokens = pol.MaxTokensPerRun
+				}
 				prompt := doctender.Request{
-					Task:   "pasu_bot_stage",
-					System: pasuBotSystemPrompt,
-					Parts:  parts,
-					Effort: run.Effort,
+					Task:      "pasu_bot_stage",
+					System:    pasuBotSystemPrompt,
+					Parts:     parts,
+					Effort:    run.Effort,
+					MaxTokens: maxTokens,
 				}
 				maxSeconds := pasuBotEffectiveRunSeconds(run.MaxRunSeconds, bot.MaxRunSeconds, pol.MaxRunSeconds)
 				callCtx, callCancel := context.WithTimeout(runCtx, time.Duration(maxSeconds)*domain.PasuBotSecond)
