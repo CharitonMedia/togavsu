@@ -15,18 +15,14 @@ const (
 	selectStart = "RUN set -eu;"
 )
 
-// Each "RUN set -eu;" block in an image's Dockerfile opens with a per-architecture
-// selection. The variables listed here are the ones that block must set.
+// A "RUN set -eu;" block that installs a per-architecture download opens with a selection
+// on TARGETARCH. The variables listed here are the ones each such block must set.
 var dockerfileSelections = []struct {
 	file   string
 	blocks [][]string
 }{
 	{"../Dockerfile", [][]string{{"go_sha"}}},
-	{"../scanner.Dockerfile", [][]string{
-		{"go_sha"},
-		{"clam_sha", "fresh_sha"},
-		{"trivy_arch", "crane_arch", "trivy_sha", "crane_sha"},
-	}},
+	{"../scanner.Dockerfile", [][]string{{"go_sha"}, {"clam_sha", "fresh_sha"}}},
 }
 
 func TestDockerfileArchitectureSelection(t *testing.T) {
@@ -36,7 +32,12 @@ func TestDockerfileArchitectureSelection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		blocks := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), selectStart)[1:]
+		var blocks []string
+		for _, block := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), selectStart)[1:] {
+			if strings.Contains(block, `case "${TARGETARCH}"`) {
+				blocks = append(blocks, block)
+			}
+		}
 		if len(blocks) != len(image.blocks) {
 			t.Fatalf("%s: architecture blocks: %d", image.file, len(blocks))
 		}
@@ -98,15 +99,6 @@ func TestDockerfileArchitectureSelection(t *testing.T) {
 						}
 						if value != want {
 							t.Fatalf("Go tarball checksum: %s", value)
-						}
-					}
-					if _, ok := got["trivy_arch"]; ok {
-						trivy, crane := "64bit", "x86_64"
-						if tc.want == "arm64" {
-							trivy, crane = "ARM64", "arm64"
-						}
-						if got["trivy_arch"] != trivy || got["crane_arch"] != crane {
-							t.Fatalf("tool architectures: %s", out)
 						}
 					}
 				})
@@ -177,5 +169,54 @@ func TestScannerDockerfilePinsClamAV(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatalf("scanner image lacks %q", want)
 		}
+	}
+}
+
+// Trivy and crane are compiled in the build stage from checked source archives, and the
+// image records what was compiled in source-built.txt.
+func TestScannerDockerfileCompilesTools(t *testing.T) {
+	raw, err := os.ReadFile("../scanner.Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	last := strings.LastIndex(text, "\nFROM ")
+	build, shipped := text[:last], text[last:]
+	for name, pattern := range map[string]string{
+		"TRIVY_VERSION":          `^\d+\.\d+\.\d+$`,
+		"CRANE_VERSION":          `^\d+\.\d+\.\d+$`,
+		"TRIVY_SOURCE_SHA256":    `^[0-9a-f]{64}$`,
+		"CRANE_SOURCE_SHA256":    `^[0-9a-f]{64}$`,
+		"TRIVY_X_NET_VERSION":    `^v\d+\.\d+\.\d+$`,
+		"CRANE_COMPRESS_VERSION": `^v\d+\.\d+\.\d+$`,
+		"SOURCE_CHECKED":         `^20\d\d-\d\d-\d\d$`,
+	} {
+		value := regexp.MustCompile(`(?m)^ARG ` + name + `=(\S+)\s*$`).FindStringSubmatch(build)
+		if value == nil || !regexp.MustCompile(pattern).MatchString(value[1]) {
+			t.Fatalf("%s: %v", name, value)
+		}
+	}
+	for _, want := range []string{
+		`"https://github.com/aquasecurity/trivy/archive/refs/tags/v${TRIVY_VERSION}.tar.gz"`,
+		`"https://github.com/google/go-containerregistry/archive/refs/tags/v${CRANE_VERSION}.tar.gz"`,
+		`"${TRIVY_SOURCE_SHA256}" /tmp/trivy-src.tar.gz`,
+		`"${CRANE_SOURCE_SHA256}" /tmp/crane-src.tar.gz | sha256sum -c -`,
+		"-o /out/trivy ./cmd/trivy", "-o /out/crane ./cmd/crane", "> /out/source-built.txt",
+	} {
+		if !strings.Contains(build, want) {
+			t.Fatalf("build stage lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		"COPY --from=build /out/marketplace-scanner /out/trivy /out/crane /usr/local/bin/",
+		"COPY --from=build /out/source-built.txt /usr/share/licenses/togavsu/source-built.txt",
+		"COPY --from=build /out/licenses/ /usr/share/licenses/togavsu/",
+	} {
+		if !strings.Contains(shipped, want) {
+			t.Fatalf("shipped stage lacks %q", want)
+		}
+	}
+	if regexp.MustCompile(`curl|releases/download`).MatchString(shipped) {
+		t.Fatal("the shipped stage downloads a tool")
 	}
 }

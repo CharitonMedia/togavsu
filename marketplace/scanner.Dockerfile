@@ -18,6 +18,52 @@ RUN set -eu; \
     printf '%s  /tmp/go.tar.gz\n' "${go_sha}" | sha256sum -c -; \
     tar -C /usr/local -xzf /tmp/go.tar.gz; \
     rm /tmp/go.tar.gz
+# Trivy and crane are compiled here from their release source archives with the Go
+# toolchain above. Each archive is checked against the checksum pinned below, taken from
+# the tag's source archive on GitHub. One dependency of each is raised past the version
+# the release pinned. To upgrade a tool, change its version and checksum together, check
+# the project's security advisories, and set SOURCE_CHECKED to that day.
+# https://github.com/aquasecurity/trivy/security/advisories
+# https://github.com/google/go-containerregistry/security/advisories
+ARG TRIVY_VERSION=0.77.0
+ARG TRIVY_SOURCE_SHA256=88eea432e845c9737c1954e2169c28bf70a3d30743d3c99e4d7b13677b37612f
+ARG TRIVY_X_NET_VERSION=v0.65.0
+ARG CRANE_VERSION=0.22.1
+ARG CRANE_SOURCE_SHA256=a52cc7d61f8b2f043b7f0be1febecead5fceb791543c4790d699440f12d6b370
+ARG CRANE_COMPRESS_VERSION=v1.21.0
+ARG SOURCE_CHECKED=2026-12-26
+RUN set -eu; \
+    trivy_url="https://github.com/aquasecurity/trivy/archive/refs/tags/v${TRIVY_VERSION}.tar.gz"; \
+    crane_url="https://github.com/google/go-containerregistry/archive/refs/tags/v${CRANE_VERSION}.tar.gz"; \
+    curl -fsSL "${trivy_url}" -o /tmp/trivy-src.tar.gz; \
+    curl -fsSL "${crane_url}" -o /tmp/crane-src.tar.gz; \
+    printf '%s  %s\n' "${TRIVY_SOURCE_SHA256}" /tmp/trivy-src.tar.gz \
+       "${CRANE_SOURCE_SHA256}" /tmp/crane-src.tar.gz | sha256sum -c -; \
+    mkdir -p /build/trivy /build/crane /out/licenses/trivy /out/licenses/crane; \
+    tar -xzf /tmp/trivy-src.tar.gz -C /build/trivy --strip-components=1; \
+    tar -xzf /tmp/crane-src.tar.gz -C /build/crane --strip-components=1; \
+    export CGO_ENABLED=0 GOFLAGS=-mod=mod; \
+    cd /build/crane; \
+    go get "github.com/klauspost/compress@${CRANE_COMPRESS_VERSION}"; \
+    go build -trimpath -buildvcs=false -ldflags="-s -w \
+       -X github.com/google/go-containerregistry/cmd/crane/cmd.Version=${CRANE_VERSION} \
+       -X github.com/google/go-containerregistry/pkg/v1/remote/transport.Version=${CRANE_VERSION}" \
+       -o /out/crane ./cmd/crane; \
+    cp LICENSE /out/licenses/crane/; \
+    cd /build/trivy; \
+    go get "golang.org/x/net@${TRIVY_X_NET_VERSION}"; \
+    go build -trimpath -buildvcs=false \
+       -ldflags="-s -w -X github.com/aquasecurity/trivy/pkg/version/app.ver=${TRIVY_VERSION}" \
+       -o /out/trivy ./cmd/trivy; \
+    cp LICENSE NOTICE /out/licenses/trivy/; \
+    printf '%s\n' \
+       'Programs in this image that Togavsu compiles from source.' \
+       'Fields: name | version | source URL | source SHA-256 | build | security page | date checked' \
+       "trivy | ${TRIVY_VERSION} | ${trivy_url} | ${TRIVY_SOURCE_SHA256} | Go ${GO_VERSION}, golang.org/x/net ${TRIVY_X_NET_VERSION} | https://github.com/aquasecurity/trivy/security/advisories | ${SOURCE_CHECKED}" \
+       "crane | ${CRANE_VERSION} | ${crane_url} | ${CRANE_SOURCE_SHA256} | Go ${GO_VERSION}, github.com/klauspost/compress ${CRANE_COMPRESS_VERSION} | https://github.com/google/go-containerregistry/security/advisories | ${SOURCE_CHECKED}" \
+       > /out/source-built.txt; \
+    cd /; \
+    rm -rf /build /tmp/trivy-src.tar.gz /tmp/crane-src.tar.gz
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/marketplace-scanner ./marketplace/cmd/marketplace-scanner
@@ -45,34 +91,11 @@ RUN set -eu; \
     apt-get download clamav="${CLAMAV_VERSION}" clamav-freshclam="${CLAMAV_VERSION}"; \
     printf '%s  %s\n' "${clam_sha}" "clamav_${CLAMAV_VERSION}_${TARGETARCH}.deb" \
        "${fresh_sha}" "clamav-freshclam_${CLAMAV_VERSION}_${TARGETARCH}.deb" | sha256sum -c -; \
-    apt-get install -y --no-install-recommends ca-certificates curl \
+    apt-get install -y --no-install-recommends ca-certificates \
        ./clamav_*.deb ./clamav-freshclam_*.deb; \
     rm /tmp/clamav_*.deb /tmp/clamav-freshclam_*.deb; \
     rm -rf /var/lib/apt/lists/*; \
     rm -f /usr/bin/pebble
-
-# Published release checksum lists, fetched and checked when updating these pins:
-# https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_checksums.txt
-# https://github.com/google/go-containerregistry/releases/download/v0.22.1/checksums.txt
-RUN set -eu; \
-    TARGETARCH="${TARGETARCH:-amd64}"; \
-    case "${TARGETARCH}" in \
-      amd64) trivy_arch=64bit; crane_arch=x86_64; \
-        trivy_sha=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6; \
-        crane_sha=0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0 ;; \
-      arm64) trivy_arch=ARM64; crane_arch=arm64; \
-        trivy_sha=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595; \
-        crane_sha=898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110 ;; \
-      *) echo "unsupported scanner architecture: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-${trivy_arch}.tar.gz" -o /tmp/trivy.tar.gz; \
-    printf '%s  /tmp/trivy.tar.gz\n' "${trivy_sha}" | sha256sum -c -; \
-    tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy; \
-    curl -fsSL "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_${crane_arch}.tar.gz" -o /tmp/crane.tar.gz; \
-    printf '%s  /tmp/crane.tar.gz\n' "${crane_sha}" | sha256sum -c -; \
-    tar -xzf /tmp/crane.tar.gz -C /usr/local/bin crane; \
-    rm /tmp/trivy.tar.gz /tmp/crane.tar.gz; \
-    apt-get purge -y --auto-remove curl
 
 RUN groupadd --gid 65532 scanner \
     && useradd --uid 65532 --gid 65532 --no-log-init --home-dir /var/lib/clamav --shell /usr/sbin/nologin scanner \
@@ -82,10 +105,12 @@ RUN groupadd --gid 65532 scanner \
        'DatabaseMirror database.clamav.net' 'Foreground yes' > /etc/clamav/freshclam.conf \
     && chmod 755 /etc/clamav \
     && chmod 644 /etc/clamav/freshclam.conf
-COPY --from=build /out/marketplace-scanner /usr/local/bin/marketplace-scanner
+COPY --from=build /out/marketplace-scanner /out/trivy /out/crane /usr/local/bin/
 COPY LICENSE NOTICE LICENSE-SUMMARY.md /usr/share/licenses/togavsu/
 COPY third-party/go/ /usr/share/licenses/togavsu/third-party/go/
 COPY --from=build /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/share/licenses/togavsu/go/
+COPY --from=build /out/licenses/ /usr/share/licenses/togavsu/
+COPY --from=build /out/source-built.txt /usr/share/licenses/togavsu/source-built.txt
 LABEL togavsu.role=marketplace-scanner
 USER 65532:65532
 EXPOSE 8091
