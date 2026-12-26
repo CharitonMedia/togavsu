@@ -226,6 +226,8 @@ func TestNewerVersion(t *testing.T) {
 		{"1.0.0-rc.11", "1.0.0-rc.2", true},
 		{"1.0.0+build.2", "1.0.0+build.1", false},
 		{"1.0.1-rc1", "1.0.0", true},
+		{"1.1.0-alpha.1", "1.0.2", true},
+		{"1.0.2", "1.1.0-alpha.1", false},
 	} {
 		if got := NewerVersion(c.listed, c.installed); got != c.newer {
 			t.Errorf("NewerVersion(%q, %q) = %v, want %v", c.listed, c.installed, got, c.newer)
