@@ -124,21 +124,47 @@ if "$docker" image inspect togavsu-supervisor:local >/dev/null 2>&1; then
       /usr/share/licenses/togavsu/NOTICE \
       /usr/share/licenses/togavsu/LICENSE-SUMMARY.md \
       /usr/share/licenses/togavsu/sbom-go.txt \
-      /usr/share/licenses/togavsu/sbom-debian.txt \
+      /usr/share/licenses/togavsu/sbom-packages.txt \
       /usr/share/licenses/togavsu/go/LICENSE \
       /usr/share/licenses/togavsu/go/PATENTS \
       /usr/share/licenses/togavsu/third-party/cosign/LICENSE \
       /usr/share/licenses/togavsu/third-party/cosign/README.md \
+      /usr/share/licenses/togavsu/third-party/cosign/sbom-go.txt \
+      /usr/share/licenses/togavsu/source-built.txt \
       /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
     do
       test -s "$f" || { echo "missing supervisor license/SBOM file: $f" >&2; exit 1; }
     done
     grep -Fq "github.com/CharitonMedia/togavsu" /usr/share/licenses/togavsu/sbom-go.txt
-    grep -Fq "postgresql-17" /usr/share/licenses/togavsu/sbom-debian.txt
-    grep -Fq "openssh-client" /usr/share/licenses/togavsu/sbom-debian.txt
+    grep -Eq "^postgresql-client-17[[:space:]]+17\." /usr/share/licenses/togavsu/sbom-packages.txt
+    if grep -Eq "^(postgresql-17|gosu|gnupg|gpg|curl)[[:space:]:]" /usr/share/licenses/togavsu/sbom-packages.txt; then
+      echo "supervisor image still installs a package from the old base" >&2; exit 1
+    fi
+    grep -Fq "openssh-client" /usr/share/licenses/togavsu/sbom-packages.txt
     grep -Fq "three (3) years" /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
     grep -Fq "GPL" /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
+    # Ubuntu 26.04, with the programs the supervisor runs and nothing from the old base.
+    . /etc/os-release
+    test "$ID" = ubuntu && test "$VERSION_ID" = 26.04
+    psql --version | grep -q "^psql (PostgreSQL) 17\."
+    pg_dump --version | grep -q "^pg_dump (PostgreSQL) 17\."
+    command -v sftp ssh >/dev/null
+    test -s /etc/ssl/certs/ca-certificates.crt
+    test -s /usr/share/zoneinfo/America/Chicago
+    # cosign v3.1.7, compiled with the same Go release as the supervisor and recorded.
+    cosign version 2>&1 | grep -Eq "^GitVersion:[[:space:]]+v3\.1\.7$"
+    cosign version 2>&1 | grep -Eq "^GoVersion:[[:space:]]+go1\.27\.5$"
+    grep -Fq "v3.1.7" /usr/share/licenses/togavsu/third-party/cosign/README.md
+    grep -Eq "^cosign, v3\.1\.7, https://github\.com/sigstore/cosign/archive/refs/tags/v3\.1\.7\.tar\.gz, [0-9a-f]{64}, 20[0-9]{2}-[0-9]{2}-[0-9]{2}$" /usr/share/licenses/togavsu/source-built.txt
+    grep -Fq "github.com/sigstore/cosign/v3" /usr/share/licenses/togavsu/third-party/cosign/sbom-go.txt
+    head -1 /usr/share/licenses/togavsu/sbom-go.txt | grep -Eq ": go1\.27\.5$"
+    test ! -e /usr/bin/pebble
+    for gone in gosu gpg postgres initdb pg_ctl curl; do
+      if command -v "$gone" >/dev/null 2>&1; then echo "supervisor image still ships $gone" >&2; exit 1; fi
+    done
   '
+  # A wrong key, a changed image and a missing signature are each refused, offline.
+  DOCKER="$docker" sh "$root/scripts/ci/test-supervisor-signatures.sh"
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
