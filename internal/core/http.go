@@ -113,7 +113,43 @@ func (a *App) domain(r *http.Request) *http.ServeMux {
 	return a.domains[len(a.domains)-1]
 }
 
-func (a *App) dispatch(w http.ResponseWriter, r *http.Request) { a.domain(r).ServeHTTP(w, r) }
+func (a *App) dispatch(w http.ResponseWriter, r *http.Request) {
+	if a.unmatchedAPI(r) {
+		writeErr(w, domain.NotFound("operation"))
+		return
+	}
+	a.domain(r).ServeHTTP(w, r)
+}
+
+// unmatchedAPI reports an /api/ path that no core, domain or ui mux serves, so
+// the caller gets problem+json instead of the mux's plain 404.
+func (a *App) unmatchedAPI(r *http.Request) bool {
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		return false
+	}
+	if a.mux != nil {
+		if _, pattern := a.mux.Handler(r); pattern != "" && pattern != "/" {
+			return false
+		}
+	}
+	for _, mux := range a.domains {
+		if mux == nil {
+			continue
+		}
+		if _, pattern := mux.Handler(r); pattern != "" {
+			return false
+		}
+	}
+	for _, mux := range a.uiMuxes {
+		if mux == nil {
+			continue
+		}
+		if _, pattern := mux.Handler(r); pattern != "" && pattern != "/" {
+			return false
+		}
+	}
+	return true
+}
 
 // screenPrefixes are the server-rendered areas; staticPrefixes are their public assets.
 var screenPrefixes = []string{"/practice/", "/billing", "/trust", "/pasu/notices", "/calendar", "/files/", "/matters/", "/doc-tender", "/admin/doc-tender"}
