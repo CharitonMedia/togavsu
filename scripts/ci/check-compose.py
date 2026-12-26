@@ -14,7 +14,7 @@ required = [
     "  core:",
     "image: postgres:17",
     "\"-c\", \"max_connections=100\", \"-c\", \"max_prepared_transactions=100\"",
-    "image: caddy:2-alpine",
+    "    build:\n      context: ./deploy/caddy\n    image: togavsu-caddy:local\n",
     "/var/run/docker.sock",
     "POSTGRES_PASSWORD_FILE",
     "SUPERVISOR_TOKEN_FILE",

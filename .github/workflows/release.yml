@@ -8,13 +8,20 @@
 # --insecure-ignore-tlog=true only because the signatures are not in that log).
 #
 # publish (a v* tag push, or a manual run with operation=publish and the tag): builds
-# deploy/core.Dockerfile, Dockerfile and deploy/laya (the optional Laya category runtime, for the
-# processor) at the tag, pushes them to ghcr.io/charitonmedia as togavsu-core:<tag>,
-# togavsu-supervisor:<tag> and togavsu-laya:<tag>, and records each image digest in
-# the job summary and in the tag's GitHub release as digests.json, next to compose.yaml,
-# the setup skill zip and togavsu-install-<tag>.zip (compose.yaml plus the deploy files it
-# mounts). It refuses to replace a digests.json the tag already has. Laya is an
-# optional signed runtime and the build context excludes all trained model files.
+# deploy/core.Dockerfile, Dockerfile, deploy/postgres, deploy/caddy (the edge proxy, Caddy
+# built from source) and deploy/laya (the optional Laya category runtime, for the processor)
+# at the tag, pushes them to ghcr.io/charitonmedia as togavsu-core:<tag>,
+# togavsu-supervisor:<tag>, togavsu-postgres:<tag>, togavsu-caddy:<tag> and
+# togavsu-laya:<tag>, and records each image digest in the job summary and in the tag's
+# GitHub release as digests.json, next to compose.yaml, the setup skill zip and
+# togavsu-install-<tag>.zip (compose.yaml plus the deploy files it mounts). It refuses to
+# replace a digests.json the tag already has. Laya is an optional signed runtime and the
+# build context excludes all trained model files.
+#
+# The release scan check (scripts/release/scan-image.sh) runs on each built digest, and on
+# every other image the release compose.yaml names (Caddy), before digests.json is
+# recorded. Signing needs that record, so an image that fails the scan can't be signed.
+# No Dockerfile may build from Debian (scripts/release/check-dockerfile-from.py).
 #
 # attach-signature (manual only): takes one image digest and a base64 signature and
 # base64 payload made off GitHub with the release key. It refuses unless the digest is
@@ -74,8 +81,10 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io/charitonmedia
-  COSIGN_VERSION: v2.4.1
-  COSIGN_SHA256_AMD64: 8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
+  COSIGN_VERSION: v3.1.7
+  COSIGN_SHA256_AMD64: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+  TRIVY_VERSION: v0.77.0
+  TRIVY_SHA256_AMD64: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
 
 jobs:
   publish:
@@ -99,6 +108,8 @@ jobs:
           persist-credentials: false
       - name: Check binary distribution license hold
         run: sh deploy/release/check-distribution-hold.sh
+      - name: Check that no Dockerfile builds from Debian
+        run: python3 scripts/release/check-dockerfile-from.py --all
       - name: Refuse to replace recorded digests
         # Fail closed: only gh's "release not found" counts as no release yet. Any other
         # lookup failure (auth, API, network) stops before an image tag is pushed.
@@ -118,6 +129,14 @@ jobs:
           fi
       - name: Package setup skill from the tag
         run: bash scripts/release/package-skill.sh "$TAG" "$RUNNER_TEMP/togavsu-setup-skill.zip"
+      - name: Install Trivy
+        # Before any image is pushed: a release that can't be scanned shouldn't start.
+        run: |
+          set -eu
+          curl -fsSL -o "$RUNNER_TEMP/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz"
+          echo "$TRIVY_SHA256_AMD64  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/trivy-bin" trivy
       - name: Log in to ghcr.io
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Build and push
@@ -139,19 +158,49 @@ jobs:
           }
           build togavsu-core deploy/core.Dockerfile
           build togavsu-supervisor Dockerfile
+          build togavsu-postgres deploy/postgres/Dockerfile deploy/postgres
+          build togavsu-caddy deploy/caddy/Dockerfile deploy/caddy
           # Laya runs on the processor: the Dockerfile's default build arguments, no TORCH_INDEX.
           build togavsu-laya deploy/laya/Dockerfile deploy/laya
           jq -n --arg tag "$TAG" --arg rev "$rev" --arg reg "$REGISTRY" \
             --arg core "$(cat "$RUNNER_TEMP/togavsu-core.digest")" \
             --arg sup "$(cat "$RUNNER_TEMP/togavsu-supervisor.digest")" \
+            --arg pg "$(cat "$RUNNER_TEMP/togavsu-postgres.digest")" \
+            --arg caddy "$(cat "$RUNNER_TEMP/togavsu-caddy.digest")" \
             --arg laya "$(cat "$RUNNER_TEMP/togavsu-laya.digest")" \
             '{tag: $tag, revision: $rev, signed: false, transparency_log: false,
               images: [{name: "togavsu-core", ref: ($reg + "/togavsu-core@" + $core), digest: $core},
                        {name: "togavsu-supervisor", ref: ($reg + "/togavsu-supervisor@" + $sup), digest: $sup},
+                       {name: "togavsu-postgres", ref: ($reg + "/togavsu-postgres@" + $pg), digest: $pg},
+                       {name: "togavsu-caddy", ref: ($reg + "/togavsu-caddy@" + $caddy), digest: $caddy},
                        {name: "togavsu-laya", ref: ($reg + "/togavsu-laya@" + $laya), digest: $laya}]}' \
             > "$RUNNER_TEMP/digests.json"
+      - name: Scan the built images
+        # The record written above is still only on this runner. It reaches the release,
+        # where signing reads it, in the last step, after every scan has passed.
+        env:
+          TRIVY_BIN: ${{ runner.temp }}/trivy-bin/trivy
+        run: |
+          set -eu
+          failed=0
+          for ref in $(jq -r '.images[].ref' "$RUNNER_TEMP/digests.json"); do
+            bash scripts/release/scan-image.sh "$ref" > "$RUNNER_TEMP/scan.out" || failed=1
+            cat "$RUNNER_TEMP/scan.out"
+            cat "$RUNNER_TEMP/scan.out" >> "$RUNNER_TEMP/scans.txt"
+          done
+          [ "$failed" -eq 0 ] || { echo "a built image failed the release scan; nothing is recorded" >&2; exit 1; }
       - name: Render release compose
         run: bash scripts/release/render-compose.sh "$RUNNER_TEMP/digests.json" > "$RUNNER_TEMP/compose.yaml"
+      - name: Scan the other images the release compose names
+        # Any image Togavsu doesn't build (none today): each must be pinned by digest and pass the same scan.
+        env:
+          TRIVY_BIN: ${{ runner.temp }}/trivy-bin/trivy
+        run: |
+          set -eu
+          bash scripts/release/scan-compose-images.sh "$RUNNER_TEMP/digests.json" "$RUNNER_TEMP/compose.yaml" > "$RUNNER_TEMP/scan.out" || failed=1
+          cat "$RUNNER_TEMP/scan.out"
+          cat "$RUNNER_TEMP/scan.out" >> "$RUNNER_TEMP/scans.txt"
+          [ "${failed:-0}" -eq 0 ] || { echo "an image the release installs failed the release scan; nothing is recorded" >&2; exit 1; }
       - name: Package the install zip from the tag
         run: bash scripts/release/package-install.sh "$TAG" "$RUNNER_TEMP/compose.yaml" "$RUNNER_TEMP/togavsu-install-$TAG.zip"
       - name: Record the digests
@@ -165,6 +214,12 @@ jobs:
             jq -r '.images[] | "| " + .name + ":" + env.TAG + " | `" + .digest + "` |"' "$RUNNER_TEMP/digests.json"
             echo
             echo "Sign each digest off GitHub with the release key, without the transparency log, then run this workflow with operation=attach-signature."
+            echo
+            echo "### Release scan"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/scans.txt"
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             notes="$RUNNER_TEMP/release-notes.md"

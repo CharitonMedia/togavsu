@@ -84,7 +84,9 @@ services:
 
   caddy:
     # ponytail: root so the alpine entrypoint can read the upstream file and write certificates, ceiling: root on the edge container, upgrade: a non-root entrypoint image, trigger: phase 7 release hardening.
-    image: caddy:2-alpine
+    build:
+      context: ./deploy/caddy
+    image: togavsu-caddy:local
     user: "0"
     ports:
       - "80:80"

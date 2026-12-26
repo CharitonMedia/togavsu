@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Sign locally; GitHub receives only attach-signature dispatches and release assets.
+# Every image that still needs a signature must pass the release scan check
+# (scan-image.sh) first. One failure stops the run before anything is signed.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 source "$(dirname -- "$0")/lib-release.sh"
@@ -49,6 +51,21 @@ while read -r id module_tag; do
   [[ $version == "$(jq -r .version "$dir/digests.json")" ]] || release_fail "$repo manifest/digests version mismatch"
 done < "$work/tags"
 
+# Scan before any signature. The release workflows scanned these digests when they built
+# them; the vulnerability database has moved on since, so scan again. An image that
+# already carries a verified release signature needs no new signature and is not scanned.
+scan_failed=0
+scan_rows() { # validated image rows
+  local name ref digest
+  while read -r name ref digest; do
+    if release_verify_image "$ref" 2>/dev/null; then continue; fi
+    release_scan_image "$ref" || { echo "release scan failed: $ref" >&2; scan_failed=1; }
+  done < "$1"
+}
+scan_rows "$work/core/images"
+while read -r id module_tag; do scan_rows "$work/$id/images"; done < "$work/tags"
+[[ $scan_failed == 0 ]] || release_fail "an image failed the release scan; nothing was signed"
+
 sign_images() { # repo, tag, validated image rows
   local repo=$1 image_tag=$2 rows=$3 name ref digest before after run_id
   while read -r name ref digest; do
@@ -57,8 +74,10 @@ sign_images() { # repo, tag, validated image rows
       continue
     fi
     "$COSIGN_BIN" generate "${release_registry_flags[@]}" "$ref" > "$work/payload.json"
-    "$COSIGN_BIN" sign-blob --key "$RELEASE_KEY" --tlog-upload=false \
-      --output-signature "$work/signature.b64" "$work/payload.json"
+    # cosign 3 signs with a signing config and the new bundle format unless told not to.
+    # The release key signs as before: a key file, no transparency log, a plain signature.
+    "$COSIGN_BIN" sign-blob --key "$RELEASE_KEY" --use-signing-config=false --new-bundle-format=false \
+      --tlog-upload=false --output-signature "$work/signature.b64" "$work/payload.json"
     # Snapshot IDs so a rerun cannot watch a previous attach job. Multiple new
     # dispatches are ambiguous: refuse instead of claiming another job succeeded.
     before=$(release_gh run list --repo "$repo" --workflow release.yml --event workflow_dispatch \

@@ -53,6 +53,10 @@ release_upload() { # repo, tag, file: never clobber a recorded release asset
     release_gh release upload "$tag" "$file" --repo "$repo"
   fi
 }
+# The release scan check. Tests point TOGAVSU_SCAN_IMAGE at a stand-in.
+release_scan_image() {
+  bash "${TOGAVSU_SCAN_IMAGE:-$release_root/scripts/release/scan-image.sh}" "$1"
+}
 release_verify_image() {
   "$COSIGN_BIN" verify --key "$RELEASE_PUBLIC_KEY" --insecure-ignore-tlog=true \
     "${release_registry_flags[@]}" "$1" >/dev/null
@@ -73,8 +77,8 @@ import sys
 import tarfile
 
 IDS = 'documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki quick-notes todays-docket mileage-log pdf texting texting-telnyx'.split()
-# The core release's images: core, supervisor and the optional Laya runtime (REL-01).
-CORE_IMAGES = ['togavsu-core', 'togavsu-supervisor', 'togavsu-laya']
+# The core release's images: core, supervisor, Postgres and the optional Laya runtime (REL-01).
+CORE_IMAGES = ['togavsu-core', 'togavsu-supervisor', 'togavsu-postgres', 'togavsu-caddy', 'togavsu-laya']
 SEMVER = r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?'
 DIGEST = r'sha256:[0-9a-f]{64}'
 
@@ -292,7 +296,7 @@ try:
         env.update(TAG=tag, DIGEST=inputs['digest'], SIGNATURE=inputs['signature'], PAYLOAD=inputs['payload'],
                    DIGESTS_FILE=str(root / 'assets' / repo / tag / 'digests.json'),
                    RELEASE_KEY=env['RELEASE_PUBLIC_KEY'],
-                   ALLOWED_IMAGES='togavsu-core togavsu-supervisor togavsu-laya' if name == 'togavsu' else name)
+                   ALLOWED_IMAGES='togavsu-core togavsu-supervisor togavsu-postgres togavsu-caddy togavsu-laya' if name == 'togavsu' else name)
         subprocess.run(['bash', env['LOCAL_RELEASE_ATTACH_SCRIPT']], env=env, check=True)
         path = root / 'runs' / repo / (tag + '.json')
         runs = json.loads(path.read_text()) if path.exists() else []

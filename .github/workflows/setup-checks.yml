@@ -27,9 +27,10 @@ jobs:
       - name: Keep this job's temp files in the runner's temp folder
         if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - name: Get the shipped Caddy binary for configuration checks
+      - name: Get a Caddy binary for configuration checks
+        # The same Caddy release deploy/caddy/Dockerfile builds for the edge proxy image, pinned by digest.
         run: |
-          docker run --rm --entrypoint cat caddy:2-alpine /usr/bin/caddy > "$RUNNER_TEMP/caddy"
+          docker run --rm --entrypoint cat caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 /usr/bin/caddy > "$RUNNER_TEMP/caddy"
           chmod +x "$RUNNER_TEMP/caddy"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: python3 scripts/check_caddy.py

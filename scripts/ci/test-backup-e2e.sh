@@ -103,6 +103,7 @@ if [ -n "$expected_id" ] || "$docker" image inspect "$core_image" >/dev/null 2>&
   build=--no-build
   # These services need this tree's code, including Laya on a clean acceptance engine.
   set -- supervisor
+  set -- "$@" caddy
   if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
     set -- "$@" laya
   fi

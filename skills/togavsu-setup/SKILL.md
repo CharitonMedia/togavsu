@@ -102,7 +102,7 @@ With a release (tag `$TAG`):
        *) echo "NOT PINNED TO A DIGEST: $ref"; exit 1 ;;
      esac
      docker run --rm -v "$PWD/deploy/release/cosign.pub:/cosign.pub:ro" \
-       ghcr.io/sigstore/cosign/cosign:v2.4.1@sha256:b03690aa52bfe94054187142fba24dc54137650682810633901767d8a3e15b31 verify --key /cosign.pub --insecure-ignore-tlog=true \
+       ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d verify --key /cosign.pub --insecure-ignore-tlog=true \
        "${ref%%[:@]*}@${ref#*@}" > /dev/null || { echo "SIGNATURE CHECK FAILED: $ref"; exit 1; }
      n=$((n+1))
    done

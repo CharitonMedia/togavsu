@@ -128,9 +128,9 @@ core_release_image=$("$docker" inspect --format '{{.Image}}' "$core_release_cont
 compose exec -T core /usr/local/bin/core setup-link
 
 # Startup check: GET /v1/listings answers 200 from inside the network (no published port).
-# caddy is alpine and already on the compose network.
+# caddy is already on the compose network. Its image has no HTTP client, so bash asks.
 i=0
-until compose exec -T caddy wget -qO- http://togavsu-marketplace:8090/v1/listings >/dev/null; do
+until compose exec -T caddy bash -c 'exec 3<>/dev/tcp/togavsu-marketplace/8090 && printf "GET /v1/listings HTTP/1.0\r\nHost: togavsu-marketplace\r\n\r\n" >&3 && head -n 1 <&3 | grep -q " 200 "' >/dev/null 2>&1; do
   i=$((i + 1))
   if [ "$i" -gt 60 ]; then
     echo "marketplace did not answer GET /v1/listings on the internal network" >&2

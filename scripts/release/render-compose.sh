@@ -3,7 +3,8 @@
 # Keep the source byte-for-byte except the core/supervisor image, build and index lines,
 # and drop the optional source-built marketplace and scanner services. The category model
 # (laya, laya-train) is pinned to the published togavsu-laya image by tag and digest; a
-# record without togavsu-laya is refused (REL-08).
+# record without togavsu-laya is refused (REL-08). The edge proxy (caddy) is pinned to the
+# published togavsu-caddy image the same way.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
@@ -76,6 +77,31 @@ if seen != {"core", "migrate", "supervisor"}:
 text, markets = re.subn(r"^(?:  #[^\n]*\n)*  togavsu-marketplace(?:-scanner)?:\n(?:(?!^  \S|^\S)[^\n]*\n)*", "", text, flags=re.M)
 if markets != 2:
     refuse("expected marketplace and scanner services")
+# The edge proxy is built from source for a source install; a release runs the published
+# togavsu-caddy image, pinned by tag and digest like the core.
+caddy = [image for image in record["images"] if image.get("name") == "togavsu-caddy"]
+if len(caddy) != 1:
+    refuse("expected exactly one togavsu-caddy")
+digest = caddy[0].get("digest", "")
+if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+    refuse("invalid digest for togavsu-caddy")
+if caddy[0].get("ref") != "ghcr.io/charitonmedia/togavsu-caddy@" + digest:
+    refuse("ref does not match digest for togavsu-caddy")
+caddy_ref = "ghcr.io/charitonmedia/togavsu-caddy:" + tag + "@" + digest
+
+
+def render_caddy(match):
+    block = match.group(0)
+    block, builds = re.subn(r"^    build:\n(?:^      [^\n]*\n)+", "", block, flags=re.M)
+    block, images = re.subn(r"^    image: togavsu-caddy:local$", "    image: " + caddy_ref, block, flags=re.M)
+    if builds != 1 or images != 1:
+        refuse("expected one local image and build section for caddy")
+    return block
+
+
+text, caddies = re.subn(r"^  caddy:\n(?:(?!^  \S|^\S)[^\n]*\n)*", render_caddy, text, flags=re.M)
+if caddies != 1:
+    refuse("expected the caddy service")
 laya = [image for image in record["images"] if image.get("name") == "togavsu-laya"]
 if len(laya) != 1:
     refuse("expected exactly one togavsu-laya")

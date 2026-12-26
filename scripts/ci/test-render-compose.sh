@@ -18,6 +18,9 @@ for tag, channel in (("v1.0.0-alpha.1", "public"), ("v1.0.0-alpha.1.rc.2", "cand
     # Every release lists the category model image; a record without it is refused.
     digest = "sha256:" + "c" * 64
     images.append({"name": "togavsu-laya", "digest": digest, "ref": "ghcr.io/charitonmedia/togavsu-laya@" + digest})
+    # The edge proxy is a release image too. The laya faults below edit the last image, so it goes first.
+    digest = "sha256:" + "d" * 64
+    images.insert(0, {"name": "togavsu-caddy", "digest": digest, "ref": "ghcr.io/charitonmedia/togavsu-caddy@" + digest})
     (work / (channel + ".json")).write_text(json.dumps({"tag": tag, "images": images}))
 PY
 for channel in public candidate; do
@@ -57,6 +60,12 @@ for channel in ("public", "candidate"):
     end = expected.index("\nvolumes:\n") + 1
     assert "  togavsu-marketplace:\n" in expected[start:end]
     expected = expected[:start] + expected[end:]
+    ref = next(image["ref"] for image in record["images"] if image["name"] == "togavsu-caddy")
+    ref = ref.replace("@", ":" + record["tag"] + "@", 1)
+    old = "    build:\n      context: ./deploy/caddy\n    image: togavsu-caddy:local\n"
+    assert expected.count(old) == 1
+    expected = expected.replace(old, f"    image: {ref}\n")
+    assert rendered.count(f"    image: {ref}\n") == 1
     laya = [image for image in record["images"] if image["name"] == "togavsu-laya"]
     assert len(laya) == 1
     ref = laya[0]["ref"].replace("@", ":" + record["tag"] + "@", 1)
@@ -71,7 +80,7 @@ for channel in ("public", "candidate"):
         block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
         assert ":local" not in block and "    build:" not in block, service
     (work / (channel + ".expected.yaml")).write_text(expected)
-    for service in ("core", "migrate", "supervisor"):
+    for service in ("core", "migrate", "supervisor", "caddy"):
         block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
         assert ":local" not in block and "    build:" not in block, service
         assert ":" + record["tag"] + "@sha256:" in block, service
@@ -90,7 +99,7 @@ for channel in ("public", "candidate"):
     assert "togavsu-marketplace-scanner:\n" not in rendered
     assert not re.search(r"^\s+build:", rendered, re.M) and ":local" not in rendered
 
-for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wrong-tag", "laya-twice", "laya-foreign", "laya-missing", "laya-invalid-digest"):
+for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wrong-tag", "caddy-missing", "caddy-twice", "caddy-foreign", "caddy-invalid-digest", "laya-twice", "laya-foreign", "laya-missing", "laya-invalid-digest"):
     record = json.loads((work / ("candidate.json" if fault.startswith("laya") else "public.json")).read_text())
     if fault == "laya-missing":
         record["images"] = [image for image in record["images"] if image["name"] != "togavsu-laya"]
@@ -100,14 +109,22 @@ for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wro
         record["images"].append(dict(record["images"][-1]))
     elif fault == "laya-foreign":
         record["images"][-1]["ref"] = record["images"][-1]["ref"].replace("charitonmedia", "foreign")
-    elif fault == "missing":
+    elif fault == "caddy-missing":
         record["images"].pop(0)
-    elif fault == "duplicate":
+    elif fault == "caddy-twice":
         record["images"].append(dict(record["images"][0]))
-    elif fault == "invalid-digest":
+    elif fault == "caddy-invalid-digest":
         record["images"][0]["digest"] = "sha256:bad"
-    elif fault == "foreign-registry":
+    elif fault == "caddy-foreign":
         record["images"][0]["ref"] = record["images"][0]["ref"].replace("charitonmedia", "foreign")
+    elif fault == "missing":
+        record["images"].pop(1)
+    elif fault == "duplicate":
+        record["images"].append(dict(record["images"][1]))
+    elif fault == "invalid-digest":
+        record["images"][1]["digest"] = "sha256:bad"
+    elif fault == "foreign-registry":
+        record["images"][1]["ref"] = record["images"][1]["ref"].replace("charitonmedia", "foreign")
     else:
         record["tag"] = "not-a-release"
     bad = work / "invalid.json"

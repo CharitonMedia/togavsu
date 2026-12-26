@@ -1,0 +1,46 @@
+name: Dockerfile bases
+# No image and no build stage may come from Debian. This check reads the FROM lines; it builds nothing.
+on:
+  # Every pull request that touches a Dockerfile, draft or not.
+  pull_request:
+    paths:
+      - '**/Dockerfile'
+      - '**/Dockerfile.*'
+      - '**/*.Dockerfile'
+      - scripts/release/check-dockerfile-from.py
+      - .github/workflows/dockerfile-bases.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  # A newer push to the same pull request replaces this run. A manual run gets its own group.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  bases:
+    name: Dockerfile bases
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # A pull request answers only for the Dockerfiles it changes; other pull requests are converting theirs.
+      - name: Check the Dockerfiles this pull request changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Three dots: what the pull request changed since it left the base branch.
+          mapfile -d '' -t changed < <(git diff -z --name-only --diff-filter=ACMR "$BASE...$HEAD")
+          if [ "${#changed[@]}" -eq 0 ]; then
+            echo "This pull request changes no Dockerfile"
+            exit 0
+          fi
+          # The script skips names that aren't Dockerfiles.
+          python3 scripts/release/check-dockerfile-from.py "${changed[@]}"
+      - name: Check every Dockerfile
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 scripts/release/check-dockerfile-from.py --all
