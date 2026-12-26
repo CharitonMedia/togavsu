@@ -3,10 +3,14 @@ on:
   # A pull request runs format and vet plus the jobs its changed files call for
   # (scripts/ci/product-test-plan.py). The full suite, with the race matrix, strict database
   # run and update load test, runs nightly, on manual runs, on tags and on batch2.
+  # A draft pull request runs no test job: every job but the routing job is skipped, which
+  # leaves the required checks satisfied. Marking it ready (ready_for_review) runs them, and
+  # so does every push after that.
   push:
     branches: [batch2]
     tags: ['v*']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: '17 8 * * *' # Daily 02:17 CST / 03:17 CDT
   workflow_dispatch:
@@ -27,7 +31,11 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       full: ${{ github.event_name != 'pull_request' }}
+      # A draft pull request gets no plan either, so no job below is selected for it.
+      draft: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
       go: ${{ steps.plan.outputs.go }}
+      go_only: ${{ steps.plan.outputs.go_only }}
+      suite: ${{ steps.plan.outputs.suite }}
       api: ${{ steps.plan.outputs.api }}
       backup: ${{ steps.plan.outputs.backup }}
       qa: ${{ steps.plan.outputs.qa }}
@@ -36,19 +44,26 @@ jobs:
       image: ${{ steps.plan.outputs.image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         with:
           fetch-depth: 2
           persist-credentials: false
       - name: Jobs the changed files call for
         id: plan
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         run: python3 scripts/ci/product-test-plan.py >> "$GITHUB_OUTPUT"
 
-  supervisor-suite:
-    if: ${{ !cancelled() && (needs.scope.outputs.full == 'true' || needs.scope.outputs.supervisor == 'true') }}
+  # The supervisor suite in 4 shards (scripts/ci/test-supervisor.sh SHARD TOTAL); together they
+  # run every test and every other part of the suite once. scripts/test_supervisor_shards.py
+  # checks the split.
+  supervisor-suite-shard:
+    if: ${{ !cancelled() && (needs.scope.outputs.full == 'true' || needs.scope.outputs.suite == 'true') }}
     needs: scope
-    name: Supervisor suite
+    name: Supervisor suite ${{ matrix.shard }}/4
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -65,11 +80,25 @@ jobs:
       # The supervisor suite runs in the supervisor test image (scripts/ci/supervisor-test-image):
       # sudo, a real sshd, a non-root user and the Docker CLI, the same container anyone can run
       # locally with this script, instead of whatever the runner happens to have installed.
-      - run: sh scripts/ci/test-supervisor-container.sh
+      - run: sh scripts/ci/test-supervisor-container.sh ${{ matrix.shard }} 4
       - name: Clean up this job's leftovers
         if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
+
+  # The job named "Supervisor suite", which the release evidence looks for
+  # (scripts/release/product_ci_evidence.py). Green only when all 4 shards passed; skipped when
+  # the shards were not called for.
+  supervisor-suite:
+    if: ${{ always() && (needs.scope.outputs.full == 'true' || needs.scope.outputs.suite == 'true') }}
+    needs: [scope, supervisor-suite-shard]
+    name: Supervisor suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every shard passed
+        env:
+          SHARDS: ${{ needs.supervisor-suite-shard.result }}
+        run: test "$SHARDS" = success
 
   supervisor-checks:
     if: ${{ !cancelled() && (needs.scope.outputs.full == 'true' || needs.scope.outputs.supervisor == 'true' || needs.scope.outputs.ui == 'true' || needs.scope.outputs.image == 'true') }}
@@ -277,7 +306,7 @@ jobs:
   # wordcraft-cli and the browser editor for the test shards. They change only with the
   # LawCraft pin, web/editor or the Dockerfile's editor stages, so a saved copy is used until then.
   core-tools:
-    if: ${{ !cancelled() && (needs.scope.outputs.full == 'true' || needs.scope.outputs.go == 'true') }}
+    if: ${{ !cancelled() && (needs.scope.outputs.full == 'true' || needs.scope.outputs.go == 'true' || needs.scope.outputs.go_only != '') }}
     needs: scope
     name: Core tools
     runs-on: ubuntu-latest
@@ -344,7 +373,7 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-lint:
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.scope.outputs.draft != 'true' }}
     needs: scope
     name: Core format and vet
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
@@ -367,17 +396,18 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   # Every package's tests, spread over shards by scripts/ci/go-test-shard.py; together the
-  # shards run every test once.
+  # shards run every test once. A pull request that changes only Dockerfiles or deploy/ files
+  # gets no shards: one job runs just the tests that read a changed file (go_only), if any do.
   core-go:
-    if: ${{ !cancelled() && (needs.scope.outputs.full == 'true' || needs.scope.outputs.go == 'true') && needs.core-tools.result == 'success' }}
-    name: Core go tests ${{ matrix.shard }}/${{ matrix.total }}
+    if: ${{ !cancelled() && (needs.scope.outputs.full == 'true' || needs.scope.outputs.go == 'true' || needs.scope.outputs.go_only != '') && needs.core-tools.result == 'success' }}
+    name: Core go tests ${{ matrix.total == 1 && 'that read the changed files' || format('{0}/{1}', matrix.shard, matrix.total) }}
     needs: [scope, core-tools]
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        total: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[6]' || '[12]') }}
-        shard: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[1,2,3,4,5,6]' || '[1,2,3,4,5,6,7,8,9,10,11,12]') }}
+        total: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[6]' || needs.scope.outputs.go == 'true' && '[12]' || '[1]') }}
+        shard: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[1,2,3,4,5,6]' || needs.scope.outputs.go == 'true' && '[1,2,3,4,5,6,7,8,9,10,11,12]' || '[1]') }}
     services:
       postgres:
         image: postgres:17
@@ -419,7 +449,9 @@ jobs:
           tar -C "$RUNNER_TEMP/core-tools" -xzf "$RUNNER_TEMP/core-tools-download/core-tools.tgz"
           echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
       - name: Run this shard
-        run: sh scripts/ci/test-core.sh ${{ needs.scope.outputs.full == 'true' && 'go' || 'affected' }} ${{ matrix.shard }} ${{ matrix.total }}
+        env:
+          TOGAVSU_GO_ONLY: ${{ needs.scope.outputs.go_only }}
+        run: sh scripts/ci/test-core.sh ${{ needs.scope.outputs.full == 'true' && 'go' || needs.scope.outputs.go == 'true' && 'affected' || 'only' }} ${{ matrix.shard }} ${{ matrix.total }}
       - name: Clean up this job's leftovers
         if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
         continue-on-error: true
@@ -635,7 +667,7 @@ jobs:
 
   # The required check. Green only when every core job above passed.
   core:
-    if: ${{ always() }}
+    if: ${{ always() && needs.scope.outputs.draft != 'true' }}
     name: Core tests
     permissions:
       actions: read

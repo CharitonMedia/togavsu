@@ -3,8 +3,9 @@
 # has sudo, sshd, a non-root user and the Docker CLI, so every supervisor test runs for real
 # instead of depending on what the host happens to have. The checkout is mounted at the same path
 # and the host network and Docker socket are shared, so the Docker-backed tests see the same paths
-# and loopback ports the engine does.
+# and loopback ports the engine does. `test-supervisor-container.sh SHARD TOTAL` runs one shard.
 set -eu
+shard_args="${1:-} ${2:-}"
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 docker=${DOCKER:-docker}
 image=togavsu-supervisor-test:local
@@ -27,4 +28,5 @@ if [ -n "${TOGAVSU_IT_REGISTRY_PORT:-}" ]; then
   set -- "$@" -e TOGAVSU_IT_REGISTRY_PORT
 fi
 "$docker" build -q -f "$root/scripts/ci/supervisor-test-image/Dockerfile" -t "$image" "$root/scripts/ci" >/dev/null
-exec "$docker" run "$@" "$image" sh scripts/ci/test-supervisor.sh
+# Unquoted: no words when no shard was asked for.
+exec "$docker" run "$@" "$image" sh scripts/ci/test-supervisor.sh $shard_args
