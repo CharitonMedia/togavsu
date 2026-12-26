@@ -1,0 +1,6 @@
+# Python packages for the Laya runtime image, all from PyPI. torch is pinned in the
+# Dockerfile because it installs from TORCH_INDEX.
+laya==0.3.26
+transformers==5.27.1
+tokenizers==0.23.3
+safetensors==0.8.0
