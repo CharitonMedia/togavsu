@@ -9,7 +9,9 @@ Per suite, the file holds each package's total ("_package"), and for split packa
 seconds of every test that takes a second or more, with "_default" for the rest. A package
 the file does not know counts as DEFAULT_PACKAGE_SECONDS and stays whole, so a new package
 or test only makes the balance a little worse; it is never skipped. Regenerate the file
-from `go test -json` output with --record.
+from `go test -json` output with --record. --split splits every package by test whatever
+its recorded time: the Supervisor suite's shards use it (scripts/ci/test-supervisor.sh), and
+with no per-test times recorded each shard gets the same number of tests.
 
   go-test-shard.py --suite go   --shard 1 --total 6 [go test flags ...] -- PACKAGES...
   go-test-shard.py --suite race --shard 1 --total 6 -race -short -- ./internal/core/ ...
@@ -58,7 +60,7 @@ def list_tests(flags, pkgs):
     return tests
 
 
-def plan(tests, durations, total):
+def plan(tests, durations, total, split=False):
     units = []  # (estimate, package, tests or None for the whole package)
     for pkg, names in sorted(tests.items()):
         if not names:
@@ -67,7 +69,7 @@ def plan(tests, durations, total):
         default = float(known.get("_default", DEFAULT_TEST_SECONDS))
         cost = {n: float(known.get(n, default)) for n in names}
         pkg_total = float(known.get("_package", DEFAULT_PACKAGE_SECONDS))
-        if pkg_total <= SPLIT_SECONDS:
+        if pkg_total <= SPLIT_SECONDS and not split:
             units.append((pkg_total, pkg, None))
         else:
             units.extend((cost[n], pkg, n) for n in names)
@@ -193,6 +195,7 @@ def main():
     ap.add_argument("--shard", type=int, required=True)
     ap.add_argument("--total", type=int, required=True)
     ap.add_argument("--plan", action="store_true")
+    ap.add_argument("--split", action="store_true")
     args, flags = ap.parse_known_args(head)
     if not 1 <= args.shard <= args.total:
         sys.exit("--shard must be between 1 and --total")
@@ -203,7 +206,7 @@ def main():
     # A suite with no recording of its own (say, a new one) balances by the plain go run's.
     durations = recorded.get(args.suite) or recorded.get("go", {})
     tests = list_tests(flags, pkgs)
-    shards, load = plan(tests, durations, args.total)
+    shards, load = plan(tests, durations, args.total, args.split)
     if args.plan:
         for i, units in enumerate(shards, 1):
             print(f"shard {i}: ~{load[i - 1]:.0f}s")
