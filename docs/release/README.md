@@ -46,7 +46,7 @@ Run all four phases from an x86-64 WSL 2 Linux distro on a Windows Docker Deskto
 From the tagged checkout, run the following in the WSL 2 Linux shell. Set `TAG` to the checked-out release containing the tagged acceptance helper. The phase directory is outside the checkout, and each phase retains its own logs, results and actual process exit code.
 
 ```sh
-TAG=v1.0.1-rc.1
+TAG=v1.1.0-alpha.1.rc.1
 PHASE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/togavsu-certification.XXXXXX")
 
 capture_phase() (
@@ -79,7 +79,7 @@ If the full run reports a pending criterion or exits nonzero, keep its evidence 
 Run the published installer recorder from the integrated tooling on each Docker Desktop host, with Bash, curl, Python 3.11 or later, a clean checkout of the release tag and access to the GitHub assets and the images:
 
 ```sh
-python3 scripts/release/record_desktop_install.py /path/to/tag-checkout v1.0.1-rc.1 /path/to/phase-results
+python3 scripts/release/record_desktop_install.py /path/to/tag-checkout v1.1.0-alpha.1.rc.1 /path/to/phase-results
 ```
 
 The recorder checks that GitHub lists the exact tag as a published release, then downloads its install ZIP and `digests.json`. It recreates the expected install package using the tagged Compose and deploy files and checks every downloaded ZIP entry against it before starting Docker. It checks the recorded source revision and compares the ZIP's Compose pins with the published digests. It verifies all three signatures with the tagged public key and checks that each signed image embeds the tested commit in its `org.opencontainers.image.revision` label. It starts a fresh Compose project with builds disabled, published defaults and an empty environment file, verifies the running core matches the signed image and that both its label and health response report non-demo mode, opens the localhost first-run setup page without recording its code, and removes that test project. Keep both `desktop-install-windows.json` and `desktop-install-macos.json` in the phase directory. The tag, tested commit, ZIP checksum and three verified digests must agree with each other and with the artifacts recorded by the signed-release check. A missing, failed or mismatched record leaves the Docker Desktop certification gate pending.
@@ -124,10 +124,10 @@ Patrick decided on 2026-11-12:
 - The release private key is kept off GitHub, on the integration lead's machine. No repository secret holds it, ever, and no workflow signs.
 - The release public key is committed at [deploy/release/cosign.pub](../../deploy/release/cosign.pub). The supervisor image copies it to `/usr/share/togavsu/cosign.pub`, and compose.yaml points `COSIGN_KEY` there, so no install creates or edits a key file.
 - Release signatures are not written to the public transparency log. compose.yaml therefore defaults `COSIGN_VERIFY_FLAGS` to `--insecure-ignore-tlog=true`. The supervisor still runs `cosign verify --key` against the release key before every update; nothing skips the signature check (`TestUpdate*` in internal/supervisor, `tests/update/load.sh`).
-- The release workflow, [.github/workflows/release.yml](../../.github/workflows/release.yml) (control PR #61), passes actionlint 1.7.7. On a `v*` tag, or a manual run with `operation=publish`, it builds `deploy/core.Dockerfile`, `Dockerfile` and `deploy/laya` (the optional Laya runtime, for the processor) at the tag, pushes `ghcr.io/charitonmedia/togavsu-core:<tag>`, `togavsu-supervisor:<tag>` and `togavsu-laya:<tag>`, and records all three digests in the job summary and in a `digests.json` asset on a draft release for the tag. The runtime build excludes all trained models and does not fetch model assets. Its digest is signed like any other release image; only opt-in installations pull the image. The same draft gets the pinned `compose.yaml`, `togavsu-setup-skill.zip` and `togavsu-install-<tag>.zip`, and its notes open with the beta notice, say which key signs the images (the release key) and which signs the module packages (the module key), and name the install zip. It never signs and holds no private key.
+- The release workflow, [.github/workflows/release.yml](../../.github/workflows/release.yml) (control PR #61), passes actionlint 1.7.7. On a `v*` tag, or a manual run with `operation=publish`, it builds `deploy/core.Dockerfile`, `Dockerfile` and `deploy/laya` (the optional Laya runtime, for the processor) at the tag, pushes `ghcr.io/charitonmedia/togavsu-core:<tag>`, `togavsu-supervisor:<tag>` and `togavsu-laya:<tag>`, and records all three digests in the job summary and in a `digests.json` asset on a draft release for the tag. The runtime build excludes all trained models and does not fetch model assets. Its digest is signed like any other release image; only opt-in installations pull the image. The same draft gets the pinned `compose.yaml`, `togavsu-setup-skill.zip` and `togavsu-install-<tag>.zip`, and its notes open with the alpha notice, say which key signs the images (the release key) and which signs the module packages (the module key), and name the install zip. It never signs and holds no private key.
 - Its second job runs only when dispatched by hand with `operation=attach-signature`. It takes one image digest plus a base64 signature and a base64 payload made off GitHub. It runs [scripts/release/attach-signature.sh](../../scripts/release/attach-signature.sh), which refuses unless the digest is one of that tag's recorded images, the payload names that digest, and the signature verifies over the payload with `deploy/release/cosign.pub`. Only then does it run `cosign attach signature` with `GITHUB_TOKEN` (`packages: write`) and verify the image. `scripts/ci/test-release-attach.sh` checks every refusal and the good path against a local registry with throwaway keys; `scripts/ci/update-load.sh` runs it.
 
-## Cutting the beta release
+## Cutting the alpha release
 
 Use the accepted core revision on the signing machine, Render-1. Both private keys
 (the Cosign release key and the one Chariton Media module key) live there, and the
@@ -136,7 +136,7 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
 `go build -o /path/on/PATH/togavsu-module ./cmd/togavsu-module`). Private keys stay off GitHub.
 
 1. Confirm the binary-distribution hold has been cleared for this release. The optional Laya runtime must contain no trained weights.
-   Tag and push core as `v<semver>` (candidate: `v1.0.0-alpha.1.rc.1`). Tag each module
+   Tag and push core as `v<semver>` (next release: `v1.1.0-alpha.1`; its first candidate: `v1.1.0-alpha.1.rc.1`). Tag each module
    as `v<manifest version>` or `v<manifest version>-rc.N`. Write a tags file containing
    one `<id> <tag>` line per ID in `deploy/release/modules.txt`, using the tagged versions.
 2. Wait for all 19 repositories' `release.yml` publish runs. Each draft release must
@@ -156,7 +156,7 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
 3. Sign, attach, package, upload and verify from the signing machine:
 
    ```bash
-   core_tag=v1.0.0-alpha.1.rc.1
+   core_tag=v1.1.0-alpha.1.rc.1
    bash scripts/release/sign-release.sh "$core_tag" /path/to/module-tags.txt
    ```
 
@@ -175,8 +175,10 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    gh run watch <run-id> --repo CharitonMedia/togavsu --exit-status
    ```
 
-   For public beta, repeat tag/publish/sign with its final core tag and use
+   For the public alpha, repeat tag/publish/sign with its final core tag and use
    `channel=public`. An older index version is refused unless its digest is unchanged.
+   `v1.1.0-alpha.1` sorts above 1.0.2, so the public index accepts it and an install on
+   1.0.2 takes it as its next nightly update.
 5. Run `TOGAVSU_RELEASE_TAG="$core_tag" bash scripts/release/verify-release.sh`:
    all 21 images, 18 package signatures/hashes (each package attached to the core release and its module release) and packaged image digests must verify,
    the supervisor must ship the committed cosign key, and the core release must hold
@@ -184,19 +186,20 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    with `togavsu/compose.yaml`, every `./deploy` file it mounts and both release keys
    (checked with Python's `zipfile`, without `unzip`). After publication, run the
    tagged certification procedure and collect the Windows and macOS Docker Desktop records.
-6. For v1.0.0-alpha.1, publish only on Patrick's yes (REL-13). Mark the core release
-   as a prerelease and keep the notes the publish job wrote: they open with
-   [beta-notice.md](beta-notice.md), the beta notice, say the
+6. For v1.1.0-alpha.1, publish only on Patrick's yes (REL-13). The publish job
+   drafts every `-alpha` tag as a prerelease; keep the core release marked that way
+   when you publish it, and keep the notes the publish job wrote: they open with
+   [alpha-notice.md](alpha-notice.md), the alpha notice, say the
    images and packages are signed, and tell installers to download
    `togavsu-install-<tag>.zip`. Keep every asset above: signatures, digests, the 18
    `<id>.signed.json` packages, `modules.json`, the pinned `compose.yaml`,
    `togavsu-setup-skill.zip` and `togavsu-install-<tag>.zip`:
 
    ```bash
-   gh release edit v1.0.0-alpha.1 --repo CharitonMedia/togavsu --prerelease --draft=false
+   gh release edit v1.1.0-alpha.1 --repo CharitonMedia/togavsu --prerelease --draft=false
    ```
 
-   If the notes must change, edit them in place and keep the beta notice and the
+   If the notes must change, edit them in place and keep the alpha notice and the
    install zip instruction.
 
 Defaults: `RELEASE_KEY=~/.local/share/togavsu-release/cosign.key`,
