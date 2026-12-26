@@ -73,6 +73,7 @@ current=$(running_core) || fail "cannot verify the running core; inspect before 
 [ "$current" = "$previous" ] || fail "serving core changed; inspect before continuing"
 if [ -n "$previous" ]; then
   "$docker" stop "$previous" >/dev/null
+  printf 'Stopped the serving core %s. Its container is kept.\n' "$previous"
   current=$(running_core) || fail "cannot verify the running core; inspect before continuing"
   [ -z "$current" ] || fail "a core is still running; inspect before continuing"
 fi
@@ -99,6 +100,20 @@ compose "$@" up -d --wait --no-build --pull never postgres
 stale=$(compose "$@" exec -T postgres psql -U togavsu -d togavsu --set ON_ERROR_STOP=1 -At -c \
   'SELECT datname FROM pg_database WHERE datallowconn AND datcollversion <> pg_database_collation_actual_version(oid) ORDER BY datname') \
   || fail "cannot compare the databases' sort order versions; no core was started. Fix that and run this script again"
+# Work a module left prepared keeps its locks, and a rebuild would wait on them for good.
+# Only a core settles that work, so stop here, before any rebuild, and say how.
+if [ -n "$stale" ]; then
+  held=$(compose "$@" exec -T postgres psql -U togavsu -d togavsu --set ON_ERROR_STOP=1 -At -c \
+    'SELECT DISTINCT d.datname FROM pg_database d JOIN pg_prepared_xacts x ON x.database = d.datname WHERE d.datallowconn AND d.datcollversion <> pg_database_collation_actual_version(d.oid) ORDER BY 1') \
+    || fail "cannot look for prepared work in the databases; no core was started. Fix that and run this script again"
+  if [ -n "$held" ]; then
+    held=$(printf '%s' "$held" | tr '\n' ' ')
+    if [ -n "$previous" ]; then
+      fail "unfinished module work is holding locks in: $held. Nothing was rebuilt and no core was started. The core settles that work: run 'docker start $previous', wait a minute, then run this script again"
+    fi
+    fail "unfinished module work is holding locks in: $held. Nothing was rebuilt and no core was started. The core settles that work: start the core container the earlier run stopped, with 'docker start' and the ID that run printed, wait a minute, then run this script again"
+  fi
+fi
 # The new version is recorded only after the rebuild, so a run that stops here leaves the
 # database listed and the next run rebuilds it again. Nothing limits how long this takes.
 while IFS= read -r db; do

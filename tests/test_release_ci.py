@@ -481,8 +481,10 @@ case "$1" in
         # Only the database is up: the old core is stopped and the new one not started.
         test "$(state)" = stopped && test -f "$TEST_STATE.postgres" || exit 2
         case "$*" in
+          *pg_prepared_xacts*)
+            case "$TEST_SCENARIO" in prepared*) test -f "$TEST_STATE.settled" || echo togavsu;; esac;;
           *datcollversion*)
-            case "$TEST_SCENARIO" in stale|rebuild_fails*)
+            case "$TEST_SCENARIO" in stale|rebuild_fails*|prepared)
               for db in 'odd "name' postgres template1 togavsu; do
                 grep -Fxqs "$db" "$TEST_STATE.refreshed" || echo "$db"
               done;;
@@ -692,6 +694,51 @@ esac
             self.assertEqual(again.stdout.count("Rebuilt the indexes"), 1)
             self.assertLess(max(i for i, call in enumerate(calls) if call.startswith("sql togavsu: ")), calls.index(self.FULL_UP))
             self.assertEqual(calls.count("stop aaa0"), 1)
+
+    def test_recompose_stops_before_any_rebuild_when_prepared_work_holds_locks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            _exe(tools / "docker", self.RECOMPOSE_DOCKER)
+            result, calls = self.recompose(tools, "prepared")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("unfinished module work is holding locks in: togavsu.", result.stderr)
+            self.assertIn("run 'docker start aaa0', wait a minute, then run this script again", result.stderr)
+            self.assertIn("Stopped the serving core aaa0", result.stdout)
+            # Nothing is rebuilt, not even the databases with no prepared work, and no core starts.
+            self.assertEqual(self.rebuilds(calls), [])
+            self.assertFalse([call for call in calls if "REINDEX" in call or "REFRESH" in call])
+            self.assertNotIn(self.FULL_UP, calls)
+            # The script leaves the prepared work and the stopped core to the operator.
+            self.assertFalse([call for call in calls if call.startswith("start ") or "PREPARED" in call])
+
+            # Run again with no core running: there is no container ID to give.
+            again, calls = self.recompose(tools, "prepared")
+            self.assertNotEqual(again.returncode, 0)
+            self.assertIn("start the core container the earlier run stopped", again.stderr)
+            self.assertNotIn("aaa0", again.stderr)
+            self.assertEqual(self.rebuilds(calls), [])
+            self.assertNotIn(self.FULL_UP, calls)
+
+            # The operator starts that core, which settles the work, and runs the script again.
+            (tools / "prepared.state").unlink()
+            (tools / "prepared.state.settled").touch()
+            done = len(calls)
+            settled, calls = self.recompose(tools, "prepared")
+            self.assertEqual(settled.returncode, 0, settled.stdout + settled.stderr)
+            self.assertIn("stop aaa0", calls[done:])
+            self.assertEqual(settled.stdout.count("Rebuilt the indexes"), len(self.STALE))
+            self.assertIn(self.FULL_UP, calls[done:])
+            self.assertIn("Only the Compose core is running", settled.stdout)
+
+    def test_recompose_ignores_prepared_work_when_no_database_is_stale(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            _exe(tools / "docker", self.RECOMPOSE_DOCKER)
+            result, calls = self.recompose(tools, "prepared_not_stale")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(self.rebuilds(calls), [])
+            self.assertIn(self.FULL_UP, calls)
+            self.assertNotIn("unfinished module work", result.stderr)
 
     def test_each_project_uses_its_own_builds_in_compose_and_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
