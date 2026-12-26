@@ -46,6 +46,7 @@ done
 grep -Fq 'apt-get upgrade -y' "$root/deploy/core.Dockerfile"
 grep -Fq 'rm -f /usr/bin/pebble' "$root/deploy/core.Dockerfile"
 grep -Fq '/usr/share/licenses/togavsu/source-built.txt' "$root/deploy/core.Dockerfile"
+grep -Fq '/out/wordcraft-cli-static-libs.txt' "$root/deploy/core.Dockerfile"
 grep -Fq 'COPY --from=ffmpeg /out/licenses/ /usr/share/licenses/togavsu/third-party/ffmpeg/' "$root/deploy/core.Dockerfile"
 grep -Fq -- '--disable-network --disable-doc --disable-ffplay --disable-avdevice --disable-autodetect --enable-zlib --enable-libdav1d' "$root/deploy/core.Dockerfile"
 ! grep -Eq -- '--enable-(gpl|nonfree|version3)|--disable-everything' "$root/deploy/core.Dockerfile" || exit 1

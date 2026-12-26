@@ -27,3 +27,5 @@ They were written by a full ffmpeg build, which has the encoders the image's bui
     ffmpeg $A -c:a aac -b:a 16k -ac 1 -map_metadata -1 -fflags +bitexact tone.m4a
     ffmpeg $A -c:a pcm_s16le -ar 8000 -ac 1 -map_metadata -1 -fflags +bitexact tone.wav
     ffmpeg $A -c:a libvorbis -q:a 0 -ac 1 -map_metadata -1 -fflags +bitexact tone.ogg
+
+The repository ignores `*.mp4` and `*.mov`, so add those four with `git add -f`.

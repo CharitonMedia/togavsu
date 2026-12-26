@@ -43,6 +43,7 @@ fi
     /usr/share/licenses/togavsu/third-party/lawcraft/Cargo.lock \
     /usr/share/licenses/togavsu/third-party/lawcraft/sbom-wordcraft-cli.txt \
     /usr/share/licenses/togavsu/third-party/lawcraft/sbom-togavsu-editor.txt \
+    /usr/share/licenses/togavsu/third-party/lawcraft/wordcraft-cli-static-libs.txt \
     /usr/share/licenses/togavsu/third-party/lawcraft/LICENSE-MIT \
     /usr/share/licenses/togavsu/third-party/lawcraft/LICENSE-APACHE \
     /usr/share/licenses/togavsu/third-party/lawcraft/NOTICE \
@@ -61,10 +62,11 @@ fi
   # ffmpeg is built by the image, not installed as a package: LGPL, with the decoders and
   # demuxers the media reader in Doc Tender needs, and five fields a line in source-built.txt.
   if dpkg-query -W ffmpeg >/dev/null 2>&1; then echo "ffmpeg is installed as a package" >&2; exit 1; fi
-  ffmpeg -hide_banner -version | head -1 | grep -q "^ffmpeg version 9\."
-  ffprobe -hide_banner -version | head -1 | grep -q "^ffprobe version 9\."
-  ffmpeg -hide_banner -L >/tmp/license
-  grep -Fq "GNU Lesser General Public License" /tmp/license
+  ffmpeg -hide_banner -version | head -1 | grep -q "^ffmpeg version 9\." || { echo "ffmpeg is not version 9" >&2; exit 1; }
+  ffprobe -hide_banner -version | head -1 | grep -q "^ffprobe version 9\." || { echo "ffprobe is not version 9" >&2; exit 1; }
+  ffmpeg -hide_banner -L >/tmp/license 2>&1
+  grep -Fq "GNU Lesser General Public" /tmp/license && grep -Fq "version 2.1 of the License" /tmp/license \
+    || { echo "ffmpeg does not report the LGPL, version 2.1 or later" >&2; cat /tmp/license >&2; exit 1; }
   ffmpeg -hide_banner -buildconf >/tmp/buildconf
   if grep -E -- "--enable-(gpl|nonfree|version3)|--disable-everything" /tmp/buildconf; then exit 1; fi
   for flag in --disable-network --disable-autodetect --enable-zlib --enable-libdav1d; do
@@ -78,9 +80,12 @@ fi
   for d in mov matroska mp3 wav ogg; do
     grep -Eq "^ *D[^ ]* +([a-z0-9_,]*,)?$d(,| )" /tmp/demuxers || { echo "ffmpeg has no $d demuxer" >&2; exit 1; }
   done
-  awk -F "\t" "NF != 5 || \$5 !~ /^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\$/ { bad = 1 } END { exit bad }" /usr/share/licenses/togavsu/source-built.txt
-  grep -Eq "^ffmpeg	9\.[0-9.]+	https://ffmpeg\.org/releases/ffmpeg-[0-9.]+\.tar\.xz	sha256:[0-9a-f]{64}	" /usr/share/licenses/togavsu/source-built.txt
-  grep -Eq "^LawCraft [^	]*	[0-9a-f]{40}	https://github\.com/CharitonMedia/LawCraft	git-commit:[0-9a-f]{40}	" /usr/share/licenses/togavsu/source-built.txt
+  awk -F "\t" "NF != 5 || \$5 !~ /^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\$/ { bad = 1 } END { exit bad }" /usr/share/licenses/togavsu/source-built.txt \
+    || { echo "a line of source-built.txt does not have five fields ending in a date" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
+  grep -Eq "^ffmpeg	9\.[0-9.]+	https://ffmpeg\.org/releases/ffmpeg-[0-9.]+\.tar\.xz	sha256:[0-9a-f]{64}	" /usr/share/licenses/togavsu/source-built.txt \
+    || { echo "source-built.txt has no ffmpeg line" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
+  grep -Eq "^LawCraft [^	]*	[0-9a-f]{40}	https://github\.com/CharitonMedia/LawCraft	git-commit:[0-9a-f]{40}	" /usr/share/licenses/togavsu/source-built.txt \
+    || { echo "source-built.txt has no LawCraft line" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
   grep -Fq "wordcraft-cli" /usr/share/licenses/togavsu/third-party/lawcraft/sbom-wordcraft-cli.txt
   grep -Fq "togavsu-editor" /usr/share/licenses/togavsu/third-party/lawcraft/sbom-togavsu-editor.txt
   grep -Fq "name = \"togavsu-editor\"" /usr/share/licenses/togavsu/third-party/lawcraft/Cargo.lock

@@ -55274,7 +55274,7 @@
       "get": {
         "operationId": "getEditor",
         "summary": "Pinned LawCraft commit",
-        "description": "The LawCraft commit this build runs, 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94. Read only; no setting changes it.",
+        "description": "The LawCraft commit this build runs, 6cf372f75e1fcd95bf190b72827eb41bd2ab4f90. Read only; no setting changes it.",
         "tags": [
           "Editor"
         ],
@@ -121109,7 +121109,7 @@
         "properties": {
           "commit": {
             "type": "string",
-            "const": "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94"
+            "const": "6cf372f75e1fcd95bf190b72827eb41bd2ab4f90"
           },
           "source": {
             "type": "string",
@@ -137771,7 +137771,7 @@
       "key": "editor.lawcraft_commit",
       "type": "string",
       "tab": "document_editor",
-      "default": "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94",
+      "default": "6cf372f75e1fcd95bf190b72827eb41bd2ab4f90",
       "secret": false,
       "locked": true,
       "help": "The LawCraft version built into this copy of Togavsu. You can't change it here."
@@ -139669,7 +139669,7 @@
       "received-date",
       "category"
     ],
-    "lawcraft_commit": "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94",
+    "lawcraft_commit": "6cf372f75e1fcd95bf190b72827eb41bd2ab4f90",
     "default_folders": [
       "Correspondence",
       "Pleadings",

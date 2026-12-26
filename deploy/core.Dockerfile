@@ -105,6 +105,7 @@ ARG LAWCRAFT_CHECKED=2026-12-25
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
        build-essential ca-certificates curl git libssl-dev patch pkg-config \
     && rm -rf /var/lib/apt/lists/* \
@@ -121,6 +122,13 @@ RUN apt-get update \
     && rm /tmp/rustup-init \
     && rustup target add wasm32-unknown-unknown \
     && cargo install trunk --version "$TRUNK_VERSION" --locked
+# wordcraft-cli links the C library statically. CI's test shards run this same file on
+# the runner, outside the image, and a runner older than Ubuntu 26.04 has an older C
+# library than a dynamic build made here asks for. The stage is brought up to date
+# above so the library linked in is the current one, and the packages it came from are
+# recorded in wordcraft-cli-static-libs.txt beside LawCraft's other notices.
+ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+crt-static"
 COPY --from=lawcraft-pin /pin/defaults.go /src/internal/domain/defaults.go
 RUN pin=$(sed -n 's/^[[:space:]]*LawCraftCommit[[:space:]]*=[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' /src/internal/domain/defaults.go) \
     && test -n "$pin" \
@@ -130,7 +138,9 @@ RUN pin=$(sed -n 's/^[[:space:]]*LawCraftCommit[[:space:]]*=[[:space:]]*"\([0-9a
 COPY web/editor /src/web/editor
 RUN sh /src/web/editor/build.sh /lawcraft /out \
     && /out/wordcraft-cli --help >/dev/null \
-    && test -f /out/editor/index.html
+    && test -f /out/editor/index.html \
+    && dpkg-query -W -f='${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' libc6-dev 'libgcc-*-dev' > /out/wordcraft-cli-static-libs.txt \
+    && test -s /out/wordcraft-cli-static-libs.txt
 
 FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c AS core-runtime
 # Tesseract is Doc Tender's second reader of scanned pages and photos (PRD 8.21). The
@@ -159,7 +169,7 @@ COPY LICENSE NOTICE LICENSE-SUMMARY.md /usr/share/licenses/togavsu/
 COPY third-party/ /usr/share/licenses/togavsu/third-party/
 COPY --from=build /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/share/licenses/togavsu/go/
 COPY web/static/thirdparty/*-LICENSE.txt /usr/share/licenses/togavsu/web/
-COPY --from=editor /lawcraft/LICENSE-MIT /lawcraft/LICENSE-APACHE /lawcraft/NOTICE /lawcraft/ATTRIBUTION.md /out/Cargo.lock /out/sbom-wordcraft-cli.txt /out/sbom-togavsu-editor.txt /usr/share/licenses/togavsu/third-party/lawcraft/
+COPY --from=editor /lawcraft/LICENSE-MIT /lawcraft/LICENSE-APACHE /lawcraft/NOTICE /lawcraft/ATTRIBUTION.md /out/Cargo.lock /out/sbom-wordcraft-cli.txt /out/sbom-togavsu-editor.txt /out/wordcraft-cli-static-libs.txt /usr/share/licenses/togavsu/third-party/lawcraft/
 COPY --from=editor /lawcraft/assets/fonts/OFL-SourceSans3.txt /lawcraft/assets/fonts/OFL-SourceSerif4.txt /lawcraft/assets/fonts/OFL-Inter.txt /lawcraft/assets/fonts/OFL-JetBrainsMono.txt /usr/share/licenses/togavsu/third-party/lawcraft/assets/fonts/
 RUN dpkg-query -W -f='${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' > /usr/share/licenses/togavsu/sbom-packages.txt
 # The programs this build compiles from source, which a package scanner does not see: one
@@ -177,13 +187,13 @@ COPY internal/pdffont/fonts/OFL.txt /usr/share/licenses/togavsu/noto-fonts/OFL.t
 # core.WordcraftCLI and core.EditorDist.
 COPY --from=editor /out/wordcraft-cli /usr/local/bin/wordcraft-cli
 COPY --from=editor /out/editor /usr/share/togavsu/editor
-# core.FFmpeg: only the two programs come out of the ffmpeg stage. Each program this
-# image adds must find every library it links.
+# Only the two programs come out of the ffmpeg stage. They must find every library
+# they link, and wordcraft-cli must start.
 COPY --from=ffmpeg /opt/ffmpeg/bin/ffmpeg /opt/ffmpeg/bin/ffprobe /usr/local/bin/
 RUN ffmpeg -hide_banner -version >/dev/null \
     && ffprobe -hide_banner -version >/dev/null \
     && wordcraft-cli --help >/dev/null \
-    && if ldd /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/wordcraft-cli | grep -F "not found"; then exit 1; fi
+    && if ldd /usr/local/bin/ffmpeg /usr/local/bin/ffprobe | grep -F "not found"; then exit 1; fi
 COPY deploy/core/entrypoint.sh /usr/local/bin/core-entrypoint
 RUN chmod 755 /usr/local/bin/core-entrypoint
 # The supervisor compares the togavsu.version label of the running and the advertised

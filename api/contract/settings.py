@@ -196,7 +196,7 @@ SETTINGS: list[dict] = [
     _s('editor.run_timeout', 'string', 'document_editor', '1m0s', 'Longest time one editor run can take. Default 60 seconds. It takes a duration such as 90s, 15m, or 12h.'),
     _s("editor.run_memory_bytes", "integer", "document_editor", 1024 * 1024 * 1024, "Most memory one editor run can use, in bytes.", minimum=1),
     _s("editor.pdf_previews", "boolean", "document_editor", True, "Turn on to make a PDF preview of each new version of a file the editor can open, such as a .docx file."),
-    _s('editor.lawcraft_commit', 'string', 'document_editor', '3b0d76e06eb780ea6c1b70fe42f8a818380a6f94', "The LawCraft version built into this copy of Togavsu. You can't change it here.", locked=True),
+    _s('editor.lawcraft_commit', 'string', 'document_editor', '6cf372f75e1fcd95bf190b72827eb41bd2ab4f90', "The LawCraft version built into this copy of Togavsu. You can't change it here.", locked=True),
     _s('doctender.enabled', 'boolean', 'doc_tender', True, 'Doc Tender jobs run only while this is on. Default on.'),
     _s('doctender.naming_pattern', 'string', 'doc_tender', '<clientlast>-<matter#>-<what-it-is>-<doc-date>.<ext>', 'How Doc Tender names the files it handles. A pattern with a status token or an unknown token is refused.'),
     _s('doctender.review_confidence', 'string', 'doc_tender', '0.955', "Below this, the language model picks the category. Default 0.955. When an optional decision model is configured, it picks first; below this confidence the admin-selected categorizing model decides."),

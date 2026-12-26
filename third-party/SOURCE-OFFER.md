@@ -17,7 +17,7 @@ Each released image embeds its exact installed package inventory at build time u
   - `sbom-packages.txt`: exact `dpkg-query` Ubuntu 26.04 package, binary version, architecture, and source-package version inventory (including `tesseract-ocr=5.5.0-1build1`, `tesseract-ocr-eng=1:4.1.0-2build1`, `libdav1d7`, and all transitive OS packages; per-package copyright notices remain in `/usr/share/doc/*/copyright`)
   - `source-built.txt`: the programs the image build compiles from source, one line each: name, version, source address, checksum, and the day the project's security notices were last checked against that version
   - `third-party/ffmpeg/`: `COPYING.LGPLv2.1`, `LICENSE.md`, the build record `BUILD.txt` (version, source address, SHA-256, configure line) and the source notice `README.md` for the image's own LGPL build of `ffmpeg` and `ffprobe`
-  - `third-party/lawcraft/Cargo.lock`, `sbom-wordcraft-cli.txt`, `sbom-togavsu-editor.txt`, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, and `assets/fonts/OFL-{SourceSans3,SourceSerif4,Inter,JetBrainsMono}.txt`: exact post-wrapper Rust lockfile, per-build `cargo tree` dependency/license inventories for `wordcraft-cli` and the `wasm32-unknown-unknown` `togavsu-editor` browser wrapper, and upstream attribution/font notices from pinned LawCraft commit `3b0d76e06eb780ea6c1b70fe42f8a818380a6f94` (`https://github.com/CharitonMedia/LawCraft`)
+  - `third-party/lawcraft/Cargo.lock`, `sbom-wordcraft-cli.txt`, `sbom-togavsu-editor.txt`, `wordcraft-cli-static-libs.txt` (the Ubuntu C library packages `wordcraft-cli` links statically), `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, and `assets/fonts/OFL-{SourceSans3,SourceSerif4,Inter,JetBrainsMono}.txt`: exact post-wrapper Rust lockfile, per-build `cargo tree` dependency/license inventories for `wordcraft-cli` and the `wasm32-unknown-unknown` `togavsu-editor` browser wrapper, and upstream attribution/font notices from pinned LawCraft commit `6cf372f75e1fcd95bf190b72827eb41bd2ab4f90` (`https://github.com/CharitonMedia/LawCraft`)
   - `third-party/go/`: exact license texts for all 17 `go.mod` dependencies
   - `go/LICENSE`, `go/PATENTS`: Go standard library license and patent grant
   - `web/`: HTMX 2.0.11 (0BSD) and Gridstack 12.3.3 (MIT) notices
@@ -39,7 +39,7 @@ Each released image embeds its exact installed package inventory at build time u
 - FFmpeg (`togavsu-core`): `https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz`, SHA-256 `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`, built as released
 - Debian bookworm corresponding source packages: `https://snapshot.debian.org/` and `https://deb.debian.org/debian/pool/` matched by exact `source:Package` and `source:Version` in `sbom-debian.txt`
 - PostgreSQL 17 packages: `https://apt.postgresql.org/pub/repos/apt/` matched by exact version in `sbom-debian.txt`
-- LawCraft: `https://github.com/CharitonMedia/LawCraft` at commit `3b0d76e06eb780ea6c1b70fe42f8a818380a6f94`
+- LawCraft: `https://github.com/CharitonMedia/LawCraft` at commit `6cf372f75e1fcd95bf190b72827eb41bd2ab4f90`
 - Sigstore cosign: `https://github.com/sigstore/cosign/releases/tag/v2.4.1`
 - Go toolchain and modules: `https://go.dev/dl/` and `go.mod` / `sbom-go.txt`
 

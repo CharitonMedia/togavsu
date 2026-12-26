@@ -95,7 +95,7 @@ func TestPRDDefaults(t *testing.T) {
 		"files.default_folders":                                string(folders),
 		"files.drop_steady_seconds":                            "30",
 		"files.share_link_minutes":                             "60", // batch 3 PRD CORE-44
-		"editor.lawcraft_commit":                               "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94",
+		"editor.lawcraft_commit":                               "6cf372f75e1fcd95bf190b72827eb41bd2ab4f90",
 		"editor.lock_timeout":                                  "5m0s",
 		"editor.max_runs":                                      "2",
 		"editor.run_timeout":                                   "1m0s",
