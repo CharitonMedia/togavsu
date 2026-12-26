@@ -220,17 +220,23 @@ async function boot(world) {
     const detail = url.match(/^\/api\/v1\/pasu\/chat\/conversations\/([^/?]+)$/);
     const stale = !!world.staleDetail;
     const captured = detail ? world.detail(decodeURIComponent(detail[1])) : undefined;
+    const listURL = url.startsWith("/api/v1/pasu/chat/conversations?") || url === "/api/v1/pasu/chat/conversations";
+    const capturedRows = listURL ? world.list(url) : undefined;
+    const capturedPage = listURL ? (world.page || { next_cursor: null, next_before: null }) : undefined;
     if (world.delay) await world.delay(url);
     if (url === "/api/v1/me") return jsonResponse(200, { id: world.me });
     if (url.startsWith("/api/v1/user-directory")) {
       return jsonResponse(200, { data: world.users || [], page: {} });
     }
-    if (url.startsWith("/api/v1/pasu/chat/conversations?") || url === "/api/v1/pasu/chat/conversations") {
-      const rows = world.list();
-      return jsonResponse(200, { conversations: rows, page: world.page || { next_cursor: null, next_before: null } });
+    if (listURL) {
+      const rows = world.staleList ? capturedRows : world.list(url);
+      const page = world.staleList ? capturedPage : (world.page || { next_cursor: null, next_before: null });
+      world.listResponses = (world.listResponses || 0) + 1;
+      return jsonResponse(200, { conversations: rows, page });
     }
     if (detail) {
       const view = stale ? captured : world.detail(decodeURIComponent(detail[1]));
+      world.detailResponses = (world.detailResponses || 0) + 1;
       if (!view) return jsonResponse(404, { message: "conversation not found" });
       return jsonResponse(200, view);
     }
@@ -446,12 +452,104 @@ async function testLateOpenDoesNotRestoreRevokedThread() {
   assert.equal(threadText(nodes).includes("SUNFLOWER"), false);
 }
 
+async function testOpenDuringInFlightRefreshDoesNotRestoreRevokedThread() {
+  let releaseList;
+  let releaseDetail;
+  const listGate = new Promise((resolve) => { releaseList = resolve; });
+  const detailGate = new Promise((resolve) => { releaseDetail = resolve; });
+  let holdList = false;
+  let holdDetail = false;
+  const world = {
+    me: "recipient-1",
+    shared: true,
+    async delay(url) {
+      if (holdList && (url === "/api/v1/pasu/chat/conversations" || url.startsWith("/api/v1/pasu/chat/conversations?"))) await listGate;
+      if (holdDetail && url.includes("/conversations/" + sunflower.id)) await detailGate;
+    },
+    list() { return this.shared ? [sunflower] : []; },
+    detail(id) { return id === sunflower.id && this.shared ? sunflower : null; },
+  };
+  const { nodes } = await boot(world);
+  holdList = true;
+  nodes.refresh.dispatch("click");
+  await tick();
+  holdDetail = true;
+  world.staleDetail = true;
+  const button = nodes.list.querySelectorAll("button").find((b) => b.dataset.conversationId === sunflower.id);
+  assert.ok(button, "conversation is still listed while refresh is in flight");
+  button.dispatch("click");
+  await tick();
+  world.shared = false;
+  holdList = false;
+  releaseList();
+  await waitFor(() => nodes.list.children.length === 0, "in-flight refresh removed the revoked row");
+  world.staleDetail = false;
+  holdDetail = false;
+  releaseDetail();
+  await waitFor(() => world.detailResponses >= 1, "late open response finished");
+  await tick();
+  await tick();
+  await tick();
+  assert.equal(nodes.thread.hidden, true, "open started during refresh restored a revoked thread");
+  assert.equal(threadText(nodes).includes("SUNFLOWER"), false, "open started during refresh restored the revoked transcript");
+}
+
+async function testLateLoadMoreDoesNotReinsertRevokedRow() {
+  const older = conversation("older-shared", {
+    messages: [{
+      id: "msg-2", seq: 1, role: "user", body: "OLDER_SHARED", state: "complete",
+      created_at: "2026-04-04T00:00:00Z", updated_at: "2026-04-04T00:00:00Z",
+    }],
+  });
+  let releaseMore;
+  const moreGate = new Promise((resolve) => { releaseMore = resolve; });
+  let holdMore = false;
+  const world = {
+    me: "recipient-1",
+    shared: true,
+    page: { next_cursor: "older-shared", next_before: 1 },
+    async delay(url) {
+      if (holdMore && url.includes("cursor=")) await moreGate;
+    },
+    list(url) {
+      if (url && String(url).includes("cursor=")) return this.shared ? [older, sunflower] : [older];
+      return this.shared ? [sunflower] : [];
+    },
+    detail(id) {
+      if (id === sunflower.id && this.shared) return sunflower;
+      if (id === older.id) return older;
+      return null;
+    },
+  };
+  const { nodes } = await boot(world);
+  await waitFor(() => !nodes.loadMore.hidden, "load more available");
+  holdMore = true;
+  world.staleList = true;
+  nodes.loadMore.dispatch("click");
+  await tick();
+  world.shared = false;
+  world.page = { next_cursor: null, next_before: null };
+  nodes.refresh.dispatch("click");
+  await waitFor(() => nodes.list.children.length === 0, "refresh removed revoked rows");
+  world.staleList = false;
+  holdMore = false;
+  releaseMore();
+  await waitFor(() => world.listResponses >= 3, "late Load more response finished");
+  await tick();
+  await tick();
+  assert.equal(listIds(nodes).includes(sunflower.id), false, "late Load more re-inserted a revoked row");
+  assert.equal(nodes.list.children.length, 0, "late Load more mutated the refreshed list");
+  assert.equal(nodes.loadMore.hidden, true, "late Load more restored a stale pagination cursor");
+}
+
 const tests = [
   testRevokedRefreshClearsThread,
   testStillSharedAndUnrelatedDraftSurvive,
   testPaginationKeepsOffPageSelection,
   testSlowRefreshDoesNotRestoreRevokedThread,
   testLateOpenDoesNotRestoreRevokedThread,
+  testOpenDuringInFlightRefreshDoesNotRestoreRevokedThread,
+  testLateLoadMoreDoesNotReinsertRevokedRow,
 ];
 
 for (const test of tests) {

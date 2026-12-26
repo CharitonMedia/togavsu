@@ -70,6 +70,7 @@
   var listNextCursor = null;
   var listNextBefore = null;
   var listSequence = 0;
+  var listEpoch = 0;
   var usersCache = null;
   var picker = null;
 
@@ -632,21 +633,25 @@
   async function openConversation(id) {
     var nav = ++navSequence;
     var listed = listSequence;
+    var epoch = listEpoch;
     try {
       await flushDraft();
       if (nav !== navSequence) return;
       var view = await api("GET", "/conversations/" + encodeURIComponent(id));
       if (nav !== navSequence) return;
       if (!view || view.id !== id) return;
-      if (listed !== listSequence) {
-        // A list refresh completed while this open was in flight. Re-read
-        // membership so a late response cannot restore a revoked thread.
+      await flushDraft();
+      if (nav !== navSequence) return;
+      while (listed !== listSequence || epoch !== listEpoch) {
+        // A list refresh started or finished while this open was in flight.
+        // Re-read membership so a late response cannot restore a revoked thread
+        // from the list snapshot that refresh already replaced.
+        listed = listSequence;
+        epoch = listEpoch;
         view = await api("GET", "/conversations/" + encodeURIComponent(id));
         if (nav !== navSequence) return;
         if (!view || view.id !== id) return;
       }
-      await flushDraft();
-      if (nav !== navSequence) return;
       var opening = ++openSequence;
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       clearDraftConflict();
@@ -711,7 +716,7 @@
         path += "?before=" + encodeURIComponent(String(listNextBefore)) + "&cursor=" + encodeURIComponent(listNextCursor);
       }
       var out = await api("GET", path);
-      if (!append && seq !== listSequence) return;
+      if (seq !== listSequence) return;
       var rows = out.conversations || [];
       if (!append) listEl.replaceChildren();
       rows.forEach(function (c) {
@@ -722,9 +727,10 @@
       listNextBefore = page.next_before != null ? page.next_before : null;
       if (loadMoreBtn) loadMoreBtn.hidden = !(listNextCursor && listNextBefore != null);
       listEmptyEl.hidden = listEl.children.length > 0;
+      if (!append) listEpoch++;
       if (!append && keepSelection) await reconcileActiveConversation(seq);
     } catch (e) {
-      if (!append && seq !== listSequence) return;
+      if (seq !== listSequence) return;
       notice(e.message);
     }
   }

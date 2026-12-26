@@ -1,9 +1,14 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -212,4 +217,95 @@ func TestPGPasuChatRefreshPaginationKeepsAuthorizedSelection(t *testing.T) {
 		t.Fatal("privatized conversation remained on the recipient's first page")
 	}
 	peer.must(http.StatusOK, "GET", "/api/v1/pasu/chat/conversations/"+newerID, nil)
+}
+
+func pasuChatBrowserCookies(t *testing.T, c *client, base string) []map[string]string {
+	t.Helper()
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cookies []map[string]string
+	for _, ck := range c.http.Jar.Cookies(u) {
+		cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+	}
+	if len(cookies) == 0 {
+		t.Fatal("no session cookies for browser context")
+	}
+	return cookies
+}
+
+func TestPGPasuChatRefreshBrowserClearsRevokedConversation(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	if os.Getenv("CHROME") == "" || os.Getenv("PLAYWRIGHT_MODULE") == "" {
+		t.Skip("CHROME and PLAYWRIGHT_MODULE are required for the two-context browser check")
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"refresh-model"}]}`))
+		case "/v1/chat/completions":
+			_, _ = w.Write([]byte(`{"model":"refresh-model","choices":[{"message":{"content":"synthetic refresh reply"}}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	conn := pasuChatRefreshModels(t, d, server)
+	peer, peerID := enrollUser(t, d.app, d.srv.URL, d.admin, "Synthetic browser recipient", "chat-refresh-browser@firm.example", domain.RoleStaff)
+
+	created := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json
+	id := str(t, created, "id")
+	thread := "/api/v1/pasu/chat/conversations/" + id
+	d.staff.must(http.StatusCreated, "POST", thread+"/messages", map[string]any{
+		"text": "SUNFLOWER", "connection_id": conn.ID, "connection_revision": 1, "model": "refresh-model",
+	})
+	pasuChatWaitBody(t, d.staff, thread, "SUNFLOWER")
+	shared := d.staff.must(http.StatusOK, "GET", thread, nil).json
+	d.staff.must(http.StatusOK, "PATCH", thread, map[string]any{"version": shared["version"], "visibility": "shared"})
+	d.staff.must(http.StatusCreated, "POST", thread+"/shares", map[string]any{"user_id": string(peerID)})
+	if !strings.Contains(peer.must(http.StatusOK, "GET", thread, nil).body, "SUNFLOWER") {
+		t.Fatal("recipient did not receive the shared SUNFLOWER transcript")
+	}
+
+	out := t.TempDir()
+	plan := map[string]any{
+		"base":             d.srv.URL,
+		"conversationId":   id,
+		"ownerCookies":     pasuChatBrowserCookies(t, d.staff, d.srv.URL),
+		"recipientCookies": pasuChatBrowserCookies(t, peer, d.srv.URL),
+	}
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(out, "plan.json")
+	if err := os.WriteFile(planPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := moduleRoot(t)
+	cmd := exec.Command("node",
+		nodeVisiblePath(filepath.Join(root, "internal", "core", "testdata", "pasu-chat-refresh-browser.mjs")),
+		nodeVisiblePath(planPath),
+		nodeVisiblePath(out),
+	)
+	cmd.Dir = root
+	cmd.Env = os.Environ()
+	browserOut, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Pasu chat two-context browser: %v\n%s", err, browserOut)
+	}
+	t.Logf("Pasu chat two-context browser: %s", browserOut)
+
+	peer.must(http.StatusNotFound, "GET", thread, nil)
+	if containsID(pasuChatListIDs(t, peer, "/api/v1/pasu/chat/conversations"), id) {
+		t.Fatal("revoked conversation remained in the recipient list")
+	}
+	if !strings.Contains(d.staff.must(http.StatusOK, "GET", thread, nil).body, "SUNFLOWER") {
+		t.Fatal("owner lost the original conversation after revoking the recipient")
+	}
 }

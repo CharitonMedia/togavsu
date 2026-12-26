@@ -42,3 +42,23 @@ func TestPasuChatRefreshClearsRevokedConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPasuChatHiddenControlsStayHidden(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	if os.Getenv("CHROME") == "" || os.Getenv("PLAYWRIGHT_MODULE") == "" {
+		t.Skip("CHROME and PLAYWRIGHT_MODULE are required for the real-browser hidden CSS check")
+	}
+	root := moduleRoot(t)
+	cmd := exec.Command("node",
+		nodeVisiblePath(filepath.Join(root, "internal", "core", "testdata", "pasu-chat-css-hidden.mjs")),
+		nodeVisiblePath(filepath.Join(root, "internal", "core", "testdata", "pasu-chat-hidden.html")),
+	)
+	cmd.Dir = root
+	cmd.Env = os.Environ()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Pasu chat hidden CSS: %v\n%s", err, out)
+	}
+}
