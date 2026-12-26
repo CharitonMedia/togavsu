@@ -6,12 +6,14 @@ The Apache-2.0 grant in `LICENSE` covers Chariton Media's original wrapper scrip
 
 This image embeds exact build-time dependency manifests in `/usr/share/licenses/togavsu/`:
 
-- `sbom-python.json`: exact CPython interpreter version (PSF-2.0, installed from `python:3.12-slim` outside Debian's `dpkg` database) plus all installed Python distributions, versions, licenses, and homepages (including `torch==2.5.1`, `laya==0.3.26`, `transformers==4.57.6`, `tokenizers==0.22.2`, `safetensors==0.8.0`, and all transitive dependencies).
-- `sbom-debian.txt`: exact installed Debian `python:3.12-slim` binary and source-package versions. Per-package Debian copyright notices are retained in `/usr/share/doc/*/copyright`.
+- `sbom-python.json`: exact CPython interpreter version (PSF-2.0, Ubuntu 26.04's `python3.14` package, run from the virtual environment in `/opt/venv`) plus all installed Python distributions, versions, licenses, and homepages (including `torch==2.16.0`, `laya==0.3.26`, `transformers==5.27.1`, `tokenizers==0.23.3`, `safetensors==0.8.0`, and all transitive dependencies; every one is pinned in the Dockerfile or `requirements.txt`).
+- `sbom-packages.txt`: exact installed Ubuntu 26.04 binary and source-package versions from `dpkg-query`. Per-package Ubuntu copyright notices are retained in `/usr/share/doc/*/copyright`.
+
+The image holds no pip, setuptools, compiler, or other build tool.
 
 ## Corresponding Source Offer (GPL / LGPL OS Packages)
 
-For any GPL/LGPL system packages included from `python:3.12-slim`, Chariton Media offers to provide complete corresponding source code for at least three (3) years from distribution in accordance with the applicable licenses (contact Chariton Media via `https://github.com/CharitonMedia/togavsu` citing the exact release tag and image digest; exact Debian source package versions are recorded in `sbom-debian.txt` and correspond to `https://snapshot.debian.org/`).
+For any GPL/LGPL system packages included from Ubuntu 26.04, Chariton Media offers to provide complete corresponding source code for at least three (3) years from distribution in accordance with the applicable licenses (contact Chariton Media via `https://github.com/CharitonMedia/togavsu` citing the exact release tag and image digest; exact Ubuntu source package versions are recorded in `sbom-packages.txt` and correspond to `https://launchpad.net/ubuntu/+source/<source package>/<source version>`).
 
 ## Zero Distributed Model Weights
 
