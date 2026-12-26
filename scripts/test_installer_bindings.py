@@ -1,0 +1,317 @@
+"""Installer bind address, host ports, preflight, Compose rendering, and public URLs."""
+from pathlib import Path
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPOSE = ROOT / "compose.yaml"
+PREFLIGHT = ROOT / "deploy" / "install" / "preflight.py"
+CADDYFILE = ROOT / "deploy" / "caddy" / "Caddyfile"
+ENTRYPOINT = ROOT / "deploy" / "caddy" / "entrypoint.sh"
+INSTALL = ROOT / "docs" / "release" / "INSTALL.md"
+SKILL = ROOT / "skills" / "togavsu-setup" / "SKILL.md"
+
+BIND = "TOGAVSU_BIND_ADDRESS"
+HTTP = "TOGAVSU_HTTP_PORT"
+HTTPS = "TOGAVSU_HTTPS_PORT"
+
+
+def free_port():
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def occupy(address, port):
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+    listener.bind((address, port))
+    listener.listen(1)
+    return listener
+
+
+def run_preflight(env=None, cwd=None, extra=None):
+    merged = os.environ.copy()
+    for name in (BIND, HTTP, HTTPS, "TOGAVSU_DOMAIN"):
+        merged.pop(name, None)
+    if env:
+        merged.update(env)
+    command = [sys.executable, str(PREFLIGHT)]
+    if extra:
+        command.extend(extra)
+    return subprocess.run(
+        command,
+        cwd=cwd or ROOT,
+        env=merged,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+
+def compose_file_arg():
+    path = str(COMPOSE)
+    docker = "docker"
+    # WSL may invoke the Windows docker.exe, which needs a Windows path.
+    if os.name != "nt" and Path("/mnt/c").exists():
+        converted = subprocess.run(["wslpath", "-w", path], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if converted.returncode == 0 and converted.stdout.strip():
+            path = converted.stdout.strip()
+    return docker, path
+
+
+def compose_config(env=None):
+    merged = os.environ.copy()
+    for name in (BIND, HTTP, HTTPS, "TOGAVSU_DOMAIN"):
+        merged.pop(name, None)
+    if env:
+        merged.update(env)
+    docker, compose = compose_file_arg()
+    values = {
+        BIND: "0.0.0.0",
+        HTTP: "80",
+        HTTPS: "443",
+        "TOGAVSU_DOMAIN": "localhost",
+    }
+    if env:
+        values.update(env)
+    handle = tempfile.NamedTemporaryFile("w", suffix=".env", delete=False, encoding="utf-8")
+    try:
+        for key, value in values.items():
+            handle.write(f"{key}={value}\n")
+        handle.close()
+        env_file = handle.name
+        if os.name != "nt" and env_file.startswith("/"):
+            converted = subprocess.run(["wslpath", "-w", env_file], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if converted.returncode == 0 and converted.stdout.strip():
+                env_file_arg = converted.stdout.strip()
+            else:
+                env_file_arg = env_file
+        else:
+            env_file_arg = env_file
+        return subprocess.run(
+            [docker, "compose", "--env-file", env_file_arg, "-f", compose, "config"],
+            cwd=ROOT,
+            env=merged,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    finally:
+        handle.close()
+        os.unlink(handle.name)
+
+
+class InstallerBindingTests(unittest.TestCase):
+    def test_compose_defaults_keep_wildcard_80_and_443(self):
+        text = COMPOSE.read_text(encoding="utf-8")
+        self.assertIn("${TOGAVSU_BIND_ADDRESS:-0.0.0.0}:${TOGAVSU_HTTP_PORT:-80}:80", text)
+        self.assertIn("${TOGAVSU_BIND_ADDRESS:-0.0.0.0}:${TOGAVSU_HTTPS_PORT:-443}:443", text)
+        self.assertNotIn('\n      - "80:80"\n', text)
+        self.assertNotIn('\n      - "443:443"\n', text)
+
+    def test_published_docs_name_the_bind_and_port_options(self):
+        for path in (INSTALL, SKILL):
+            text = path.read_text(encoding="utf-8")
+            self.assertIn(BIND, text, path)
+            self.assertIn(HTTP, text, path)
+            self.assertIn(HTTPS, text, path)
+            self.assertIn("preflight", text.lower(), path)
+        install = INSTALL.read_text(encoding="utf-8")
+        self.assertIn("cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true", install)
+        self.assertEqual(install.count("cosign verify --key deploy/release/cosign.pub"), 5)
+
+    def test_caddy_redirect_uses_the_https_host_port_suffix(self):
+        caddy = CADDYFILE.read_text(encoding="utf-8")
+        entry = ENTRYPOINT.read_text(encoding="utf-8")
+        self.assertIn("{$TOGAVSU_HTTPS_SUFFIX}", caddy)
+        self.assertIn("redir https://{host}{$TOGAVSU_HTTPS_SUFFIX}{uri} 308", caddy)
+        self.assertIn("TOGAVSU_HTTPS_PORT", entry)
+        self.assertIn("TOGAVSU_HTTPS_SUFFIX", entry)
+
+    def test_preflight_accepts_defaults_and_prints_the_public_url(self):
+        result = run_preflight()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("0.0.0.0", result.stdout)
+        self.assertIn("80", result.stdout)
+        self.assertIn("443", result.stdout)
+        self.assertIn("https://localhost/", result.stdout)
+
+    def test_preflight_accepts_a_nondefault_address_and_port_pair(self):
+        http_port = free_port()
+        https_port = free_port()
+        result = run_preflight({
+            BIND: "127.0.0.1",
+            HTTP: str(http_port),
+            HTTPS: str(https_port),
+            "TOGAVSU_DOMAIN": "localhost",
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("127.0.0.1", result.stdout)
+        self.assertIn(str(http_port), result.stdout)
+        self.assertIn(str(https_port), result.stdout)
+        self.assertIn(f"https://localhost:{https_port}/", result.stdout)
+
+    def test_preflight_reads_dotenv_without_editing_shipped_files(self):
+        http_port = free_port()
+        https_port = free_port()
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "compose.yaml").write_text(COMPOSE.read_text(encoding="utf-8"), encoding="utf-8")
+            (work / ".env").write_text(
+                f"{BIND}=127.0.0.1\n{HTTP}={http_port}\n{HTTPS}={https_port}\nTOGAVSU_DOMAIN=localhost\n",
+                encoding="utf-8",
+            )
+            before = COMPOSE.read_bytes()
+            result = run_preflight(cwd=work)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"https://localhost:{https_port}/", result.stdout)
+            self.assertEqual(COMPOSE.read_bytes(), before)
+
+    def test_preflight_rejects_invalid_bind_and_ports(self):
+        cases = [
+            {BIND: "not-an-address"},
+            {HTTP: "0"},
+            {HTTPS: "65536"},
+            {HTTP: "abc"},
+            {HTTP: "8443", HTTPS: "8443"},
+            {BIND: "localhost"},
+        ]
+        self.assertTrue(PREFLIGHT.is_file(), PREFLIGHT)
+        for env in cases:
+            result = run_preflight(env)
+            self.assertNotEqual(result.returncode, 0, env)
+            self.assertTrue(result.stderr.strip(), env)
+            self.assertRegex(result.stderr.lower(), r"invalid|must|port|address")
+            self.assertNotIn("can't open file", result.stderr)
+
+    def test_preflight_reports_an_occupied_port_and_leaves_the_listener_alone(self):
+        port = free_port()
+        other = free_port()
+        held = occupy("127.0.0.1", port)
+        try:
+            result = run_preflight({
+                BIND: "127.0.0.1",
+                HTTP: str(other),
+                HTTPS: str(port),
+            })
+            self.assertNotEqual(result.returncode, 0)
+            err = result.stderr.lower()
+            self.assertIn(str(port), result.stderr)
+            self.assertTrue("in use" in err or "occupied" in err or "conflict" in err, result.stderr)
+            self.assertIn(HTTPS, result.stderr)
+            probe = socket.socket()
+            probe.settimeout(1)
+            probe.connect(("127.0.0.1", port))
+            probe.close()
+        finally:
+            held.close()
+
+    def test_preflight_allows_a_second_bind_address_when_another_address_holds_the_port(self):
+        port = free_port()
+        other = free_port()
+        held = occupy("127.0.0.1", port)
+        try:
+            blocked = run_preflight({
+                BIND: "0.0.0.0",
+                HTTP: str(other),
+                HTTPS: str(port),
+            })
+            self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
+            recovered = run_preflight({
+                BIND: "127.0.0.2",
+                HTTP: str(other),
+                HTTPS: str(port),
+            })
+            if recovered.returncode != 0 and "127.0.0.2" in recovered.stderr:
+                self.skipTest("this host cannot bind 127.0.0.2")
+            self.assertEqual(recovered.returncode, 0, recovered.stderr)
+            probe = socket.socket()
+            probe.settimeout(1)
+            probe.connect(("127.0.0.1", port))
+            probe.close()
+        finally:
+            held.close()
+
+    def test_compose_config_renders_default_and_nondefault_bindings(self):
+        default = compose_config()
+        self.assertEqual(default.returncode, 0, default.stderr)
+        self.assertRegex(default.stdout, r"published:\s*\"80\"")
+        self.assertRegex(default.stdout, r"published:\s*\"443\"")
+        http_port = free_port()
+        https_port = free_port()
+        custom = compose_config({
+            BIND: "127.0.0.1",
+            HTTP: str(http_port),
+            HTTPS: str(https_port),
+        })
+        self.assertEqual(custom.returncode, 0, custom.stderr)
+        self.assertIn("host_ip: 127.0.0.1", custom.stdout)
+        self.assertIn(f'published: "{http_port}"', custom.stdout)
+        self.assertIn(f'published: "{https_port}"', custom.stdout)
+        self.assertIn(f"{HTTPS}: \"{https_port}\"", custom.stdout.replace("'", '"'))
+
+    def test_caddy_http_redirect_includes_nondefault_https_port(self):
+        caddy = os.environ.get("CADDY", "caddy")
+        if not shutil.which(caddy) and not Path(caddy).is_file():
+            self.skipTest("caddy is not available")
+        http_port = free_port()
+        https_port = free_port()
+        text = CADDYFILE.read_text(encoding="utf-8").replace(
+            "admin unix//run/caddy-admin/admin.sock",
+            f"admin off\n skip_install_trust\n http_port {http_port}\n https_port {https_port}",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "Caddyfile"
+            config.write_text(text, encoding="utf-8")
+            env = dict(os.environ, TOGAVSU_DOMAIN="127.0.0.1", TOGAVSU_TLS="internal",
+                       TOGAVSU_HTTPS_SUFFIX=f":{https_port}", CORE_UPSTREAM="127.0.0.1:1",
+                       XDG_CONFIG_HOME=tmp, XDG_DATA_HOME=tmp)
+            proc = subprocess.Popen([caddy, "run", "--config", str(config), "--adapter", "caddyfile"],
+                                    env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            try:
+                deadline = time.time() + 15
+                while time.time() < deadline:
+                    try:
+                        with socket.create_connection(("127.0.0.1", http_port), timeout=0.3):
+                            break
+                    except OSError:
+                        time.sleep(0.1)
+                else:
+                    self.fail("caddy did not start")
+                for host in ("127.0.0.1", f"127.0.0.1:{http_port}"):
+                    request = f"GET /home HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode()
+                    with socket.create_connection(("127.0.0.1", http_port), timeout=2) as tcp:
+                        tcp.sendall(request)
+                        data = b""
+                        while True:
+                            part = tcp.recv(65536)
+                            if not part:
+                                break
+                            data += part
+                    head = data.split(b"\r\n\r\n", 1)[0].decode()
+                    self.assertIn("308", head)
+                    self.assertIn(f"https://127.0.0.1:{https_port}/home", head)
+                    self.assertNotIn(f":{http_port}:{https_port}", head)
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
+                if proc.stdout:
+                    proc.stdout.close()
+
+    def test_setup_link_source_includes_the_https_host_port(self):
+        source = (ROOT / "cmd" / "core" / "main.go").read_text(encoding="utf-8")
+        bootstrap = (ROOT / "internal" / "bootstrap" / "config.go").read_text(encoding="utf-8")
+        self.assertIn("TOGAVSU_HTTPS_PORT", bootstrap)
+        self.assertIn("PublicHost", source)
+        self.assertIn("PrintSetupLink", source)
+
+
+if __name__ == "__main__":
+    unittest.main()

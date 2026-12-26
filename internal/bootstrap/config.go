@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -66,6 +68,44 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("bootstrap: supervisor secret must be at least 16 characters")
 	}
 	return cfg, nil
+}
+
+// HTTPSPortName is the host HTTPS port staff type. Empty means 443. It is install
+// binding, not one of the four bootstrap secrets, so it is not in EnvNames.
+const HTTPSPortName = "TOGAVSU_HTTPS_PORT"
+
+// HTTPSPort returns the validated HTTPS host port, defaulting to 443.
+func HTTPSPort() (string, error) {
+	return ParseHTTPSPort(os.Getenv(HTTPSPortName))
+}
+
+// ParseHTTPSPort accepts empty (443) or a whole number from 1 to 65535.
+func ParseHTTPSPort(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return "443", nil
+	}
+	port, err := strconv.Atoi(value)
+	if err != nil || port < 1 || port > 65535 {
+		return "", fmt.Errorf("bootstrap: %s must be a whole number from 1 to 65535", HTTPSPortName)
+	}
+	return strconv.Itoa(port), nil
+}
+
+// PublicHost is the host staff type, with the HTTPS port when it is not 443.
+func PublicHost(domain string) (string, error) {
+	port, err := HTTPSPort()
+	if err != nil {
+		return "", err
+	}
+	host := domain
+	if ip := net.ParseIP(domain); ip != nil && strings.Contains(domain, ":") {
+		host = "[" + domain + "]"
+	}
+	if port == "443" {
+		return host, nil
+	}
+	return host + ":" + port, nil
 }
 
 // AdminDatabaseURLName is read only by "core migrate": a superuser URL that seals the

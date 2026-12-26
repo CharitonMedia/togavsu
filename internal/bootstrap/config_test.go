@@ -76,6 +76,23 @@ func TestRunHidesSecrets(t *testing.T) {
 	}
 }
 
+func TestPublicHostUsesHTTPSPort(t *testing.T) {
+	t.Setenv(HTTPSPortName, "")
+	host, err := PublicHost("firm.example")
+	if err != nil || host != "firm.example" {
+		t.Fatalf("default host %q %v", host, err)
+	}
+	t.Setenv(HTTPSPortName, "8443")
+	host, err = PublicHost("firm.example")
+	if err != nil || host != "firm.example:8443" {
+		t.Fatalf("ported host %q %v", host, err)
+	}
+	t.Setenv(HTTPSPortName, "nope")
+	if _, err := PublicHost("firm.example"); err == nil {
+		t.Fatal("accepted invalid HTTPS port")
+	}
+}
+
 func replace(src map[string]string, key, value string) map[string]string {
 	out := map[string]string{}
 	for k, v := range src {
