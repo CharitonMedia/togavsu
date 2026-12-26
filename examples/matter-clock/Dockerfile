@@ -29,12 +29,14 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -o /out/matter-clock ./examples/matter-clock/cmd/matter-clock \
-    && mkdir -m 1777 /out/tmp
+    && mkdir -p /out/root \
+    && mkdir -m 1777 /out/root/tmp
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /usr/share/zoneinfo /usr/share/zoneinfo
-COPY --from=build --chmod=1777 /out/tmp /tmp
+# /tmp arrives as a folder inside the copied tree, which keeps its mode, sticky bit included.
+COPY --from=build /out/root/ /
 COPY --from=build /out/matter-clock /matter-clock
 USER 65532:65532
 EXPOSE 8080
