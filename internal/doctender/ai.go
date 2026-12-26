@@ -603,9 +603,15 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 	if len(out.Choices) == 0 {
 		return Response{}, errors.New("model returned no choices")
 	}
-	text, err := chatContentText(out.Choices[0].Message.Content)
-	if err != nil {
-		return Response{}, err
+	var text string
+	for i, choice := range out.Choices {
+		got, err := chatContentText(choice.Message.Content)
+		if err != nil {
+			return Response{}, err
+		}
+		if i == 0 {
+			text = got
+		}
 	}
 	return Response{Text: text, PromptTokens: out.Usage.PromptTokens, CompletionTokens: out.Usage.CompletionTokens}, nil
 }
@@ -624,12 +630,31 @@ func chatUnsupportedTokenParam(err error, param string) bool {
 	if !strings.Contains(lower, strings.ToLower(param)) {
 		return false
 	}
+	// Value-range and validation 400s keep the supported cap; they are not
+	// unsupported-field rejections of the parameter name itself.
+	for _, phrase := range []string{
+		"must be at least",
+		"minimum",
+		"maximum",
+		"range",
+		"greater than",
+		"less than",
+		"exceeds",
+	} {
+		if strings.Contains(lower, phrase) {
+			return false
+		}
+	}
 	return strings.Contains(lower, "unsupported") ||
 		strings.Contains(lower, "not supported") ||
-		strings.Contains(lower, "unknown parameter") ||
 		strings.Contains(lower, "unrecognized") ||
+		strings.Contains(lower, "unknown") ||
+		strings.Contains(lower, "extra_forbidden") ||
 		strings.Contains(lower, "unexpected") ||
-		strings.Contains(lower, "max_completion_tokens")
+		strings.Contains(lower, "invalid parameter") ||
+		strings.Contains(lower, "forbidden") ||
+		strings.Contains(lower, "use 'max_completion_tokens'") ||
+		strings.Contains(lower, `use "max_completion_tokens"`)
 }
 
 // chatContentText accepts the OpenAI string form and the later content-part
