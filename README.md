@@ -36,7 +36,7 @@ The setting is under Administrative > Security. By default, no role needs it.
 
 A release install updates its core each night between 2 and 4 a.m. by default, in the firm's time zone; a source build never updates itself. An admin can move the window or pause updates on the admin page. Staff don't restart anything. Before an update, the supervisor backs up the database and refuses any core image that lacks a valid Togavsu release signature. There's no tested way to update a source build yet.
 
-## Beta: back up before every update
+## Alpha: back up before every update
 
 Expect some bugs and changes. An update can break an install. Test it with invented clients before a real client's file goes in.
 

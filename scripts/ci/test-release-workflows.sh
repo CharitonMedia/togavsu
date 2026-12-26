@@ -85,12 +85,13 @@ assert '--clobber' not in upload
 install_command = 'bash scripts/release/package-install.sh "$TAG" "$RUNNER_TEMP/compose.yaml" "$RUNNER_TEMP/togavsu-install-$TAG.zip"'
 assert install_command in core_workflow
 assert core_workflow.index('      - name: Render release compose\n') < core_workflow.index(install_command) < core_workflow.index(upload)
-notes = next(line for line in core_workflow.splitlines() if 'beta-notice.md' in line)
+notes = next(line for line in core_workflow.splitlines() if 'alpha-notice.md' in line)
 assert 'unsigned' not in notes and 'togavsu-install-$TAG.zip' in notes, notes
 assert 'module packages are signed with the Togavsu release key' not in notes and 'every module package is signed with the Chariton Media module key (deploy/release/module-key.pub)' in notes and 'images are signed with the Togavsu release key (deploy/release/cosign.pub)' in notes, notes
 assert '/blob/$TAG/docs/release/INSTALL.md' in notes, notes
 assert 'core, supervisor, Postgres (togavsu-postgres), Caddy (togavsu-caddy) and optional Laya runtime (togavsu-laya) images are signed' in notes, notes
 assert 'the five cosign verify commands' in notes, notes
+assert '--draft --prerelease="$(case "$TAG" in (*-alpha*) echo true ;; (*) echo false ;; esac)"' in core_workflow  # An alpha tag's draft is a prerelease.
 print("core publish: skill and install zip packaged from the tag and uploaded with digests/compose; notes name the zip")
 
 # REL-01: no legacy model fetch and no trained files from this worktree in the runtime build.
@@ -265,6 +266,10 @@ run("v0.9.0", "d", channel="public")  # Same digest is idempotent and never rewi
 assert current("public")["version"] == "1.0.0"
 run("v1.0.1", "e", channel="public")
 run("v1.0.0", "f", channel="public", success=False)
+run("v1.0.2", "f", channel="public")
+run("v1.1.0-alpha.1", "a", channel="public")  # The next alpha line follows the 1.0.2 final.
+run("v1.0.2", "b", channel="public", success=False)
+assert current("public")["version"] == "1.1.0-alpha.1"
 assert current()["version"] == "1.0.0-alpha.2.rc.1"
 run("v1.0.2", "f", channel="other", success=False)
 for tag in ("1.0.0", "v01.0.0", "v1.0.0-rc.01", "v1.0.0-alpha..1", "v1.0.0-", "v1.0.0\n"):

@@ -525,6 +525,10 @@ func TestNewer(t *testing.T) {
 	if !newer("anything", "") {
 		t.Fatal("empty current should update")
 	}
+	// An install on 1.0.2 takes the next alpha line as an update, with or without the tag's v.
+	if !newer("1.1.0-alpha.1", "1.0.2") || !newer("v1.1.0-alpha.1", "1.0.2") || newer("1.1.0-alpha.1", "1.1.0-alpha.1") {
+		t.Fatal("1.1.0-alpha.1 should update 1.0.2")
+	}
 }
 
 func testUpdater(t *testing.T, rt *scriptRuntime, order *[]string) *Updater {

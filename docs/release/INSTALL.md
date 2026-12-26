@@ -4,7 +4,7 @@ Pick a computer that stays on overnight. By default, backups start at 1:00 a.m. 
 
 Help for every screen and admin tab is inside the app under Help & Training (`/help`).
 
-Install from a signed release when the [release page](https://github.com/CharitonMedia/togavsu/releases) lists one. A tag with `.rc.` in it, such as `v1.0.0-alpha.1.rc.1`, is a release candidate; its nightly updates come from the candidate list. Don't install one for a firm. If the page lists no other release, build from this repository's source. A source build never updates itself. There's no tested way to update one yet.
+Install from a signed release when the [release page](https://github.com/CharitonMedia/togavsu/releases) lists one. A tag with `.rc.` in it, such as `v1.1.0-alpha.1.rc.1`, is a release candidate; its nightly updates come from the candidate list. Don't install one for a firm. If the page lists no other release, build from this repository's source. A source build never updates itself. There's no tested way to update one yet.
 
 ## What you need
 
