@@ -17,17 +17,23 @@ const (
 
 // A "RUN set -eu;" block that installs a per-architecture download opens with a selection
 // on TARGETARCH. The variables listed here are the ones each such block must set.
-var dockerfileSelections = []struct {
+type dockerfileSelection struct {
 	file   string
 	blocks [][]string
-}{
-	{"../Dockerfile", [][]string{{"go_sha"}}},
-	{"../scanner.Dockerfile", [][]string{{"go_sha"}, {"clam_sha", "fresh_sha"}}},
+}
+
+// The file names stay inside this function: the CI test plan picks the tests to run for a
+// changed Dockerfile by the names their functions hold.
+func dockerfileSelections() []dockerfileSelection {
+	return []dockerfileSelection{
+		{"../Dockerfile", [][]string{{"go_sha"}}},
+		{"../scanner.Dockerfile", [][]string{{"go_sha"}, {"clam_sha", "fresh_sha"}}},
+	}
 }
 
 func TestDockerfileArchitectureSelection(t *testing.T) {
 	sum := regexp.MustCompile(`^[0-9a-f]{64}$`)
-	for _, image := range dockerfileSelections {
+	for _, image := range dockerfileSelections() {
 		raw, err := os.ReadFile(image.file)
 		if err != nil {
 			t.Fatal(err)
@@ -110,7 +116,7 @@ func TestDockerfileArchitectureSelection(t *testing.T) {
 // Both images build and run on the one pinned Ubuntu 26.04 base, with the official Go
 // tarball in the build stage and current package updates in the shipped stage.
 func TestDockerfilesUseUbuntuBase(t *testing.T) {
-	for _, image := range dockerfileSelections {
+	for _, image := range dockerfileSelections() {
 		raw, err := os.ReadFile(image.file)
 		if err != nil {
 			t.Fatal(err)
