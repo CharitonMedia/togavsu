@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // EnvNames is the normal core's pre-database environment. DemoSMTP is the
@@ -33,6 +35,7 @@ type Config struct {
 }
 
 var domainName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+var canonicalHTTPSPort = regexp.MustCompile(`^[1-9][0-9]*$`)
 
 // Load reads EnvNames, falling back to the installed secret files.
 func Load() (Config, error) {
@@ -79,17 +82,20 @@ func HTTPSPort() (string, error) {
 	return ParseHTTPSPort(os.Getenv(HTTPSPortName))
 }
 
-// ParseHTTPSPort accepts empty (443) or a whole number from 1 to 65535.
+// ParseHTTPSPort accepts empty (443) or a canonical whole number from 1 to 65535.
 func ParseHTTPSPort(raw string) (string, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
 		return "443", nil
 	}
-	port, err := strconv.Atoi(value)
-	if err != nil || port < 1 || port > 65535 {
+	if !canonicalHTTPSPort.MatchString(value) {
 		return "", fmt.Errorf("bootstrap: %s must be a whole number from 1 to 65535", HTTPSPortName)
 	}
-	return strconv.Itoa(port), nil
+	port, err := strconv.Atoi(value)
+	if err != nil || port <= int(0) || port > domain.ModuleNetworkMaxPort {
+		return "", fmt.Errorf("bootstrap: %s must be a whole number from 1 to 65535", HTTPSPortName)
+	}
+	return value, nil
 }
 
 // PublicHost is the host staff type, with the HTTPS port when it is not 443.

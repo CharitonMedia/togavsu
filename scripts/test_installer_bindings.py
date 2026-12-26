@@ -16,6 +16,8 @@ CADDYFILE = ROOT / "deploy" / "caddy" / "Caddyfile"
 ENTRYPOINT = ROOT / "deploy" / "caddy" / "entrypoint.sh"
 INSTALL = ROOT / "docs" / "release" / "INSTALL.md"
 SKILL = ROOT / "skills" / "togavsu-setup" / "SKILL.md"
+TRUST_PS1 = ROOT / "deploy" / "trust" / "trust-local-certificate.ps1"
+TRUST_SH = ROOT / "deploy" / "trust" / "trust-local-certificate.sh"
 
 BIND = "TOGAVSU_BIND_ADDRESS"
 HTTP = "TOGAVSU_HTTP_PORT"
@@ -34,6 +36,41 @@ def occupy(address, port):
     listener.bind((address, port))
     listener.listen(1)
     return listener
+
+
+def occupy_ipv6_dual_stack(port):
+    listener = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+    listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    listener.bind(("::", port))
+    listener.listen(1)
+    return listener
+
+
+def address_assigned(address, port):
+    probe = socket.socket()
+    try:
+        probe.bind((address, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
+def windows_docker_from_wsl():
+    if os.name == "nt" or not shutil.which("wslpath"):
+        return False
+    docker = shutil.which("docker") or shutil.which("docker.exe") or ""
+    if not docker:
+        return False
+    resolved = docker
+    try:
+        resolved = str(Path(docker).resolve())
+    except OSError:
+        pass
+    blob = f"{docker} {resolved}".lower().replace("\\", "/")
+    return blob.endswith(".exe") or "docker.exe" in blob or "/mnt/c/" in blob
 
 
 def run_preflight(env=None, cwd=None, extra=None):
@@ -59,7 +96,7 @@ def compose_file_arg():
     path = str(COMPOSE)
     docker = "docker"
     # WSL may invoke the Windows docker.exe, which needs a Windows path.
-    if os.name != "nt" and Path("/mnt/c").exists():
+    if windows_docker_from_wsl():
         converted = subprocess.run(["wslpath", "-w", path], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if converted.returncode == 0 and converted.stdout.strip():
             path = converted.stdout.strip()
@@ -87,7 +124,7 @@ def compose_config(env=None):
             handle.write(f"{key}={value}\n")
         handle.close()
         env_file = handle.name
-        if os.name != "nt" and env_file.startswith("/"):
+        if windows_docker_from_wsl() and env_file.startswith("/"):
             converted = subprocess.run(["wslpath", "-w", env_file], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if converted.returncode == 0 and converted.stdout.strip():
                 env_file_arg = converted.stdout.strip()
@@ -311,6 +348,124 @@ class InstallerBindingTests(unittest.TestCase):
         self.assertIn("TOGAVSU_HTTPS_PORT", bootstrap)
         self.assertIn("PublicHost", source)
         self.assertIn("PrintSetupLink", source)
+
+    def test_preflight_rejects_an_unassigned_ipv4_bind_address(self):
+        http_port = free_port()
+        https_port = free_port()
+        if address_assigned("192.0.2.123", http_port):
+            self.skipTest("this host has 192.0.2.123 assigned")
+        result = run_preflight({
+            BIND: "192.0.2.123",
+            HTTP: str(http_port),
+            HTTPS: str(https_port),
+        })
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        err = result.stderr.lower()
+        self.assertIn("192.0.2.123", result.stderr)
+        self.assertTrue(
+            "not assigned" in err or "cannot assign" in err or "not available" in err,
+            result.stderr,
+        )
+
+    def test_preflight_detects_ipv6_dual_stack_occupancy_of_the_ipv4_port(self):
+        port = free_port()
+        other = free_port()
+        try:
+            held = occupy_ipv6_dual_stack(port)
+        except OSError as error:
+            self.skipTest(f"this host cannot listen on IPv6 dual-stack: {error}")
+        try:
+            result = run_preflight({
+                BIND: "127.0.0.1",
+                HTTP: str(other),
+                HTTPS: str(port),
+            })
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            err = result.stderr.lower()
+            self.assertIn(str(port), result.stderr)
+            self.assertTrue("in use" in err or "occupied" in err or "conflict" in err, result.stderr)
+            probe = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+            probe.settimeout(1)
+            probe.connect(("::1", port))
+            probe.close()
+        finally:
+            held.close()
+
+    def test_preflight_rejects_fullwidth_and_leading_zero_ports(self):
+        cases = [
+            {HTTP: "１８４４３"},
+            {HTTPS: "１８４４３"},
+            {HTTP: "0443"},
+            {HTTPS: "0443"},
+        ]
+        for env in cases:
+            result = run_preflight(env)
+            self.assertNotEqual(result.returncode, 0, env)
+            self.assertTrue(result.stderr.strip(), env)
+            self.assertRegex(result.stderr.lower(), r"invalid|must|port")
+
+    def test_preflight_empty_exported_port_overrides_dotenv_like_compose(self):
+        http_port = free_port()
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "compose.yaml").write_text(COMPOSE.read_text(encoding="utf-8"), encoding="utf-8")
+            (work / ".env").write_text(
+                f"{BIND}=127.0.0.1\n{HTTP}={http_port}\n{HTTPS}=18443\nTOGAVSU_DOMAIN=localhost\n",
+                encoding="utf-8",
+            )
+            result = run_preflight({HTTPS: ""}, cwd=work)
+            combined = result.stdout + result.stderr
+            self.assertNotIn("18443", combined, combined)
+            if result.returncode == 0:
+                self.assertIn("HTTPS host port: 443", result.stdout)
+            else:
+                self.assertIn("443", result.stderr)
+
+    def test_compose_empty_exported_https_port_uses_the_default(self):
+        rendered = compose_config({HTTPS: ""})
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        self.assertRegex(rendered.stdout, r"published:\s*\"443\"")
+        self.assertNotIn("18443", rendered.stdout)
+
+    def test_caddy_entrypoint_rejects_leading_zero_and_fullwidth_https_ports(self):
+        for value in ("0443", "１８４４３"):
+            env = os.environ.copy()
+            env["TOGAVSU_HTTPS_PORT"] = value
+            result = subprocess.run(
+                ["sh", str(ENTRYPOINT)],
+                cwd=ROOT,
+                env=env,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            self.assertEqual(result.returncode, 2, value + result.stderr)
+            self.assertIn("TOGAVSU_HTTPS_PORT", result.stderr)
+
+    def test_compose_paths_skip_wslpath_unless_windows_docker_runs_from_wsl(self):
+        source = Path(__file__).read_text(encoding="utf-8")
+        self.assertIn("if windows_docker_from_wsl() and env_file.startswith(\"/\")", source)
+        self.assertIn("if windows_docker_from_wsl():", source)
+        if os.name != "nt" and not shutil.which("wslpath"):
+            self.assertFalse(windows_docker_from_wsl())
+
+    def test_trust_scripts_and_docs_use_the_reachable_host_and_http_port(self):
+        ps1 = TRUST_PS1.read_text(encoding="utf-8")
+        sh = TRUST_SH.read_text(encoding="utf-8")
+        install = INSTALL.read_text(encoding="utf-8")
+        skill = SKILL.read_text(encoding="utf-8")
+        self.assertIn("HttpPort", ps1)
+        self.assertRegex(ps1, r"HttpPort\s*=\s*'80'|HttpPort\s*=\s*\"80\"")
+        self.assertTrue("HTTP_PORT" in sh or "HttpPort" in sh or "http_port" in sh, sh[:400])
+        self.assertIn("togavsu-local-root.crt", ps1)
+        self.assertIn("Fingerprint", ps1)
+        for text, path in ((install, INSTALL), (skill, SKILL)):
+            self.assertIn("TOGAVSU_HTTP_PORT", text, path)
+            self.assertRegex(text, r"HttpPort|HTTP host port|HTTP_PORT", path)
+            self.assertNotIn("-Address localhost -Fingerprint", text, path)
+        self.assertEqual(install.count("cosign verify --key deploy/release/cosign.pub"), 5)
+        self.assertIn("Fingerprint", install)
+        self.assertIn("Fingerprint", skill)
 
 
 if __name__ == "__main__":

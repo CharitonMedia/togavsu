@@ -91,6 +91,30 @@ func TestPublicHostUsesHTTPSPort(t *testing.T) {
 	if _, err := PublicHost("firm.example"); err == nil {
 		t.Fatal("accepted invalid HTTPS port")
 	}
+	t.Setenv(HTTPSPortName, "0443")
+	if _, err := PublicHost("firm.example"); err == nil {
+		t.Fatal("accepted leading-zero HTTPS port")
+	}
+	t.Setenv(HTTPSPortName, "１８４４３")
+	if _, err := PublicHost("firm.example"); err == nil {
+		t.Fatal("accepted fullwidth HTTPS port")
+	}
+}
+
+func TestParseHTTPSPortCanonicalDecimal(t *testing.T) {
+	got, err := ParseHTTPSPort("")
+	if err != nil || got != "443" {
+		t.Fatalf("empty port %q %v", got, err)
+	}
+	got, err = ParseHTTPSPort("8443")
+	if err != nil || got != "8443" {
+		t.Fatalf("canonical port %q %v", got, err)
+	}
+	for _, raw := range []string{"0443", "０４４３", "１８４４３", "0", "65536", "+443", "443.0"} {
+		if _, err := ParseHTTPSPort(raw); err == nil {
+			t.Fatalf("accepted %q", raw)
+		}
+	}
 }
 
 func replace(src map[string]string, key, value string) map[string]string {

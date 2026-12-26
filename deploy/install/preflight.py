@@ -7,11 +7,12 @@ or a conflict.
 """
 from __future__ import annotations
 
+import errno
 import ipaddress
 import os
 from pathlib import Path
+import re
 import socket
-import subprocess
 import sys
 
 BIND = "TOGAVSU_BIND_ADDRESS"
@@ -22,6 +23,10 @@ DEFAULT_BIND = "0.0.0.0"
 DEFAULT_HTTP = "80"
 DEFAULT_HTTPS = "443"
 DEFAULT_DOMAIN = "localhost"
+CANONICAL_PORT = re.compile(r"^[1-9][0-9]*$")
+EADDRNOTAVAIL = {errno.EADDRNOTAVAIL, 99, 10049}
+EADDRINUSE = {errno.EADDRINUSE, 98, 10048}
+EACCES = {errno.EACCES, 13, 10013}
 
 
 def fail(message: str) -> None:
@@ -54,10 +59,14 @@ def load_dotenv(directory: Path) -> dict[str, str]:
 
 
 def setting(name: str, default: str, dotenv: dict[str, str]) -> str:
-    if name in os.environ and os.environ[name] != "":
-        return os.environ[name].strip()
-    if name in dotenv and dotenv[name] != "":
-        return dotenv[name].strip()
+    # Match Docker Compose: a set shell variable wins over .env, and an empty
+    # value is treated as unset so ${VAR:-default} and this reader agree.
+    if name in os.environ:
+        value = os.environ[name].strip()
+        return value if value else default
+    if name in dotenv:
+        value = dotenv[name].strip()
+        return value if value else default
     return default
 
 
@@ -79,14 +88,14 @@ def parse_bind(value: str) -> str:
 
 
 def parse_port(name: str, value: str) -> int:
-    if not value.isdigit():
+    if not CANONICAL_PORT.fullmatch(value):
         fail(
             f"{name}={value!r} is not a valid port. "
-            f"Use a whole number from 1 to 65535. Set {name} in .env or the shell; "
-            f"do not edit compose.yaml."
+            f"Use a whole number from 1 to 65535, with no leading zeros. "
+            f"Set {name} in .env or the shell; do not edit compose.yaml."
         )
     port = int(value)
-    if port < 1 or port > 65535:
+    if port > 65535:
         fail(
             f"{name}={value!r} is not a valid port. "
             f"Use a whole number from 1 to 65535. Set {name} in .env or the shell; "
@@ -104,59 +113,6 @@ def public_url(domain: str, https_port: int) -> str:
     return f"https://{host}:{https_port}/"
 
 
-def _linux_listeners() -> list[tuple[str, int]]:
-    found: list[tuple[str, int]] = []
-    path = Path("/proc/net/tcp")
-    if not path.is_file():
-        return found
-    for line in path.read_text(encoding="ascii").splitlines()[1:]:
-        parts = line.split()
-        if len(parts) < 4 or parts[3] != "0A":
-            continue
-        host_hex, port_hex = parts[1].split(":")
-        raw = bytes.fromhex(host_hex)
-        address = str(ipaddress.IPv4Address(raw[::-1]))
-        found.append((address, int(port_hex, 16)))
-    return found
-
-
-def _windows_listeners() -> list[tuple[str, int]]:
-    found: list[tuple[str, int]] = []
-    try:
-        output = subprocess.check_output(["netstat", "-ano", "-p", "tcp"], text=True, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.CalledProcessError):
-        return found
-    for line in output.splitlines():
-        parts = line.split()
-        if len(parts) < 4 or parts[0].upper() != "TCP" or parts[3].upper() != "LISTENING":
-            continue
-        local = parts[1]
-        if local.startswith("["):
-            continue
-        host, _, port_text = local.rpartition(":")
-        if not port_text.isdigit():
-            continue
-        if host in ("0.0.0.0", "*"):
-            host = "0.0.0.0"
-        found.append((host, int(port_text)))
-    return found
-
-
-def listeners() -> list[tuple[str, int]]:
-    if os.name == "nt":
-        return _windows_listeners()
-    return _linux_listeners()
-
-
-def conflicts(bind: str, port: int, held: list[tuple[str, int]]) -> bool:
-    for address, taken in held:
-        if taken != port:
-            continue
-        if bind == "0.0.0.0" or address == "0.0.0.0" or address == bind:
-            return True
-    return False
-
-
 def connectable(address: str, port: int) -> bool:
     targets = ["127.0.0.1"] if address == "0.0.0.0" else [address]
     for target in targets:
@@ -168,35 +124,57 @@ def connectable(address: str, port: int) -> bool:
     return False
 
 
-def occupied(bind: str, port: int) -> bool:
-    held = listeners()
-    if held:
-        return conflicts(bind, port, held)
+def error_codes(error: OSError) -> set[int]:
+    codes = set()
+    if getattr(error, "errno", None) is not None:
+        codes.add(error.errno)
+    if getattr(error, "winerror", None) is not None:
+        codes.add(error.winerror)
+    return codes
+
+
+def probe(address: str, port: int, name: str) -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        sock.bind((bind, port))
-        return False
+        sock.bind((address, port))
     except PermissionError:
-        return connectable(bind, port)
+        if connectable(address, port):
+            fail(port_conflict(address, port, name))
+        return
     except OSError as error:
-        if getattr(error, "errno", None) in (13, 10013):  # EACCES / WSAEACCES
-            return connectable(bind, port)
-        return True
+        codes = error_codes(error)
+        if codes & EADDRNOTAVAIL:
+            fail(
+                f"{BIND}={address} is not assigned on this host, so {name} cannot bind there. "
+                f"Use an address that belongs to this computer, such as 0.0.0.0 or 127.0.0.1. "
+                f"Set {BIND} in .env or the shell, then run this preflight again. "
+                f"Do not edit compose.yaml."
+            )
+        if codes & EADDRINUSE:
+            fail(port_conflict(address, port, name))
+        if codes & EACCES:
+            if connectable(address, port):
+                fail(port_conflict(address, port, name))
+            return
+        fail(
+            f"Port {port} on {address} cannot be bound ({error}). "
+            f"{name} cannot use that address and port. Set {BIND} or {name} in .env "
+            f"or the shell, then run this preflight again. Do not edit compose.yaml."
+        )
     finally:
         sock.close()
 
 
-def probe(address: str, port: int, name: str) -> None:
-    if occupied(address, port):
-        fail(
-            f"Port {port} on {address} is in use. "
-            f"{name} cannot bind there. Leave the existing listener alone. "
-            f"Set {BIND} to a free address, or set {name} to a free port, in .env "
-            f"or the shell, then run this preflight again. Do not edit compose.yaml."
-        )
+def port_conflict(address: str, port: int, name: str) -> str:
+    return (
+        f"Port {port} on {address} is in use. "
+        f"{name} cannot bind there. Leave the existing listener alone. "
+        f"Set {BIND} to a free address, or set {name} to a free port, in .env "
+        f"or the shell, then run this preflight again. Do not edit compose.yaml."
+    )
 
 
 def main() -> int:

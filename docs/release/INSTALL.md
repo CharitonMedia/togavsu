@@ -49,11 +49,13 @@ Staff then open `https://<address>/` on the default HTTPS port, or `https://<add
 
    On Linux, run `sh deploy/trust/trust-local-certificate.sh` the way you ran `docker compose up`: without `sudo` if you started Togavsu without it. The script asks the running Togavsu which certificate it uses; on a public certificate it says so and trusts nothing. It asks Docker as you, so it reaches the same Togavsu, and uses `sudo` only to add the certificate, which can ask for your password. It prints the certificate's SHA-256 fingerprint and SHA-1 thumbprint; keep both for staff computers.
 
-   On Windows, the script doesn't ask Togavsu itself. Follow Copying the certificate out, under Certificates below. If its first command prints `public`, go on to step 7. Otherwise keep the fingerprint and the thumbprint it has you read, then, in PowerShell opened as administrator, in the same folder, run this with the SHA-256 fingerprint in place of `AB:CD:...`:
+   On Windows, the script doesn't ask Togavsu itself. Follow Copying the certificate out, under Certificates below. If its first command prints `public`, go on to step 7. Otherwise keep the fingerprint and the thumbprint it has you read, then, in PowerShell opened as administrator, in the same folder, run this with the reachable host, the HTTP host port, and the SHA-256 fingerprint in place of `AB:CD:...`. Use `localhost` when `TOGAVSU_BIND_ADDRESS` is `0.0.0.0` or `127.0.0.1`; otherwise use the bind address or the address staff type. Use `80` unless `TOGAVSU_HTTP_PORT` is set:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1 -Address localhost -Fingerprint AB:CD:...
+   powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1 -Address localhost -HttpPort 80 -Fingerprint AB:CD:...
    ```
+
+   When Caddy publishes on another address or HTTP port, pass those values, for example `-Address 192.168.1.10 -HttpPort 18080`.
 
    Then close and reopen the browser. Certificates, below, covers staff computers.
 7. Open the setup link. The setup code is already in it.
@@ -109,13 +111,13 @@ Setting up optional Pasu models? See [Pasu HTTPS setup for one computer or a sma
 
 Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate, and so does any address when `TOGAVSU_TLS=internal` is set, in `.env` (below) or in the shell that starts Togavsu. Browsers show Not secure on a local certificate until the computer trusts it.
 
-Trust it once on each computer staff use. Copy `deploy/trust/trust-local-certificate.ps1` (Windows) or `deploy/trust/trust-local-certificate.sh` (Mac and Linux) to the staff computer and run it as administrator with the address staff type and the SHA-256 fingerprint from install step 6. On Windows, in PowerShell opened as administrator:
+Trust it once on each computer staff use. Copy `deploy/trust/trust-local-certificate.ps1` (Windows) or `deploy/trust/trust-local-certificate.sh` (Mac and Linux) to the staff computer and run it as administrator with the address staff type, the HTTP host port (`TOGAVSU_HTTP_PORT`, or 80 when that name is unset), and the SHA-256 fingerprint from install step 6. On Windows, in PowerShell opened as administrator:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address togavsu.lan -Fingerprint <SHA-256 fingerprint>
+powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address togavsu.lan -HttpPort 80 -Fingerprint <SHA-256 fingerprint>
 ```
 
-On a Mac or Linux, in Terminal, run `sudo sh trust-local-certificate.sh togavsu.lan <SHA-256 fingerprint>`. On a Mac it adds the certificate to the System keychain, and macOS can ask for an administrator password in a window; allow it. The script downloads the certificate from `http://<address>/togavsu-local-root.crt`. That download isn't protected, so the script trusts the certificate for every user on that computer only when it is exactly one certificate and its fingerprint matches; otherwise it changes nothing. Then close and reopen the browser. Help & Training > Trust the local certificate (`/help/topics/trust-local-certificate`) has the same steps, but staff can read it only once their computer trusts the certificate, so give them these. The certificate lasts ten years; trust it again only after a reinstall with new data.
+When HTTP is published on another host port, pass that port with `-HttpPort`. On a Mac or Linux, in Terminal, run `sudo sh trust-local-certificate.sh togavsu.lan <SHA-256 fingerprint>`, and add the HTTP host port as a third argument when it is not 80. On a Mac it adds the certificate to the System keychain, and macOS can ask for an administrator password in a window; allow it. The script downloads the certificate from `http://<address>/togavsu-local-root.crt` on HTTP port 80, or from `http://<address>:<TOGAVSU_HTTP_PORT>/togavsu-local-root.crt` when that port is not 80. That download isn't protected, so the script trusts the certificate for every user on that computer only when it is exactly one certificate and its fingerprint matches; otherwise it changes nothing. Then close and reopen the browser. Help & Training > Trust the local certificate (`/help/topics/trust-local-certificate`) has the same steps, but staff can read it only once their computer trusts the certificate, so give them these. The certificate lasts ten years; trust it again only after a reinstall with new data.
 
 Firefox on Windows and Mac uses the computer's list when Settings > Privacy & Security > Certificates > **Allow Firefox to automatically trust third-party root certificates you install** is ticked; tick it if Firefox still warns. Firefox on Linux, and sometimes Chrome on Linux, keep a list of their own; see By hand, below.
 
