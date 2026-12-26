@@ -23,12 +23,35 @@ grep -Fq 'HOLD:' "$work/synthetic-hold.log"
 rm -f "$work/LICENSE-DISTRIBUTION-HOLD"
 for pair in 'Dockerfile supervisor-build' 'deploy/core.Dockerfile build'; do
   read -r file stage <<< "$pair"
-  grep -Fxq 'FROM golang:1.27-bookworm AS distribution-check' "$root/$file"
+  from='FROM golang:1.27-bookworm AS distribution-check'
+  sbom=sbom-debian.txt
+  if [ "$file" = deploy/core.Dockerfile ]; then
+    from='FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c AS distribution-check'
+    sbom=sbom-packages.txt
+  fi
+  grep -Fxq "$from" "$root/$file"
   grep -Fq 'if [ "$TOGAVSU_VERSION" != dev ]; then sh /release/check-distribution-hold.sh; fi' "$root/$file"
   grep -Fxq "FROM distribution-check AS $stage" "$root/$file"
   grep -Fq '/usr/share/licenses/togavsu/sbom-go.txt' "$root/$file"
-  grep -Fq '/usr/share/licenses/togavsu/sbom-debian.txt' "$root/$file"
+  grep -Fq "/usr/share/licenses/togavsu/$sbom" "$root/$file"
 done
+# The core image: no Debian stage, the pinned Go tarball, and ffmpeg built from source.
+! grep -Eiq '^FROM .*(debian|bookworm|trixie|slim|golang:|rust:|distroless)' "$root/deploy/core.Dockerfile" "$root/deploy/core-test.Dockerfile" "$root/examples/matter-clock/Dockerfile" || exit 1
+for file in deploy/core.Dockerfile deploy/core-test.Dockerfile examples/matter-clock/Dockerfile; do
+  grep -Fq 'ARG GO_VERSION=1.27.5' "$root/$file"
+  grep -Fq 'ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91' "$root/$file"
+  grep -Fq 'ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb' "$root/$file"
+  grep -Fq 'GOTOOLCHAIN=local' "$root/$file"
+done
+grep -Fq 'apt-get upgrade -y' "$root/deploy/core.Dockerfile"
+grep -Fq 'rm -f /usr/bin/pebble' "$root/deploy/core.Dockerfile"
+grep -Fq '/usr/share/licenses/togavsu/source-built.txt' "$root/deploy/core.Dockerfile"
+grep -Fq 'COPY --from=ffmpeg /out/licenses/ /usr/share/licenses/togavsu/third-party/ffmpeg/' "$root/deploy/core.Dockerfile"
+grep -Fq -- '--disable-network --disable-doc --disable-ffplay --disable-avdevice --disable-autodetect --enable-zlib --enable-libdav1d' "$root/deploy/core.Dockerfile"
+! grep -Eq -- '--enable-(gpl|nonfree|version3)|--disable-everything' "$root/deploy/core.Dockerfile" || exit 1
+test -s "$root/third-party/ffmpeg/README.md"
+grep -Fxq 'FROM scratch' "$root/examples/matter-clock/Dockerfile"
+grep -Fxq 'USER 65532:65532' "$root/examples/matter-clock/Dockerfile"
 grep -Fq 'SOURCE-OFFER.md' "$root/Dockerfile"
 grep -Fq '/usr/share/licenses/togavsu/third-party/cosign/' "$root/Dockerfile"
 grep -Fq 'COPY third-party/ /usr/share/licenses/togavsu/third-party/' "$root/deploy/core.Dockerfile"

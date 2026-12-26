@@ -10,25 +10,36 @@ if ! "$docker" image inspect togavsu-core:local >/dev/null 2>&1; then
   echo "core image is not built" >&2
   exit 1
 fi
-# The image ships LawCraft (core.WordcraftCLI, core.EditorDist), pinned Tesseract,
-# and exact-image SBOM, notices, and corresponding-source provenance.
+# The image is Ubuntu 26.04 and ships LawCraft (core.WordcraftCLI, core.EditorDist),
+# pinned Tesseract, its own LGPL build of ffmpeg and ffprobe, and exact-image SBOM,
+# notices, and corresponding-source provenance.
 "$docker" run --rm --user 65532:65532 --entrypoint /bin/sh togavsu-core:local -c '
   set -eu
   /usr/local/bin/wordcraft-cli --help >/dev/null
   test -f /usr/share/togavsu/editor/index.html
   ls /usr/share/togavsu/editor/*.wasm >/dev/null
-  tesseract --version 2>&1 | head -1 | grep -qx "tesseract 5.3.0"
+  . /etc/os-release
+  test "$ID" = ubuntu && test "$VERSION_ID" = 26.04
+  test ! -e /usr/bin/pebble
+  tesseract --version 2>&1 | head -1 | grep -qx "tesseract 5.5.0"
+  test "$(dpkg-query -W -f "\${Version}" tesseract-ocr)" = 5.5.0-1build1
+  test "$(dpkg-query -W -f "\${Version}" tesseract-ocr-eng)" = 1:4.1.0-2build1
   echo "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  /usr/share/tesseract-ocr/5/tessdata/eng.traineddata" | sha256sum -c - >/dev/null
   for f in \
     /usr/share/licenses/togavsu/LICENSE \
     /usr/share/licenses/togavsu/NOTICE \
     /usr/share/licenses/togavsu/LICENSE-SUMMARY.md \
     /usr/share/licenses/togavsu/sbom-go.txt \
-    /usr/share/licenses/togavsu/sbom-debian.txt \
+    /usr/share/licenses/togavsu/sbom-packages.txt \
+    /usr/share/licenses/togavsu/source-built.txt \
     /usr/share/licenses/togavsu/go/LICENSE \
     /usr/share/licenses/togavsu/go/PATENTS \
     /usr/share/licenses/togavsu/noto-fonts/OFL.txt \
     /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md \
+    /usr/share/licenses/togavsu/third-party/ffmpeg/README.md \
+    /usr/share/licenses/togavsu/third-party/ffmpeg/BUILD.txt \
+    /usr/share/licenses/togavsu/third-party/ffmpeg/COPYING.LGPLv2.1 \
+    /usr/share/licenses/togavsu/third-party/ffmpeg/LICENSE.md \
     /usr/share/licenses/togavsu/third-party/lawcraft/Cargo.lock \
     /usr/share/licenses/togavsu/third-party/lawcraft/sbom-wordcraft-cli.txt \
     /usr/share/licenses/togavsu/third-party/lawcraft/sbom-togavsu-editor.txt \
@@ -45,8 +56,31 @@ fi
   done
   ls /usr/share/licenses/togavsu/web/*-LICENSE.txt >/dev/null
   grep -Fq "github.com/CharitonMedia/togavsu" /usr/share/licenses/togavsu/sbom-go.txt
-  grep -Fq "ffmpeg" /usr/share/licenses/togavsu/sbom-debian.txt
-  grep -Fq "tesseract-ocr" /usr/share/licenses/togavsu/sbom-debian.txt
+  grep -Fq "tesseract-ocr" /usr/share/licenses/togavsu/sbom-packages.txt
+  grep -Fq "libdav1d" /usr/share/licenses/togavsu/sbom-packages.txt
+  # ffmpeg is built by the image, not installed as a package: LGPL, with the decoders and
+  # demuxers the media reader in Doc Tender needs, and five fields a line in source-built.txt.
+  if dpkg-query -W ffmpeg >/dev/null 2>&1; then echo "ffmpeg is installed as a package" >&2; exit 1; fi
+  ffmpeg -hide_banner -version | head -1 | grep -q "^ffmpeg version 9\."
+  ffprobe -hide_banner -version | head -1 | grep -q "^ffprobe version 9\."
+  ffmpeg -hide_banner -L >/tmp/license
+  grep -Fq "GNU Lesser General Public License" /tmp/license
+  ffmpeg -hide_banner -buildconf >/tmp/buildconf
+  if grep -E -- "--enable-(gpl|nonfree|version3)|--disable-everything" /tmp/buildconf; then exit 1; fi
+  for flag in --disable-network --disable-autodetect --enable-zlib --enable-libdav1d; do
+    grep -Fq -- "$flag" /tmp/buildconf || { echo "ffmpeg was not configured with $flag" >&2; exit 1; }
+  done
+  ffmpeg -hide_banner -decoders >/tmp/decoders
+  for d in h264 hevc vp8 vp9 libdav1d mp3 aac vorbis opus pcm_s16le; do
+    grep -Eq "^ [A-Z.]{6} $d " /tmp/decoders || { echo "ffmpeg has no $d decoder" >&2; exit 1; }
+  done
+  ffmpeg -hide_banner -demuxers >/tmp/demuxers
+  for d in mov matroska mp3 wav ogg; do
+    grep -Eq "^ *D[^ ]* +([a-z0-9_,]*,)?$d(,| )" /tmp/demuxers || { echo "ffmpeg has no $d demuxer" >&2; exit 1; }
+  done
+  awk -F "\t" "NF != 5 || \$5 !~ /^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\$/ { bad = 1 } END { exit bad }" /usr/share/licenses/togavsu/source-built.txt
+  grep -Eq "^ffmpeg	9\.[0-9.]+	https://ffmpeg\.org/releases/ffmpeg-[0-9.]+\.tar\.xz	sha256:[0-9a-f]{64}	" /usr/share/licenses/togavsu/source-built.txt
+  grep -Eq "^LawCraft [^	]*	[0-9a-f]{40}	https://github\.com/CharitonMedia/LawCraft	git-commit:[0-9a-f]{40}	" /usr/share/licenses/togavsu/source-built.txt
   grep -Fq "wordcraft-cli" /usr/share/licenses/togavsu/third-party/lawcraft/sbom-wordcraft-cli.txt
   grep -Fq "togavsu-editor" /usr/share/licenses/togavsu/third-party/lawcraft/sbom-togavsu-editor.txt
   grep -Fq "name = \"togavsu-editor\"" /usr/share/licenses/togavsu/third-party/lawcraft/Cargo.lock

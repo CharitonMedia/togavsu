@@ -4,7 +4,7 @@ Chariton Media's Apache-2.0 grant applies to Chariton Media's original Togavsu c
 
 ## Written Offer for Corresponding Source (GPL / LGPL Packages)
 
-Certain OS runtime libraries packaged in the Debian base images (`debian:bookworm-slim`, `postgres:17`, and `python:3.12-slim`)—including FFmpeg (`ffmpeg` and its LGPL/GPL codec/runtime libraries) and GNU/Debian system packages—are licensed under the GNU General Public License (GPL) or GNU Lesser General Public License (LGPL).
+Certain OS runtime libraries packaged in the base images (`ubuntu:26.04` for `togavsu-core`; Debian's `postgres:17` and `python:3.12-slim`), GNU system packages among them, are licensed under the GNU General Public License (GPL) or GNU Lesser General Public License (LGPL). `togavsu-core` also carries `ffmpeg` and `ffprobe`, which its build compiles from FFmpeg's release source under the LGPL, version 2.1 or later, with no GPL or nonfree part enabled (`third-party/ffmpeg/README.md`).
 
 In accordance with those licenses, Chariton Media offers to provide any third party, for a charge no more than the cost of physically performing source distribution, a complete machine-readable copy of the corresponding source code for all GPL/LGPL components distributed in any Togavsu container image. This offer is valid for at least three (3) years from the date of binary distribution and for as long as Chariton Media offers support or updates for the corresponding release.
 
@@ -14,7 +14,9 @@ Each released image embeds its exact installed package inventory at build time u
 
 - **`togavsu-core`**:
   - `sbom-go.txt`: exact `go version -m` Go toolchain and module dependency build manifest for `/usr/local/bin/core`
-  - `sbom-debian.txt`: exact `dpkg-query` Debian package, binary version, architecture, and source-package version inventory (including `ffmpeg`, `tesseract-ocr=5.3.0-2`, `libtesseract5=5.3.0-2`, `tesseract-ocr-eng=1:4.1.0-2`, and all transitive OS packages; per-package copyright notices remain in `/usr/share/doc/*/copyright`)
+  - `sbom-packages.txt`: exact `dpkg-query` Ubuntu 26.04 package, binary version, architecture, and source-package version inventory (including `tesseract-ocr=5.5.0-1build1`, `tesseract-ocr-eng=1:4.1.0-2build1`, `libdav1d7`, and all transitive OS packages; per-package copyright notices remain in `/usr/share/doc/*/copyright`)
+  - `source-built.txt`: the programs the image build compiles from source, one line each: name, version, source address, checksum, and the day the project's security notices were last checked against that version
+  - `third-party/ffmpeg/`: `COPYING.LGPLv2.1`, `LICENSE.md`, the build record `BUILD.txt` (version, source address, SHA-256, configure line) and the source notice `README.md` for the image's own LGPL build of `ffmpeg` and `ffprobe`
   - `third-party/lawcraft/Cargo.lock`, `sbom-wordcraft-cli.txt`, `sbom-togavsu-editor.txt`, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, and `assets/fonts/OFL-{SourceSans3,SourceSerif4,Inter,JetBrainsMono}.txt`: exact post-wrapper Rust lockfile, per-build `cargo tree` dependency/license inventories for `wordcraft-cli` and the `wasm32-unknown-unknown` `togavsu-editor` browser wrapper, and upstream attribution/font notices from pinned LawCraft commit `3b0d76e06eb780ea6c1b70fe42f8a818380a6f94` (`https://github.com/CharitonMedia/LawCraft`)
   - `third-party/go/`: exact license texts for all 17 `go.mod` dependencies
   - `go/LICENSE`, `go/PATENTS`: Go standard library license and patent grant
@@ -33,6 +35,8 @@ Each released image embeds its exact installed package inventory at build time u
 
 ## Upstream Source Coordinates
 
+- Ubuntu 26.04 corresponding source packages (`togavsu-core`): `https://launchpad.net/ubuntu/+source/` and `http://archive.ubuntu.com/ubuntu/pool/` matched by exact `source:Package` and `source:Version` in `sbom-packages.txt`
+- FFmpeg (`togavsu-core`): `https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz`, SHA-256 `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`, built as released
 - Debian bookworm corresponding source packages: `https://snapshot.debian.org/` and `https://deb.debian.org/debian/pool/` matched by exact `source:Package` and `source:Version` in `sbom-debian.txt`
 - PostgreSQL 17 packages: `https://apt.postgresql.org/pub/repos/apt/` matched by exact version in `sbom-debian.txt`
 - LawCraft: `https://github.com/CharitonMedia/LawCraft` at commit `3b0d76e06eb780ea6c1b70fe42f8a818380a6f94`
