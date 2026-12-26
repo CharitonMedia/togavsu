@@ -132,9 +132,12 @@ import json
 import sys
 
 images = []
-for name, digit in (('togavsu-core', 'a'), ('togavsu-supervisor', 'b'), ('togavsu-laya', 'c'), ('togavsu-caddy', 'd')):
+for name, digit in (('togavsu-core', 'a'), ('togavsu-supervisor', 'b'), ('togavsu-laya', 'c'), ('togavsu-postgres', 'd')):
     digest = 'sha256:' + digit * 64
     images.append({'name': name, 'digest': digest, 'ref': 'ghcr.io/charitonmedia/' + name + '@' + digest})
+# The edge proxy image is recorded like the others.
+images.append({'name': 'togavsu-caddy', 'digest': 'sha256:' + 'e' * 64,
+               'ref': 'ghcr.io/charitonmedia/togavsu-caddy@sha256:' + 'e' * 64})
 json.dump({'tag': 'v1.0.0-alpha.1', 'images': images}, open(sys.argv[1], 'w'))
 PY
 bash scripts/release/render-compose.sh "$work/digests.json" > "$work/release.yaml"

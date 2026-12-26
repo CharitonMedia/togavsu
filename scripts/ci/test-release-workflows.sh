@@ -418,7 +418,7 @@ result = subprocess.run(["bash", "-euo", "pipefail", "-c", core_build], cwd=root
 assert result.returncode == 0, result.stderr
 builds = [json.loads(line) for line in build_log.read_text().splitlines()]
 expected_builds = [("togavsu-core", "deploy/core.Dockerfile", "."), ("togavsu-supervisor", "Dockerfile", "."),
-                   ("togavsu-postgres", "deploy/postgres/Dockerfile", "deploy/postgres"),
+                   ("togavsu-postgres", "deploy/postgres/Dockerfile", "."),
                    ("togavsu-caddy", "deploy/caddy/Dockerfile", "deploy/caddy"),
                    ("togavsu-laya", "deploy/laya/Dockerfile", "deploy/laya")]
 assert [(a[a.index("-t") + 1].split("/")[-1].split(":")[0], a[a.index("-f") + 1], a[-1]) for a in builds] == expected_builds, builds

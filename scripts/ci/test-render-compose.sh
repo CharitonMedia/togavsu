@@ -12,15 +12,15 @@ import sys
 work = Path(sys.argv[1])
 for tag, channel in (("v1.0.0-alpha.1", "public"), ("v1.0.0-alpha.1.rc.2", "candidate")):
     images = []
-    for name, hex_digit in (("togavsu-core", "a"), ("togavsu-supervisor", "b")):
+    for name, hex_digit in (("togavsu-core", "a"), ("togavsu-supervisor", "b"), ("togavsu-postgres", "d")):
         digest = "sha256:" + hex_digit * 64
         images.append({"name": name, "digest": digest, "ref": "ghcr.io/charitonmedia/" + name + "@" + digest})
     # Every release lists the category model image; a record without it is refused.
     digest = "sha256:" + "c" * 64
     images.append({"name": "togavsu-laya", "digest": digest, "ref": "ghcr.io/charitonmedia/togavsu-laya@" + digest})
-    # The edge proxy is a release image too. The laya faults below edit the last image, so it goes first.
-    digest = "sha256:" + "d" * 64
-    images.insert(0, {"name": "togavsu-caddy", "digest": digest, "ref": "ghcr.io/charitonmedia/togavsu-caddy@" + digest})
+    # The edge proxy is a release image too. It goes before laya: the laya faults below edit the last image.
+    digest = "sha256:" + "e" * 64
+    images.insert(-1, {"name": "togavsu-caddy", "digest": digest, "ref": "ghcr.io/charitonmedia/togavsu-caddy@" + digest})
     (work / (channel + ".json")).write_text(json.dumps({"tag": tag, "images": images}))
 PY
 for channel in public candidate; do
@@ -66,6 +66,8 @@ for channel in ("public", "candidate"):
     assert expected.count(old) == 1
     expected = expected.replace(old, f"    image: {ref}\n")
     assert rendered.count(f"    image: {ref}\n") == 1
+    block = re.search(r"^  caddy:\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
+    assert ":local" not in block and "    build:" not in block and f"    image: {ref}\n" in block
     laya = [image for image in record["images"] if image["name"] == "togavsu-laya"]
     assert len(laya) == 1
     ref = laya[0]["ref"].replace("@", ":" + record["tag"] + "@", 1)
@@ -80,7 +82,7 @@ for channel in ("public", "candidate"):
         block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
         assert ":local" not in block and "    build:" not in block, service
     (work / (channel + ".expected.yaml")).write_text(expected)
-    for service in ("core", "migrate", "supervisor", "caddy"):
+    for service in ("core", "migrate", "supervisor"):
         block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
         assert ":local" not in block and "    build:" not in block, service
         assert ":" + record["tag"] + "@sha256:" in block, service
@@ -99,7 +101,7 @@ for channel in ("public", "candidate"):
     assert "togavsu-marketplace-scanner:\n" not in rendered
     assert not re.search(r"^\s+build:", rendered, re.M) and ":local" not in rendered
 
-for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wrong-tag", "caddy-missing", "caddy-twice", "caddy-foreign", "caddy-invalid-digest", "laya-twice", "laya-foreign", "laya-missing", "laya-invalid-digest"):
+for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wrong-tag", "laya-twice", "laya-foreign", "laya-missing", "laya-invalid-digest"):
     record = json.loads((work / ("candidate.json" if fault.startswith("laya") else "public.json")).read_text())
     if fault == "laya-missing":
         record["images"] = [image for image in record["images"] if image["name"] != "togavsu-laya"]
@@ -109,22 +111,14 @@ for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wro
         record["images"].append(dict(record["images"][-1]))
     elif fault == "laya-foreign":
         record["images"][-1]["ref"] = record["images"][-1]["ref"].replace("charitonmedia", "foreign")
-    elif fault == "caddy-missing":
-        record["images"].pop(0)
-    elif fault == "caddy-twice":
-        record["images"].append(dict(record["images"][0]))
-    elif fault == "caddy-invalid-digest":
-        record["images"][0]["digest"] = "sha256:bad"
-    elif fault == "caddy-foreign":
-        record["images"][0]["ref"] = record["images"][0]["ref"].replace("charitonmedia", "foreign")
     elif fault == "missing":
-        record["images"].pop(1)
+        record["images"].pop(0)
     elif fault == "duplicate":
-        record["images"].append(dict(record["images"][1]))
+        record["images"].append(dict(record["images"][0]))
     elif fault == "invalid-digest":
-        record["images"][1]["digest"] = "sha256:bad"
+        record["images"][0]["digest"] = "sha256:bad"
     elif fault == "foreign-registry":
-        record["images"][1]["ref"] = record["images"][1]["ref"].replace("charitonmedia", "foreign")
+        record["images"][0]["ref"] = record["images"][0]["ref"].replace("charitonmedia", "foreign")
     else:
         record["tag"] = "not-a-release"
     bad = work / "invalid.json"
@@ -132,6 +126,24 @@ for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wro
     result = subprocess.run(["bash", str(root / "scripts/release/render-compose.sh"), str(bad)],
                             text=True, capture_output=True)
     assert result.returncode != 0 and not result.stdout, fault
+
+# The edge proxy image: a record that lacks it, repeats it, or names it wrongly is refused.
+for fault in ("caddy-missing", "caddy-twice", "caddy-foreign", "caddy-invalid-digest"):
+    record = json.loads((work / "public.json").read_text())
+    caddy = next(image for image in record["images"] if image["name"] == "togavsu-caddy")
+    if fault == "caddy-missing":
+        record["images"].remove(caddy)
+    elif fault == "caddy-twice":
+        record["images"].append(dict(caddy))
+    elif fault == "caddy-foreign":
+        caddy["ref"] = caddy["ref"].replace("charitonmedia", "foreign")
+    else:
+        caddy["digest"] = "sha256:bad"
+    bad = work / "invalid.json"
+    bad.write_text(json.dumps(record))
+    result = subprocess.run(["bash", str(root / "scripts/release/render-compose.sh"), str(bad)],
+                            text=True, capture_output=True)
+    assert result.returncode != 0 and not result.stdout and "togavsu-caddy" in result.stderr, (fault, result.stderr)
 PY
 # This diff proves every other byte, including comments, is preserved.
 for channel in public candidate; do

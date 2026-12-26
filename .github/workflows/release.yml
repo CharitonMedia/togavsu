@@ -8,7 +8,7 @@
 # --insecure-ignore-tlog=true only because the signatures are not in that log).
 #
 # publish (a v* tag push, or a manual run with operation=publish and the tag): builds
-# deploy/core.Dockerfile, Dockerfile, deploy/postgres, deploy/caddy (the edge proxy, Caddy
+# deploy/core.Dockerfile, Dockerfile, deploy/postgres/Dockerfile, deploy/caddy (the edge proxy, Caddy
 # built from source) and deploy/laya (the optional Laya category runtime, for the processor)
 # at the tag, pushes them to ghcr.io/charitonmedia as togavsu-core:<tag>,
 # togavsu-supervisor:<tag>, togavsu-postgres:<tag>, togavsu-caddy:<tag> and
@@ -158,7 +158,7 @@ jobs:
           }
           build togavsu-core deploy/core.Dockerfile
           build togavsu-supervisor Dockerfile
-          build togavsu-postgres deploy/postgres/Dockerfile deploy/postgres
+          build togavsu-postgres deploy/postgres/Dockerfile
           build togavsu-caddy deploy/caddy/Dockerfile deploy/caddy
           # Laya runs on the processor: the Dockerfile's default build arguments, no TORCH_INDEX.
           build togavsu-laya deploy/laya/Dockerfile deploy/laya
