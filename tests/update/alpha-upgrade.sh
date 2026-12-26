@@ -14,8 +14,9 @@
 #     own deploy/upgrade/recompose-core.sh, which may stop partway (it did in v1.0.1);
 #  4. runs this checkout's deploy/upgrade/recompose-core.sh, a rerun when step 3 failed;
 #  5. checks one core is running and it is the Compose core, the matter, the session and
-#     the module are intact, no volume or model file went away, and the module updates
-#     from the new release's package.
+#     the module are intact, no volume or model file went away, no database still has
+#     indexes built under the old image's sort order, and the module updates from the new
+#     release's package.
 #
 # It uses the project name togavsu and ports 80 and 443, as a real install does, so it
 # refuses to start on an engine that already has a togavsu project. Run it on a throwaway
@@ -248,8 +249,14 @@ for volume in $volumes_before; do
 done
 [ "$(compose exec -T postgres psql -U togavsu -d togavsu -Atc 'SHOW max_prepared_transactions')" = 100 ] \
   || fail "Postgres does not run with the new compose.yaml's max_prepared_transactions"
+# v1.0.0-alpha.1 ran PostgreSQL on Debian, so every database it made recorded the older
+# sort order version. The maintenance script has to have rebuilt and refreshed each one.
+mismatched=$(compose exec -T postgres psql -U togavsu -d togavsu --set ON_ERROR_STOP=1 -At -c \
+  'SELECT datname FROM pg_database WHERE datallowconn AND datcollversion <> pg_database_collation_actual_version(oid) ORDER BY datname') \
+  || fail "cannot compare the databases' sort order versions"
+[ -z "$mismatched" ] || fail "databases with a collation version mismatch after the upgrade: $(printf '%s' "$mismatched" | tr '\n' ' ')"
 (cd "$root" && python3 -m tests.e2e.first_run verify "$base" "$work/state.json")
 api module "$module" "$old_module"
 api update "$work/new-$module.signed.json" "$module" "$new_module"
 echo "PASS alpha upgrade: $old_tag with laya running, updated to $v_new, upgraded to the $new_tag files"
-echo "PASS alpha upgrade: one Compose core, matter and session intact, volumes and model folder kept, $module $old_module -> $new_module"
+echo "PASS alpha upgrade: one Compose core, matter and session intact, volumes and model folder kept, no collation version mismatch, $module $old_module -> $new_module"

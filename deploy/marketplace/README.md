@@ -53,7 +53,7 @@ Each scan works in `/tmp/togavsu-scanner/scan-*` and deletes it when the request
 
 The scanner image runs ClamAV, freshclam, Trivy, and crane as UID:GID 65532:65532. The marketplace image runs none of them. Both amd64 and arm64 are supported.
 
-The Dockerfile pins ClamAV and freshclam 1.4.6 from Debian bookworm-security, Trivy 0.77.0, and crane 0.22.1, and checks each against its published SHA-256 before installing. To upgrade a tool, change its version and checksum together. Debian sometimes drops an old package revision from its mirrors; then the pin has to be updated before the image builds.
+The Dockerfile pins ClamAV and freshclam 1.5.5 from Ubuntu 26.04's security updates (resolute-security) and checks both packages against their published SHA-256 before installing. It compiles Trivy 0.77.0 and crane 0.22.1 from their release source archives, each checked against its pinned SHA-256. To upgrade a tool, change its version and checksum together. Ubuntu's mirrors keep only the newest revision of a package; when a security update replaces the pinned one, the pin has to be updated before the image builds.
 
 On first start the scanner downloads its databases with `freshclam` and `trivy image --download-db-only`. That needs internet access and can take several minutes. `GET /healthz` on port 8091 answers 503 until both databases are there, then 200.
 
@@ -165,11 +165,11 @@ Point the Stripe webhook at `{public_url}/v1/stripe/webhook` and subscribe it on
 
 1. In Togavsu, open **Administrative > Modules and marketplace**. Add the publishing author's public key under **Trusted signing keys**. Over plain http, `togavsu-marketplace` can't vouch for any key; the firm has to trust it.
 2. On the same page, set **Marketplace address** to `http://togavsu-marketplace:8090`.
-3. Publish. The name `togavsu-marketplace` resolves only inside a container on the stack's `togavsu_default` network, so run `togavsu-module` in one. Run this from the directory that holds `signing.key`, `password.txt`, and the signed package, with `/path/to/togavsu` changed to your Togavsu checkout:
+3. Publish. The name `togavsu-marketplace` resolves only inside a container on the stack's `togavsu_default` network, so run `togavsu-module` in one. Run this from the directory that holds `signing.key`, `password.txt`, and the signed package, with `/path/to/togavsu` changed to your Togavsu checkout. The first command tags the marketplace image's build stage, which is Ubuntu 26.04 with the pinned Go release and the checkout at `/src`:
 
 ```sh
-docker run --rm --network togavsu_default \
-  -v /path/to/togavsu:/src -v "$PWD":/work golang:1.27-bookworm \
+docker build --target build -f /path/to/togavsu/marketplace/Dockerfile -t togavsu-go /path/to/togavsu
+docker run --rm --network togavsu_default -v "$PWD":/work togavsu-go \
   go -C /src run ./cmd/togavsu-module publish \
   -market http://togavsu-marketplace:8090 \
   -key /work/signing.key -name "Your Name" -email you@example.com \

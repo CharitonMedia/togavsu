@@ -673,8 +673,14 @@ pending and never downloads.
 
 Neither container publishes a port on the host. Run the commands below in a container on
 the stack's `togavsu_default` network, where the marketplace answers at
-`http://togavsu-marketplace:8090`. From your module's repository, open a shell there:
-`docker run --rm -it --network togavsu_default -v "$PWD":/work -w /work golang:1.27-bookworm bash`.
+`http://togavsu-marketplace:8090`. Use the build stage of your module's own image: Ubuntu
+26.04 with the official Go release, as in `examples/matter-clock/Dockerfile`, where the
+stage is named `build`. From your module's repository, tag that stage and open a shell there:
+
+```sh
+docker build --target build -t my-module-build .
+docker run --rm -it --network togavsu_default -v "$PWD":/work -w /work my-module-build bash
+```
 
 `publish` is the one-command path. It signs in, creating the author account if needed. Then
 it registers and proves the key before uploading each signed package file. A version already

@@ -466,12 +466,39 @@ case "$1" in
         test "$(state)" = stopped || exit 2
         # Compose can't remove the old network while the old Laya container is on it.
         case "$TEST_SCENARIO" in *laya*) test -f "$TEST_STATE.laya-removed" || exit 3;; esac
-        case "$TEST_SCENARIO" in up_fails_once*) first=1;; *) first=;; esac
-        if [ -n "$first" ] && [ ! -f "$TEST_STATE.up-failed" ]; then
-          touch "$TEST_STATE.up-failed"
-          exit 4
-        fi
-        echo replaced > "$TEST_STATE";;
+        for last; do :; done
+        if [ "$last" = postgres ]; then
+          touch "$TEST_STATE.postgres"
+        else
+          case "$TEST_SCENARIO" in up_fails_once*) first=1;; *) first=;; esac
+          if [ -n "$first" ] && [ ! -f "$TEST_STATE.up-failed" ]; then
+            touch "$TEST_STATE.up-failed"
+            exit 4
+          fi
+          echo replaced > "$TEST_STATE"
+        fi;;
+      exec)
+        # Only the database is up: the old core is stopped and the new one not started.
+        test "$(state)" = stopped && test -f "$TEST_STATE.postgres" || exit 2
+        case "$*" in
+          *datcollversion*)
+            case "$TEST_SCENARIO" in stale|rebuild_fails*)
+              for db in 'odd "name' postgres template1 togavsu; do
+                grep -Fxqs "$db" "$TEST_STATE.refreshed" || echo "$db"
+              done;;
+            esac;;
+          *'-e PGDATABASE='*)
+            db=${4#PGDATABASE=}
+            sed "s/^/sql $db: /" >> "$TEST_DOCKER_LOG"
+            if [ "$db" = togavsu ]; then
+              case "$TEST_SCENARIO" in
+                rebuild_fails) exit 3;;
+                rebuild_fails_once) if [ ! -f "$TEST_STATE.rebuild-failed" ]; then touch "$TEST_STATE.rebuild-failed"; exit 3; fi;;
+              esac
+            fi
+            echo "$db" >> "$TEST_STATE.refreshed";;
+          *) exit 2;;
+        esac;;
       *) exit 2;;
     esac;;
   network)
@@ -584,12 +611,87 @@ esac
                     self.assertIn("Only the Compose core is running", again.stdout)
                     # The core stopped once, in the first run.
                     self.assertEqual(calls.count("stop aaa0"), 1)
-                    self.assertEqual(sum(1 for call in calls if " up " in call), 2)
+                    self.assertEqual(sum(1 for call in calls if call.endswith(" up -d --wait --no-build --pull never")), 2)
             # With no core running, a member of the network that is not a core stays up.
             result, calls = self.recompose(tools, "no_core")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("Continuing the maintenance start", result.stdout)
             self.assertNotIn("stop aaa0", calls)
+
+    FULL_UP = "compose -p fixture up -d --wait --no-build --pull never"
+    STALE = ['odd "name', "postgres", "template1", "togavsu"]
+
+    def rebuilds(self, calls):
+        return [call for call in calls if "PGDATABASE=" in call]
+
+    def test_recompose_rebuilds_a_stale_database_before_the_core_starts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            _exe(tools / "docker", self.RECOMPOSE_DOCKER)
+            result, calls = self.recompose(tools, "stale")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Only the Compose core is running", result.stdout)
+            database_up = calls.index(self.FULL_UP + " postgres")
+            compare = next(i for i, call in enumerate(calls) if "datcollversion" in call)
+            core_up = calls.index(self.FULL_UP)
+            self.assertLess(calls.index("stop aaa0"), database_up)
+            self.assertLess(database_up, compare)
+            self.assertIn("datallowconn", calls[compare])
+            self.assertIn("pg_database_collation_actual_version(oid)", calls[compare])
+            # Every stale database, the two that PostgreSQL makes included, and each once.
+            self.assertEqual(self.rebuilds(calls), [
+                f"compose -p fixture exec -T -e PGDATABASE={db} postgres psql -U togavsu -q --set ON_ERROR_STOP=1 --set db={db}"
+                for db in self.STALE])
+            for db in self.STALE:
+                with self.subTest(database=db):
+                    # psql quotes the name; the script never writes it into the SQL.
+                    sql = [i for i, call in enumerate(calls) if call.startswith(f"sql {db}: ")]
+                    self.assertEqual([calls[i].split(": ", 1)[1] for i in sql][-2:], [
+                        'REINDEX DATABASE :"db";', 'ALTER DATABASE :"db" REFRESH COLLATION VERSION;'])
+                    self.assertFalse([calls[i] for i in sql if "timeout" in calls[i] and not calls[i].endswith("_timeout = 0;")])
+                    self.assertLess(compare, sql[0])
+                    self.assertLess(sql[-1], core_up)
+                    self.assertEqual(result.stdout.count(f"Rebuilt the indexes of database {db} "), 1)
+            self.assertEqual(result.stdout.count("Rebuilt the indexes"), len(self.STALE))
+            # The project options reach every Compose call.
+            self.assertFalse([call for call in calls if call.startswith("compose ") and not call.startswith("compose -p fixture ")])
+
+    def test_recompose_rebuilds_nothing_when_the_versions_match(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            _exe(tools / "docker", self.RECOMPOSE_DOCKER)
+            result, calls = self.recompose(tools, "active")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(sum(1 for call in calls if "datcollversion" in call), 1)
+            self.assertEqual(self.rebuilds(calls), [])
+            self.assertFalse([call for call in calls if "REINDEX" in call or "REFRESH" in call])
+            self.assertNotIn("Rebuilt", result.stdout)
+            self.assertIn(self.FULL_UP, calls)
+
+    def test_recompose_stops_before_the_core_when_a_rebuild_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            _exe(tools / "docker", self.RECOMPOSE_DOCKER)
+            result, calls = self.recompose(tools, "rebuild_fails")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("cannot rebuild the indexes of database togavsu", result.stderr)
+            self.assertNotIn(self.FULL_UP, calls)
+            self.assertNotIn("Only the Compose core is running", result.stdout)
+            self.assertNotIn("database togavsu ", result.stdout)
+            self.assertEqual(result.stdout.count("Rebuilt the indexes"), 3)
+
+            # A second run rebuilds only what the first did not finish, then starts the core.
+            first, calls = self.recompose(tools, "rebuild_fails_once")
+            self.assertNotEqual(first.returncode, 0)
+            self.assertNotIn(self.FULL_UP, calls)
+            done = len(calls)
+            again, calls = self.recompose(tools, "rebuild_fails_once")
+            self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+            self.assertEqual([call.split(" postgres ")[0] for call in self.rebuilds(calls[done:])],
+                             ["compose -p fixture exec -T -e PGDATABASE=togavsu"])
+            self.assertEqual(again.stdout.count("Rebuilt the indexes"), 1)
+            self.assertLess(max(i for i, call in enumerate(calls) if call.startswith("sql togavsu: ")), calls.index(self.FULL_UP))
+            self.assertEqual(calls.count("stop aaa0"), 1)
 
     def test_each_project_uses_its_own_builds_in_compose_and_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:

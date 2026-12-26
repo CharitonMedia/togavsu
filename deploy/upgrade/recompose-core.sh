@@ -89,6 +89,30 @@ done
 # Restore Caddy's Compose-service DNS default without touching its certs,
 # the database, the backup volumes, or the retained previous container.
 compose "$@" run --rm --no-deps --pull never -T --entrypoint /bin/sh caddy -c 'rm -f /runtime/upstream'
+
+# Installs made before v1.1.0-alpha.1 ran PostgreSQL on Debian. The Togavsu Postgres image
+# is Ubuntu, which sorts text by newer rules, so an index on text built under the old ones
+# can return wrong results until it is rebuilt. Start the database alone on the new image,
+# with the one-shot it waits for and no core, and rebuild every database whose recorded
+# sort order version differs from the one this image provides.
+compose "$@" up -d --wait --no-build --pull never postgres
+stale=$(compose "$@" exec -T postgres psql -U togavsu -d togavsu --set ON_ERROR_STOP=1 -At -c \
+  'SELECT datname FROM pg_database WHERE datallowconn AND datcollversion <> pg_database_collation_actual_version(oid) ORDER BY datname') \
+  || fail "cannot compare the databases' sort order versions; no core was started. Fix that and run this script again"
+# The new version is recorded only after the rebuild, so a run that stops here leaves the
+# database listed and the next run rebuilds it again. Nothing limits how long this takes.
+while IFS= read -r db; do
+  [ -n "$db" ] || continue
+  # psql quotes the name as an identifier, and PGDATABASE is never read as a connection string.
+  printf '%s\n' 'SET statement_timeout = 0;' 'SET lock_timeout = 0;' \
+    'REINDEX DATABASE :"db";' 'ALTER DATABASE :"db" REFRESH COLLATION VERSION;' \
+    | compose "$@" exec -T -e PGDATABASE="$db" postgres psql -U togavsu -q --set ON_ERROR_STOP=1 --set db="$db" >/dev/null \
+    || fail "cannot rebuild the indexes of database $db; no core was started. Fix that and run this script again"
+  printf 'Rebuilt the indexes of database %s for the new sort order.\n' "$db"
+done <<EOF
+$stale
+EOF
+
 compose "$@" up -d --wait --no-build --pull never
 replacement=$(compose "$@" ps --quiet core)
 case "$replacement" in
