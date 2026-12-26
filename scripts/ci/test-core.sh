@@ -11,6 +11,8 @@
 #   go SHARD TOTAL       one shard of the full run of every package
 #   race SHARD TOTAL     one shard of the -race -short run of core and practice
 #   affected SHARD TOTAL one shard of the packages a pull request's changes can affect
+#   only                 the tests in TOGAVSU_GO_ONLY ("PACKAGE:PATTERN ..."), which read a
+#                        changed Dockerfile or deploy/ file (scripts/ci/product-test-plan.py)
 #   strict               the -v database run that fails on any skip
 #   image-cases          the phase 4 cases inside the core image
 # Shards come from scripts/ci/go-test-shard.py; together they run every test once.
@@ -151,6 +153,19 @@ case "$mode" in
       python3 scripts/ci/go-test-shard.py --suite go --shard "$2" --total "$3" -- $(cat "$work/packages")
     fi
     ;;
+  only)
+    need_db
+    tools
+    set -f
+    for item in ${TOGAVSU_GO_ONLY:?}; do
+      case "${item%%:*}" in
+        */internal/supervisor/|*/cmd/supervisor/) limit=30m ;;
+        *) limit=0 ;;
+      esac
+      go test -count=1 -timeout "$limit" -v -run "${item#*:}" "${item%%:*}"
+    done
+    set +f
+    ;;
   strict)
     need_db
     tools
@@ -161,7 +176,7 @@ case "$mode" in
     sh scripts/ci/test-core-image-cases.sh
     ;;
   *)
-    echo "usage: test-core.sh [all | release | lint | go SHARD TOTAL | race SHARD TOTAL | affected SHARD TOTAL | strict | image-cases]" >&2
+    echo "usage: test-core.sh [all | release | lint | go SHARD TOTAL | race SHARD TOTAL | affected SHARD TOTAL | only | strict | image-cases]" >&2
     exit 2
     ;;
 esac
