@@ -90,13 +90,13 @@ Empty output with no curl error means no release is published; use the source ro
 With a release (tag `$TAG`):
 
 1. Download `https://github.com/CharitonMedia/togavsu/releases/download/$TAG/togavsu-install-$TAG.zip` and unzip it (`unzip`, or `Expand-Archive` in PowerShell). Work in the `togavsu` folder it makes. That folder holds the release's pinned `compose.yaml` and the `deploy/` files it needs, release keys included. A clone works too: `git clone --depth 1 --branch "$TAG" https://github.com/CharitonMedia/togavsu .`, then download the release's `compose.yaml` asset over the cloned one.
-2. List the pinned release images, including the optional runtime: `docker compose --profile laya --profile laya-train config --images`. The core, supervisor, and optional Laya runtime lines must end in `@sha256:<digest>`: `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>`, and `ghcr.io/charitonmedia/togavsu-laya:<tag>@sha256:<digest>`, where `<tag>` keeps its leading `v` (for example `v1.0.0-alpha.1`). Every published release's `compose.yaml` pins all three this way. If any of those lines lacks `@sha256:` (for example `togavsu-core:local`), there's nothing signed to check: stop and tell the person. Build that tag from source only if they say so, from a clone of the tag; tell them, and say in the report, that no signatures were checked.
-3. Pull the images, then check the core, supervisor, and optional Laya runtime signatures against the pinned digests, with the release key in `deploy/release/cosign.pub`. Cosign runs in Docker; there's nothing to install.
+2. List the pinned release images, including the optional runtime: `docker compose --profile laya --profile laya-train config --images`. The core, supervisor, Postgres, Caddy, and optional Laya runtime lines must end in `@sha256:<digest>`: `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-postgres:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-caddy:<tag>@sha256:<digest>`, and `ghcr.io/charitonmedia/togavsu-laya:<tag>@sha256:<digest>`, where `<tag>` keeps its leading `v` (for example `v1.0.0-alpha.1`). Every published release's `compose.yaml` pins all five this way. If any of those lines lacks `@sha256:` (for example `togavsu-core:local`), there's nothing signed to check: stop and tell the person. Build that tag from source only if they say so, from a clone of the tag; tell them, and say in the report, that no signatures were checked.
+3. Pull the images, then check the core, supervisor, Postgres, Caddy, and optional Laya runtime signatures against the pinned digests, with the release key in `deploy/release/cosign.pub`. Cosign runs in Docker; there's nothing to install.
 
    ```sh
    docker compose pull
    n=0
-   for ref in $(docker compose --profile laya --profile laya-train config --images | sort -u | grep -E '^ghcr.io/charitonmedia/togavsu-(core|supervisor|laya)[:@]'); do
+   for ref in $(docker compose --profile laya --profile laya-train config --images | sort -u | grep -E '^ghcr.io/charitonmedia/togavsu-(core|supervisor|postgres|caddy|laya)[:@]'); do
      case "$ref" in
        *@sha256:*) ;;
        *) echo "NOT PINNED TO A DIGEST: $ref"; exit 1 ;;
@@ -106,10 +106,10 @@ With a release (tag `$TAG`):
        "${ref%%[:@]*}@${ref#*@}" > /dev/null || { echo "SIGNATURE CHECK FAILED: $ref"; exit 1; }
      n=$((n+1))
    done
-   [ "$n" -eq 3 ] || { echo "EXPECTED 3 SIGNED IMAGES, CHECKED $n"; exit 1; }
+   [ "$n" -eq 5 ] || { echo "EXPECTED 5 SIGNED IMAGES, CHECKED $n"; exit 1; }
    ```
 
-   The profiles in `config` only list the images. On a new install, the ordinary `pull` and `up` don't pull or start Laya. Step 5 starts the stack with `--pull never`; nothing new comes down after this check. Postgres runs the Togavsu Postgres image (`ghcr.io/charitonmedia/togavsu-postgres`), which the release's `compose.yaml` pins by tag and digest; the check above doesn't cover it. Caddy (`caddy:2-alpine`) comes from Docker Hub by tag with no Togavsu signature; the check above doesn't cover it either.
+   The profiles in `config` only list the images. On a new install, the ordinary `pull` and `up` don't pull or start Laya. Step 5 starts the stack with `--pull never`; nothing new comes down after this check. Every image a release runs is one of these five, so the check covers all of them.
 
    In PowerShell:
 

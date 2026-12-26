@@ -130,13 +130,17 @@ ready
 [ "$(client -c 'SELECT note FROM kept')" = 'before restart' ] || fail "the row did not survive a restart"
 "$docker" stop -t 60 "$name" >/dev/null
 [ "$("$docker" inspect --format '{{.State.ExitCode}}' "$name")" = 0 ] || fail "postgres did not stop cleanly"
-"$docker" logs "$name" 2>&1 | grep -q 'database system is shut down' || fail "no clean shutdown in the log"
+# Read the log from a file: grep -q stops at the first match, and under pipefail a docker logs
+# that is still writing then fails the pipeline.
+"$docker" logs "$name" > "$work/stop.log" 2>&1
+grep -q 'database system is shut down' "$work/stop.log" || fail "no clean shutdown in the log"
 "$docker" rm "$name" >/dev/null
 start
 ready
 [ "$(client -c 'SELECT note FROM kept')" = 'before restart' ] || fail "the row did not survive a new container"
 [ "$(client -c 'SELECT count(*) FROM initdb_sql')" = 1 ] || fail "init scripts ran again on an existing database"
-"$docker" logs "$name" 2>&1 | grep -q 'Skipping initialization' || fail "an existing database was initialized again"
+"$docker" logs "$name" > "$work/again.log" 2>&1
+grep -q 'Skipping initialization' "$work/again.log" || fail "an existing database was initialized again"
 echo "PASS postgres-image: data survives a restart, a clean stop and a new container on the same volume; init scripts do not run twice"
 
 # --- no password, no database.

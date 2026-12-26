@@ -83,8 +83,8 @@ env:
   REGISTRY: ghcr.io/charitonmedia
   COSIGN_VERSION: v3.1.7
   COSIGN_SHA256_AMD64: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
-  TRIVY_VERSION: v0.77.0
-  TRIVY_SHA256_AMD64: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+  SCAN_TOOL_VERSION: v0.77.0
+  SCAN_TOOL_SHA256_AMD64: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
 
 jobs:
   publish:
@@ -133,8 +133,8 @@ jobs:
         # Before any image is pushed: a release that can't be scanned shouldn't start.
         run: |
           set -eu
-          curl -fsSL -o "$RUNNER_TEMP/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz"
-          echo "$TRIVY_SHA256_AMD64  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
+          curl -fsSL -o "$RUNNER_TEMP/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/${SCAN_TOOL_VERSION}/trivy_${SCAN_TOOL_VERSION#v}_Linux-64bit.tar.gz"
+          echo "$SCAN_TOOL_SHA256_AMD64  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/trivy-bin"
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/trivy-bin" trivy
       - name: Log in to ghcr.io
@@ -223,7 +223,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             notes="$RUNNER_TEMP/release-notes.md"
-            { cat docs/release/beta-notice.md; echo; echo "The core, supervisor and optional Laya runtime (togavsu-laya) images are signed with the Togavsu release key (deploy/release/cosign.pub); check them with the three cosign verify commands in the install guide. A second key covers modules: every module package is signed with the Chariton Media module key (deploy/release/module-key.pub). digests.json lists each image digest as built, before signing."; echo; echo "To install, unzip togavsu-install-$TAG.zip and follow the [install guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/release/INSTALL.md) from step 2. The zip holds compose.yaml and the deploy folder it needs."; } > "$notes"
+            { cat docs/release/beta-notice.md; echo; echo "The core, supervisor, Postgres (togavsu-postgres), Caddy (togavsu-caddy) and optional Laya runtime (togavsu-laya) images are signed with the Togavsu release key (deploy/release/cosign.pub); check them with the five cosign verify commands in the install guide. A second key covers modules: every module package is signed with the Chariton Media module key (deploy/release/module-key.pub). digests.json lists each image digest as built, before signing."; echo; echo "To install, unzip togavsu-install-$TAG.zip and follow the [install guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/release/INSTALL.md) from step 2. The zip holds compose.yaml and the deploy folder it needs."; } > "$notes"
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Togavsu $TAG" \
               --notes-file "$notes"
           fi

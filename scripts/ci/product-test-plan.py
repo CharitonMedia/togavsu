@@ -8,6 +8,9 @@ A Dockerfile (any Dockerfile* or *.Dockerfile) or a file under deploy/ is checke
 image jobs, so by itself it selects no Go test shard: not "go" (Core go tests) and not
 "suite" (the Supervisor suite). The Go tests that read such a file still run, alone: go_only
 lists them as PACKAGE:PATTERN words for `test-core.sh only`.
+
+The Postgres image has its own job, "postgres": its files under deploy/postgres/ select it
+beside the other image jobs, and its test script selects it alone.
 """
 import os
 import posixpath
@@ -25,6 +28,9 @@ SUPERVISOR = ("cmd/supervisor/", "internal/supervisor/", "internal/bootstrap/",
               "deploy/upgrade/", "scripts/ci/supervisor-test-image/", "scripts/ci/test-supervisor")
 BACKUP = SUPERVISOR + ("internal/audit/", "internal/db/", "internal/files/",
                        "internal/storage/", "scripts/ci/test-backup")
+# The Postgres image job (scripts/ci/test-postgres-image.sh): the image's files and the test.
+POSTGRES_TEST = "scripts/ci/test-postgres-image.sh"
+POSTGRES = ("deploy/postgres/", POSTGRES_TEST)
 UI = ("web/", "internal/dashboard/", "tests/ui/", "scripts/ci/ui-qc.sh")
 QA = ("tests/", "scripts/", "api/", ".github/")
 
@@ -37,6 +43,9 @@ def image_file(path):
 def plan(paths):
     # Prose never needs a product test; the nightly run covers tests that read a document.
     paths = [p for p in paths if not p.endswith(".md")]
+    postgres = any(p.startswith(POSTGRES) for p in paths)
+    # The Postgres image test selects its own job and nothing else: no Go test shard.
+    paths = [p for p in paths if p != POSTGRES_TEST]
     code = [p for p in paths if not image_file(p)]
 
     def hit(prefixes, among=paths):
@@ -53,6 +62,7 @@ def plan(paths):
         "supervisor": hit(SUPERVISOR),
         "ui": hit(UI),
         "image": hit(IMAGE),
+        "postgres": postgres,
     }
 
 

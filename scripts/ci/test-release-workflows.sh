@@ -27,7 +27,7 @@ for pair in 'Dockerfile supervisor-build' 'deploy/core.Dockerfile build'; do
   grep -Fq 'if [ "$TOGAVSU_VERSION" != dev ]; then sh /release/check-distribution-hold.sh; fi' "$root/$file"
   grep -Fxq "FROM distribution-check AS $stage" "$root/$file"
   grep -Fq '/usr/share/licenses/togavsu/sbom-go.txt' "$root/$file"
-  grep -Fq '/usr/share/licenses/togavsu/sbom-debian.txt' "$root/$file"
+  grep -Fq '/usr/share/licenses/togavsu/sbom-packages.txt' "$root/$file"
 done
 grep -Fq 'SOURCE-OFFER.md' "$root/Dockerfile"
 grep -Fq '/usr/share/licenses/togavsu/third-party/cosign/' "$root/Dockerfile"
@@ -45,13 +45,11 @@ grep -Fq '/lawcraft/assets/fonts/OFL-Inter.txt' "$root/deploy/core.Dockerfile"
 grep -Fq '/lawcraft/assets/fonts/OFL-JetBrainsMono.txt' "$root/deploy/core.Dockerfile"
 grep -Fq '/usr/share/licenses/togavsu/sbom-python.json' "$root/deploy/laya/Dockerfile"
 grep -Fq 'platform.python_version()' "$root/deploy/laya/Dockerfile"
-grep -Fq '/usr/share/licenses/togavsu/sbom-debian.txt' "$root/deploy/laya/Dockerfile"
+grep -Fq '/usr/share/licenses/togavsu/sbom-packages.txt' "$root/deploy/laya/Dockerfile"
 grep -Fq 'THIRD-PARTY-NOTICES.md' "$root/deploy/laya/Dockerfile"
 test -s "$root/deploy/laya/THIRD-PARTY-NOTICES.md"
-# The Postgres image arrives with its own pull request; once it is here it must list its packages too.
-if [ -f "$root/deploy/postgres/Dockerfile" ]; then
-  grep -Fq '/usr/share/licenses/togavsu/sbom-packages.txt' "$root/deploy/postgres/Dockerfile"
-fi
+# The Postgres image lists its packages too.
+grep -Fq '/usr/share/licenses/togavsu/sbom-packages.txt' "$root/deploy/postgres/Dockerfile"
 # The edge proxy image lists its packages, its Go modules and the source it was built from,
 # and every module version it raises is the one modules.txt expects in the shipped program.
 for item in sbom-packages.txt sbom-go.txt source-built.txt caddy-LICENSE; do
@@ -91,7 +89,8 @@ notes = next(line for line in core_workflow.splitlines() if 'beta-notice.md' in 
 assert 'unsigned' not in notes and 'togavsu-install-$TAG.zip' in notes, notes
 assert 'module packages are signed with the Togavsu release key' not in notes and 'every module package is signed with the Chariton Media module key (deploy/release/module-key.pub)' in notes and 'images are signed with the Togavsu release key (deploy/release/cosign.pub)' in notes, notes
 assert '/blob/$TAG/docs/release/INSTALL.md' in notes, notes
-assert 'core, supervisor and optional Laya runtime (togavsu-laya) images are signed' in notes, notes
+assert 'core, supervisor, Postgres (togavsu-postgres), Caddy (togavsu-caddy) and optional Laya runtime (togavsu-laya) images are signed' in notes, notes
+assert 'the five cosign verify commands' in notes, notes
 print("core publish: skill and install zip packaged from the tag and uploaded with digests/compose; notes name the zip")
 
 # REL-01: no legacy model fetch and no trained files from this worktree in the runtime build.
@@ -132,12 +131,12 @@ assert re.findall(r"^      (\w+):$", inputs, re.M) == ["operation", "tag", "dige
 # One cosign and one Trivy, pinned by checksum, everywhere a release tool is installed.
 pins = {}
 for path in sorted((root / ".github/workflows").glob("*.yml")):
-    for name, value in re.findall(r"\b((?:COSIGN|TRIVY)_(?:VERSION|SHA256(?:_AMD64)?)): (\S+)", path.read_text()):
+    for name, value in re.findall(r"\b((?:COSIGN|SCAN_TOOL)_(?:VERSION|SHA256(?:_AMD64)?)): (\S+)", path.read_text()):
         pins.setdefault(name.replace("_AMD64", ""), set()).add(value)
 assert pins == {"COSIGN_VERSION": {"v3.1.7"},
                 "COSIGN_SHA256": {"51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe"},
-                "TRIVY_VERSION": {"v0.77.0"},
-                "TRIVY_SHA256": {"c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"}}, pins
+                "SCAN_TOOL_VERSION": {"v0.77.0"},
+                "SCAN_TOOL_SHA256": {"c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"}}, pins
 assert "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe" in (root / "scripts/release/pinned_cosign.py").read_text()
 print("release scan: built and installed images are scanned before the digests are recorded; cosign and Trivy pins agree")
 

@@ -1442,6 +1442,32 @@ else:
                 self.assertEqual(self.calls(), [])
         self.assertEqual(self.scan(TRIVY_CACHE_DIR=str(self.dir / "cache")).returncode, 0)
 
+    def test_no_workflow_that_scans_sets_a_variable_the_scan_refuses(self):
+        # A step inherits its workflow's and job's env. Trivy reads TRIVY_* names as settings, so the
+        # scan refuses all but a few; a tool pin named TRIVY_VERSION would stop every scan.
+        scanning = [path for path in sorted(Path(ROOT, ".github/workflows").glob("*.yml"))
+                    if re.search(r"scan-(?:compose-)?images?\.sh", path.read_text())]
+        self.assertEqual({path.name for path in scanning}, {"release.yml", "module-release.yml", "image-scan.yml"})
+        for path in scanning:
+            names, depth = {}, None
+            for line in path.read_text().splitlines():
+                indent = len(line) - len(line.lstrip())
+                if re.fullmatch(r"\s*env:\s*", line):
+                    depth = indent
+                elif depth is not None and line.strip() and indent <= depth:
+                    depth = None
+                elif depth is not None:
+                    match = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*):\s*(.*)", line)
+                    if match:
+                        names[match[1]] = match[2]
+            self.assertIn("SCAN_TOOL_VERSION", names, path.name)
+            settings = {name: "x" for name in names if name.startswith("TRIVY_") and name != "TRIVY_BIN"}
+            with self.subTest(path.name):
+                result = self.scan(**settings)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        # The check itself: the old pin name is refused.
+        self.refused("TRIVY_VERSION is set", TRIVY_VERSION="v0.77.0")
+
     def test_an_ignore_file_where_the_scan_is_started_is_not_read(self):
         (self.dir / ".trivyignore").write_text("CVE-2026-0001\n")
         (self.dir / "trivy.yaml").write_text("severity: [CRITICAL]\n")

@@ -94,6 +94,10 @@ class DraftsAndFullRuns(unittest.TestCase):
         self.assertEqual(jobs(image='true', go_only='./cmd/supervisor/:^(TestX)$'),
                          always | images | {'supervisor-checks', 'supervisor', 'core-tools', 'core-go'})
         self.assertEqual(jobs(go='true'), always | {'core-tools', 'core-go'})
+        # The Postgres image job is an image job of its own, not a Go test shard.
+        self.assertEqual(jobs(postgres='true'), always | {'postgres-image'})
+        self.assertEqual(jobs(image='true', postgres='true'),
+                         always | images | {'supervisor-checks', 'supervisor', 'postgres-image'})
         self.assertEqual(jobs(supervisor='true'), always | {'supervisor-checks', 'supervisor'})
         self.assertEqual(jobs(supervisor='true', suite='true'),
                          always | {'supervisor-suite-shard', 'supervisor-suite', 'supervisor-checks', 'supervisor'})
@@ -121,6 +125,11 @@ class PullRequestRouting(unittest.TestCase):
             (['deploy/core.Dockerfile'], {'image'}),
             (['Dockerfile', 'marketplace/scanner.Dockerfile', 'examples/matter-clock/Dockerfile'], {'image'}),
             (['deploy/caddy/Caddyfile', 'deploy/laya/server.py'], {'image'}),
+            # The Postgres image job: its Dockerfile and entrypoint beside the other image jobs, its test alone.
+            (['deploy/postgres/Dockerfile'], {'image', 'postgres'}),
+            (['deploy/postgres/docker-entrypoint.sh'], {'image', 'postgres'}),
+            (['scripts/ci/test-postgres-image.sh'], {'postgres'}),
+            (['scripts/ci/test-postgres-image.sh', 'internal/billing/invoice.go'], {'go', 'api', 'postgres'}),
             (['deploy/upgrade/recompose-core.sh'], {'image', 'backup', 'supervisor'}),
             (['scripts/ci/supervisor-test-image/Dockerfile'], {'api', 'backup', 'qa', 'supervisor'}),
             # With Go code beside them, the Go shards as before.
