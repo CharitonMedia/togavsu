@@ -1485,8 +1485,19 @@ func (s *Service) buildWorksheet(ctx context.Context, b *book, end string, typed
 		diff("bank_clients", "Adjusted bank balance less the client balances", adj, w.ClientsCents)
 	}
 	diff("book_clients", "Trust ledger less the client balances", w.BookCents, w.ClientsCents)
-	w.Balanced = w.StatementBalanceCents != nil && len(w.Differences) == 0
+	// Three-way agreement is not enough: an unmatched imported bank line is unresolved
+	// even when treating the matching book entry as outstanding makes the figures agree.
+	w.Balanced = w.StatementBalanceCents != nil && len(w.Differences) == 0 && len(w.UnmatchedBankLines) == 0
 	return w, nil
+}
+
+// unresolvedImportedLines is the sign-off refusal when imported bank lines in the
+// period are still unmatched. Outstanding book items are a different list.
+func unresolvedImportedLines(ws Worksheet) error {
+	if len(ws.UnmatchedBankLines) == 0 {
+		return nil
+	}
+	return domain.Conflict("This reconciliation still has an imported bank line that isn't matched. Match each imported bank line or create its ledger entry, then sign. An unmatched imported line is not an outstanding book item.")
 }
 
 // latestStatementEnd is the end date of the account's newest import that has one.
