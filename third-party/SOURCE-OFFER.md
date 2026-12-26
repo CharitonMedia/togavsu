@@ -31,8 +31,8 @@ Each released image embeds its exact installed package inventory at build time u
   - `source-built.txt`: name, version, source URL, source checksum, and date checked for each program compiled from source (`cosign`)
   - `go/LICENSE`, `go/PATENTS`: Go standard library license and patent grant
 - **`togavsu-laya`** (optional runtime container):
-  - `sbom-python.json`: exact CPython interpreter runtime version (`python:3.12-slim`, PSF-2.0) plus all installed Python package names, versions, licenses, and homepages (including `torch==2.5.1`, `laya==0.3.26`, `transformers==4.57.6`, `tokenizers==0.22.2`, `safetensors==0.8.0`, and all transitive wheels)
-  - `sbom-debian.txt`: exact `dpkg-query` Debian package and source-package version inventory
+  - `sbom-python.json`: exact CPython interpreter version (Ubuntu 26.04's `python3.14` package, PSF-2.0) plus all installed Python package names, versions, licenses, and homepages (including `torch==2.16.0`, `laya==0.3.26`, `transformers==5.27.1`, `tokenizers==0.23.3`, `safetensors==0.8.0`, and all transitive dependencies)
+  - `sbom-packages.txt`: exact `dpkg-query` Ubuntu 26.04 package and source-package version inventory
   - `THIRD-PARTY-NOTICES.md`: Python dependency notices, corresponding-source reference, and zero-weights provenance statement
 
 ## Upstream Source Coordinates
