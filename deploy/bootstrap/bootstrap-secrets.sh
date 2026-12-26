@@ -16,7 +16,7 @@ set -eu
 umask 077
 mkdir -p /pgsecrets /appsecrets /adminsecrets /backupkey /marketsecrets /scannersecrets
 
-# Matches deploy/core.Dockerfile USER and the Postgres image's postgres user.
+# Matches deploy/core.Dockerfile USER and the postgres user in deploy/postgres/Dockerfile.
 core_uid=65532
 core_gid=65532
 postgres_gid=999

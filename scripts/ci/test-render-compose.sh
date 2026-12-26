@@ -12,12 +12,15 @@ import sys
 work = Path(sys.argv[1])
 for tag, channel in (("v1.0.0-alpha.1", "public"), ("v1.0.0-alpha.1.rc.2", "candidate")):
     images = []
-    for name, hex_digit in (("togavsu-core", "a"), ("togavsu-supervisor", "b")):
+    for name, hex_digit in (("togavsu-core", "a"), ("togavsu-supervisor", "b"), ("togavsu-postgres", "d")):
         digest = "sha256:" + hex_digit * 64
         images.append({"name": name, "digest": digest, "ref": "ghcr.io/charitonmedia/" + name + "@" + digest})
     # Every release lists the category model image; a record without it is refused.
     digest = "sha256:" + "c" * 64
     images.append({"name": "togavsu-laya", "digest": digest, "ref": "ghcr.io/charitonmedia/togavsu-laya@" + digest})
+    # The edge proxy is a release image too. It goes before laya: the laya faults below edit the last image.
+    digest = "sha256:" + "e" * 64
+    images.insert(-1, {"name": "togavsu-caddy", "digest": digest, "ref": "ghcr.io/charitonmedia/togavsu-caddy@" + digest})
     (work / (channel + ".json")).write_text(json.dumps({"tag": tag, "images": images}))
 PY
 for channel in public candidate; do
@@ -41,7 +44,8 @@ assert "  marketplace_scanner: {}" in source
 for channel in ("public", "candidate"):
     rendered = (work / (channel + ".yaml")).read_text()
     expected = source
-    for name, dockerfile, count in (("togavsu-core", "deploy/core.Dockerfile", 2), ("togavsu-supervisor", "Dockerfile", 1)):
+    for name, dockerfile, count in (("togavsu-core", "deploy/core.Dockerfile", 2), ("togavsu-supervisor", "Dockerfile", 1),
+                                    ("togavsu-postgres", "deploy/postgres/Dockerfile", 3)):
         record = json.loads((work / (channel + ".json")).read_text())
         ref = next(image["ref"] for image in record["images"] if image["name"] == name)
         ref = ref.replace("@", ":" + record["tag"] + "@", 1)
@@ -57,6 +61,14 @@ for channel in ("public", "candidate"):
     end = expected.index("\nvolumes:\n") + 1
     assert "  togavsu-marketplace:\n" in expected[start:end]
     expected = expected[:start] + expected[end:]
+    ref = next(image["ref"] for image in record["images"] if image["name"] == "togavsu-caddy")
+    ref = ref.replace("@", ":" + record["tag"] + "@", 1)
+    old = "    build:\n      context: ./deploy/caddy\n    image: togavsu-caddy:local\n"
+    assert expected.count(old) == 1
+    expected = expected.replace(old, f"    image: {ref}\n")
+    assert rendered.count(f"    image: {ref}\n") == 1
+    block = re.search(r"^  caddy:\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
+    assert ":local" not in block and "    build:" not in block and f"    image: {ref}\n" in block
     laya = [image for image in record["images"] if image["name"] == "togavsu-laya"]
     assert len(laya) == 1
     ref = laya[0]["ref"].replace("@", ":" + record["tag"] + "@", 1)
@@ -71,10 +83,16 @@ for channel in ("public", "candidate"):
         block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
         assert ":local" not in block and "    build:" not in block, service
     (work / (channel + ".expected.yaml")).write_text(expected)
-    for service in ("core", "migrate", "supervisor"):
+    for service in ("core", "migrate", "supervisor", "bootstrap", "postgres", "dbinit"):
         block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
         assert ":local" not in block and "    build:" not in block, service
         assert ":" + record["tag"] + "@sha256:" in block, service
+    # The database and the two one-shots that use its tools run the published Postgres image.
+    postgres_ref = "ghcr.io/charitonmedia/togavsu-postgres:" + record["tag"] + "@sha256:" + "d" * 64
+    for service in ("bootstrap", "postgres", "dbinit"):
+        block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
+        assert "    image: " + postgres_ref + "\n" in block, service
+    assert not re.search(r"^\s*image:\s*postgres:", rendered, re.M)
     assert index_line in rendered
     assert "TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules" in rendered
     assert "TOGAVSU_CATEGORY_MODEL_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_decision_private" in rendered
@@ -90,7 +108,12 @@ for channel in ("public", "candidate"):
     assert "togavsu-marketplace-scanner:\n" not in rendered
     assert not re.search(r"^\s+build:", rendered, re.M) and ":local" not in rendered
 
-for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wrong-tag", "laya-twice", "laya-foreign", "laya-missing", "laya-invalid-digest"):
+def postgres_image(record):
+    return next(image for image in record["images"] if image["name"] == "togavsu-postgres")
+
+
+for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wrong-tag", "laya-twice", "laya-foreign", "laya-missing", "laya-invalid-digest",
+              "postgres-missing", "postgres-twice", "postgres-foreign", "postgres-invalid-digest"):
     record = json.loads((work / ("candidate.json" if fault.startswith("laya") else "public.json")).read_text())
     if fault == "laya-missing":
         record["images"] = [image for image in record["images"] if image["name"] != "togavsu-laya"]
@@ -100,6 +123,14 @@ for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wro
         record["images"].append(dict(record["images"][-1]))
     elif fault == "laya-foreign":
         record["images"][-1]["ref"] = record["images"][-1]["ref"].replace("charitonmedia", "foreign")
+    elif fault == "postgres-missing":
+        record["images"] = [image for image in record["images"] if image["name"] != "togavsu-postgres"]
+    elif fault == "postgres-twice":
+        record["images"].append(dict(postgres_image(record)))
+    elif fault == "postgres-foreign":
+        postgres_image(record)["ref"] = postgres_image(record)["ref"].replace("charitonmedia", "foreign")
+    elif fault == "postgres-invalid-digest":
+        postgres_image(record)["digest"] = "sha256:bad"
     elif fault == "missing":
         record["images"].pop(0)
     elif fault == "duplicate":
@@ -115,6 +146,24 @@ for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wro
     result = subprocess.run(["bash", str(root / "scripts/release/render-compose.sh"), str(bad)],
                             text=True, capture_output=True)
     assert result.returncode != 0 and not result.stdout, fault
+
+# The edge proxy image: a record that lacks it, repeats it, or names it wrongly is refused.
+for fault in ("caddy-missing", "caddy-twice", "caddy-foreign", "caddy-invalid-digest"):
+    record = json.loads((work / "public.json").read_text())
+    caddy = next(image for image in record["images"] if image["name"] == "togavsu-caddy")
+    if fault == "caddy-missing":
+        record["images"].remove(caddy)
+    elif fault == "caddy-twice":
+        record["images"].append(dict(caddy))
+    elif fault == "caddy-foreign":
+        caddy["ref"] = caddy["ref"].replace("charitonmedia", "foreign")
+    else:
+        caddy["digest"] = "sha256:bad"
+    bad = work / "invalid.json"
+    bad.write_text(json.dumps(record))
+    result = subprocess.run(["bash", str(root / "scripts/release/render-compose.sh"), str(bad)],
+                            text=True, capture_output=True)
+    assert result.returncode != 0 and not result.stdout and "togavsu-caddy" in result.stderr, (fault, result.stderr)
 PY
 # This diff proves every other byte, including comments, is preserved.
 for channel in public candidate; do
@@ -143,7 +192,7 @@ opt_in_images = set(prefix.with_suffix(".opt-in-images").read_text().splitlines(
 services = set(prefix.with_suffix(".services").read_text().splitlines())
 opt_in_services = set(prefix.with_suffix(".opt-in-services").read_text().splitlines())
 assert opt_in_services - services == {"laya", "laya-train"}
-assert {"core", "migrate", "supervisor"} <= services
+assert {"core", "migrate", "supervisor", "bootstrap", "postgres", "dbinit"} <= services
 for image in record["images"]:
     ref = image["ref"].replace("@", ":" + record["tag"] + "@", 1)
     assert ref in opt_in_images, (ref, opt_in_images)

@@ -34,13 +34,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-cosign_version=v2.4.1
+cosign_version=v3.1.7
 if command -v cosign >/dev/null 2>&1; then
   cosign=$(command -v cosign)
 else
   case $(uname -m) in
-    x86_64|amd64) arch=amd64 sum=8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b ;;
-    aarch64|arm64) arch=arm64 sum=3b2e2e3854d0356c45fe6607047526ccd04742d20bd44afb5be91fa2a6e7cb4a ;;
+    x86_64|amd64) arch=amd64 sum=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe ;;
+    aarch64|arm64) arch=arm64 sum=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977 ;;
     *) fail "no pinned cosign for $(uname -m)" ;;
   esac
   curl -fsSL -o "$work/cosign" "https://github.com/sigstore/cosign/releases/download/$cosign_version/cosign-linux-$arch" || fail "cosign download"
@@ -68,15 +68,19 @@ push() { # image name, content -> prints the pushed digest
 core=$(push togavsu-core "synthetic core $$")
 sup=$(push togavsu-supervisor "synthetic supervisor $$")
 laya=$(push togavsu-laya "synthetic laya $$")
+pg=$(push togavsu-postgres "synthetic postgres $$")
+caddy=$(push togavsu-caddy "synthetic caddy $$")
 stray=$(push togavsu-core-stray "not a recorded image $$")
 module=$(push togavsu-documents "synthetic module $$")
 # push runs in command substitutions, so collect cleanup names in this shell too.
-images="$reg/togavsu-core:$tag $reg/togavsu-supervisor:$tag $reg/togavsu-laya:$tag $reg/togavsu-core-stray:$tag $reg/togavsu-documents:$tag"
-for d in "$core" "$sup" "$laya" "$stray" "$module"; do printf '%s' "$d" | grep -Eq '^sha256:[0-9a-f]{64}$' || fail "push printed no digest"; done
-jq -n --arg tag "$tag" --arg reg "$reg" --arg core "$core" --arg sup "$sup" --arg laya "$laya" \
+images="$reg/togavsu-core:$tag $reg/togavsu-supervisor:$tag $reg/togavsu-laya:$tag $reg/togavsu-postgres:$tag $reg/togavsu-caddy:$tag $reg/togavsu-core-stray:$tag $reg/togavsu-documents:$tag"
+for d in "$core" "$sup" "$laya" "$pg" "$caddy" "$stray" "$module"; do printf '%s' "$d" | grep -Eq '^sha256:[0-9a-f]{64}$' || fail "push printed no digest"; done
+jq -n --arg tag "$tag" --arg reg "$reg" --arg core "$core" --arg sup "$sup" --arg laya "$laya" --arg pg "$pg" --arg caddy "$caddy" \
   '{tag: $tag, signed: false, transparency_log: false,
     images: [{name: "togavsu-core", ref: ($reg + "/togavsu-core@" + $core), digest: $core},
              {name: "togavsu-supervisor", ref: ($reg + "/togavsu-supervisor@" + $sup), digest: $sup},
+             {name: "togavsu-postgres", ref: ($reg + "/togavsu-postgres@" + $pg), digest: $pg},
+             {name: "togavsu-caddy", ref: ($reg + "/togavsu-caddy@" + $caddy), digest: $caddy},
              {name: "togavsu-laya", ref: ($reg + "/togavsu-laya@" + $laya), digest: $laya}]}' > "$work/digests.json"
 jq -n --arg tag "$tag" --arg reg "$reg" --arg digest "$module" \
   '{tag: $tag, module: "documents", version: "0.0.1", signed: false, transparency_log: false,
@@ -89,8 +93,11 @@ pass=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
 (cd "$work" && COSIGN_PASSWORD=$pass "$cosign" generate-key-pair --output-key-prefix release >/dev/null 2>&1) || fail "generate-key-pair"
 (cd "$work" && COSIGN_PASSWORD=$pass "$cosign" generate-key-pair --output-key-prefix other >/dev/null 2>&1) || fail "generate-key-pair"
 payload_for() { "$cosign" generate --allow-http-registry=true "$1" 2>/dev/null; }
-sign_blob() { # key, payload file -> base64 signature, made the way the release key is used off GitHub
-  COSIGN_PASSWORD=$pass "$cosign" sign-blob --yes --key "$1" --tlog-upload=false "$2" 2>/dev/null
+sign_blob() { # key, payload file -> base64 signature, made the way sign-release.sh uses the release key off GitHub
+  rm -f "$work/sign-blob.sig"
+  COSIGN_PASSWORD=$pass "$cosign" sign-blob --yes --key "$1" --use-signing-config=false --new-bundle-format=false \
+    --tlog-upload=false --output-signature "$work/sign-blob.sig" "$2" >/dev/null 2>&1 || return 1
+  tr -d '\r\n' < "$work/sign-blob.sig"
 }
 payload_for "$reg/togavsu-core@$core" > "$work/core.payload"
 payload_for "$reg/togavsu-laya@$laya" > "$work/laya.payload"
@@ -149,6 +156,16 @@ if verified "$reg/togavsu-laya@$laya" "$work/release.pub"; then fail "the unsign
 [ "$(attach "$laya" "$laya_sig" "$work/laya.payload")" = 0 ] || fail "good togavsu-laya signature refused: $(cat "$work/attach.log")"
 verified "$reg/togavsu-laya@$laya" "$work/release.pub" || fail "cosign verify --key rejects the attached togavsu-laya signature"
 if verified "$reg/togavsu-laya@$laya" "$work/other.pub"; then fail "another key verifies the togavsu-laya image"; fi
+# The database and edge proxy images are core release images too: the default image list accepts them.
+for pair in "togavsu-postgres $pg" "togavsu-caddy $caddy"; do
+  read -r name digest <<< "$pair"
+  payload_for "$reg/$name@$digest" > "$work/$name.payload"
+  sig=$(sign_blob "$work/release.key" "$work/$name.payload")
+  if verified "$reg/$name@$digest" "$work/release.pub"; then fail "the unsigned $name image verifies"; fi
+  [ "$(attach "$digest" "$sig" "$work/$name.payload")" = 0 ] || fail "good $name signature refused: $(cat "$work/attach.log")"
+  verified "$reg/$name@$digest" "$work/release.pub" || fail "cosign verify --key rejects the attached $name signature"
+  if verified "$reg/$name@$digest" "$work/other.pub"; then fail "another key verifies the $name image"; fi
+done
 # The committed release key did not make the throwaway signature.
 if verified "$reg/togavsu-core@$core" "$root/deploy/release/cosign.pub"; then fail "the release key verifies a throwaway signature"; fi
-echo "release attach test passed: the attached core and togavsu-laya signatures verify with the key that made them, and only that key"
+echo "release attach test passed: the attached core, togavsu-laya, togavsu-postgres and togavsu-caddy signatures verify with the key that made them, and only that key"

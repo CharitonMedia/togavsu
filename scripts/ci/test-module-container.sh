@@ -36,9 +36,9 @@ trap 'exit 143' TERM
 docker network create "$net" >/dev/null
 docker run -d --name "$reg" -p "127.0.0.1:$port:5000" registry:2 >/dev/null
 docker pull -q busybox:1.36 >/dev/null
-docker pull -q postgres:17 >/dev/null
+docker pull -q postgres:17-alpine >/dev/null
 docker run -d --name "$pg" --network none -e POSTGRES_USER=togavsu -e POSTGRES_PASSWORD=synthetic-postgres-password \
-  -e POSTGRES_DB=togavsu postgres:17 >/dev/null
+  -e POSTGRES_DB=togavsu postgres:17-alpine >/dev/null
 docker build -q -f examples/matter-clock/Dockerfile -t "$repo:it" . >/dev/null
 i=0
 until docker push -q "$repo:it" >/dev/null 2>&1; do

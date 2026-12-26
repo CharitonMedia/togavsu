@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Usage: render-compose.sh <digests.json> [source-compose.yaml] > release-compose.yaml
-# Keep the source byte-for-byte except the core/supervisor image, build and index lines,
+# Keep the source byte-for-byte except the core/supervisor/Postgres image, build and index lines,
 # and drop the optional source-built marketplace and scanner services. The category model
 # (laya, laya-train) is pinned to the published togavsu-laya image by tag and digest; a
-# record without togavsu-laya is refused (REL-08).
+# record without togavsu-laya is refused (REL-08). The edge proxy (caddy) is pinned to the
+# published togavsu-caddy image the same way.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
@@ -27,7 +28,7 @@ tag = record.get("tag", "")
 if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?", tag):
     refuse("not a release tag")
 refs = {}
-for name in ("togavsu-core", "togavsu-supervisor"):
+for name in ("togavsu-core", "togavsu-supervisor", "togavsu-postgres"):
     images = [image for image in record["images"] if image.get("name") == name]
     if len(images) != 1:
         refuse("expected exactly one " + name)
@@ -51,6 +52,8 @@ def render(match):
         refuse("duplicate service " + service)
     seen.add(service)
     image = "togavsu-supervisor" if service == "supervisor" else "togavsu-core"
+    if service in ("bootstrap", "postgres", "dbinit"):
+        image = "togavsu-postgres"
     block, builds = re.subn(r"^    build:\n(?:^      [^\n]*\n)+", "", block, flags=re.M)
     block, images = re.subn(r"^    image: " + image + r":local$", "    image: " + refs[image], block, flags=re.M)
     if builds != 1 or images != 1:
@@ -67,15 +70,40 @@ def render(match):
     return block
 
 
-text = re.sub(r"^  (core|migrate|supervisor):\n(?:(?!^  \S|^\S)[^\n]*\n)*", render, text, flags=re.M)
-if seen != {"core", "migrate", "supervisor"}:
-    refuse("expected core, migrate and supervisor services")
+text = re.sub(r"^  (core|migrate|supervisor|bootstrap|postgres|dbinit):\n(?:(?!^  \S|^\S)[^\n]*\n)*", render, text, flags=re.M)
+if seen != {"core", "migrate", "supervisor", "bootstrap", "postgres", "dbinit"}:
+    refuse("expected core, migrate, supervisor, bootstrap, postgres and dbinit services")
 # The optional local marketplace builds from source, and no marketplace image is published,
 # so the release compose leaves it out (with its comment block). Firms on a release use the
 # marketplace address set in the admin page.
 text, markets = re.subn(r"^(?:  #[^\n]*\n)*  togavsu-marketplace(?:-scanner)?:\n(?:(?!^  \S|^\S)[^\n]*\n)*", "", text, flags=re.M)
 if markets != 2:
     refuse("expected marketplace and scanner services")
+# The edge proxy is built from source for a source install; a release runs the published
+# togavsu-caddy image, pinned by tag and digest like the core.
+caddy = [image for image in record["images"] if image.get("name") == "togavsu-caddy"]
+if len(caddy) != 1:
+    refuse("expected exactly one togavsu-caddy")
+digest = caddy[0].get("digest", "")
+if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+    refuse("invalid digest for togavsu-caddy")
+if caddy[0].get("ref") != "ghcr.io/charitonmedia/togavsu-caddy@" + digest:
+    refuse("ref does not match digest for togavsu-caddy")
+caddy_ref = "ghcr.io/charitonmedia/togavsu-caddy:" + tag + "@" + digest
+
+
+def render_caddy(match):
+    block = match.group(0)
+    block, builds = re.subn(r"^    build:\n(?:^      [^\n]*\n)+", "", block, flags=re.M)
+    block, images = re.subn(r"^    image: togavsu-caddy:local$", "    image: " + caddy_ref, block, flags=re.M)
+    if builds != 1 or images != 1:
+        refuse("expected one local image and build section for caddy")
+    return block
+
+
+text, caddies = re.subn(r"^  caddy:\n(?:(?!^  \S|^\S)[^\n]*\n)*", render_caddy, text, flags=re.M)
+if caddies != 1:
+    refuse("expected the caddy service")
 laya = [image for image in record["images"] if image.get("name") == "togavsu-laya"]
 if len(laya) != 1:
     refuse("expected exactly one togavsu-laya")

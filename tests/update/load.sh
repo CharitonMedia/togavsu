@@ -41,9 +41,9 @@ base="https://localhost:$https_port"
 sup="http://127.0.0.1:$sup_port"
 reg="127.0.0.1:$reg_port"
 registry_repo=$reg/$core_repo
-cosign_version=v2.4.1
-cosign_sha256_amd64=8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
-cosign_sha256_arm64=3b2e2e3854d0356c45fe6607047526ccd04742d20bd44afb5be91fa2a6e7cb4a
+cosign_version=v3.1.7
+cosign_sha256_amd64=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+cosign_sha256_arm64=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977
 COMPOSE_PROJECT_NAME=$project
 export COMPOSE_PROJECT_NAME
 
@@ -111,12 +111,16 @@ echo "cosign: $("$cosign" version 2>/dev/null | sed -n 's/^GitVersion:[[:space:]
 
 # --- images. 1.0.0 and 2.0.0 are real builds of deploy/core.Dockerfile.
 echo "building core 1.0.0, core 2.0.0 and the supervisor image"
+# The stack starts with --no-build, so the edge proxy image compose.yaml names is built here.
+"$docker" build -q -t togavsu-caddy:local "$root/deploy/caddy" >/dev/null
 "$docker" build -q -f "$root/deploy/core.Dockerfile" --build-arg TOGAVSU_LOCAL_TEST_VERSION=1.0.0 -t "$core_repo:1.0.0" "$root" >/dev/null
 images="$images $core_repo:1.0.0"
 "$docker" build -q -f "$root/deploy/core.Dockerfile" --build-arg TOGAVSU_LOCAL_TEST_VERSION=2.0.0 -t "$core_repo:2.0.0" "$root" >/dev/null
 images="$images $core_repo:2.0.0"
 "$docker" build -q -f "$root/Dockerfile" -t "$supervisor_image" "$root" >/dev/null
 images="$images $supervisor_image"
+# compose.yaml runs this image for bootstrap, postgres and dbinit; the stack starts with --no-build.
+"$docker" build -q -f "$root/deploy/postgres/Dockerfile" -t togavsu-postgres:local "$root" >/dev/null
 # The image carries the release public key at compose.yaml's default COSIGN_KEY.
 "$docker" run --rm --entrypoint cat "$supervisor_image" /usr/share/togavsu/cosign.pub > "$work/image-cosign.pub" \
   || fail "the supervisor image has no /usr/share/togavsu/cosign.pub"
@@ -241,7 +245,11 @@ push() { # local tag, repository tag -> prints name@digest
   echo "$registry_repo@$digest"
 }
 sign() { # key file, image
-  COSIGN_PASSWORD=$pass "$cosign" sign --yes --key "$1" --tlog-upload=false --allow-http-registry=true "$2" >/dev/null 2>&1 \
+  # cosign 3 signs with a signing config and the new bundle format unless told not to. The
+  # release key signs the way it always has: a key file, no transparency log, and the
+  # signature stored next to the image, where the supervisor's cosign verify --key finds it.
+  COSIGN_PASSWORD=$pass "$cosign" sign --yes --key "$1" --use-signing-config=false --new-bundle-format=false \
+    --tlog-upload=false --allow-http-registry=true "$2" >/dev/null 2>&1 \
     || fail "cosign sign $2"
 }
 images="$images $registry_repo:2.0.0 $registry_repo:3.0.0 $registry_repo:3.0.1 $registry_repo:3.0.2"

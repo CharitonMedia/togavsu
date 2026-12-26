@@ -1,0 +1,52 @@
+name: Image scan
+# The release scan check (scripts/release/scan-image.sh), on demand. Image scans don't run
+# on ordinary pull request commits. They run at release (release.yml, module-release.yml
+# and sign-release.sh) and here, for an image someone wants checked before a release.
+on:
+  workflow_dispatch:
+    inputs:
+      images:
+        description: "Images pinned by digest (name@sha256:...), separated by spaces"
+        type: string
+        required: true
+permissions:
+  contents: read
+  packages: read
+env:
+  # Not TRIVY_*: Trivy reads variables with that prefix as settings, and scan-image.sh refuses them.
+  SCAN_TOOL_VERSION: v0.77.0
+  SCAN_TOOL_SHA256_AMD64: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+jobs:
+  scan:
+    name: Scan images
+    runs-on: ubuntu-latest
+    env:
+      SCAN_INPUT: ${{ inputs.images }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install Trivy
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/trivy.tar.gz" "https://github.com/aquasecurity/trivy/releases/download/${SCAN_TOOL_VERSION}/trivy_${SCAN_TOOL_VERSION#v}_Linux-64bit.tar.gz"
+          echo "$SCAN_TOOL_SHA256_AMD64  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/trivy-bin" trivy
+      - name: Log in to ghcr.io
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Scan
+        env:
+          TRIVY_BIN: ${{ runner.temp }}/trivy-bin/trivy
+        run: |
+          set -euo pipefail
+          read -r -a images <<< "$SCAN_INPUT"
+          [ "${#images[@]}" -gt 0 ] || { echo "no image given" >&2; exit 1; }
+          failed=0
+          for image in "${images[@]}"; do
+            bash scripts/release/scan-image.sh "$image" > "$RUNNER_TEMP/scan.out" || failed=1
+            cat "$RUNNER_TEMP/scan.out"
+            { echo '```'; cat "$RUNNER_TEMP/scan.out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+          [ "$failed" -eq 0 ]

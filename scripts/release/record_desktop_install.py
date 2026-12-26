@@ -23,7 +23,8 @@ from pinned_cosign import pinned_cosign
 
 REGISTRY = "ghcr.io/charitonmedia"
 SERVICES = {"core": "togavsu-core", "migrate": "togavsu-core", "supervisor": "togavsu-supervisor",
-            "laya": "togavsu-laya", "laya-train": "togavsu-laya"}
+            "bootstrap": "togavsu-postgres", "postgres": "togavsu-postgres", "dbinit": "togavsu-postgres",
+            "caddy": "togavsu-caddy", "laya": "togavsu-laya", "laya-train": "togavsu-laya"}
 
 
 def host_platform():

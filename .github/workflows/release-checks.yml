@@ -35,8 +35,8 @@ jobs:
         env:
           ACTIONLINT_VERSION: 1.7.7
           ACTIONLINT_SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
-          COSIGN_VERSION: v2.4.1
-          COSIGN_SHA256: 8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
+          COSIGN_VERSION: v3.1.7
+          COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/release-bin"

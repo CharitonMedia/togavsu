@@ -169,12 +169,14 @@ Run these in the install folder. Start nothing until all three checks pass.
    docker compose --profile laya --profile laya-train config --images
    ```
 
-2. Find the lines that start with `ghcr.io/charitonmedia/togavsu-core`, `ghcr.io/charitonmedia/togavsu-supervisor` and `ghcr.io/charitonmedia/togavsu-laya` (the optional category runtime). Each one reads `<name>:<tag>@sha256:<digest>`, with a 64-character digest. The core line shows twice, once for `migrate`, and the Laya line twice, once for `laya-train`; each pair is the same. If any line has no `@sha256:`, stop. That `compose.yaml` doesn't pin the signed images.
+2. Find the lines that start with `ghcr.io/charitonmedia/togavsu-core`, `ghcr.io/charitonmedia/togavsu-supervisor`, `ghcr.io/charitonmedia/togavsu-postgres` (the database), `ghcr.io/charitonmedia/togavsu-caddy` (the web front door) and `ghcr.io/charitonmedia/togavsu-laya` (the optional category runtime). Each one reads `<name>:<tag>@sha256:<digest>`, with a 64-character digest. The core line shows twice, once for `migrate`; the Postgres line three times, for `bootstrap`, `postgres` and `dbinit`; and the Laya line twice, once for `laya-train`. The repeats are the same image. If any line has no `@sha256:`, stop. That `compose.yaml` doesn't pin the signed images.
 3. Check each image by its digest. Put the digest from that image's line in place of `<digest>`:
 
    ```sh
    cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-core@sha256:<digest>
    cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-supervisor@sha256:<digest>
+   cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-postgres@sha256:<digest>
+   cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-caddy@sha256:<digest>
    cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-laya@sha256:<digest>
    ```
 

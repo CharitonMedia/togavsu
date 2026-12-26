@@ -101,6 +101,19 @@ grep -Fq 'platform.python_version()' "$root/deploy/laya/Dockerfile"
 grep -Fq '/usr/share/licenses/togavsu/sbom-packages.txt' "$root/deploy/laya/Dockerfile"
 grep -Fq 'THIRD-PARTY-NOTICES.md' "$root/deploy/laya/Dockerfile"
 test -s "$root/deploy/laya/THIRD-PARTY-NOTICES.md"
+# The Postgres image lists its packages too.
+grep -Fq '/usr/share/licenses/togavsu/sbom-packages.txt' "$root/deploy/postgres/Dockerfile"
+# The edge proxy image lists its packages, its Go modules and the source it was built from,
+# and every module version it raises is the one modules.txt expects in the shipped program.
+for item in sbom-packages.txt sbom-go.txt source-built.txt caddy-LICENSE; do
+  grep -Fq "$item" "$root/deploy/caddy/Dockerfile"
+done
+grep -Fq 'diff -u /expected-modules.txt /out/modules.txt' "$root/deploy/caddy/Dockerfile"
+grep -Eo '[A-Za-z0-9./_-]+@v[0-9][A-Za-z0-9.+-]*' "$root/deploy/caddy/Dockerfile" | tr '@' '\t' > "$work/caddy-pins"
+[ -s "$work/caddy-pins" ]
+while IFS= read -r pin; do
+  grep -Fxq "$pin" "$root/deploy/caddy/modules.txt" || { echo "deploy/caddy/modules.txt lacks $pin" >&2; exit 1; }
+done < "$work/caddy-pins"
 grep -Fq 'three (3) years' "$root/deploy/laya/THIRD-PARTY-NOTICES.md"
 python3 - "$root" "$work" "${MODULES_DIR:-$root/scripts/ci/testdata/release-modules}" <<'PY'
 import base64
@@ -129,7 +142,8 @@ notes = next(line for line in core_workflow.splitlines() if 'alpha-notice.md' in
 assert 'unsigned' not in notes and 'togavsu-install-$TAG.zip' in notes, notes
 assert 'module packages are signed with the Togavsu release key' not in notes and 'every module package is signed with the Chariton Media module key (deploy/release/module-key.pub)' in notes and 'images are signed with the Togavsu release key (deploy/release/cosign.pub)' in notes, notes
 assert '/blob/$TAG/docs/release/INSTALL.md' in notes, notes
-assert 'core, supervisor and optional Laya runtime (togavsu-laya) images are signed' in notes, notes
+assert 'core, supervisor, Postgres (togavsu-postgres), Caddy (togavsu-caddy) and optional Laya runtime (togavsu-laya) images are signed' in notes, notes
+assert 'the five cosign verify commands' in notes, notes
 assert '--draft --prerelease="$(case "$TAG" in (*-alpha*) echo true ;; (*) echo false ;; esac)"' in core_workflow  # An alpha tag's draft is a prerelease.
 print("core publish: skill and install zip packaged from the tag and uploaded with digests/compose; notes name the zip")
 
@@ -145,6 +159,74 @@ assert [line for line in dockerfile.splitlines() if line.startswith(("COPY ", "A
     "COPY server.py train.py question.json /opt/laya/",
     "COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /usr/share/licenses/togavsu/"]
 print("core publish: no Laya model fetch; runtime build only copies runtime source files and notices")
+
+# The release scan check runs on every built digest, and on the other images the release
+# compose names, before the digests reach the release, which is what signing reads.
+steps = [publish_job.index("      - name: " + name + "\n") for name in (
+    "Check that no Dockerfile builds from Debian", "Install Trivy", "Log in to ghcr.io", "Build and push",
+    "Scan the built images", "Render release compose", "Scan the other images the release compose names",
+    "Package the install zip from the tag", "Record the digests")]
+assert steps == sorted(steps), steps
+assert publish_job.count("gh release upload ") == 1
+assert publish_job.index('bash scripts/release/scan-image.sh "$ref"') < publish_job.index("gh release upload ")
+assert publish_job.index("bash scripts/release/scan-compose-images.sh") < publish_job.index("gh release upload ")
+assert "python3 scripts/release/check-dockerfile-from.py --all" in publish_job
+module_workflow = (root / ".github/workflows/module-release.yml").read_text()
+module_publish = module_workflow[module_workflow.index("  publish:\n"):module_workflow.index("  attach-signature:\n")]
+steps = [module_publish.index("      - name: " + name + "\n") for name in (
+    "Move the core release scripts out of the build context", "Check that no Dockerfile builds from Debian",
+    "Install Trivy", "Log in to ghcr.io", "Build and push", "Scan the built image", "Record the digest")]
+assert steps == sorted(steps), steps
+assert module_publish.count("gh release upload ") == 1
+assert module_publish.index('scripts/release/scan-image.sh" "$ref"') < module_publish.index("gh release upload ")
+# The core checkout must leave the workspace before the build: the module's Dockerfile copies its whole context.
+assert 'mv release-core "$RUNNER_TEMP/release-core"' in module_publish
+# Module repositories pin this workflow by commit; its inputs are its interface.
+inputs = module_workflow[module_workflow.index("    inputs:\n"):module_workflow.index("permissions:\n")]
+assert re.findall(r"^      (\w+):$", inputs, re.M) == ["operation", "tag", "digest", "signature", "payload", "core_ref"], inputs
+# One cosign and one Trivy, pinned by checksum, everywhere a release tool is installed.
+pins = {}
+for path in sorted((root / ".github/workflows").glob("*.yml")):
+    for name, value in re.findall(r"\b((?:COSIGN|SCAN_TOOL)_(?:VERSION|SHA256(?:_AMD64)?)): (\S+)", path.read_text()):
+        pins.setdefault(name.replace("_AMD64", ""), set()).add(value)
+assert pins == {"COSIGN_VERSION": {"v3.1.7"},
+                "COSIGN_SHA256": {"51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe"},
+                "SCAN_TOOL_VERSION": {"v0.77.0"},
+                "SCAN_TOOL_SHA256": {"c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"}}, pins
+assert "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe" in (root / "scripts/release/pinned_cosign.py").read_text()
+print("release scan: built and installed images are scanned before the digests are recorded; cosign and Trivy pins agree")
+
+# scan-compose-images.sh: built images are skipped, every other image must be pinned by digest and pass.
+scan_log = work / "scan.log"
+scan_shim = work / "scan-shim.sh"
+scan_shim.write_text('printf "%s\\n" "$1" >> "$SCAN_LOG"\n[ "$1" != "${SCAN_FAIL:-}" ]\n')
+built = "ghcr.io/charitonmedia/togavsu-core@sha256:" + "a" * 64
+caddy = "caddy:2.11.9-alpine@sha256:" + "c" * 64
+(work / "scan-digests.json").write_text(json.dumps({"images": [{"name": "togavsu-core", "ref": built}]}))
+
+
+def scan_compose(images, success, fail=""):
+    (work / "scan-compose.yaml").write_text("services:\n" + "".join(
+        "  s%d:\n    image: %s\n" % (number, image) for number, image in enumerate(images)))
+    scan_log.write_text("")
+    result = subprocess.run(["bash", str(root / "scripts/release/scan-compose-images.sh"),
+                             str(work / "scan-digests.json"), str(work / "scan-compose.yaml")],
+                            env=dict(os.environ, TOGAVSU_SCAN_IMAGE=str(scan_shim), SCAN_LOG=str(scan_log), SCAN_FAIL=fail),
+                            text=True, capture_output=True)
+    assert (result.returncode == 0) == success, (images, result.stdout, result.stderr)
+    return scan_log.read_text().splitlines(), result
+
+
+tagged = built.replace("@", ":v1.0.0@")
+assert scan_compose([tagged, tagged, caddy, caddy], True)[0] == [caddy]
+assert scan_compose([tagged], True)[0] == []
+other = "example.test/tool@sha256:" + "d" * 64
+assert scan_compose([caddy, other], False, fail=caddy)[0] == [caddy, other]  # Every image is scanned before it fails.
+scanned, result = scan_compose([caddy, "postgres:17"], False)
+assert scanned == [caddy] and "must pin it by digest" in result.stderr, result.stderr
+# A built image under another digest is not the built image.
+assert scan_compose([built.replace("a" * 64, "b" * 64)], True)[0] == [built.replace("a" * 64, "b" * 64)]
+print("scan-compose-images: skips built digests, scans the rest, refuses an unpinned image")
 index_job = core_workflow[core_workflow.index("  publish-index:\n"):]
 attach_job = core_workflow[core_workflow.index("  attach-signature:\n"):core_workflow.index("  publish-index:\n")]
 hold = "run: sh deploy/release/check-distribution-hold.sh"
@@ -326,7 +408,7 @@ print("module manifest parser: quotes, comments, nested keys, duplicate/missing 
 # Exercise the actual module build step with local docker/git shims. No image is built
 # or pushed, but the real jq expression must emit exactly the C2 release record.
 build = textwrap.dedent(workflow.split("      - name: Build and push\n", 1)[1]
-                       .split("        run: |\n", 1)[1].split("      - name: Record the digest\n", 1)[0])
+                       .split("        run: |\n", 1)[1].split("      - name: Scan the built image\n", 1)[0])
 bin_dir = work / "bin"
 bin_dir.mkdir()
 docker = bin_dir / "docker"
@@ -364,10 +446,10 @@ result = subprocess.run(["bash", "-euo", "pipefail", "-c", build], cwd=module_ro
 assert result.returncode != 0
 print("module build step: C2 digests.json shape, manifest version, image/platform and invalid digest refusal passed")
 
-# Run the core publish build step with docker/git shims: core, supervisor and togavsu-laya
-# (deploy/laya, the processor build with no TORCH_INDEX) are built, pushed and recorded.
+# Run the core publish build step with docker/git shims: core, supervisor, togavsu-postgres, togavsu-caddy and
+# togavsu-laya (deploy/laya, the processor build with no TORCH_INDEX) are built, pushed and recorded.
 core_build = textwrap.dedent(core_workflow.split("      - name: Build and push\n", 1)[1]
-                            .split("        run: |\n", 1)[1].split("      - name: Render release compose\n", 1)[0])
+                            .split("        run: |\n", 1)[1].split("      - name: Scan the built images\n", 1)[0])
 core_bin = work / "core-bin"
 core_bin.mkdir()
 (core_bin / "docker").write_text('''#!/usr/bin/env python3
@@ -395,6 +477,8 @@ result = subprocess.run(["bash", "-euo", "pipefail", "-c", core_build], cwd=root
 assert result.returncode == 0, result.stderr
 builds = [json.loads(line) for line in build_log.read_text().splitlines()]
 expected_builds = [("togavsu-core", "deploy/core.Dockerfile", "."), ("togavsu-supervisor", "Dockerfile", "."),
+                   ("togavsu-postgres", "deploy/postgres/Dockerfile", "."),
+                   ("togavsu-caddy", "deploy/caddy/Dockerfile", "deploy/caddy"),
                    ("togavsu-laya", "deploy/laya/Dockerfile", "deploy/laya")]
 assert [(a[a.index("-t") + 1].split("/")[-1].split(":")[0], a[a.index("-f") + 1], a[-1]) for a in builds] == expected_builds, builds
 for args in builds:
@@ -403,16 +487,16 @@ for args in builds:
     assert not any(arg.startswith("TORCH_INDEX") for arg in args), args
 core_record = json.loads(record_path.read_text())
 assert core_record["tag"] == "v1.0.0-alpha.1.rc.1" and core_record["signed"] is False and core_record["transparency_log"] is False
-assert [image["name"] for image in core_record["images"]] == ["togavsu-core", "togavsu-supervisor", "togavsu-laya"], core_record
+assert [image["name"] for image in core_record["images"]] == ["togavsu-core", "togavsu-supervisor", "togavsu-postgres", "togavsu-caddy", "togavsu-laya"], core_record
 for image in core_record["images"]:
     assert image["ref"] == "ghcr.io/charitonmedia/" + image["name"] + "@" + image["digest"], image
     assert re.fullmatch(r"sha256:[0-9a-f]{64}", image["digest"]), image
-assert len({image["digest"] for image in core_record["images"]}) == 3
+assert len({image["digest"] for image in core_record["images"]}) == 5
 build_log.unlink()
 result = subprocess.run(["bash", "-euo", "pipefail", "-c", core_build], cwd=root,
                         env=dict(core_env, BUILD_DIGEST="not-a-digest"), text=True, capture_output=True)
 assert result.returncode != 0 and "no digest for togavsu-core" in result.stderr, result.stderr
-print("core build step: core, supervisor and togavsu-laya (deploy/laya, processor) built, pushed and recorded in digests.json")
+print("core build step: core, supervisor, togavsu-postgres, togavsu-caddy and togavsu-laya (deploy/laya, processor) built, pushed and recorded in digests.json")
 
 # The Docker test covers real cryptography and registry attachment. These local shim
 # cases separately exercise the new allowlist on machines without a Docker engine.
@@ -444,6 +528,8 @@ def attach(name, allowed=None, success=False, command="bash"):
 
 attach("togavsu-core", success=True)
 attach("togavsu-supervisor", success=True, command="sh")  # Existing explicit sh callers.
+attach("togavsu-postgres", success=True)  # The database image is a core release image.
+attach("togavsu-caddy", success=True)  # So is the edge proxy.
 attach("togavsu-laya", success=True)  # The category model is a core release image (REL-02).
 attach("togavsu-laya", "togavsu-documents")
 attach("togavsu-documents")

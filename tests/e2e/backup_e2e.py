@@ -442,7 +442,7 @@ def step_backup(base, path, netpath_host, s3_host, out_dir):
     # The supervisor writes the network path as root with private modes; open it up for
     # this host-side check (a throwaway root container, the same image the stack uses).
     subprocess.run([os.environ.get("DOCKER", "docker"), "run", "--rm", "-v", os.path.abspath(netpath_host) + ":/n",
-                    "postgres:17", "chmod", "-R", "a+rX", "/n"], check=True, stdout=subprocess.DEVNULL)
+                    "togavsu-postgres:local", "chmod", "-R", "a+rX", "/n"], check=True, stdout=subprocess.DEVNULL)
     for label, root in (("network path", netpath_host), ("S3", s3_host)):
         hits = find(root, b["id"] + ".tgbk")
         if len(hits) != 1:

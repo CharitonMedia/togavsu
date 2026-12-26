@@ -55,6 +55,9 @@ if tool == 'cosign':
     elif operation == 'sign-blob':
         if '--tlog-upload=false' not in args:
             sys.exit('transparency log upload forbidden')
+        # cosign 3 needs both to sign with a key file alone and write a plain signature.
+        if '--use-signing-config=false' not in args or '--new-bundle-format=false' not in args:
+            sys.exit('cosign 3 key-file signing flags are missing')
         pathlib.Path(option('--output-signature')).write_text('c2lnbmF0dXJl')
     elif operation == 'attach':
         marker.touch()
@@ -102,6 +105,15 @@ name=${name##*/}
 [[ " $ALLOWED_IMAGES " == *" $name "* ]] || exit 1
 "$COSIGN_BIN" attach signature "$ref"
 SH
+# Stands in for scripts/release/scan-image.sh: records each image and fails the one named.
+cat > "$test_work/scan.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$1" >> "$FAKE_STATE/scan.log"
+[[ $1 != "${FAKE_SCAN_FAIL_REF:-}" ]] || { echo "scan-image: FAIL $1: synthetic finding" >&2; exit 1; }
+echo "scan-image: PASS $1"
+SH
+export TOGAVSU_SCAN_IMAGE=$test_work/scan.sh
 export GH=$test_work/bin/gh COSIGN_BIN=$test_work/bin/cosign
 export TOGAVSU_MODULE_BIN=$test_work/bin/togavsu-module DOCKER=$test_work/bin/docker
 export LOCAL_RELEASES_DIR=$test_work/releases LOCAL_RELEASE_LOG=$test_work/gh.log
@@ -142,7 +154,7 @@ def write(repo, tag, images, extra):
     directory.mkdir(parents=True)
     record = dict(tag=tag, revision=revision, signed=False, transparency_log=False, images=images, **extra)
     (directory / 'digests.json').write_text(json.dumps(record))
-write(org + '/togavsu', tag, [image('togavsu-core'), image('togavsu-supervisor'), image('togavsu-laya')], {})
+write(org + '/togavsu', tag, [image('togavsu-core'), image('togavsu-supervisor'), image('togavsu-postgres'), image('togavsu-caddy'), image('togavsu-laya')], {})
 core_tree = work / 'releases/sources' / org / 'togavsu'
 core_tree.mkdir(parents=True)
 (core_tree / (tag + '.commit.json')).write_text(json.dumps({'sha': revision}))
@@ -225,17 +237,19 @@ shutil.copyfile(next(source.iterdir()), source / 'v999.0.0.tar.gz')
 PY
 expect_refusal 'tag/version mismatch' bash "$signer" "$tag" "$test_work/bad-tags"
 [[ ! -f $FAKE_STATE/cosign.log ]] || fail 'signed before validating all tags'
-# The core release must record exactly core, supervisor and togavsu-laya (REL-01, REL-02).
+# The core release must record exactly core, supervisor, togavsu-postgres, togavsu-caddy and togavsu-laya (REL-01, REL-02).
 core_digests=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/digests.json
 cp "$core_digests" "$test_work/core-digests.good"
 jq '.images |= map(select(.name != "togavsu-laya"))' "$test_work/core-digests.good" > "$core_digests"
+expect_refusal 'unexpected release images' bash "$signer" "$tag" "$test_work/tags"
+jq '.images |= map(select(.name != "togavsu-postgres"))' "$test_work/core-digests.good" > "$core_digests"
 expect_refusal 'unexpected release images' bash "$signer" "$tag" "$test_work/tags"
 jq '.images += [.images[0] | .name = "togavsu-extra" | .ref = ("ghcr.io/charitonmedia/togavsu-extra@" + .digest)]' \
   "$test_work/core-digests.good" > "$core_digests"
 expect_refusal 'unexpected release images' bash "$signer" "$tag" "$test_work/tags"
 cp "$test_work/core-digests.good" "$core_digests"
 [[ ! -f $FAKE_STATE/cosign.log ]] || fail 'signed before validating the core image record'
-echo "PASS core digest record must name togavsu-core, togavsu-supervisor and togavsu-laya, refused before signing"
+echo "PASS core digest record must name togavsu-core, togavsu-supervisor, togavsu-postgres, togavsu-caddy and togavsu-laya, refused before signing"
 
 # These markers model an already verified core, so the signer may not rely
 # on a later attach-signature job to enforce the selected revision's hold.
@@ -261,8 +275,24 @@ expect_refusal 'core digest record does not match' bash "$signer" "$tag" "$test_
 cp "$test_work/core-digests.good" "$core_digests"
 echo "PASS held tag with verified images and wrong/concatenated revision records refused before signing"
 
-# Full offline signing run: 21 dispatches (core, supervisor, togavsu-laya and 18 modules), 18 packages on
-# module releases, the same 18 and one index on the core release.
+# The release scan check runs on every unsigned image before any signature. One failing
+# image, here the last module, stops the run with nothing signed, dispatched or uploaded.
+last_module_ref=$(jq -r '.images[0].ref' "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu-$(tail -n 1 "$test_work/ids")/$(tail -n 1 "$test_work/tags" | cut -d' ' -f2)/digests.json")
+: > "$LOCAL_RELEASE_LOG"
+rm -f "$FAKE_STATE/scan.log" "$FAKE_STATE/cosign.log" "$FAKE_STATE/togavsu-module.log"
+expect_refusal 'failed the release scan; nothing was signed' env FAKE_SCAN_FAIL_REF="$last_module_ref" bash "$signer" "$tag" "$test_work/tags"
+[[ $(wc -l < "$FAKE_STATE/scan.log") == $((5 + $(wc -l < "$test_work/ids"))) ]] || fail 'a failed scan must still scan every image'
+! grep -Eq '"(sign-blob|generate|attach)"' "$FAKE_STATE/cosign.log" || fail 'signed after a failed scan'
+! grep -q '"package"' "$FAKE_STATE/togavsu-module.log" || fail 'signed a package after a failed scan'
+! grep -Eq '"upload"|"workflow"' "$LOCAL_RELEASE_LOG" || fail 'dispatched or uploaded after a failed scan'
+first_core_ref=$(jq -r '.images[0].ref' "$core_digests")
+expect_refusal 'failed the release scan; nothing was signed' env FAKE_SCAN_FAIL_REF="$first_core_ref" bash "$signer" "$tag" "$test_work/tags"
+! grep -Eq '"(sign-blob|generate|attach)"' "$FAKE_STATE/cosign.log" || fail 'signed after a failed core scan'
+rm -f "$FAKE_STATE/scan.log"
+echo "PASS a failed release scan on a core or module image refuses before any signature"
+
+# Full offline signing run: 23 dispatches (core, supervisor, togavsu-postgres, togavsu-caddy, togavsu-laya and 18 modules),
+# 18 packages on module releases, the same 18 and one index on the core release.
 WORKDIR=$test_work/requested-work bash "$signer" "$tag" "$test_work/tags" > "$test_work/sign.log" 2>&1 || { cat "$test_work/sign.log" >&2; fail 'full signing run'; }
 [[ ! -e $test_work/requested-work ]] || fail 'WORKDIR was not removed'
 index=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/modules.json
@@ -274,12 +304,16 @@ calls = [json.loads(line) for line in (root / 'gh.log').read_text().splitlines()
 dispatches = [row for row in calls if row[:2] == ['workflow', 'run']]
 uploads = [row for row in calls if row[:2] == ['release', 'upload']]
 n_modules = len((root / 'ids').read_text().splitlines())
-if len(dispatches) != 3 + n_modules or len(uploads) != 1 + 2 * n_modules:
-    sys.exit('expected %d image dispatches and %d asset uploads' % (3 + n_modules, 1 + 2 * n_modules))
+if len(dispatches) != 5 + n_modules or len(uploads) != 1 + 2 * n_modules:
+    sys.exit('expected %d image dispatches and %d asset uploads' % (5 + n_modules, 1 + 2 * n_modules))
+scanned = (root / 'state/scan.log').read_text().splitlines()
+signed_digests = sorted(arg[len('digest='):] for row in dispatches for arg in row if arg.startswith('digest='))
+if sorted(ref.split('@')[1] for ref in scanned) != signed_digests or len(set(scanned)) != len(scanned):
+    sys.exit('every signed image must be scanned exactly once before signing')
 core = json.loads((index.parent / 'digests.json').read_text())
 signed = {arg for row in dispatches if row[row.index('--repo') + 1] == 'CharitonMedia/togavsu' for arg in row if arg.startswith('digest=')}
-if signed != {'digest=' + image['digest'] for image in core['images']} or len(core['images']) != 3:
-    sys.exit('core release dispatches must sign togavsu-core, togavsu-supervisor and togavsu-laya')
+if signed != {'digest=' + image['digest'] for image in core['images']} or len(core['images']) != 5:
+    sys.exit('core release dispatches must sign togavsu-core, togavsu-supervisor, togavsu-postgres, togavsu-caddy and togavsu-laya')
 for row in calls:
     if row[0] not in ['api', 'release', 'workflow', 'run'] or '--clobber' in row:
         sys.exit('unexpected GitHub mutation')
@@ -297,7 +331,9 @@ PY
 echo "PASS full flow and C5 modules.json shape, package names, URLs and hashes"
 cp "$LOCAL_RELEASE_LOG" "$test_work/first-gh.log"
 cp "$FAKE_STATE/cosign.log" "$test_work/first-cosign.log"
+cp "$FAKE_STATE/scan.log" "$test_work/first-scan.log"
 bash "$signer" "$tag" "$test_work/tags" > "$test_work/rerun.log" 2>&1 || { cat "$test_work/rerun.log" >&2; fail 'idempotent rerun'; }
+cmp -s "$FAKE_STATE/scan.log" "$test_work/first-scan.log" || fail 'rerun scanned an image that already carries a verified signature'
 python3 - "$test_work" <<'PY'
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
@@ -358,14 +394,14 @@ printf 'not a zip\n' > "$install"
 expect_refusal 'is not a readable zip' env TOGAVSU_RELEASE_TAG="$tag" sh "$verifier"
 mv "$test_work/install.good.zip" "$install"
 echo "PASS install zip required, missing compose/mount/key, builds, outside-deploy and bad ZIP refusals"
-for name in togavsu-core togavsu-supervisor togavsu-laya; do
+for name in togavsu-core togavsu-supervisor togavsu-postgres togavsu-caddy togavsu-laya; do
   ref=$(jq -r --arg name "$name" '.images[] | select(.name == $name) | .ref' "$core_digests")
   expect_refusal 'unsigned image:' env TOGAVSU_RELEASE_TAG="$tag" FAKE_FAIL_REF="$ref" sh "$verifier"
 done
 expect_refusal 'supervisor image ships a different cosign.pub' env TOGAVSU_RELEASE_TAG="$tag" FAKE_SHIPPED_KEY="$MODULE_PUBLIC_KEY" sh "$verifier"
 first_ref=$(jq -r '.modules[0].image' "$index")
 expect_refusal 'unsigned image:' env TOGAVSU_RELEASE_TAG="$tag" FAKE_FAIL_REF="$first_ref" sh "$verifier"
-echo "PASS sh entrypoint, unsigned core/supervisor/laya/module and shipped-key refusals"
+echo "PASS sh entrypoint, unsigned core/supervisor/postgres/caddy/laya/module and shipped-key refusals"
 pending=$(env GH=gh GITHUB_ACTIONS=true GH_TOKEN= GITHUB_TOKEN= TOGAVSU_RELEASE_TAG="$tag" sh "$verifier" 2>&1) && status=0 || status=$?
 [[ $status == 3 && $pending == *'PENDING signed release: this job has no GitHub token'* ]] || fail "tokenless Actions job must stay pending, got $status: $pending"
 echo "PASS tokenless Actions job stays pending"

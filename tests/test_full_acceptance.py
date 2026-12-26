@@ -947,12 +947,12 @@ class FinalReleaseReport(unittest.TestCase):
             "install_zip": f'togavsu-install-{overrides.get("release_tag", "v1.0.0")}.zip',
             "install_zip_sha256": "a" * 64,
             "verified_image_digests": {name: "sha256:" + "b" * 64 for name in
-                                       ("togavsu-core", "togavsu-supervisor", "togavsu-laya")},
+                                       ("togavsu-core", "togavsu-supervisor", "togavsu-postgres", "togavsu-caddy", "togavsu-laya")},
             "published_digest_revision": self.REV,
             "core_non_demo": True,
             "published_release": {"tagName": overrides.get("release_tag", "v1.0.0"),
                                   "isDraft": False, "publishedAt": "2026-12-01T00:00:00Z"},
-            "verified_image_revisions": dict.fromkeys(("togavsu-core", "togavsu-supervisor", "togavsu-laya"), self.REV),
+            "verified_image_revisions": dict.fromkeys(("togavsu-core", "togavsu-supervisor", "togavsu-postgres", "togavsu-caddy", "togavsu-laya"), self.REV),
         }
         path = os.path.join(self.dir, f"desktop-install-{platform}.json")
         with open(path, "w", encoding="utf-8") as f:

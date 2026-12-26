@@ -16,7 +16,9 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -708,7 +710,7 @@ elif url.netloc == "ghcr.io" and url.path == "/token":
 elif url.netloc == "ghcr.io":
     assert "Authorization: Bearer anonymous-fixture" in args
     image = url.path.split("/")[3]
-    if image in ("togavsu-core", "togavsu-supervisor", "togavsu-laya"):
+    if image in ("togavsu-core", "togavsu-supervisor", "togavsu-postgres", "togavsu-caddy", "togavsu-laya"):
         if os.environ.get("TEST_PUBLIC_MODULE_FAILURE") == "core":
             sys.exit(22)
         output.write_text(image)
@@ -754,7 +756,7 @@ else:
         self.core_digests = os.path.join(core, "digests.json")
         self.core_refs = {
             name: "ghcr.io/charitonmedia/" + name + "@sha256:" + hashlib.sha256(name.encode()).hexdigest()
-            for name in ("togavsu-core", "togavsu-supervisor", "togavsu-laya")
+            for name in ("togavsu-core", "togavsu-supervisor", "togavsu-postgres", "togavsu-caddy", "togavsu-laya")
         }
         with open(self.core_digests, "w", encoding="utf-8") as f:
             json.dump(dict(tag="v1.0.0", signed=False, transparency_log=False, revision=self.revision, images=[
@@ -848,7 +850,7 @@ else:
         for call, ref in zip(calls, refs):
             self.assertRegex(call, r"^verify --key .+/cosign[.]pub --insecure-ignore-tlog=true " + re.escape(ref) + "$")
             self.assertNotIn(self.key, call)
-        self.assertIn("release v1.0.0: all 21 images and 18 packages verify", r.stdout)
+        self.assertIn("release v1.0.0: all 23 images and 18 packages verify", r.stdout)
 
         docker_calls = _load(self.docker_log)
         for ref in self.core_refs.values():
@@ -899,7 +901,7 @@ else:
                             REGISTRY="registry.invalid/test", TOGAVSU_RELEASE_REGISTRY="registry.invalid/other",
                             COSIGN_REPOSITORY="registry.invalid/signature-test", GH_HOST="github.example.invalid")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(len(self.cosign_calls()), 21)
+        self.assertEqual(len(self.cosign_calls()), 23)
         self.assertTrue(all("ghcr.io/charitonmedia/" in call for call in self.cosign_calls()))
 
     def test_certification_ignores_git_tag_url_rewrites(self):
@@ -976,7 +978,7 @@ else:
         r = self.run_verify()
         self.assertNotEqual(r.returncode, 0)
         self.assertNotEqual(r.returncode, 3)
-        self.assertNotIn("all 21 images and 18 packages verify", r.stdout)
+        self.assertNotIn("all 23 images and 18 packages verify", r.stdout)
         self.assertEqual(len(self.cosign_calls()), 1)
         self.assertTrue(self.cosign_calls()[0].endswith(self.core_refs["togavsu-core"]))
 
@@ -1048,6 +1050,433 @@ else:
         self.assertNotIn("/untrusted/", _load(self.log))
         self.assertNotIn("/untrusted/", _load(self.module_log))
         self.assertEqual(len(_load(self.module_log).splitlines()), 18)
+
+
+class DockerfileFromCheck(unittest.TestCase):
+    SCRIPT = os.path.join(ROOT, "scripts", "release", "check-dockerfile-from.py")
+    WORKFLOW = os.path.join(ROOT, ".github", "workflows", "dockerfile-bases.yml")
+
+    def check(self, text, name="Dockerfile"):
+        """Run the real script on one temporary Dockerfile."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, name)
+            with open(path, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(text)
+            return subprocess.run(
+                [sys.executable, self.SCRIPT, path], capture_output=True, text=True, check=False,
+            )
+
+    def assert_refused(self, text, expected=None):
+        result = self.check(text)
+        self.assertEqual(result.returncode, 1, text + result.stdout + result.stderr)
+        if expected:
+            self.assertIn(expected, result.stdout)
+        return result
+
+    def assert_allowed(self, text):
+        result = self.check(text)
+        self.assertEqual(result.returncode, 0, text + result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), "No Debian base image in 1 Dockerfile(s)")
+
+    def test_debian_bases_are_refused(self):
+        digest = "@sha256:" + "a" * 64
+        for image in (
+            "debian", "debian:12", "debian:bookworm-slim", "debian:trixie", "docker.io/library/debian:stable",
+            "ghcr.io/example/debian:12", "example/debian/tools:1",
+            "golang:1.27-bookworm", "rust:1.99.1-bookworm", "example/tool:2-trixie", "example/tool:bullseye",
+            "example/tool:1-buster", "example/tool:stretch-1", "example/tool:forky", "example/tool:sid",
+            "example/tool:1.2-slim", "python:3.12-slim", "node:22-bookworm-slim", "node:22-slim",
+            "golang:1.27", "postgres:17", "node:22", "node", "node:latest", "node:lts", "python:3.12",
+            "rust:1.99.1", "ruby:3.4", "nginx:1.29", "httpd:2.4", "redis:8", "php:8.4-fpm", "perl:5.42",
+            "gcc:15", "buildpack-deps:curl", "haproxy:3.2", "memcached:1.6",
+            "docker.io/library/golang:1.27", "library/golang:1.27", "docker.io/golang:1.27", "golang",
+            "golang:1.27" + digest, "golang" + digest, "docker.io/library/postgres" + digest,
+            "gcr.io/distroless/static-debian12:nonroot", "gcr.io/distroless/base", "gcr.io/distroless/cc" + digest,
+            "example/distroless-go:1",
+        ):
+            with self.subTest(image=image):
+                result = self.assert_refused(f"FROM {image}\n")
+                self.assertRegex(result.stdout, r"Dockerfile:1: FROM \S+: \S")
+
+    def test_other_bases_are_allowed(self):
+        digest = "@sha256:" + "b" * 64
+        for image in (
+            "scratch", "ubuntu:26.04", "ubuntu:26.04" + digest, "ubuntu", "alpine:3.22", "registry:2",
+            "postgres:17-alpine", "caddy:2.11.9-alpine" + digest, "caddy:2.10.2-alpine", "golang:1.27-alpine",
+            "golang:1.27-alpine3.22", "docker.io/library/golang:1.27-alpine", "node:22-alpine", "python:3.12-alpine",
+            "nginx:1.29-alpine-slim", "docker:27.5.1-cli", "togavsu-core:local", "ghcr.io/example/golang:1.27",
+            "example/postgres:17", "localhost:5000/postgres:17", "example/tool:1.0",
+        ):
+            with self.subTest(image=image):
+                self.assert_allowed(f"FROM {image}\n")
+
+    def test_from_line_forms(self):
+        self.assert_refused("from --platform=$BUILDPLATFORM golang:1.27 as build\n", "Dockerfile:1: FROM golang:1.27: ")
+        self.assert_allowed("from --platform=$BUILDPLATFORM golang:1.27-alpine as build\n")
+        # A continued line is reported where the instruction starts; comments and other instructions are skipped.
+        result = self.assert_refused(
+            "# syntax=docker/dockerfile:1\n# FROM debian:12 is only a comment\n\n"
+            "FROM \\\n  # a comment inside the instruction\n  postgres:17 \\\n  AS database\n"
+            "RUN echo FROM debian:12\nLABEL from=debian\n"
+        )
+        self.assertIn("Dockerfile:4: FROM postgres:17: ", result.stdout.splitlines()[0])
+        self.assertEqual(len(result.stdout.splitlines()), 2, result.stdout)
+
+    def test_every_offence_is_reported(self):
+        result = self.assert_refused("FROM golang:1.27 AS build\nFROM alpine:3.22 AS tools\nFROM debian:bookworm-slim\n")
+        lines = result.stdout.splitlines()
+        self.assertIn("Dockerfile:1: FROM golang:1.27: ", lines[0])
+        self.assertIn("Dockerfile:3: FROM debian:bookworm-slim: ", lines[1])
+        self.assertEqual(len(lines), 3, result.stdout)
+
+    def test_arg_defaults_resolve(self):
+        self.assert_refused("ARG BASE=debian:bookworm-slim\nFROM $BASE\n", "Dockerfile:2: FROM debian:bookworm-slim: ")
+        self.assert_refused("ARG GO=1.27\nFROM golang:${GO} AS build\n", "FROM golang:1.27: ")
+        self.assert_refused("ARG BASE\nFROM ${BASE:-postgres:17}\n", "FROM postgres:17: ")
+        self.assert_refused("FROM ${BASE:-python:3.12-slim}\n", "FROM python:3.12-slim: ")
+        self.assert_allowed("ARG BASE=postgres:17-alpine\nFROM ${BASE}\n")
+        self.assert_allowed("ARG CORE_IMAGE=togavsu-core:local\nFROM golang:1.27-alpine AS go\nFROM ${CORE_IMAGE}\n")
+        self.assert_allowed("ARG BASE\nFROM ${BASE:-alpine:3.22}\n")
+        # An empty default is still a default.
+        self.assert_allowed("ARG TAGS=\nFROM alpine:3.22 AS core\nFROM core${TAGS} AS final\n")
+
+    def test_variable_without_default_cannot_be_checked(self):
+        for text in ("ARG BASE\nFROM ${BASE}\n", "FROM $BASE\n"):
+            with self.subTest(text=text):
+                result = self.assert_refused(text, "can't be checked: no default for BASE")
+                self.assertRegex(result.stdout, r"Dockerfile:\d: FROM \$\{?BASE\}?: can't be checked")
+        # An ARG declared inside a stage is not visible to a later FROM.
+        self.assert_refused(
+            "FROM alpine:3.22 AS first\nARG BASE=alpine:3.22\nFROM ${BASE}\n", "can't be checked: no default for BASE",
+        )
+
+    def test_stage_names_pass(self):
+        self.assert_allowed(
+            "FROM golang:1.27-alpine AS Build\nFROM build AS test\nFROM scratch\n"
+            "COPY --from=build /out/tool /tool\nCOPY --from=0 /out/other /other\n"
+            "COPY --chown=1:1 --from=test /a /a\n"
+            "RUN --mount=type=bind,from=build,source=/out,target=/in --mount=type=cache,target=/c true\n"
+        )
+        # A stage may reuse the name of a Debian image only after it is declared.
+        self.assert_allowed("FROM alpine:3.22 AS debian\nFROM debian\n")
+
+    def test_copy_and_mount_from_an_image_are_checked(self):
+        self.assert_refused(
+            "FROM scratch\nCOPY --from=debian:bookworm-slim /etc/ssl /etc/ssl\n",
+            "Dockerfile:2: COPY --from=debian:bookworm-slim: ",
+        )
+        self.assert_refused("FROM alpine:3.22\nCOPY --link --from=golang:1.27 /usr/local/go /go\n", "COPY --from=golang:1.27: ")
+        self.assert_refused(
+            "FROM alpine:3.22\nRUN --mount=type=bind,from=postgres:17,target=/pg \\\n    cp /pg/x /x\n",
+            "Dockerfile:2: RUN --mount from=postgres:17: ",
+        )
+        self.assert_allowed("FROM scratch\nCOPY --from=caddy:2.10.2-alpine /usr/bin/caddy /caddy\n")
+        self.assert_allowed("FROM alpine:3.22\nRUN --mount=type=bind,from=golang:1.27-alpine,target=/go true\n")
+
+    def test_dockerfile_names(self):
+        for name in ("Dockerfile", "Dockerfile.test", "core.Dockerfile"):
+            with self.subTest(name=name):
+                self.assertEqual(self.check("FROM debian:12\n", name).returncode, 1)
+        # Other files in a pull request's list of changes are not read.
+        result = self.check("FROM debian:12\n", "notes.txt")
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "No Debian base image in 0 Dockerfile(s)"))
+
+    def test_missing_file_is_skipped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            kept = os.path.join(directory, "Dockerfile")
+            with open(kept, "w", encoding="utf-8") as stream:
+                stream.write("FROM scratch\n")
+            result = subprocess.run(
+                [sys.executable, self.SCRIPT, os.path.join(directory, "deleted.Dockerfile"), kept],
+                capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), "No Debian base image in 1 Dockerfile(s)")
+
+    def test_workflow_runs_on_every_pull_request(self):
+        with open(self.WORKFLOW, encoding="utf-8") as stream:
+            workflow = stream.read()
+        self.assertIn("name: Dockerfile bases\n", workflow)
+        self.assertRegex(workflow, r"(?m)^  pull_request:$")
+        self.assertRegex(workflow, r"(?m)^  workflow_dispatch:$")
+        # Draft pull requests are checked too: no event types, no draft condition, no branch filter.
+        self.assertNotRegex(workflow, r"(?m)^\s*types:")
+        self.assertNotIn("draft", workflow.replace("draft or not", ""))
+        self.assertNotRegex(workflow, r"(?m)^\s*branches(-ignore)?:")
+        for path in ("'**/Dockerfile'", "'**/Dockerfile.*'", "'**/*.Dockerfile'",
+                     "scripts/release/check-dockerfile-from.py", ".github/workflows/dockerfile-bases.yml"):
+            self.assertIn(f"      - {path}\n", workflow)
+        self.assertIn("permissions:\n  contents: read\n", workflow)
+        self.assertIn("    runs-on: ubuntu-latest\n", workflow)
+        self.assertNotIn("self-hosted", workflow)
+        self.assertIn("actions/checkout@11d5960a326750d5838078e36cf38b85af677262", workflow)
+        self.assertIn("persist-credentials: false", workflow)
+        self.assertIn("fetch-depth: 0", workflow)
+        self.assertIn("cancel-in-progress:", workflow)
+        self.assertIn("--diff-filter=ACMR", workflow)
+        # Values from the event reach the shell through env, never inside a run block.
+        for block in workflow.split("        run:")[1:]:
+            self.assertNotIn("${{", block.split("\n      - ")[0])
+        self.assertIn("check-dockerfile-from.py --all", workflow)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ScanImage(unittest.TestCase):
+    """The real scan-image.sh with stand-ins for Trivy and Docker: no image is pulled."""
+
+    SCRIPT = os.path.join(ROOT, "scripts", "release", "scan-image.sh")
+    REF = "ghcr.io/charitonmedia/togavsu-core@sha256:" + "a" * 64
+    UBUNTU = b'PRETTY_NAME="Ubuntu 26.04 LTS"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID="26.04"\n'
+    DEBIAN = b'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nID=debian\n'
+    ELF = b"\x7fELF" + b"\0" * 60
+
+    def setUp(self):
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        self.log = self.dir / "calls.log"
+        self.log.write_text("")
+        tool = self.bin / "trivy"
+        tool.write_text("""#!/usr/bin/env python3
+import json, os, pathlib, shutil, sys
+args = sys.argv[1:]
+state = pathlib.Path(os.environ["FAKE_SCAN"])
+with (state / "calls.log").open("a") as log:
+    log.write(json.dumps({"tool": pathlib.Path(sys.argv[0]).name, "args": args, "cwd": sorted(os.listdir("."))}) + "\\n")
+if args[:1] == ["version"]:
+    print((state / "version.json").read_text())
+elif "--download-db-only" in args:
+    sys.exit(int(os.environ.get("FAKE_DB_UPDATE_EXIT", "0")))
+elif args[:1] == ["image"]:
+    shutil.copyfile(state / "report.json", args[args.index("--output") + 1])
+    sys.exit(int((state / "exit").read_text()))
+elif args[:1] == ["pull"]:
+    pass
+elif args[:1] == ["save"]:
+    shutil.copyfile(state / "image.tar", args[args.index("--output") + 1])
+else:
+    sys.exit("unexpected call: " + repr(args))
+""")
+        tool.chmod(0o755)
+        shutil.copy(tool, self.bin / "docker")
+        self.database(hours=2)
+        self.image([{"etc/os-release": self.UBUNTU, "usr/bin/tool": self.ELF}])
+        self.report(family="ubuntu")
+
+    def database(self, hours=None, stamp=None):
+        if stamp is None and hours is not None:
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - hours * 3600)) + ".123456789Z"
+        info = {"Version": "0.77.0", "VulnerabilityDB": {"Version": 2, "UpdatedAt": stamp}}
+        if stamp is None:
+            del info["VulnerabilityDB"]
+        (self.dir / "version.json").write_text(json.dumps(info))
+
+    def image(self, layers):
+        """Write a `docker save` archive: manifest.json and one tar per layer."""
+        with tarfile.open(self.dir / "image.tar", "w") as archive:
+            names = []
+            for number, files in enumerate(layers):
+                data = io.BytesIO()
+                with tarfile.open(fileobj=data, mode="w") as layer:
+                    for path, body in files.items():
+                        member = tarfile.TarInfo(path)
+                        if body is None:
+                            member.type = tarfile.DIRTYPE
+                            layer.addfile(member)
+                        else:
+                            member.size = len(body)
+                            member.mode = 0o755
+                            layer.addfile(member, io.BytesIO(body))
+                names.append("layer%d/layer.tar" % number)
+                member = tarfile.TarInfo(names[-1])
+                member.size = len(data.getvalue())
+                archive.addfile(member, io.BytesIO(data.getvalue()))
+            manifest = json.dumps([{"Config": "config.json", "RepoTags": None, "Layers": names}]).encode()
+            member = tarfile.TarInfo("manifest.json")
+            member.size = len(manifest)
+            archive.addfile(member, io.BytesIO(manifest))
+
+    def report(self, family=None, results=None, exit_code=None):
+        results = results if results is not None else [{"Target": "image (ubuntu 26.04)", "Class": "os-pkgs", "Type": family}]
+        document = {"Metadata": {"OS": {"Family": family, "Name": "26.04"}} if family else {}, "Results": results}
+        (self.dir / "report.json").write_text(json.dumps(document))
+        found = any(result.get("Vulnerabilities") for result in results)
+        (self.dir / "exit").write_text(str((1 if found else 0) if exit_code is None else exit_code))
+
+    def scan(self, ref=None, cwd=None, **env):
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("TRIVY_")}
+        environment.update(PATH=str(self.bin) + os.pathsep + os.environ["PATH"], FAKE_SCAN=str(self.dir), **env)
+        return subprocess.run([shutil.which("bash") or "bash", self.SCRIPT, ref or self.REF], env=environment,
+                              cwd=cwd, capture_output=True, text=True, check=False)
+
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def refused(self, message, **env):
+        result = self.scan(**env)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("scan-image: FAIL " + self.REF, result.stderr)
+        self.assertIn(message, result.stderr)
+        self.assertNotIn("PASS", result.stdout)
+        return result
+
+    def finding(self, severity, fixed="1.2.3"):
+        item = {"VulnerabilityID": "CVE-2026-0001", "PkgName": "libexample", "InstalledVersion": "1.0", "Severity": severity}
+        if fixed:
+            item["FixedVersion"] = fixed
+        return [{"Target": "image (ubuntu 26.04)", "Class": "os-pkgs", "Type": "ubuntu", "Vulnerabilities": [item]}]
+
+    def test_clean_ubuntu_image_passes_with_one_line(self):
+        result = self.scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout.strip(), r"^scan-image: PASS " + re.escape(self.REF) + r": no HIGH or CRITICAL findings; "
+                         r"os ubuntu 26\.04; Trivy 0\.77\.0, database built \S+Z; scanned \S+Z$")
+        scan = next(call for call in self.calls() if call["tool"] == "trivy" and "--input" in call["args"])
+        for wanted in (["--scanners", "vuln"], ["--severity", "HIGH,CRITICAL"], ["--exit-code", "1"]):
+            index = scan["args"].index(wanted[0])
+            self.assertEqual(scan["args"][index:index + 2], wanted)
+        # Nothing that could hide a finding, and no folder that could hold an ignore file.
+        self.assertFalse([arg for arg in scan["args"] if "ignore" in arg or "vex" in arg or "status" in arg], scan)
+        self.assertEqual(scan["cwd"], ["database", "image.tar", "version.json"])
+        pull = next(call for call in self.calls() if call["args"][:1] == ["pull"])
+        self.assertEqual(pull["args"][-1], self.REF)
+
+    def test_tag_before_the_digest_is_dropped(self):
+        result = self.scan("caddy:2.11.9-alpine@sha256:" + "c" * 64)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS caddy@sha256:" + "c" * 64, result.stdout)
+        result = self.scan("127.0.0.1:5000/togavsu-core:v1@sha256:" + "c" * 64)
+        self.assertIn("PASS 127.0.0.1:5000/togavsu-core@sha256:" + "c" * 64, result.stdout)
+
+    def test_image_without_a_digest_is_refused_before_any_tool_runs(self):
+        for ref in ("ghcr.io/charitonmedia/togavsu-core:v1.0.0", "togavsu-core@sha256:abc", "-x@sha256:" + "a" * 64):
+            with self.subTest(ref=ref):
+                result = self.scan(ref)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("expected <image@sha256:digest>", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_high_and_critical_findings_fail_fixed_or_not(self):
+        for severity in ("HIGH", "CRITICAL"):
+            for fixed in ("1.2.3", None):
+                with self.subTest(severity=severity, fixed=fixed):
+                    self.report(family="ubuntu", results=self.finding(severity, fixed))
+                    result = self.refused("1 HIGH or CRITICAL finding(s)")
+                    self.assertIn("CVE-2026-0001", result.stderr)
+        # Trivy's own exit code counts even if its report lists nothing.
+        self.report(family="ubuntu", exit_code=1)
+        self.refused("Trivy reported findings")
+        self.report(family="ubuntu", exit_code=2)
+        self.refused("Trivy stopped with exit code 2")
+
+    def test_debian_is_refused(self):
+        self.report(family="debian")
+        self.image([{"etc/os-release": self.DEBIAN}])
+        result = self.refused("Trivy reads the image as Debian")
+        self.assertIn("/etc/os-release says Debian in a layer", result.stderr)
+
+    def test_debian_in_a_lower_layer_is_refused(self):
+        # The top layer overwrites os-release, so Trivy reads Ubuntu; the layer underneath is still Debian.
+        self.image([{"usr/lib/os-release": self.DEBIAN}, {"etc/os-release": self.UBUNTU}])
+        self.refused("/usr/lib/os-release says Debian in a layer")
+
+    def test_distroless_debian_base_is_refused(self):
+        self.image([{"var/lib/dpkg/status.d/": None, "var/lib/dpkg/status.d/base-files": b"Package: base-files\n"},
+                    {"etc/os-release": self.UBUNTU}])
+        self.refused("distroless Debian base")
+
+    def test_no_operating_system_passes_only_for_one_go_binary(self):
+        go = {"Target": "app", "Class": "lang-pkgs", "Type": "gobinary"}
+        certificates = {"etc/ssl/certs/ca-certificates.crt": b"certificate", "usr/share/zoneinfo/America/Chicago": b"TZif"}
+        self.image([certificates, {"app": self.ELF}])
+        self.report(results=[go])
+        result = self.scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no operating system, one Go binary (/app)", result.stdout)
+        cases = {
+            "two programs": ([certificates, {"app": self.ELF, "helper": self.ELF}], [go]),
+            "a program Trivy can't read as Go": ([{"app": self.ELF}], []),
+            "no program": ([certificates], []),
+            "another program than the Go binary": ([{"other": self.ELF}], [go]),
+            "a second language": ([{"app": self.ELF}], [go, {"Target": "lib.jar", "Class": "lang-pkgs", "Type": "jar"}]),
+        }
+        for name, (layers, results) in cases.items():
+            with self.subTest(name):
+                self.image(layers)
+                self.report(results=results)
+                self.refused("Trivy recognizes no operating system")
+
+    def test_stale_or_undated_database_fails_before_the_image_is_pulled(self):
+        for hours, message in ((25, "more than 24 hours ago"), (-3, "is in the future")):
+            with self.subTest(hours=hours):
+                self.log.write_text("")
+                self.database(hours=hours)
+                self.refused(message)
+                self.assertFalse([call for call in self.calls() if call["tool"] == "docker"])
+        self.database()
+        self.refused("no readable build date")
+        self.database(stamp="yesterday")
+        self.refused("no readable build date")
+        self.database(hours=23)
+        self.assertEqual(self.scan().returncode, 0)
+
+    def test_database_update_runs_unless_turned_off_and_its_failure_stops_the_scan(self):
+        self.refused("could not update the Trivy database", FAKE_DB_UPDATE_EXIT="1")
+        self.log.write_text("")
+        self.assertEqual(self.scan(TRIVY_SKIP_DB_UPDATE="true").returncode, 0)
+        self.assertFalse([call for call in self.calls() if "--download-db-only" in call["args"]])
+        # Turning the update off does not turn off the age check.
+        self.database(hours=30)
+        self.refused("more than 24 hours ago", TRIVY_SKIP_DB_UPDATE="true")
+
+    def test_settings_that_could_hide_a_finding_are_refused(self):
+        for name in ("TRIVY_IGNOREFILE", "TRIVY_IGNORE_UNFIXED", "TRIVY_SEVERITY", "TRIVY_IGNORE_POLICY", "TRIVY_VEX",
+                     "TRIVY_SKIP_DIRS", "TRIVY_IGNORE_STATUS", "TRIVY_CONFIG"):
+            with self.subTest(name):
+                self.log.write_text("")
+                self.refused(name + " is set", **{name: "x"})
+                self.assertEqual(self.calls(), [])
+        self.assertEqual(self.scan(TRIVY_CACHE_DIR=str(self.dir / "cache")).returncode, 0)
+
+    def test_no_workflow_that_scans_sets_a_variable_the_scan_refuses(self):
+        # A step inherits its workflow's and job's env. Trivy reads TRIVY_* names as settings, so the
+        # scan refuses all but a few; a tool pin named TRIVY_VERSION would stop every scan.
+        scanning = [path for path in sorted(Path(ROOT, ".github/workflows").glob("*.yml"))
+                    if re.search(r"scan-(?:compose-)?images?\.sh", path.read_text())]
+        self.assertEqual({path.name for path in scanning}, {"release.yml", "module-release.yml", "image-scan.yml"})
+        for path in scanning:
+            names, depth = {}, None
+            for line in path.read_text().splitlines():
+                indent = len(line) - len(line.lstrip())
+                if re.fullmatch(r"\s*env:\s*", line):
+                    depth = indent
+                elif depth is not None and line.strip() and indent <= depth:
+                    depth = None
+                elif depth is not None:
+                    match = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*):\s*(.*)", line)
+                    if match:
+                        names[match[1]] = match[2]
+            self.assertIn("SCAN_TOOL_VERSION", names, path.name)
+            settings = {name: "x" for name in names if name.startswith("TRIVY_") and name != "TRIVY_BIN"}
+            with self.subTest(path.name):
+                result = self.scan(**settings)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        # The check itself: the old pin name is refused.
+        self.refused("TRIVY_VERSION is set", TRIVY_VERSION="v0.77.0")
+
+    def test_an_ignore_file_where_the_scan_is_started_is_not_read(self):
+        (self.dir / ".trivyignore").write_text("CVE-2026-0001\n")
+        (self.dir / "trivy.yaml").write_text("severity: [CRITICAL]\n")
+        self.report(family="ubuntu", results=self.finding("HIGH"))
+        self.refused("1 HIGH or CRITICAL finding(s)")
+        result = self.scan(cwd=self.dir)
+        self.assertEqual(result.returncode, 1)
+        for call in self.calls():
+            self.assertNotIn(".trivyignore", call["cwd"])
+            self.assertNotIn("trivy.yaml", call["cwd"])
 
 
 if __name__ == "__main__":

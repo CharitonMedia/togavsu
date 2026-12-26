@@ -32,7 +32,7 @@ from word_review_evidence import word_evidence_is_bound, word_review_passed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DESKTOP_PLATFORMS = ("windows", "macos")
-INSTALL_IMAGES = {"togavsu-core", "togavsu-supervisor", "togavsu-laya"}
+INSTALL_IMAGES = {"togavsu-core", "togavsu-supervisor", "togavsu-postgres", "togavsu-caddy", "togavsu-laya"}
 GUIDE_TESTS = {"TestEveryScreenAndAdminTabHasAGuideTopic", "TestHelpIconTopicForEachScreenPath", "TestUIHelp"}
 
 

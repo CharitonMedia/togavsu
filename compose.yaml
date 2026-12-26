@@ -1,8 +1,14 @@
 name: togavsu
 
 services:
+  # bootstrap, postgres and dbinit run the Togavsu Postgres image (deploy/postgres/Dockerfile):
+  # PostgreSQL 17 on Ubuntu 26.04. A source install builds it here; a release pins the
+  # published togavsu-postgres image by tag and digest.
   bootstrap:
-    image: postgres:17
+    build:
+      context: .
+      dockerfile: deploy/postgres/Dockerfile
+    image: togavsu-postgres:local
     user: "0"
     environment:
       TOGAVSU_DOMAIN: ${TOGAVSU_DOMAIN:-localhost}
@@ -19,7 +25,10 @@ services:
 
   postgres:
     networks: [default, modules]
-    image: postgres:17
+    build:
+      context: .
+      dockerfile: deploy/postgres/Dockerfile
+    image: togavsu-postgres:local
     # Module work that changes both the core and a module schema commits with two-phase
     # commit, so prepared transactions are on. Both settings are written here so they
     # stay paired: every connection can hold one prepared transaction.
@@ -43,7 +52,10 @@ services:
 
   dbinit:
     # Creates the core's non-superuser login role on every up; see deploy/postgres/core-role.sh.
-    image: postgres:17
+    build:
+      context: .
+      dockerfile: deploy/postgres/Dockerfile
+    image: togavsu-postgres:local
     entrypoint: ["/bin/sh", "/core-role.sh"]
     volumes:
       - ./deploy/postgres/core-role.sh:/core-role.sh:ro
@@ -84,7 +96,9 @@ services:
 
   caddy:
     # ponytail: root so the alpine entrypoint can read the upstream file and write certificates, ceiling: root on the edge container, upgrade: a non-root entrypoint image, trigger: phase 7 release hardening.
-    image: caddy:2-alpine
+    build:
+      context: ./deploy/caddy
+    image: togavsu-caddy:local
     user: "0"
     ports:
       - "80:80"

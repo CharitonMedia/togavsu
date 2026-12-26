@@ -4,7 +4,7 @@ Chariton Media's Apache-2.0 grant applies to Chariton Media's original Togavsu c
 
 ## Written Offer for Corresponding Source (GPL / LGPL Packages)
 
-Certain OS runtime libraries packaged in the Ubuntu 26.04 base image (`ubuntu:26.04`) that `togavsu-core`, `togavsu-supervisor`, and `togavsu-laya` are all built on, GNU system packages among them, are licensed under the GNU General Public License (GPL) or GNU Lesser General Public License (LGPL). `togavsu-core` also carries `ffmpeg` and `ffprobe`, which its build compiles from FFmpeg's release source under the LGPL, version 2.1 or later, with no GPL or nonfree part enabled (`third-party/ffmpeg/README.md`).
+Certain OS runtime libraries packaged in the Ubuntu 26.04 base image (`ubuntu:26.04`) that `togavsu-core`, `togavsu-supervisor`, `togavsu-postgres`, `togavsu-caddy`, and `togavsu-laya` are all built on, GNU system packages among them, are licensed under the GNU General Public License (GPL) or GNU Lesser General Public License (LGPL). `togavsu-core` also carries `ffmpeg` and `ffprobe`, which its build compiles from FFmpeg's release source under the LGPL, version 2.1 or later, with no GPL or nonfree part enabled (`third-party/ffmpeg/README.md`).
 
 In accordance with those licenses, Chariton Media offers to provide any third party, for a charge no more than the cost of physically performing source distribution, a complete machine-readable copy of the corresponding source code for all GPL/LGPL components distributed in any Togavsu container image. This offer is valid for at least three (3) years from the date of binary distribution and for as long as Chariton Media offers support or updates for the corresponding release.
 
@@ -30,6 +30,15 @@ Each released image embeds its exact installed package inventory at build time u
   - `third-party/cosign/`: Apache-2.0 license, pinned source provenance, and the `go version -m` manifest (`sbom-go.txt`) for Sigstore `cosign v3.1.7`, compiled from `https://github.com/sigstore/cosign/archive/refs/tags/v3.1.7.tar.gz`
   - `source-built.txt`: name, version, source URL, source checksum, and date checked for each program compiled from source (`cosign`)
   - `go/LICENSE`, `go/PATENTS`: Go standard library license and patent grant
+- **`togavsu-postgres`**:
+  - `sbom-packages.txt`: exact `dpkg-query` Ubuntu 26.04 and PostgreSQL 17 package, binary version, architecture, and source-package version inventory (per-package copyright notices remain in `/usr/share/doc/*/copyright`)
+  - `third-party/docker-postgres/LICENSE`, `third-party/docker-postgres/AUTHORS`: MIT license and authors list of the Docker Official Image entrypoint for PostgreSQL (`https://github.com/docker-library/postgres`), which `deploy/postgres/docker-entrypoint.sh` adapts
+  - `third-party/SOURCE-OFFER.md`: this written offer
+- **`togavsu-caddy`**:
+  - `sbom-packages.txt`: exact `dpkg-query` Ubuntu 26.04 package inventory (per-package copyright notices remain in `/usr/share/doc/*/copyright`)
+  - `sbom-go.txt`: exact `go version -m` Go toolchain and module manifest for `/usr/bin/caddy`
+  - `source-built.txt`: name, version, source URL, source checksum, and date checked for Caddy, which is compiled from its source release
+  - `caddy-LICENSE`: Caddy's Apache-2.0 license
 - **`togavsu-laya`** (optional runtime container):
   - `sbom-python.json`: exact CPython interpreter version (Ubuntu 26.04's `python3.14` package, PSF-2.0) plus all installed Python package names, versions, licenses, and homepages (including `torch==2.16.0`, `laya==0.3.26`, `transformers==5.27.1`, `tokenizers==0.23.3`, `safetensors==0.8.0`, and all transitive dependencies)
   - `sbom-packages.txt`: exact `dpkg-query` Ubuntu 26.04 package and source-package version inventory

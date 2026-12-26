@@ -47,7 +47,7 @@ rustup target add wasm32-unknown-unknown    # and trunk 0.21 on PATH
 web/editor/build.sh /tmp/lawcraft /tmp/lawcraft-out
 web/editor/test.sh /tmp/lawcraft
 
-docker run -d --name tgpg -e POSTGRES_PASSWORD=synthetic -e POSTGRES_USER=togavsu -p 55432:5432 postgres:17
+docker run -d --name tgpg -e POSTGRES_PASSWORD=synthetic -e POSTGRES_USER=togavsu -p 55432:5432 postgres:17-alpine
 export TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:synthetic@localhost:55432/postgres?sslmode=disable'
 export TOGAVSU_WORDCRAFT_CLI=/tmp/lawcraft-out/wordcraft-cli TOGAVSU_EDITOR_DIST=/tmp/lawcraft-out/editor
 go test -count=1 ./internal/editor/

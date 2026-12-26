@@ -97,7 +97,7 @@ build_push() { # image, tag, context, dockerfile
   jq -n --arg name "$name" --arg digest "$digest" --arg reg "$REGISTRY" \
     '{name:$name,ref:($reg+"/"+$name+"@"+$digest),digest:$digest}'
 }
-for spec in 'togavsu-core deploy/core.Dockerfile .' 'togavsu-supervisor Dockerfile .' 'togavsu-laya Dockerfile deploy/laya'; do
+for spec in 'togavsu-core deploy/core.Dockerfile .' 'togavsu-supervisor Dockerfile .' 'togavsu-postgres deploy/postgres/Dockerfile .' 'togavsu-caddy Dockerfile deploy/caddy' 'togavsu-laya Dockerfile deploy/laya'; do
   read -r name dockerfile context <<< "$spec"
   build_push "$name" "$tag" "$work/core-source/$context" "$dockerfile" > "$work/image.json"
   jq --slurpfile image "$work/image.json" '. + $image' "$work/core-images.json" > "$work/next.json"
