@@ -8027,7 +8027,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-041
 
-A DOCX opens in the editor, saves as a new version and opens in Word with no repair prompt; a second user sees the edit lock, which frees 5 minutes after the editor closes without saving; New Pleading fills its caption from the matter; the Document editor tab shows commit 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94.
+A DOCX opens in the editor, saves as a new version and opens in Word with no repair prompt; a second user sees the edit lock, which frees 5 minutes after the editor closes without saving; New Pleading fills its caption from the matter; the Document editor tab shows commit 6cf372f75e1fcd95bf190b72827eb41bd2ab4f90.
 
 Phases in scope: 4, 7.
 Full behavior phase: 4.
@@ -8038,7 +8038,7 @@ Pending dependencies: integrate-practice, integrate-finance, editor, integrate-d
 Legacy Doc Tender failures: none.
 Status: pending.
 
-LawCraft commit 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94. A DOCX round-trips through Word with no repair prompt. The lock is visible to the second user and frees 5 minutes after the editor closes without a save. New Pleading fills the caption from the matter.
+LawCraft commit 6cf372f75e1fcd95bf190b72827eb41bd2ab4f90. A DOCX round-trips through Word with no repair prompt. The lock is visible to the second user and frees 5 minutes after the editor closes without a save. New Pleading fills the caption from the matter.
 
 ### Positive
 
@@ -8086,7 +8086,7 @@ Arrange: Admin session.
 
 Action: Open the Document editor tab.
 
-Expect: The tab shows 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94.
+Expect: The tab shows 6cf372f75e1fcd95bf190b72827eb41bd2ab4f90.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
