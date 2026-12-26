@@ -104,7 +104,7 @@ fi
     || { echo "a line of source-built.txt does not have five fields ending in a date" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
   grep -Eq "^ffmpeg	9\.[0-9.]+	https://ffmpeg\.org/releases/ffmpeg-[0-9.]+\.tar\.xz	sha256:[0-9a-f]{64}	" /usr/share/licenses/togavsu/source-built.txt \
     || { echo "source-built.txt has no ffmpeg line" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
-  for built in "Tesseract	5.5.6" "Leptonica	1.87.0" "libpng	1.6.59" "libtiff	4.7.2" "libjpeg-turbo	3.2.2" "zlib	1.4" "Tesseract English data (tessdata_fast eng.traineddata)	4.1.0"; do
+  for built in "Tesseract	5.5.6" "Leptonica	1.87.0" "libpng	1.6.59" "libtiff	4.7.2" "libjpeg-turbo	3.2.2" "zlib	1.4" "Tesseract English data \(tessdata_fast eng\.traineddata\)	4.1.0"; do
     grep -Eq "^$built	https://[^	]+	sha256:[0-9a-f]{64}	" /usr/share/licenses/togavsu/source-built.txt \
       || { echo "source-built.txt has no line for $built" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
   done
