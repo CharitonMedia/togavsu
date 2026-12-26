@@ -93,6 +93,10 @@ func TestTwoPhaseReadyReadsSetting(t *testing.T) {
 	if err := s.TwoPhaseReady(context.Background()); !errors.Is(err, ErrTwoPhaseOff) || err.Error() != TwoPhaseRestartMessage {
 		t.Fatalf("setting 0: %v", err)
 	}
+	// A restart does not fix an install whose compose.yaml lacks the setting.
+	if !strings.Contains(TwoPhaseRestartMessage, "Upgrade an older install in docs/release/INSTALL.md") || strings.Contains(TwoPhaseRestartMessage, "Restart Togavsu") {
+		t.Fatalf("message does not point to the upgrade steps: %s", TwoPhaseRestartMessage)
+	}
 	s.setting = func(context.Context) (string, error) { return "100", nil }
 	if err := s.TwoPhaseReady(context.Background()); err != nil {
 		t.Fatalf("setting 100: %v", err)

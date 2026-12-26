@@ -206,6 +206,11 @@ func (s *Service) noteTwoPhase(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	log.Printf("modules: %s", TwoPhaseRestartMessage)
+	// A notice written by an earlier core told the admin to restart. Give it today's text.
+	if _, err := s.d.DB.ExecContext(ctx, `UPDATE core.notifications SET title = $2, updated_at = $3 WHERE kind = $1 AND title <> $2`,
+		TwoPhaseNoticeKind, TwoPhaseRestartMessage, domain.UnixMicroUTC(s.now())); err != nil {
+		return false, err
+	}
 	admins, err := s.activeAdmins(ctx)
 	if err != nil {
 		return false, err

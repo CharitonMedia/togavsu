@@ -85,7 +85,7 @@ Modules add features such as email, a client portal, and intake. They install fr
 2. Click **Install** on the module you want.
 3. Approve each permission it asks for, then click **Save decisions**. A required permission you decline cancels the install.
 
-The second way is from a file. Use it when the server can't reach the marketplace or the module isn't listed there. Download the module's `<id>.signed.json`, pick it under **Install from a file** on the same tab, and click **Install**. A file signed by anyone other than Chariton Media installs only after you add the maker's public key under **Trusted signing keys**.
+The second way is from a file. Use it when the server can't reach the marketplace or the module isn't listed there. Download the module's `<id>.signed.json`, pick it under **Install from a file** on the same tab, and click **Install**. A file from Chariton Media, or from any maker who has published on the marketplace, installs with no key step: Togavsu gets the maker's key from the marketplace. Only a file from a maker the marketplace doesn't know needs one. Add that maker's public key under **Trusted signing keys** first.
 
 To use a different marketplace, change **Marketplace address** on that tab. A saved address stays through updates.
 
@@ -156,7 +156,7 @@ The supervisor restores the pre-update backup instead when a change has no down 
 
 Administrative > Updates sets the window and has **Pause automatic updates**. The supervisor reads them before each scheduled update, in the firm's time zone, so a change needs no restart. The same tab has **Update now** and the update history. An update an admin starts runs right away, even outside the window or while updates are paused. Nothing else updates outside the window.
 
-The nightly update replaces only the core. To update the supervisor, Caddy, and Postgres, follow the four steps under Module network limits on existing installs, below. Those containers restart for a moment. The firm's data stays in its volumes.
+The nightly update replaces only the core. To update the supervisor, Caddy, and Postgres, follow the steps under Module network limits on existing installs, below. Those containers restart for a moment. The firm's data stays in its volumes.
 
 ### Check a release's signatures
 
@@ -188,7 +188,7 @@ Don't check by tag (`togavsu-core:<tag>`). A tag can move on the registry; Compo
 
 The signed runtime has no trained model files. If your firm already uses Laya, keep a copy of the old Compose files and make sure you have a model your firm is authorized to use. The new runtime cannot use weights baked into an old image.
 
-Update the supervisor and Compose files together before your next core-only update (see [the decision-service upgrade steps below](#upgrade-an-install-that-uses-an-optional-decision-service)). An older supervisor does not attach a replacement core to the private decision-service network. Until that network is present, the core does not send documents to a plaintext Compose alias; it uses the AI tab's categorizing model instead.
+Update the supervisor and Compose files together before your next core-only update (see [Upgrade an older install](#upgrade-an-older-install), below). An older supervisor does not attach a replacement core to the private decision-service network. Until that network is present, the core does not send documents to a plaintext Compose alias; it uses the AI tab's categorizing model instead.
 
 1. Put the authorized model in `laya-models/firm-model/` under your install folder. Keep the model's directory structure intact, including `model.safetensors`, `encoder/` and `tokenizer/`. Do not put client documents or training files in that model folder. Make the files readable by the runtime's container user (UID 65532).
 2. Set `TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/firm-model` in your existing `.env` file without changing the other settings.
@@ -212,13 +212,15 @@ A compatible service can run under a Compose alias starting with `laya`, such as
 
 The service receives `POST /v1/categorize` with JSON fields `name` and `text`. Return HTTP 200 and JSON with a firm `category` key and a numeric `confidence` from 0 to 1. The `model` and `device` fields are optional. An unavailable service, an unknown category or a confidence below the firm's cutoff sends the decision to the categorizing model selected on the AI tab. Use an endpoint your firm authorizes to read document text.
 
-### Upgrade an install that uses an optional decision service
+### Upgrade an older install
+
+Follow these steps on every install whose `compose.yaml` and `deploy/` files come from an earlier release, v1.0.0-alpha.1 included. The nightly update replaces only the core, so those files stay as they were until you replace them. Module installs and updates, module network limits, and the optional decision service all need the new files.
 
 1. Take a backup and schedule a maintenance window with no update or restore running. Record the version the firm is serving. If the firm uses an optional decision service, pause Doc Tender in **Administrative > Doc Tender** before maintenance and keep it paused until you verify that service again. This avoids sending queued files to the AI fallback while the service is offline. Keep a copy of the old install files and keep the existing volumes.
 2. Copy the new release's `compose.yaml` and matching `deploy/` files from the install zip into the existing project folder. [Pull and verify the new images](#check-a-releases-signatures). Make sure the release you copied is not older than the version already serving.
-3. From the same Compose project, run `sh deploy/upgrade/recompose-core.sh` (use WSL on Windows and include your usual Compose project options if you use them). Requests pause during this step. A plain `docker compose up` can start a second core after a nightly update. The maintenance script stops the current serving core even if Compose did not create it, clears Caddy's saved upstream, and starts one Compose core on the new networks. It keeps any supervisor-owned core stopped for diagnosis, along with the backups and all volumes. If it stops with an error, inspect the reported step before starting any other core.
+3. From the same Compose project, run `sh deploy/upgrade/recompose-core.sh` (use WSL on Windows and include your usual Compose project options if you use them). Requests pause during this step. A plain `docker compose up` can start a second core after a nightly update. The maintenance script stops the current serving core even if Compose did not create it, clears Caddy's saved upstream, and starts one Compose core on the new networks. It keeps any supervisor-owned core stopped for diagnosis, along with the backups and all volumes. If it stops with an error, fix the reported step and run the script again. It carries on from where it stopped. Don't start a core any other way.
 4. Open the site and confirm `/api/v1/health` shows the expected version. Future core updates keep the private decision network attached.
-5. An older Laya container can stay running on the old network because it is now optional. If you are keeping Laya, follow [the optional Laya setup steps](#enable-the-optional-laya-runtime) to recreate it on the new network. If you are turning it off, clear the category model address and stop the old container with `docker compose --profile laya stop laya`. Neither step requires deleting the old bridge, your mounted models or any volumes. If Doc Tender was on before maintenance, turn it back on only after the service you are keeping passes its health check, or after you have cleared the optional address and confirmed the desired categorizing model on the AI tab.
+5. v1.0.0-alpha.1 ran a Laya container by default. Laya is optional now, and the new Compose file can't start while that container holds the old network, so the maintenance script stops and removes it. It removes only the container. Your mounted models and every volume stay. If you are keeping Laya, follow [the optional Laya setup steps](#enable-the-optional-laya-runtime) to start it on the new network. If you aren't, clear the category model address. If Doc Tender was on before maintenance, turn it back on only after the service you are keeping passes its health check, or after you have cleared the optional address and confirmed the desired categorizing model on the AI tab.
 
 ### Module network limits on existing installs
 
@@ -228,8 +230,9 @@ To turn the limits on, in this order:
 
 1. Copy the new release's `compose.yaml` and its matching `deploy/` files from the install zip over the old ones. Keep the existing volumes.
 2. Pull and check the new images with [Check a release's signatures](#check-a-releases-signatures) before you start them.
-3. Recreate the supervisor on the new image and module network settings: `docker compose up -d --force-recreate supervisor`
-4. Apply the rest of the new Compose configuration: `docker compose up -d --wait`. This recreates the core on the modules network. Restarting the old core container doesn't add that network.
+3. From the install folder, run `sh deploy/upgrade/recompose-core.sh` (use WSL on Windows and include your usual Compose project options if you use them). Requests pause during this step. The script recreates the supervisor on the new image and module network settings and starts one core on the modules network. Don't use a plain `docker compose up` here: after a nightly update it can start a second core. Restarting the old core container doesn't add the modules network.
+
+These are the first three steps of [Upgrade an older install](#upgrade-an-older-install). Follow that section's remaining steps to check the result.
 
 The core then logs `module_egress=enabled` at startup and clears the admin notice. Later core updates use the new supervisor's module network setup.
 

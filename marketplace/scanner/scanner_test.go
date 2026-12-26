@@ -396,6 +396,33 @@ func TestTokenMinimum(t *testing.T) {
 	}
 }
 
+// clamscan stops a scan after 2 minutes unless told otherwise, which a large image's
+// file system never finishes in. Both scans, the package and the image, run with no
+// time limit.
+func TestClamscanRunsWithNoTimeLimit(t *testing.T) {
+	s := fixture(t, "clean")
+	if result := s.Scan(context.Background(), []byte("pkg"), "local.invalid/test", testDigest); result.Verdict != "clean" {
+		t.Fatalf("scan: %+v", result)
+	}
+	calls, err := os.ReadFile(os.Getenv("CALLS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scans := 0
+	for _, line := range strings.Split(string(calls), "\n") {
+		if !strings.Contains(line, "--no-summary") {
+			continue
+		}
+		scans++
+		if !strings.Contains(" "+line+" ", " --max-scantime=0 ") {
+			t.Errorf("clamscan ran with its default time limit: %s", line)
+		}
+	}
+	if scans != 2 {
+		t.Fatalf("got %d clamscan scans, want the package and the image:\n%s", scans, calls)
+	}
+}
+
 func TestMissingToolIsError(t *testing.T) {
 	s := fixture(t, "clean")
 	s.settings.Crane = filepath.Join(t.TempDir(), "missing-crane")

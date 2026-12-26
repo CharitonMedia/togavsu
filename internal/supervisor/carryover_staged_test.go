@@ -8,7 +8,7 @@ import (
 )
 
 // A database whose max_prepared_transactions is too low for the job's steps refuses
-// the job before any core stops, with the restart message, and the items stay pending.
+// the job before any core stops, with the message that points to the upgrade steps, and the items stay pending.
 func TestCarryRestartNeededRefusesBeforeStopping(t *testing.T) {
 	c, db, _, order := testCarryover(t)
 	db.readyErr = ErrCarryRestartNeeded
@@ -20,7 +20,7 @@ func TestCarryRestartNeededRefusesBeforeStopping(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := c.Job(carryTestSet, job.ID)
-	if got.Status != "failed" || got.Error != "The database needs a restart to finish a setting Togavsu uses to bring back module records safely. Restart Togavsu, then bring these back again." {
+	if got.Status != "failed" || got.Error != ErrCarryRestartNeeded.Error() || !strings.Contains(got.Error, "Upgrade an older install in docs/release/INSTALL.md") || strings.Contains(got.Error, "Restart Togavsu") {
 		t.Fatalf("%+v", got)
 	}
 	if containsStep(*order, "stop:core-1") || containsStep(*order, "apply") || len(got.Stopped) != 0 {

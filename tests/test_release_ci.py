@@ -451,19 +451,25 @@ class NonDemoHealth(unittest.TestCase):
 
 
 class UpdaterAcceptanceImages(unittest.TestCase):
-    def test_recompose_stops_only_a_running_member_of_the_exact_project_network(self):
-        with tempfile.TemporaryDirectory() as directory:
-            tools = Path(directory)
-            docker = tools / "docker"
-            _exe(docker, """printf '%s\\n' "$*" >> "$TEST_DOCKER_LOG"
+    RECOMPOSE_DOCKER = """printf '%s\\n' "$*" >> "$TEST_DOCKER_LOG"
+state() { if [ -f "$TEST_STATE" ]; then cat "$TEST_STATE"; elif [ "$TEST_SCENARIO" = no_core ]; then echo stopped; else echo serving; fi; }
 case "$1" in
   compose)
     shift 3
     case "$1" in
       ps) if [ "$4" = caddy ]; then echo ca00; else echo ca01; fi;;
       stop) :;;
-      run) test "$(cat "$TEST_STATE")" = stopped;;
-      up) echo replaced > "$TEST_STATE";;
+      run) test "$(state)" = stopped;;
+      up)
+        test "$(state)" = stopped || exit 2
+        # Compose can't remove the old network while the old Laya container is on it.
+        case "$TEST_SCENARIO" in *laya*) test -f "$TEST_STATE.laya-removed" || exit 3;; esac
+        case "$TEST_SCENARIO" in up_fails_once*) first=1;; *) first=;; esac
+        if [ -n "$first" ] && [ ! -f "$TEST_STATE.up-failed" ]; then
+          touch "$TEST_STATE.up-failed"
+          exit 4
+        fi
+        echo replaced > "$TEST_STATE";;
       *) exit 2;;
     esac;;
   network)
@@ -472,47 +478,116 @@ case "$1" in
       *com.docker.compose.project*) test "$5" = dea0 && echo fixture/default;;
       *Containers*)
         test "$5" = dea0 || exit 2
-        if [ -f "$TEST_STATE" ]; then
-          case "$(cat "$TEST_STATE")" in replaced) echo ca01;; stopped) echo ca00;; esac
-        else
-          echo ca00
-          echo aaa0
-        fi;;
+        case "$(state)" in
+          replaced) echo ca01;;
+          stopped) echo ca00; if [ "$TEST_SCENARIO" = no_core ]; then echo aaa0; fi;;
+          *) echo ca00; echo aaa0; if [ "$TEST_SCENARIO" = two_cores ]; then echo aaa1; fi;;
+        esac;;
       *) exit 2;;
     esac;;
   inspect)
     case "$4" in
       ca00) case "$3" in *project*) echo fixture;; esac;;
-      aaa0) if [ "$TEST_SCENARIO" = active ]; then echo core; fi;;
+      aaa0|aaa1) case "$TEST_SCENARIO" in no_core) :;; *) echo core;; esac;;
       ca01) if [ "$3" = '{{.Id}}' ]; then echo ca01; else echo core; fi;;
+      # Another firm's Laya that a loose filter matched.
+      bbb0) case "$3" in *compose.service*) echo other/laya;; *) exit 2;; esac;;
+      1a7a) case "$3" in *compose.service*) echo fixture/laya;; *) echo fixture_category_model;; esac;;
+      1a7b) case "$3" in *compose.service*) echo fixture/laya;; *) echo fixture_decision_private;; esac;;
       *) exit 2;;
     esac;;
-  # Simulate a loose daemon-wide name filter matching a different firm's core.
-  ps) echo bbb0;;
-  stop) test "$2" = aaa0 && echo stopped > "$TEST_STATE";;
+  ps)
+    case "$*" in
+      *label=com.docker.compose.project=fixture*label=com.docker.compose.service=laya*) :;;
+      *) exit 2;;
+    esac
+    echo bbb0
+    case "$TEST_SCENARIO" in *laya*)
+      if [ ! -f "$TEST_STATE.laya-removed" ]; then echo 1a7a; fi
+      echo 1a7b;;
+    esac;;
+  stop)
+    case "$2" in
+      aaa0) echo stopped > "$TEST_STATE";;
+      1a7a) :;;
+      *) exit 2;;
+    esac;;
+  rm) test "$2" = 1a7a && test "$#" = 2 && touch "$TEST_STATE.laya-removed";;
   *) exit 2;;
 esac
-""")
-            for scenario in ("active", "other_project_only"):
+"""
+
+    def recompose(self, tools, scenario):
+        log = tools / f"{scenario}.log"
+        result = subprocess.run(
+            ["sh", "deploy/upgrade/recompose-core.sh", "-p", "fixture"],
+            cwd=ROOT, capture_output=True, text=True,
+            env=dict(os.environ, DOCKER=str(tools / "docker"), TEST_DOCKER_LOG=str(log),
+                     TEST_STATE=str(tools / f"{scenario}.state"), TEST_SCENARIO=scenario),
+        )
+        return result, log.read_text().splitlines()
+
+    def test_recompose_stops_only_a_running_member_of_the_exact_project_network(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            _exe(tools / "docker", self.RECOMPOSE_DOCKER)
+            for scenario in ("active", "two_cores"):
                 with self.subTest(scenario=scenario):
-                    log = tools / f"{scenario}.log"
-                    result = subprocess.run(
-                        ["sh", "deploy/upgrade/recompose-core.sh", "-p", "fixture"],
-                        cwd=ROOT, capture_output=True, text=True,
-                        env=dict(os.environ, DOCKER=str(docker), TEST_DOCKER_LOG=str(log),
-                                 TEST_STATE=str(tools / f"{scenario}.state"), TEST_SCENARIO=scenario),
-                    )
-                    calls = log.read_text()
-                    self.assertIn("dea0", calls)
-                    self.assertNotIn("bbb0", calls)
+                    result, calls = self.recompose(tools, scenario)
+                    self.assertTrue(any("dea0" in call for call in calls))
+                    # Another firm's container is read, never stopped or removed.
+                    self.assertNotIn("stop bbb0", calls)
+                    self.assertNotIn("rm bbb0", calls)
                     if scenario == "active":
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                        self.assertIn("stop aaa0", calls.splitlines())
+                        self.assertIn("stop aaa0", calls)
                         self.assertIn("Only the Compose core is running", result.stdout)
+                        self.assertFalse([call for call in calls if call.startswith("rm ")])
                     else:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn("no changes made", result.stderr)
-                        self.assertNotIn("stop", calls)
+                        self.assertFalse([call for call in calls if "stop" in call or call.startswith("rm ")])
+
+    def test_recompose_removes_the_first_releases_laya_container_before_the_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            _exe(tools / "docker", self.RECOMPOSE_DOCKER)
+            result, calls = self.recompose(tools, "legacy_laya")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Only the Compose core is running", result.stdout)
+            self.assertIn("Removed the old Laya container 1a7a", result.stdout)
+            up = next(i for i, call in enumerate(calls) if " up " in call)
+            self.assertLess(calls.index("stop aaa0"), calls.index("stop 1a7a"))
+            self.assertLess(calls.index("stop 1a7a"), calls.index("rm 1a7a"))
+            self.assertLess(calls.index("rm 1a7a"), up)
+            # A Laya container already on the new network, and another firm's, stay.
+            self.assertEqual([call for call in calls if call.startswith("rm ")], ["rm 1a7a"])
+            self.assertFalse([call for call in calls if call.startswith("stop ") and call not in ("stop aaa0", "stop 1a7a")])
+            # No volume and no network is removed.
+            self.assertFalse([call for call in calls if "volume" in call or "-v" in call.split() or "down" in call.split()
+                              or call.startswith("network rm")])
+
+    def test_recompose_runs_again_after_stopping_partway(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            _exe(tools / "docker", self.RECOMPOSE_DOCKER)
+            for scenario in ("up_fails_once", "up_fails_once_with_laya"):
+                with self.subTest(scenario=scenario):
+                    first, calls = self.recompose(tools, scenario)
+                    self.assertNotEqual(first.returncode, 0)
+                    self.assertIn("stop aaa0", calls)
+                    again, calls = self.recompose(tools, scenario)
+                    self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+                    self.assertIn("Continuing the maintenance start", again.stdout)
+                    self.assertIn("Only the Compose core is running", again.stdout)
+                    # The core stopped once, in the first run.
+                    self.assertEqual(calls.count("stop aaa0"), 1)
+                    self.assertEqual(sum(1 for call in calls if " up " in call), 2)
+            # With no core running, a member of the network that is not a core stays up.
+            result, calls = self.recompose(tools, "no_core")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Continuing the maintenance start", result.stdout)
+            self.assertNotIn("stop aaa0", calls)
 
     def test_each_project_uses_its_own_builds_in_compose_and_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
