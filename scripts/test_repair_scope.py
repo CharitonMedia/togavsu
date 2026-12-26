@@ -104,6 +104,40 @@ class RepairScope(unittest.TestCase):
                 diff.return_value = line
                 self.assertTrue(scope['recursive'](['internal/calendar/event.go']))
 
+    def test_html_role_attributes_ignore_spacing_and_quoting(self):
+        with patch('subprocess.check_output') as diff:
+            for line in (b'+ <div role="status">Saved</div>',
+                         b'+ <div role = "status">Saved</div>',
+                         b'+ <div role=status>Saved</div>',
+                         b"+ <p role = 'alert'>Invalid date</p>",
+                         b"+ <nav class=\"x\" role = 'navigation'>Menu</nav>",
+                         b'+   role = "status"',
+                         b'+   role="alert">'):
+                diff.return_value = line
+                self.assertFalse(scope['recursive'](['internal/calendar/event.go']), line)
+                self.assertFalse(scope['recursive'](['web/templates/calendar.html']), line)
+
+    def test_authorization_role_predicates_ignore_spacing(self):
+        with patch('subprocess.check_output') as diff:
+            for line in (b"- WHERE role='staff'\n+ WHERE role='admin'",
+                         b"+ WHERE role = 'admin'",
+                         b"+ AND u.role='staff'",
+                         b"+ role=='client'",
+                         b"+ role!='admin'",
+                         b'+ if actor.Role == "client" {',
+                         b'+ role:="staff"',
+                         b'+ role=="admin"',
+                         b'+ {{if eq .Role "admin"}}',
+                         b'+ RequireRole(actor)',
+                         b'+ HasRole(user)',
+                         b'+ user_role = actor_role',
+                         b'+ role_id := 1'):
+                diff.return_value = line
+                self.assertTrue(scope['recursive'](['internal/core/page.go']), line)
+            diff.return_value = b'+ <div role="status">{{if eq .Role "admin"}}Admin{{end}}</div>'
+            self.assertTrue(scope['recursive'](['web/templates/calendar.html']))
+            self.assertTrue(scope['recursive'](['internal/calendar/event.go']))
+
     def test_matrix_shard_numbers_match_total(self):
         text = (ROOT / '.github/workflows/product-ci.yml').read_text()
         block = text.split('\n  core-go:', 1)[1].split('\n    services:', 1)[0]
