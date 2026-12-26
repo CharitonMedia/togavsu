@@ -77,6 +77,57 @@ RUN url="https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
        "$FFMPEG_VERSION" "$url" "$FFMPEG_SHA256" "$FFMPEG_CONFIGURE" > /out/licenses/BUILD.txt \
     && printf 'ffmpeg\t%s\t%s\tsha256:%s\t%s\n' "$FFMPEG_VERSION" "$url" "$FFMPEG_SHA256" "$FFMPEG_CHECKED" > /out/source-built.txt
 
+# Tesseract, Doc Tender's second reader of scanned pages and photos (PRD 8.21), compiled
+# from source with the image libraries it reads through: zlib, libjpeg-turbo, libpng,
+# libtiff and Leptonica, all static inside the one program (deploy/core/build-tesseract.sh).
+# The pins are the ones the PDF module builds its own Tesseract from
+# (raio/installer/PINS.linux-x64.env in CharitonMedia/togavsu-pdf); move them together
+# with that file. OCR_CHECKED is the day each pin was last checked against its project's
+# releases and security notices. The English data decides how a page reads (another
+# eng.traineddata once left the synthetic scan's page 1 at agreement 0.692), so it stays
+# pinned by checksum: a changed file fails the build instead of silently moving real
+# pages to review.
+FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c AS tesseract
+ARG TESSERACT_VERSION=5.5.6
+ARG TESSERACT_URL=https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.6.tar.gz
+ARG TESSERACT_SHA256=0344a7f4dee60cb59aa3898537db71e704657e7ed5d1ab3d4abf21f15c8a6cdd
+ARG LEPTONICA_VERSION=1.87.0
+ARG LEPTONICA_URL=https://github.com/DanBloomberg/leptonica/releases/download/1.87.0/leptonica-1.87.0.tar.gz
+ARG LEPTONICA_SHA256=c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7
+ARG LIBPNG_VERSION=1.6.59
+ARG LIBPNG_URL=https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz
+ARG LIBPNG_SHA256=d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389
+ARG LIBTIFF_VERSION=4.7.2
+ARG LIBTIFF_URL=https://download.osgeo.org/libtiff/tiff-4.7.2.tar.gz
+ARG LIBTIFF_SHA256=672bd7d10aee4606171afb864f3570b83340f6a33e2c186dc0512f7145ffdf6a
+ARG LIBJPEG_TURBO_VERSION=3.2.2
+ARG LIBJPEG_TURBO_URL=https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.2/libjpeg-turbo-3.2.2.tar.gz
+ARG LIBJPEG_TURBO_SHA256=6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a
+ARG ZLIB_VERSION=1.4
+ARG ZLIB_URL=https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz
+ARG ZLIB_SHA256=02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
+ARG TESSDATA_ENG_VERSION=4.1.0
+ARG TESSDATA_ENG_URL=https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata
+ARG TESSDATA_ENG_SHA256=7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+ARG TESSDATA_LICENSE_URL=https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/LICENSE
+ARG TESSDATA_LICENSE_SHA256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+ARG OCR_CHECKED=2026-12-26
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+       autoconf automake binutils build-essential ca-certificates cmake curl file libtool nasm pkgconf xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+COPY deploy/core/build-tesseract.sh /build-tesseract.sh
+RUN CHECKED="$OCR_CHECKED" \
+    TESSERACT_VERSION="$TESSERACT_VERSION" TESSERACT_URL="$TESSERACT_URL" TESSERACT_SHA256="$TESSERACT_SHA256" \
+    LEPTONICA_VERSION="$LEPTONICA_VERSION" LEPTONICA_URL="$LEPTONICA_URL" LEPTONICA_SHA256="$LEPTONICA_SHA256" \
+    LIBPNG_VERSION="$LIBPNG_VERSION" LIBPNG_URL="$LIBPNG_URL" LIBPNG_SHA256="$LIBPNG_SHA256" \
+    LIBTIFF_VERSION="$LIBTIFF_VERSION" LIBTIFF_URL="$LIBTIFF_URL" LIBTIFF_SHA256="$LIBTIFF_SHA256" \
+    LIBJPEG_TURBO_VERSION="$LIBJPEG_TURBO_VERSION" LIBJPEG_TURBO_URL="$LIBJPEG_TURBO_URL" LIBJPEG_TURBO_SHA256="$LIBJPEG_TURBO_SHA256" \
+    ZLIB_VERSION="$ZLIB_VERSION" ZLIB_URL="$ZLIB_URL" ZLIB_SHA256="$ZLIB_SHA256" \
+    TESSDATA_ENG_VERSION="$TESSDATA_ENG_VERSION" TESSDATA_ENG_URL="$TESSDATA_ENG_URL" TESSDATA_ENG_SHA256="$TESSDATA_ENG_SHA256" \
+    TESSDATA_LICENSE_URL="$TESSDATA_LICENSE_URL" TESSDATA_LICENSE_SHA256="$TESSDATA_LICENSE_SHA256" \
+    sh /build-tesseract.sh
+
 # The LawCraft pin alone. defaults.go changes often for other reasons; the editor stage
 # copies only this one-line file, and BuildKit caches a copy by its content, so LawCraft
 # rebuilds only when the pin itself moves.
@@ -144,23 +195,26 @@ RUN WORDCRAFT_CLI_TARGET="$(rustc -vV | sed -n 's/^host: //p')" sh /src/web/edit
     && test -s /out/wordcraft-cli-static-libs.txt
 
 FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c AS core-runtime
-# Tesseract is Doc Tender's second reader of scanned pages and photos (PRD 8.21). The
-# engine and its English data are Ubuntu's packages, pinned: the data decides how a page
-# reads (Alpine's eng.traineddata, not the engine version, left the synthetic scan's
-# page 1 at agreement 0.692), so a changed file fails the build here instead of silently
-# moving real pages to review. libdav1d and zlib are what the image's own ffmpeg links.
 # Every package is brought up to date, and pebble, which nothing in Togavsu runs, is
-# taken out of the base.
-ARG TESSERACT_VERSION=5.5.0-1build1
-ARG TESSERACT_ENG_VERSION=1:4.1.0-2build1
-ARG TESSERACT_ENG_SHA256=7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+# taken out of the base. libdav1d and zlib are what the image's own ffmpeg links, and
+# the C++ and GCC runtimes what its own Tesseract links; all four are Ubuntu packages.
+# No Tesseract, Leptonica, libpng, libtiff or libjpeg package is installed.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates libdav1d7 zlib1g \
-       "tesseract-ocr=$TESSERACT_VERSION" "tesseract-ocr-eng=$TESSERACT_ENG_VERSION" \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates libdav1d7 libgcc-s1 libstdc++6 zlib1g \
     && rm -rf /var/lib/apt/lists/* \
-    && rm -f /usr/bin/pebble \
-    && echo "$TESSERACT_ENG_SHA256  /usr/share/tesseract-ocr/5/tessdata/eng.traineddata" | sha256sum -c -
+    && rm -f /usr/bin/pebble
+# Tesseract from the tesseract stage, with its configs and the pinned English data at
+# the place the program was built to look, /usr/local/share/tessdata. It must load
+# nothing but the C and C++ runtimes.
+ARG TESSERACT_ENG_SHA256=7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+COPY --from=tesseract /out/tesseract/bin/tesseract /usr/local/bin/tesseract
+COPY --from=tesseract /out/tesseract/share/tessdata /usr/local/share/tessdata
+RUN echo "$TESSERACT_ENG_SHA256  /usr/local/share/tessdata/eng.traineddata" | sha256sum -c - \
+    && tesseract --version \
+    && tesseract --list-langs | grep -Fxq eng \
+    && if ldd /usr/local/bin/tesseract | grep -E "not found|libtesseract|liblept|libpng|libtiff|libjpeg|libz\."; then exit 1; fi \
+    && if dpkg-query -W -f='${binary:Package}\n' | grep -E '^(tesseract|libtesseract|libleptonica|libpng|libtiff|libjpeg)'; then exit 1; fi
 # The core's data volume (core.DataDir): a new named volume takes this directory's
 # owner, so the non-root core can write upload staging and the local-disk file store.
 RUN install -d -o 65532 -g 65532 -m 0700 /var/lib/togavsu-core
@@ -178,9 +232,11 @@ RUN dpkg-query -W -f='${binary:Package}\t${Version}\t${Architecture}\t${source:P
 # security notices were last checked against that version. The core binary's Go modules
 # are in sbom-go.txt and LawCraft's crates in third-party/lawcraft/.
 COPY --from=ffmpeg /out/licenses/ /usr/share/licenses/togavsu/third-party/ffmpeg/
+COPY --from=tesseract /out/licenses/ /usr/share/licenses/togavsu/third-party/ocr/
 RUN --mount=type=bind,from=ffmpeg,source=/out/source-built.txt,target=/in/ffmpeg.txt \
+    --mount=type=bind,from=tesseract,source=/out/source-built.txt,target=/in/tesseract.txt \
     --mount=type=bind,from=editor,source=/source-built.txt,target=/in/lawcraft.txt \
-    cat /in/ffmpeg.txt /in/lawcraft.txt > /usr/share/licenses/togavsu/source-built.txt
+    cat /in/ffmpeg.txt /in/tesseract.txt /in/lawcraft.txt > /usr/share/licenses/togavsu/source-built.txt
 # The core binary embeds the Noto fonts invoice and report PDFs print with
 # (internal/pdffont). The SIL Open Font License asks every copy to carry its terms and
 # the fonts' copyright notice, so the image ships the full text beside the binary.

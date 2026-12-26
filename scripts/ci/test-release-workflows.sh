@@ -51,6 +51,16 @@ grep -Fq 'COPY --from=ffmpeg /out/licenses/ /usr/share/licenses/togavsu/third-pa
 grep -Fq -- '--disable-network --disable-doc --disable-ffplay --disable-avdevice --disable-autodetect --enable-zlib --enable-libdav1d' "$root/deploy/core.Dockerfile"
 ! grep -Eq -- '--enable-(gpl|nonfree|version3)|--disable-everything' "$root/deploy/core.Dockerfile" || exit 1
 test -s "$root/third-party/ffmpeg/README.md"
+# Tesseract and its image libraries are built from the PDF module's pins, not installed.
+for pin in 'TESSERACT_VERSION=5.5.6' 'LEPTONICA_VERSION=1.87.0' 'LIBPNG_VERSION=1.6.59' 'LIBTIFF_VERSION=4.7.2' \
+  'LIBJPEG_TURBO_VERSION=3.2.2' 'ZLIB_VERSION=1.4' \
+  'TESSDATA_ENG_SHA256=7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'; do
+  grep -Fxq "ARG $pin" "$root/deploy/core.Dockerfile"
+done
+! grep -Eq 'tesseract-ocr=|tesseract-ocr-eng|libtesseract|libleptonica|lib(png|tiff|jpeg)[0-9a-z.-]*-dev' "$root/deploy/core.Dockerfile" || exit 1
+grep -Fq 'COPY --from=tesseract /out/licenses/ /usr/share/licenses/togavsu/third-party/ocr/' "$root/deploy/core.Dockerfile"
+test -s "$root/deploy/core/build-tesseract.sh"
+test -s "$root/third-party/ocr/README.md"
 grep -Fxq 'FROM scratch' "$root/examples/matter-clock/Dockerfile"
 grep -Fxq 'USER 65532:65532' "$root/examples/matter-clock/Dockerfile"
 grep -Fq 'SOURCE-OFFER.md' "$root/Dockerfile"

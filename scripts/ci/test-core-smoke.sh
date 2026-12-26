@@ -11,7 +11,7 @@ if ! "$docker" image inspect togavsu-core:local >/dev/null 2>&1; then
   exit 1
 fi
 # The image is Ubuntu 26.04 and ships LawCraft (core.WordcraftCLI, core.EditorDist),
-# pinned Tesseract, its own LGPL build of ffmpeg and ffprobe, and exact-image SBOM,
+# its own builds of Tesseract and of LGPL ffmpeg and ffprobe, and exact-image SBOM,
 # notices, and corresponding-source provenance.
 "$docker" run --rm --user 65532:65532 --entrypoint /bin/sh togavsu-core:local -c '
   set -eu
@@ -21,10 +21,21 @@ fi
   . /etc/os-release
   test "$ID" = ubuntu && test "$VERSION_ID" = 26.04
   test ! -e /usr/bin/pebble
-  tesseract --version 2>&1 | head -1 | grep -qx "tesseract 5.5.0"
-  test "$(dpkg-query -W -f "\${Version}" tesseract-ocr)" = 5.5.0-1build1
-  test "$(dpkg-query -W -f "\${Version}" tesseract-ocr-eng)" = 1:4.1.0-2build1
-  echo "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  /usr/share/tesseract-ocr/5/tessdata/eng.traineddata" | sha256sum -c - >/dev/null
+  tesseract --version 2>&1 | head -1 | grep -qx "tesseract 5.5.6" || { echo "tesseract is not 5.5.6" >&2; tesseract --version >&2; exit 1; }
+  tesseract --version 2>&1 | grep -q "leptonica-1.87.0" || { echo "tesseract was not built with Leptonica 1.87.0" >&2; exit 1; }
+  for lib in "libpng 1.6.59" "libtiff 4.7.2" "libjpeg-turbo 3.2.2" "zlib 1.4"; do
+    tesseract --version 2>&1 | grep -Fq "$lib" || { echo "tesseract was not built with $lib" >&2; tesseract --version >&2; exit 1; }
+  done
+  tesseract --list-langs | grep -qx eng || { echo "tesseract has no English data" >&2; exit 1; }
+  # Tesseract and its image libraries are built by the image: none is an Ubuntu package,
+  # and the program loads only the C and C++ runtimes.
+  if dpkg-query -W -f "\${binary:Package}\n" | grep -E "^(tesseract|libtesseract|libleptonica|libpng|libtiff|libjpeg)"; then
+    echo "an Ubuntu OCR package is installed" >&2; exit 1
+  fi
+  if ldd /usr/local/bin/tesseract | grep -Ev "linux-vdso|libstdc\+\+\.so\.6|libm\.so\.6|libgcc_s\.so\.1|libc\.so\.6|ld-linux"; then
+    echo "tesseract loads a library other than the C and C++ runtimes" >&2; exit 1
+  fi
+  echo "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  /usr/local/share/tessdata/eng.traineddata" | sha256sum -c - >/dev/null
   for f in \
     /usr/share/licenses/togavsu/LICENSE \
     /usr/share/licenses/togavsu/NOTICE \
@@ -40,6 +51,15 @@ fi
     /usr/share/licenses/togavsu/third-party/ffmpeg/BUILD.txt \
     /usr/share/licenses/togavsu/third-party/ffmpeg/COPYING.LGPLv2.1 \
     /usr/share/licenses/togavsu/third-party/ffmpeg/LICENSE.md \
+    /usr/share/licenses/togavsu/third-party/ocr/README.md \
+    /usr/share/licenses/togavsu/third-party/ocr/tesseract/LICENSE \
+    /usr/share/licenses/togavsu/third-party/ocr/leptonica/leptonica-license.txt \
+    /usr/share/licenses/togavsu/third-party/ocr/libpng/LICENSE \
+    /usr/share/licenses/togavsu/third-party/ocr/libtiff/LICENSE.md \
+    /usr/share/licenses/togavsu/third-party/ocr/libjpeg-turbo/LICENSE.md \
+    /usr/share/licenses/togavsu/third-party/ocr/libjpeg-turbo/README.ijg \
+    /usr/share/licenses/togavsu/third-party/ocr/zlib/LICENSE \
+    /usr/share/licenses/togavsu/third-party/ocr/tessdata/LICENSE \
     /usr/share/licenses/togavsu/third-party/lawcraft/Cargo.lock \
     /usr/share/licenses/togavsu/third-party/lawcraft/sbom-wordcraft-cli.txt \
     /usr/share/licenses/togavsu/third-party/lawcraft/sbom-togavsu-editor.txt \
@@ -57,7 +77,7 @@ fi
   done
   ls /usr/share/licenses/togavsu/web/*-LICENSE.txt >/dev/null
   grep -Fq "github.com/CharitonMedia/togavsu" /usr/share/licenses/togavsu/sbom-go.txt
-  grep -Fq "tesseract-ocr" /usr/share/licenses/togavsu/sbom-packages.txt
+  grep -Fq "libstdc++6" /usr/share/licenses/togavsu/sbom-packages.txt
   grep -Fq "libdav1d" /usr/share/licenses/togavsu/sbom-packages.txt
   # ffmpeg is built by the image, not installed as a package: LGPL, with the decoders and
   # demuxers the media reader in Doc Tender needs, and five fields a line in source-built.txt.
@@ -84,6 +104,10 @@ fi
     || { echo "a line of source-built.txt does not have five fields ending in a date" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
   grep -Eq "^ffmpeg	9\.[0-9.]+	https://ffmpeg\.org/releases/ffmpeg-[0-9.]+\.tar\.xz	sha256:[0-9a-f]{64}	" /usr/share/licenses/togavsu/source-built.txt \
     || { echo "source-built.txt has no ffmpeg line" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
+  for built in "Tesseract	5.5.6" "Leptonica	1.87.0" "libpng	1.6.59" "libtiff	4.7.2" "libjpeg-turbo	3.2.2" "zlib	1.4" "Tesseract English data (tessdata_fast eng.traineddata)	4.1.0"; do
+    grep -Eq "^$built	https://[^	]+	sha256:[0-9a-f]{64}	" /usr/share/licenses/togavsu/source-built.txt \
+      || { echo "source-built.txt has no line for $built" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
+  done
   grep -Eq "^LawCraft [^	]*	[0-9a-f]{40}	https://github\.com/CharitonMedia/LawCraft	git-commit:[0-9a-f]{40}	" /usr/share/licenses/togavsu/source-built.txt \
     || { echo "source-built.txt has no LawCraft line" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
   grep -Fq "wordcraft-cli" /usr/share/licenses/togavsu/third-party/lawcraft/sbom-wordcraft-cli.txt
