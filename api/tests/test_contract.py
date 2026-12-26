@@ -1147,7 +1147,7 @@ class ContractTest(unittest.TestCase):
         editor = self.spec["components"]["schemas"]["EditorInfo"]
         self.assertEqual(
             editor["properties"]["commit"]["const"],
-            "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94",
+            "6cf372f75e1fcd95bf190b72827eb41bd2ab4f90",
         )
 
     def test_naming_refuses_a_status_token(self):

@@ -376,7 +376,7 @@ func TestPGNewPleadingFollowsTheMatter(t *testing.T) {
 func TestPGDocumentEditorTabShowsThePinnedCommit(t *testing.T) {
 	e := newEnv(t)
 	got, err := e.reg.Get(e.ctx, "editor.lawcraft_commit")
-	if err != nil || got != "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94" {
+	if err != nil || got != "6cf372f75e1fcd95bf190b72827eb41bd2ab4f90" {
 		t.Fatalf("editor.lawcraft_commit = %q, %v", got, err)
 	}
 	var found bool

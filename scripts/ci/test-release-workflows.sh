@@ -21,14 +21,42 @@ printf 'HOLD: synthetic test\n' > "$work/LICENSE-DISTRIBUTION-HOLD"
 ! sh "$work/check-distribution-hold.sh" >"$work/synthetic-hold.log" 2>&1 || exit 1
 grep -Fq 'HOLD:' "$work/synthetic-hold.log"
 rm -f "$work/LICENSE-DISTRIBUTION-HOLD"
-for pair in 'deploy/core.Dockerfile build'; do
-  read -r file stage <<< "$pair"
-  grep -Fxq 'FROM golang:1.27-bookworm AS distribution-check' "$root/$file"
-  grep -Fq 'if [ "$TOGAVSU_VERSION" != dev ]; then sh /release/check-distribution-hold.sh; fi' "$root/$file"
-  grep -Fxq "FROM distribution-check AS $stage" "$root/$file"
-  grep -Fq '/usr/share/licenses/togavsu/sbom-go.txt' "$root/$file"
-  grep -Fq '/usr/share/licenses/togavsu/sbom-packages.txt' "$root/$file"
+# The core image: the distribution hold check runs in an Ubuntu 26.04 stage the Go build
+# starts from, and the package inventory is sbom-packages.txt.
+grep -Fxq 'FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c AS distribution-check' "$root/deploy/core.Dockerfile"
+grep -Fq 'if [ "$TOGAVSU_VERSION" != dev ]; then sh /release/check-distribution-hold.sh; fi' "$root/deploy/core.Dockerfile"
+grep -Fxq 'FROM distribution-check AS build' "$root/deploy/core.Dockerfile"
+grep -Fq '/usr/share/licenses/togavsu/sbom-go.txt' "$root/deploy/core.Dockerfile"
+grep -Fq '/usr/share/licenses/togavsu/sbom-packages.txt' "$root/deploy/core.Dockerfile"
+! grep -Fq 'sbom-debian' "$root/deploy/core.Dockerfile" || exit 1
+# No Debian stage, the pinned Go tarball, and ffmpeg built from source.
+! grep -Eiq '^FROM .*(debian|bookworm|trixie|slim|golang:|rust:|distroless)' "$root/deploy/core.Dockerfile" "$root/deploy/core-test.Dockerfile" "$root/examples/matter-clock/Dockerfile" || exit 1
+for file in deploy/core.Dockerfile deploy/core-test.Dockerfile examples/matter-clock/Dockerfile; do
+  grep -Fq 'ARG GO_VERSION=1.27.5' "$root/$file"
+  grep -Fq 'ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91' "$root/$file"
+  grep -Fq 'ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb' "$root/$file"
+  grep -Fq 'GOTOOLCHAIN=local' "$root/$file"
 done
+grep -Fq 'apt-get upgrade -y' "$root/deploy/core.Dockerfile"
+grep -Fq 'rm -f /usr/bin/pebble' "$root/deploy/core.Dockerfile"
+grep -Fq '/usr/share/licenses/togavsu/source-built.txt' "$root/deploy/core.Dockerfile"
+grep -Fq '/out/wordcraft-cli-static-libs.txt' "$root/deploy/core.Dockerfile"
+grep -Fq 'COPY --from=ffmpeg /out/licenses/ /usr/share/licenses/togavsu/third-party/ffmpeg/' "$root/deploy/core.Dockerfile"
+grep -Fq -- '--disable-network --disable-doc --disable-ffplay --disable-avdevice --disable-autodetect --enable-zlib --enable-libdav1d' "$root/deploy/core.Dockerfile"
+! grep -Eq -- '--enable-(gpl|nonfree|version3)|--disable-everything' "$root/deploy/core.Dockerfile" || exit 1
+test -s "$root/third-party/ffmpeg/README.md"
+# Tesseract and its image libraries are built from the PDF module's pins, not installed.
+for pin in 'TESSERACT_VERSION=5.5.6' 'LEPTONICA_VERSION=1.87.0' 'LIBPNG_VERSION=1.6.59' 'LIBTIFF_VERSION=4.7.2' \
+  'LIBJPEG_TURBO_VERSION=3.2.2' 'ZLIB_VERSION=1.4' \
+  'TESSDATA_ENG_SHA256=7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'; do
+  grep -Fxq "ARG $pin" "$root/deploy/core.Dockerfile"
+done
+! grep -Eq 'tesseract-ocr=|tesseract-ocr-eng|libtesseract5|libleptonica[0-9]|lib(png|tiff|jpeg)[0-9a-z.-]*-dev' "$root/deploy/core.Dockerfile" || exit 1
+grep -Fq 'COPY --from=tesseract /out/licenses/ /usr/share/licenses/togavsu/third-party/ocr/' "$root/deploy/core.Dockerfile"
+test -s "$root/deploy/core/build-tesseract.sh"
+test -s "$root/third-party/ocr/README.md"
+grep -Fxq 'FROM scratch' "$root/examples/matter-clock/Dockerfile"
+grep -Fxq 'USER 65532:65532' "$root/examples/matter-clock/Dockerfile"
 # The supervisor image: every stage is the pinned Ubuntu 26.04, Go is the pinned go.dev
 # release, and the package inventory is sbom-packages.txt.
 ubuntu='ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c'
