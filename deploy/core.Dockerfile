@@ -126,7 +126,8 @@ RUN apt-get update \
 # the runner, outside the image, and a runner older than Ubuntu 26.04 has an older C
 # library than a dynamic build made here asks for. The stage is brought up to date
 # above so the library linked in is the current one, and the packages it came from are
-# recorded in wordcraft-cli-static-libs.txt beside LawCraft's other notices.
+# recorded in wordcraft-cli-static-libs.txt beside LawCraft's other notices. The flag is
+# set for the target only, and build.sh names that target, so proc macros build as usual.
 ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+crt-static" \
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+crt-static"
 COPY --from=lawcraft-pin /pin/defaults.go /src/internal/domain/defaults.go
@@ -136,7 +137,7 @@ RUN pin=$(sed -n 's/^[[:space:]]*LawCraftCommit[[:space:]]*=[[:space:]]*"\([0-9a
     && git -C /lawcraft checkout --detach "$pin" \
     && printf 'LawCraft (wordcraft-cli and the browser editor)\t%s\t%s\tgit-commit:%s\t%s\n' "$pin" "$LAWCRAFT_REPO" "$pin" "$LAWCRAFT_CHECKED" > /source-built.txt
 COPY web/editor /src/web/editor
-RUN sh /src/web/editor/build.sh /lawcraft /out \
+RUN WORDCRAFT_CLI_TARGET="$(rustc -vV | sed -n 's/^host: //p')" sh /src/web/editor/build.sh /lawcraft /out \
     && /out/wordcraft-cli --help >/dev/null \
     && test -f /out/editor/index.html \
     && dpkg-query -W -f='${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' libc6-dev 'libgcc-*-dev' > /out/wordcraft-cli-static-libs.txt \
