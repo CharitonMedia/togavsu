@@ -23,8 +23,9 @@ Each released image embeds its exact installed package inventory at build time u
   - Tesseract English trained data (`eng.traineddata`, Apache-2.0) verified against SHA-256 `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2`
 - **`togavsu-supervisor`**:
   - `sbom-go.txt`: exact `go version -m` Go toolchain and module manifest for `/usr/local/bin/supervisor`
-  - `sbom-debian.txt`: exact `dpkg-query` Debian/PostgreSQL 17/`openssh-client` package and source-package version inventory (per-package copyright notices remain in `/usr/share/doc/*/copyright`)
-  - `third-party/cosign/`: Apache-2.0 license and pinned release provenance for Sigstore `cosign v2.4.1` (`https://github.com/sigstore/cosign/releases/tag/v2.4.1`)
+  - `sbom-packages.txt`: exact `dpkg-query` package and source-package version inventory of the Ubuntu 26.04 base, the PostgreSQL 17 client (`postgresql-client-17`), and `openssh-client` (per-package copyright notices remain in `/usr/share/doc/*/copyright`). Ubuntu source packages: `https://launchpad.net/ubuntu/+source/` matched by exact `source:Package` and `source:Version`
+  - `third-party/cosign/`: Apache-2.0 license, pinned source provenance, and the `go version -m` manifest (`sbom-go.txt`) for Sigstore `cosign v3.1.7`, compiled from `https://github.com/sigstore/cosign/archive/refs/tags/v3.1.7.tar.gz`
+  - `source-built.txt`: name, version, source URL, source checksum, and date checked for each program compiled from source (`cosign`)
   - `go/LICENSE`, `go/PATENTS`: Go standard library license and patent grant
 - **`togavsu-postgres`**:
   - `sbom-packages.txt`: exact `dpkg-query` Ubuntu 26.04 and PostgreSQL 17 package, binary version, architecture, and source-package version inventory (per-package copyright notices remain in `/usr/share/doc/*/copyright`)
@@ -38,10 +39,10 @@ Each released image embeds its exact installed package inventory at build time u
 ## Upstream Source Coordinates
 
 - Debian bookworm corresponding source packages: `https://snapshot.debian.org/` and `https://deb.debian.org/debian/pool/` matched by exact `source:Package` and `source:Version` in `sbom-debian.txt`
-- PostgreSQL 17 packages: `https://apt.postgresql.org/pub/repos/apt/` matched by exact version in `sbom-debian.txt` (`sbom-packages.txt` in `togavsu-postgres`, from the `resolute-pgdg` suite)
+- PostgreSQL 17 packages: `https://apt.postgresql.org/pub/repos/apt/` (`resolute-pgdg`) matched by exact version in `sbom-packages.txt`
 - Ubuntu 26.04 corresponding source packages for `togavsu-postgres`: `https://launchpad.net/ubuntu/+source/` and `http://archive.ubuntu.com/ubuntu/pool/` matched by exact `source:Package` and `source:Version` in `sbom-packages.txt`
 - LawCraft: `https://github.com/CharitonMedia/LawCraft` at commit `3b0d76e06eb780ea6c1b70fe42f8a818380a6f94`
-- Sigstore cosign: `https://github.com/sigstore/cosign/releases/tag/v2.4.1`
+- Sigstore cosign: `https://github.com/sigstore/cosign/releases/tag/v3.1.7`
 - Go toolchain and modules: `https://go.dev/dl/` and `go.mod` / `sbom-go.txt`
 
 ## Model Weight Provenance

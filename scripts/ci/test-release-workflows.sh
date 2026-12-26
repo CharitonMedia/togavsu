@@ -21,7 +21,7 @@ printf 'HOLD: synthetic test\n' > "$work/LICENSE-DISTRIBUTION-HOLD"
 ! sh "$work/check-distribution-hold.sh" >"$work/synthetic-hold.log" 2>&1 || exit 1
 grep -Fq 'HOLD:' "$work/synthetic-hold.log"
 rm -f "$work/LICENSE-DISTRIBUTION-HOLD"
-for pair in 'Dockerfile supervisor-build' 'deploy/core.Dockerfile build'; do
+for pair in 'deploy/core.Dockerfile build'; do
   read -r file stage <<< "$pair"
   grep -Fxq 'FROM golang:1.27-bookworm AS distribution-check' "$root/$file"
   grep -Fq 'if [ "$TOGAVSU_VERSION" != dev ]; then sh /release/check-distribution-hold.sh; fi' "$root/$file"
@@ -29,6 +29,31 @@ for pair in 'Dockerfile supervisor-build' 'deploy/core.Dockerfile build'; do
   grep -Fq '/usr/share/licenses/togavsu/sbom-go.txt' "$root/$file"
   grep -Fq '/usr/share/licenses/togavsu/sbom-packages.txt' "$root/$file"
 done
+# The supervisor image: every stage is the pinned Ubuntu 26.04, Go is the pinned go.dev
+# release, and the package inventory is sbom-packages.txt.
+ubuntu='ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c'
+grep -Fxq "FROM $ubuntu AS distribution-check" "$root/Dockerfile"
+grep -Fq 'if [ "$TOGAVSU_VERSION" != dev ]; then sh /release/check-distribution-hold.sh; fi' "$root/Dockerfile"
+grep -Fxq 'FROM distribution-check AS supervisor-build' "$root/Dockerfile"
+grep -Fxq "FROM $ubuntu AS go-toolchain" "$root/Dockerfile"
+grep -Fxq 'FROM go-toolchain AS cosign-build' "$root/Dockerfile"
+grep -Fxq "FROM $ubuntu" "$root/Dockerfile"
+test "$(grep -c '^FROM ' "$root/Dockerfile")" = 5
+grep -Fxq 'ARG GO_VERSION=1.27.5' "$root/Dockerfile"
+grep -Fq 'GOTOOLCHAIN=local' "$root/Dockerfile"
+# cosign is compiled from the pinned source; the notice names the same version and checksum.
+grep -Fxq 'ARG COSIGN_VERSION=v3.1.7' "$root/Dockerfile"
+cosign_source=$(sed -n 's/^ARG COSIGN_SOURCE_SHA256=//p' "$root/Dockerfile")
+[[ $cosign_source =~ ^[0-9a-f]{64}$ ]]
+grep -Fq "$cosign_source" "$root/third-party/cosign/README.md"
+grep -Fq 'v3.1.7' "$root/third-party/cosign/README.md"
+grep -Fq '/usr/share/licenses/togavsu/source-built.txt' "$root/Dockerfile"
+grep -Fxq 'ARG PGDG_KEY_FINGERPRINT=B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8' "$root/Dockerfile"
+grep -Fq "'Suites: resolute-pgdg'" "$root/Dockerfile"
+grep -Fq 'rm -f /usr/bin/pebble' "$root/Dockerfile"
+grep -Fq '/usr/share/licenses/togavsu/sbom-go.txt' "$root/Dockerfile"
+grep -Fq '/usr/share/licenses/togavsu/sbom-packages.txt' "$root/Dockerfile"
+! grep -Fq 'sbom-debian' "$root/Dockerfile" || exit 1
 grep -Fq 'SOURCE-OFFER.md' "$root/Dockerfile"
 grep -Fq '/usr/share/licenses/togavsu/third-party/cosign/' "$root/Dockerfile"
 grep -Fq 'COPY third-party/ /usr/share/licenses/togavsu/third-party/' "$root/deploy/core.Dockerfile"
@@ -99,8 +124,10 @@ assert "fetch-laya-model" not in core_workflow and "laya-model-v4" not in core_w
 dockerfile = (root / "deploy/laya/Dockerfile").read_text()
 dockerignore = (root / "deploy/laya/.dockerignore").read_text()
 assert [line for line in dockerignore.splitlines() if line and not line.startswith("#")] == [
-    "*", "!server.py", "!train.py", "!question.json", "!LICENSE", "!NOTICE", "!THIRD-PARTY-NOTICES.md"]
+    "*", "!server.py", "!train.py", "!question.json", "!requirements.txt", "!LICENSE", "!NOTICE", "!THIRD-PARTY-NOTICES.md"]
 assert [line for line in dockerfile.splitlines() if line.startswith(("COPY ", "ADD "))] == [
+    "COPY requirements.txt /tmp/requirements.txt",
+    "COPY --from=python-env /opt/venv /opt/venv",
     "COPY server.py train.py question.json /opt/laya/",
     "COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /usr/share/licenses/togavsu/"]
 print("core publish: no Laya model fetch; runtime build only copies runtime source files and notices")

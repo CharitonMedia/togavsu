@@ -1992,7 +1992,11 @@ func parseSemver(v string) ([3]int, bool) {
 }
 
 // CLIVerifier runs cosign against the release public key. Without a key it
-// rejects the image and does not claim the image is signed.
+// rejects the image and does not claim the image is signed. The check is
+// "cosign verify --key": a key file and the registry, nothing else on the
+// network. scripts/ci/test-supervisor-signatures.sh runs the same call with the
+// image's cosign and no route out, and checks that a wrong key, a changed image
+// and a missing signature are each refused.
 type CLIVerifier struct {
 	Cosign  string
 	KeyPath string

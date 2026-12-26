@@ -21,29 +21,47 @@ docker build -t "$image" "$work/context"
 
 # Verify embedded exact-image SBOM, notices, written source offer, and zero staged model weights.
 docker run --rm -i --network none --entrypoint python "$image" - <<'PY'
+import importlib.util
 import json
+import re
+import shutil
+import sys
 from pathlib import Path
 
 lic = Path("/usr/share/licenses/togavsu")
-for name in ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.md", "sbom-debian.txt", "sbom-python.json"):
+for name in ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.md", "sbom-packages.txt", "sbom-python.json"):
     p = lic / name
     assert p.is_file() and p.stat().st_size > 0, f"missing or empty {p}"
 sbom = json.loads((lic / "sbom-python.json").read_text(encoding="utf-8"))
 py = sbom["python"]
 assert py["implementation"] == "CPython", f"unexpected python implementation: {py}"
-assert py["version"].startswith("3.12."), f"unexpected python version: {py}"
+assert py["version"].startswith("3.14."), f"unexpected python version: {py}"
 assert py["full_version"] and py["executable"] and py["license"] == "PSF-2.0", f"incomplete python runtime metadata: {py}"
 pkgs = {row["name"].lower(): row["version"] for row in sbom["packages"]}
 for req in ("torch", "laya", "transformers", "tokenizers", "safetensors"):
     assert pkgs.get(req), f"missing {req} in sbom-python.json"
-deb_pkgs = {line.split("\t", 1)[0].split(":", 1)[0] for line in (lic / "sbom-debian.txt").read_text(encoding="utf-8").splitlines() if line.strip()}
-assert "libc6" in deb_pkgs, "missing libc6 in sbom-debian.txt"
+os_pkgs = {line.split("\t", 1)[0].split(":", 1)[0] for line in (lic / "sbom-packages.txt").read_text(encoding="utf-8").splitlines() if line.strip()}
+assert "libc6" in os_pkgs, "missing libc6 in sbom-packages.txt"
+assert "python3.14" in os_pkgs, "missing python3.14 in sbom-packages.txt"
+
+# Ubuntu 26.04, and nothing that installs or builds software.
+release = dict(line.split("=", 1) for line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines() if "=" in line)
+assert release["ID"] == "ubuntu" and release["VERSION_ID"].strip('"') == "26.04", f"unexpected base: {release}"
+assert sys.prefix == "/opt/venv" and sys.prefix != sys.base_prefix, f"not running from the virtual environment: {sys.prefix}"
+for tool in ("pip", "setuptools", "wheel"):
+    assert tool not in pkgs, f"{tool} is installed in the image"
+    assert importlib.util.find_spec(tool) is None, f"{tool} can be imported in the image"
+for tool in ("pip", "pip3", "gcc", "cc", "g++", "make", "cmake", "rustc", "cargo", "pebble"):
+    assert shutil.which(tool) is None, f"{tool} is in the image"
+assert not Path("/usr/bin/pebble").exists(), "/usr/bin/pebble is in the image"
+unwanted = sorted(p for p in os_pkgs if p in {"python3-pip", "python3-setuptools", "python3-wheel", "python3-venv", "python3-dev", "build-essential", "make", "dpkg-dev"} or re.fullmatch(r"(gcc|g\+\+|cpp)(-\d+)?|python3\.\d+-(venv|dev)|lib.*-dev", p))
+assert not unwanted, f"build or install tools in the image: {unwanted}"
 notices = (lic / "THIRD-PARTY-NOTICES.md").read_text(encoding="utf-8")
-for snippet in ("Corresponding Source Offer", "three (3) years", "GPL/LGPL", "sbom-debian.txt", "sbom-python.json", "no trained model weights"):
+for snippet in ("Corresponding Source Offer", "three (3) years", "GPL/LGPL", "sbom-packages.txt", "sbom-python.json", "no trained model weights"):
     assert snippet in notices, f"missing required notice/source-offer text: {snippet}"
 model_dir = Path("/opt/laya/model")
 assert list(model_dir.iterdir()) == [], f"unexpected files in /opt/laya/model: {list(model_dir.iterdir())}"
-print(f"PASS laya provenance: CPython {py['version']}, {len(pkgs)} python packages, notices/source-offer/SBOMs present, /opt/laya/model empty")
+print(f"PASS laya provenance: Ubuntu {release['VERSION_ID']}, CPython {py['version']}, {len(pkgs)} python packages, no pip/setuptools/build tools, notices/source-offer/SBOMs present, /opt/laya/model empty")
 PY
 
 check() {
@@ -130,4 +148,24 @@ chmod -R a+rX "$work/weights"
 start --mount "type=bind,src=$work/weights,dst=/var/lib/togavsu-laya/firm-model,readonly" \
   -e LAYA_MODEL_DIR=/var/lib/togavsu-laya/firm-model
 check mounted || { docker logs "$name"; exit 1; }
-echo "PASS: empty Laya runtime declines requests; explicit read-only synthetic model loads and categorizes offline"
+docker rm -f "$name" >/dev/null
+
+# Retrain the synthetic model offline with the shipped train.py, then serve what it wrote.
+# This exercises the training code path, not the quality of the result.
+mkdir "$work/train"
+for n in $(seq 1 30); do
+  printf '{"name":"red-%s.txt","text":"red red fixture","category":"red"}\n' "$n"
+  printf '{"name":"blue-%s.txt","text":"blue blue fixture","category":"blue","corrected":true}\n' "$n"
+done > "$work/train/category-training.jsonl"
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$work/weights,dst=/model,readonly" \
+  --mount "type=bind,src=$work/train,dst=/work" --entrypoint python "$image" \
+  /opt/laya/train.py --train /work/category-training.jsonl --out /work/model-new \
+  --model-dir /model --epochs 1 --device cpu
+for file in model.safetensors rl_agent_config.json question.json report.json tokenizer encoder; do
+  [ -e "$work/train/model-new/$file" ] || { echo "retraining wrote no $file" >&2; exit 1; }
+done
+start --mount "type=bind,src=$work/train/model-new,dst=/var/lib/togavsu-laya/firm-model,readonly" \
+  -e LAYA_MODEL_DIR=/var/lib/togavsu-laya/firm-model
+check mounted || { docker logs "$name"; exit 1; }
+echo "PASS: empty Laya runtime answers /live and /health and declines requests; explicit read-only synthetic model loads and categorizes offline; a retrained model loads and categorizes"
