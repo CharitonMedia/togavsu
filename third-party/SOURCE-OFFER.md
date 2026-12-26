@@ -4,7 +4,7 @@ Chariton Media's Apache-2.0 grant applies to Chariton Media's original Togavsu c
 
 ## Written Offer for Corresponding Source (GPL / LGPL Packages)
 
-Certain OS runtime libraries packaged in the Debian base images (`debian:bookworm-slim`, `postgres:17`, and `python:3.12-slim`)—including FFmpeg (`ffmpeg` and its LGPL/GPL codec/runtime libraries) and GNU/Debian system packages—are licensed under the GNU General Public License (GPL) or GNU Lesser General Public License (LGPL).
+Certain OS runtime libraries packaged in the Debian base images (`debian:bookworm-slim` and `python:3.12-slim`) and in the Ubuntu 26.04 base of `togavsu-postgres`—including FFmpeg (`ffmpeg` and its LGPL/GPL codec/runtime libraries) and GNU/Debian system packages—are licensed under the GNU General Public License (GPL) or GNU Lesser General Public License (LGPL).
 
 In accordance with those licenses, Chariton Media offers to provide any third party, for a charge no more than the cost of physically performing source distribution, a complete machine-readable copy of the corresponding source code for all GPL/LGPL components distributed in any Togavsu container image. This offer is valid for at least three (3) years from the date of binary distribution and for as long as Chariton Media offers support or updates for the corresponding release.
 
@@ -26,6 +26,10 @@ Each released image embeds its exact installed package inventory at build time u
   - `sbom-debian.txt`: exact `dpkg-query` Debian/PostgreSQL 17/`openssh-client` package and source-package version inventory (per-package copyright notices remain in `/usr/share/doc/*/copyright`)
   - `third-party/cosign/`: Apache-2.0 license and pinned release provenance for Sigstore `cosign v2.4.1` (`https://github.com/sigstore/cosign/releases/tag/v2.4.1`)
   - `go/LICENSE`, `go/PATENTS`: Go standard library license and patent grant
+- **`togavsu-postgres`**:
+  - `sbom-packages.txt`: exact `dpkg-query` Ubuntu 26.04 and PostgreSQL 17 package, binary version, architecture, and source-package version inventory (per-package copyright notices remain in `/usr/share/doc/*/copyright`)
+  - `third-party/docker-postgres/LICENSE`, `third-party/docker-postgres/AUTHORS`: MIT license and authors list of the Docker Official Image entrypoint for PostgreSQL (`https://github.com/docker-library/postgres`), which `deploy/postgres/docker-entrypoint.sh` adapts
+  - `third-party/SOURCE-OFFER.md`: this written offer
 - **`togavsu-laya`** (optional runtime container):
   - `sbom-python.json`: exact CPython interpreter runtime version (`python:3.12-slim`, PSF-2.0) plus all installed Python package names, versions, licenses, and homepages (including `torch==2.5.1`, `laya==0.3.26`, `transformers==4.57.6`, `tokenizers==0.22.2`, `safetensors==0.8.0`, and all transitive wheels)
   - `sbom-debian.txt`: exact `dpkg-query` Debian package and source-package version inventory
@@ -34,7 +38,8 @@ Each released image embeds its exact installed package inventory at build time u
 ## Upstream Source Coordinates
 
 - Debian bookworm corresponding source packages: `https://snapshot.debian.org/` and `https://deb.debian.org/debian/pool/` matched by exact `source:Package` and `source:Version` in `sbom-debian.txt`
-- PostgreSQL 17 packages: `https://apt.postgresql.org/pub/repos/apt/` matched by exact version in `sbom-debian.txt`
+- PostgreSQL 17 packages: `https://apt.postgresql.org/pub/repos/apt/` matched by exact version in `sbom-debian.txt` (`sbom-packages.txt` in `togavsu-postgres`, from the `resolute-pgdg` suite)
+- Ubuntu 26.04 corresponding source packages for `togavsu-postgres`: `https://launchpad.net/ubuntu/+source/` and `http://archive.ubuntu.com/ubuntu/pool/` matched by exact `source:Package` and `source:Version` in `sbom-packages.txt`
 - LawCraft: `https://github.com/CharitonMedia/LawCraft` at commit `3b0d76e06eb780ea6c1b70fe42f8a818380a6f94`
 - Sigstore cosign: `https://github.com/sigstore/cosign/releases/tag/v2.4.1`
 - Go toolchain and modules: `https://go.dev/dl/` and `go.mod` / `sbom-go.txt`

@@ -88,7 +88,7 @@ cleanup() {
   if [ "${KEEP:-0}" != 1 ]; then
     compose down -v --remove-orphans >/dev/null 2>&1 || true
     # The supervisor writes the network path copies as root.
-    "$docker" run --rm -v "$work:/w" postgres:17 sh -c 'rm -rf /w/netpath /w/s3' >/dev/null 2>&1 || true
+    "$docker" run --rm -v "$work:/w" togavsu-postgres:local sh -c 'rm -rf /w/netpath /w/s3' >/dev/null 2>&1 || true
     rm -rf "$work"
   else
     echo "kept project $project and $work" >&2
@@ -102,7 +102,8 @@ build=--build
 if [ -n "$expected_id" ] || "$docker" image inspect "$core_image" >/dev/null 2>&1; then
   build=--no-build
   # These services need this tree's code, including Laya on a clean acceptance engine.
-  set -- supervisor
+  # postgres builds togavsu-postgres:local, which bootstrap and dbinit run too.
+  set -- supervisor postgres
   if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ]; then
     set -- "$@" laya
   fi
@@ -198,8 +199,8 @@ compose stop core >/dev/null
 sql "DROP DATABASE togavsu WITH (FORCE)" postgres >/dev/null
 sql "CREATE DATABASE togavsu" postgres >/dev/null
 compose run --rm --no-deps dbinit >/dev/null
-"$docker" run --rm -u 0 -v "${project}_core_data:/d" postgres:17 sh -c 'find /d -mindepth 1 -delete'
-left=$("$docker" run --rm -u 0 -v "${project}_core_data:/d" postgres:17 sh -c 'find /d -mindepth 1 | wc -l')
+"$docker" run --rm -u 0 -v "${project}_core_data:/d" togavsu-postgres:local sh -c 'find /d -mindepth 1 -delete'
+left=$("$docker" run --rm -u 0 -v "${project}_core_data:/d" togavsu-postgres:local sh -c 'find /d -mindepth 1 | wc -l')
 if [ "$left" != "0" ]; then
   echo "core volume still holds $left entries" >&2
   exit 1
@@ -219,7 +220,7 @@ step=restore; py restore "$base" "$state" "$archive"
 # backup, so the swap dropped them. The core keeps a copy beside the uploads and puts them
 # back once it serves again. Wait for that, then check each row came back as it was.
 step=restore-audit
-"$docker" run --rm -u 0 -v "${project}_core_data:/d" postgres:17 \
+"$docker" run --rm -u 0 -v "${project}_core_data:/d" togavsu-postgres:local \
   sh -c 'cat /d/backup-uploads/.restore-audit.jsonl' > "$work/restore-audit.jsonl"
 restore_rows() {
   sql "SELECT coalesce(json_agg(json_build_object('id', id, 'created_at', created_at, 'created_by', created_by,

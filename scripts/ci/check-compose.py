@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Static checks for the Compose project. Docker config is extra when present."""
 from pathlib import Path
+import re
 import sys
 
 root = Path(__file__).resolve().parents[2]
@@ -12,7 +13,7 @@ required = [
     "  caddy:",
     "  supervisor:",
     "  core:",
-    "image: postgres:17",
+    "deploy/postgres/Dockerfile",
     "\"-c\", \"max_connections=100\", \"-c\", \"max_prepared_transactions=100\"",
     "image: caddy:2-alpine",
     "/var/run/docker.sock",
@@ -177,6 +178,23 @@ if not any(v.split(":")[0] == "marketsecrets" for v in boot_vols):
 if "scannersecrets:/scannersecrets" not in boot_vols:
     problems.append("bootstrap does not mount scannersecrets")
 
+# bootstrap, postgres and dbinit all run the Togavsu Postgres image, built from
+# deploy/postgres/Dockerfile on a source install. No service names an upstream Postgres image.
+postgres_build = "    build:\n      context: .\n      dockerfile: deploy/postgres/Dockerfile\n    image: togavsu-postgres:local"
+for name in ("bootstrap", "postgres", "dbinit"):
+    if postgres_build not in (service_block(text, name) or ""):
+        problems.append(name + " must build and run togavsu-postgres:local from deploy/postgres/Dockerfile")
+if text.count("image: togavsu-postgres:local") != 3:
+    problems.append("only bootstrap, postgres and dbinit run togavsu-postgres:local")
+if re.search(r"^\s*image:\s*postgres:", text, re.M):
+    problems.append("a service runs an upstream Postgres image")
+postgres_dockerfile = (root / "deploy/postgres/Dockerfile").read_text()
+for needle in ("postgresql-17", "resolute-pgdg", 'ENTRYPOINT ["docker-entrypoint.sh"]',
+               "PGDATA=/var/lib/postgresql/data", "LICENSE.docker-entrypoint", "rm -f /usr/bin/pebble"):
+    if needle not in postgres_dockerfile:
+        problems.append("deploy/postgres/Dockerfile is missing " + needle)
+if "setpriv" not in (root / "deploy/postgres/docker-entrypoint.sh").read_text():
+    problems.append("the Postgres entrypoint does not drop to the postgres user with setpriv")
 if "networks: [default, modules]" not in (service_block(text, "postgres") or ""):
     problems.append("postgres must join default and modules networks")
 core_networks = "    networks:\n      default: {}\n      modules:\n        aliases: [togavsu-core-modules]"

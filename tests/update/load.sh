@@ -117,6 +117,8 @@ images="$images $core_repo:1.0.0"
 images="$images $core_repo:2.0.0"
 "$docker" build -q -f "$root/Dockerfile" -t "$supervisor_image" "$root" >/dev/null
 images="$images $supervisor_image"
+# compose.yaml runs this image for bootstrap, postgres and dbinit; the stack starts with --no-build.
+"$docker" build -q -f "$root/deploy/postgres/Dockerfile" -t togavsu-postgres:local "$root" >/dev/null
 # The image carries the release public key at compose.yaml's default COSIGN_KEY.
 "$docker" run --rm --entrypoint cat "$supervisor_image" /usr/share/togavsu/cosign.pub > "$work/image-cosign.pub" \
   || fail "the supervisor image has no /usr/share/togavsu/cosign.pub"

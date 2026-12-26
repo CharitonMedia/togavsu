@@ -109,7 +109,7 @@ With a release (tag `$TAG`):
    [ "$n" -eq 3 ] || { echo "EXPECTED 3 SIGNED IMAGES, CHECKED $n"; exit 1; }
    ```
 
-   The profiles in `config` only list the images. On a new install, the ordinary `pull` and `up` don't pull or start Laya. Step 5 starts the stack with `--pull never`; nothing new comes down after this check. Postgres (`postgres:17`) and Caddy (`caddy:2-alpine`) come from Docker Hub by tag with no Togavsu signature; the check above doesn't cover them.
+   The profiles in `config` only list the images. On a new install, the ordinary `pull` and `up` don't pull or start Laya. Step 5 starts the stack with `--pull never`; nothing new comes down after this check. Postgres runs the Togavsu Postgres image (`ghcr.io/charitonmedia/togavsu-postgres`), which the release's `compose.yaml` pins by tag and digest; the check above doesn't cover it. Caddy (`caddy:2-alpine`) comes from Docker Hub by tag with no Togavsu signature; the check above doesn't cover it either.
 
    In PowerShell:
 
@@ -132,7 +132,7 @@ Start it:
 - Linux: `TOGAVSU_DOMAIN=<address> docker compose up -d --wait --pull never`
 - Windows PowerShell: `$env:TOGAVSU_DOMAIN="<address>"; docker compose up -d --wait --pull never`
 
-On the source route, leave `--pull never` off; the stack still has to pull its database and web server images. A source build takes about ten minutes the first time.
+On the source route, leave `--pull never` off; the stack builds its database image and still has to pull its web server image. A source build takes about ten minutes the first time.
 
 Get the setup code in step 6. `docker compose exec -T core /usr/local/bin/core setup-code` makes a new one-time setup code and prints it as `TOGAVSU SETUP CODE: XXXX-XXXX-XXXX`. Any earlier code stops working, along with any setup link made from it. The setup page is `https://<address>/setup`; `https://<address>/setup?code=<code>` opens it with the code filled in.
 
