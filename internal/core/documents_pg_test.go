@@ -753,7 +753,7 @@ func docText(t *testing.T, cli, ext string, b []byte) string {
 // version that passes the Word package check; a second user sees who holds the edit
 // lock and can only preview or download, until 5 minutes after the last renewal; New
 // Pleading fills its caption from the matter; the Document editor tab and the editor API
-// show commit 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94; an editor run fills merge fields
+// show commit 6cf372f75e1fcd95bf190b72827eb41bd2ab4f90; an editor run fills merge fields
 // as a new version, a run that reads a local file is refused, and a conversion to PDF is
 // a new file linked to its source, over the API and /mcp, with roles applied.
 func TestDocumentsLawCraftEditor(t *testing.T) {
@@ -781,7 +781,7 @@ func TestDocumentsLawCraftEditor(t *testing.T) {
 	missing := string(mustID(t)) // no such matter or file
 
 	// The pinned commit, on the editor API and the Document editor tab.
-	const pin = "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94"
+	const pin = "6cf372f75e1fcd95bf190b72827eb41bd2ab4f90"
 	if r := d.staff.must(http.StatusOK, "GET", "/api/v1/editor", nil); !strings.Contains(r.body, pin) {
 		t.Fatalf("editor info: %s", r.body)
 	}

@@ -32,8 +32,16 @@ fi
 # own lock; a wrapper left by an earlier build is taken out first.
 app="$lawcraft/apps/togavsu-editor"
 rm -rf "$app"
-(cd "$lawcraft" && cargo build --release --locked -p wordcraft-cli)
-install -m 0755 "$lawcraft/target/release/wordcraft-cli" "$out/wordcraft-cli"
+# WORDCRAFT_CLI_TARGET, when set, names the target triple to build for. Cargo then applies
+# that target's own flags to wordcraft-cli alone, not to the build's proc macros; the
+# core image sets it to link the C library statically (deploy/core.Dockerfile).
+if [ -n "${WORDCRAFT_CLI_TARGET:-}" ]; then
+	(cd "$lawcraft" && cargo build --release --locked -p wordcraft-cli --target "$WORDCRAFT_CLI_TARGET")
+	install -m 0755 "$lawcraft/target/$WORDCRAFT_CLI_TARGET/release/wordcraft-cli" "$out/wordcraft-cli"
+else
+	(cd "$lawcraft" && cargo build --release --locked -p wordcraft-cli)
+	install -m 0755 "$lawcraft/target/release/wordcraft-cli" "$out/wordcraft-cli"
+fi
 (cd "$lawcraft" && cargo tree --locked -p wordcraft-cli --prefix none --no-dedupe -f '{p} ({l})') > "$out/.sbom-wordcraft-cli.raw"
 sort -u "$out/.sbom-wordcraft-cli.raw" > "$out/sbom-wordcraft-cli.txt"
 rm -f "$out/.sbom-wordcraft-cli.raw"
