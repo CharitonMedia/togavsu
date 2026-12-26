@@ -329,8 +329,15 @@ func TestPGPreparedTransactionsOffRefusesInstall(t *testing.T) {
 		modules.TwoPhaseNoticeKind, string(e.admin.UserID), modules.TwoPhaseRestartMessage); n != 1 {
 		t.Fatalf("admin notices: %d", n)
 	}
+	// A notice an earlier core wrote, with its old wording, takes today's text.
+	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.notifications SET title = 'Restart Togavsu, then install the module again.' WHERE kind = $1`, modules.TwoPhaseNoticeKind); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.svc.Start(e.ctx); err != nil {
 		t.Fatal(err)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.notifications WHERE kind = $1 AND title = $2`, modules.TwoPhaseNoticeKind, modules.TwoPhaseRestartMessage); n != 1 {
+		t.Fatalf("admin notices with today's text after a start: %d", n)
 	}
 	if n := e.count(`SELECT COUNT(*) FROM core.notifications WHERE kind = $1`, modules.TwoPhaseNoticeKind); n != 1 {
 		t.Fatalf("admin notices after a start: %d", n)

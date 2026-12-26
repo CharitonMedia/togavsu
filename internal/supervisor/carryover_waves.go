@@ -32,8 +32,9 @@ import (
 
 // ErrCarryRestartNeeded is a job that writes module records on a database whose
 // max_prepared_transactions is lower than the sessions it needs at once. PostgreSQL reads
-// that setting only when it starts.
-var ErrCarryRestartNeeded = errors.New("The database needs a restart to finish a setting Togavsu uses to bring back module records safely. Restart Togavsu, then bring these back again.")
+// that setting only when it starts, from the install's compose.yaml, so an install on
+// older files needs the new files and not only a restart.
+var ErrCarryRestartNeeded = errors.New("The database is missing a setting Togavsu uses to bring back module records safely. Restarting Togavsu does not add it on an install with older files. Replace compose.yaml and the deploy files with the ones from the new release, following Upgrade an older install in docs/release/INSTALL.md, then bring these back again.")
 
 // The phases of a step (CarryWrite.Phase).
 const (

@@ -45,8 +45,10 @@ const (
 )
 
 // TwoPhaseRestartMessage is what an admin reads when Postgres runs with
-// max_prepared_transactions at 0.
-const TwoPhaseRestartMessage = "The database needs a restart to finish a setting Togavsu uses to keep modules apart. Restart Togavsu, then install the module again."
+// max_prepared_transactions at 0. The new compose.yaml sets it, so an install still on
+// older files stays at 0 through any number of restarts. No quote marks: tests look for
+// the text inside JSON.
+const TwoPhaseRestartMessage = "The database is missing a setting Togavsu uses to keep modules apart. Restarting Togavsu does not add it on an install with older files. Replace compose.yaml and the deploy files with the ones from the new release, following Upgrade an older install in docs/release/INSTALL.md, then install the module again."
 
 // TwoPhaseNoticeKind is the admin notification kind that carries TwoPhaseRestartMessage.
 const TwoPhaseNoticeKind = "module_isolation_restart"

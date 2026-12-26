@@ -58,7 +58,7 @@ Follow [the install guide](docs/release/INSTALL.md), or have Claude Code or Code
 
 ## Modules: install ours or build one
 
-Anyone can build a module and [publish it on the Togavsu marketplace](https://marketplace.togavsu.com/publish). A module installed from the marketplace needs no key step. The maker's signing key only has to be added by hand, under Administrative > Modules and marketplace, when the module is installed from a file. Chariton Media's modules are free, and their key is already trusted.
+Anyone can build a module and [publish it on the Togavsu marketplace](https://marketplace.togavsu.com/publish). A module from a maker who has published there needs no key step, whether you install it from the marketplace or from a file. The maker's signing key only has to be added by hand, under Administrative > Modules and marketplace, when the marketplace doesn't know the maker. Chariton Media's modules are free, and their key is already trusted.
 
 Modules add features such as email, a client portal, intake, and QuickBooks sync. Each signed release of the core carries every module's signed package as `<id>.signed.json`, matched to that core version. Each package is also attached to its own release in its `CharitonMedia/togavsu-<module>` repository. A source build has no signed packages, so it runs without modules until a signed release is out.
 

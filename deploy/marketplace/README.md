@@ -79,7 +79,7 @@ A registry that confirms the manifest or repository doesn't exist is reported as
 
 The defaults are 2048M per file, 8192M total scan size, one million archive members, and 64 levels of nesting. That allows a 2 GB (decimal) image archive. ClamAV can't scan a single file of 2 GiB or more, whatever the settings say. A larger image, or one that trips a decompression limit, can't get a clean verdict.
 
-The scanner runs `clamscan` with `--alert-encrypted=yes`. An encrypted archive flags the version with a warning; it doesn't count as malware. It also runs with `--alert-exceeds-max=yes` and treats `Heuristics.Limits` and other limit warnings as errors.
+The scanner runs `clamscan` with `--alert-encrypted=yes`. An encrypted archive flags the version with a warning; it doesn't count as malware. It also runs with `--alert-exceeds-max=yes` and treats `Heuristics.Limits` and other limit warnings as errors. `--max-scantime=0` turns off clamscan's 2-minute limit on one scan, which a large image can't finish in.
 
 Image exports stream to disk under a size cap, which defaults to the total scan size. An export over the cap is an error. Raise the archive settings when you need to, within ClamAV's limits.
 

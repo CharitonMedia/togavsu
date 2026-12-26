@@ -561,7 +561,7 @@ func imageUnavailable(err error) bool {
 }
 
 func (s *Service) clamscan(ctx context.Context, path, tempDir, where string) ([]Malware, error) {
-	args := []string{"--no-summary", "--infected", "--scan-archive=yes", "--alert-encrypted=yes", "--alert-exceeds-max=yes", "--database=" + s.settings.ClamDBDir, "--tempdir=" + tempDir, "--max-filesize=" + s.settings.MaxFileSize, "--max-scansize=" + s.settings.MaxScanSize, "--max-files=" + strconv.Itoa(s.settings.MaxFiles), "--max-recursion=" + strconv.Itoa(s.settings.MaxRecursion), path}
+	args := []string{"--no-summary", "--infected", "--scan-archive=yes", "--alert-encrypted=yes", "--alert-exceeds-max=yes", "--database=" + s.settings.ClamDBDir, "--tempdir=" + tempDir, "--max-filesize=" + s.settings.MaxFileSize, "--max-scansize=" + s.settings.MaxScanSize, "--max-files=" + strconv.Itoa(s.settings.MaxFiles), "--max-recursion=" + strconv.Itoa(s.settings.MaxRecursion), "--max-scantime=0", path}
 	out, stderr, err := s.runner.Run(ctx, s.settings.Clamscan, args...)
 	combined := string(out) + "\n" + string(stderr)
 	var found []Malware
