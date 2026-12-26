@@ -100,16 +100,30 @@ fi
   for d in mov matroska mp3 wav ogg; do
     grep -Eq "^ *D[^ ]* +([a-z0-9_,]*,)?$d(,| )" /tmp/demuxers || { echo "ffmpeg has no $d demuxer" >&2; exit 1; }
   done
-  awk -F "\t" "NF != 5 || \$5 !~ /^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\$/ { bad = 1 } END { exit bad }" /usr/share/licenses/togavsu/source-built.txt \
-    || { echo "a line of source-built.txt does not have five fields ending in a date" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
-  grep -Eq "^ffmpeg	9\.[0-9.]+	https://ffmpeg\.org/releases/ffmpeg-[0-9.]+\.tar\.xz	sha256:[0-9a-f]{64}	" /usr/share/licenses/togavsu/source-built.txt \
-    || { echo "source-built.txt has no ffmpeg line" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
-  for built in "Tesseract	5.5.6" "Leptonica	1.87.0" "libpng	1.6.59" "libtiff	4.7.2" "libjpeg-turbo	3.2.2" "zlib	1.4" "Tesseract English data \(tessdata_fast eng\.traineddata\)	4.1.0"; do
-    grep -Eq "^$built	https://[^	]+	sha256:[0-9a-f]{64}	" /usr/share/licenses/togavsu/source-built.txt \
-      || { echo "source-built.txt has no line for $built" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
+  # source-built.txt: every line is five tab-separated fields, name, version, source
+  # address, checksum and the day it was checked, and each build has its line. The
+  # lines are matched as fixed text with a real tab between the fields.
+  built=/usr/share/licenses/togavsu/source-built.txt
+  awk -F "\t" "NF != 5 || \$3 !~ /^https:\/\// || \$5 !~ /^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\$/ { bad = 1 }
+    !((substr(\$4, 1, 7) == \"sha256:\" && length(\$4) == 71) || (substr(\$4, 1, 11) == \"git-commit:\" && length(\$4) == 51)) { bad = 1 }
+    END { exit bad }" "$built" \
+    || { echo "a line of source-built.txt is not name, version, address, checksum and date" >&2; cat "$built" >&2; exit 1; }
+  tab=$(printf "\t")
+  for line in \
+    "ffmpeg${tab}9.1${tab}https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz${tab}sha256:" \
+    "zlib${tab}1.4${tab}https://" \
+    "libjpeg-turbo${tab}3.2.2${tab}https://" \
+    "libpng${tab}1.6.59${tab}https://" \
+    "libtiff${tab}4.7.2${tab}https://" \
+    "Leptonica${tab}1.87.0${tab}https://" \
+    "Tesseract${tab}5.5.6${tab}https://" \
+    "Tesseract English data (tessdata_fast eng.traineddata)${tab}4.1.0${tab}https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata${tab}sha256:7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2${tab}" \
+    "LawCraft (wordcraft-cli and the browser editor)${tab}" \
+    "${tab}https://github.com/CharitonMedia/LawCraft${tab}git-commit:"
+  do
+    grep -Fq "$line" "$built" || { echo "source-built.txt has no line with: $line" >&2; cat "$built" >&2; exit 1; }
   done
-  grep -Eq "^LawCraft [^	]*	[0-9a-f]{40}	https://github\.com/CharitonMedia/LawCraft	git-commit:[0-9a-f]{40}	" /usr/share/licenses/togavsu/source-built.txt \
-    || { echo "source-built.txt has no LawCraft line" >&2; cat /usr/share/licenses/togavsu/source-built.txt >&2; exit 1; }
+  test "$(wc -l < "$built")" -eq 9 || { echo "source-built.txt does not have nine lines" >&2; cat "$built" >&2; exit 1; }
   grep -Fq "wordcraft-cli" /usr/share/licenses/togavsu/third-party/lawcraft/sbom-wordcraft-cli.txt
   grep -Fq "togavsu-editor" /usr/share/licenses/togavsu/third-party/lawcraft/sbom-togavsu-editor.txt
   grep -Fq "name = \"togavsu-editor\"" /usr/share/licenses/togavsu/third-party/lawcraft/Cargo.lock
