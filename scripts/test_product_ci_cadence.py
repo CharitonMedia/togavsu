@@ -165,6 +165,9 @@ class PullRequestRouting(unittest.TestCase):
         for path, package, test in (
             ('Dockerfile', 'cmd/supervisor', 'TestDockerfileCopiesEverySupervisorPackage'),
             ('marketplace/scanner.Dockerfile', 'marketplace/scanner', 'TestDockerfileArchitectureSelection'),
+            ('marketplace/scanner.Dockerfile', 'marketplace/scanner', 'TestDockerfilesUseUbuntuBase'),
+            ('marketplace/Dockerfile', 'marketplace/scanner', 'TestDockerfileArchitectureSelection'),
+            ('marketplace/Dockerfile', 'marketplace/scanner', 'TestDockerfilesUseUbuntuBase'),
             ('deploy/release/module-key.pub', 'internal/marketplace', 'TestBuiltInKeyMatchesRelease'),
             ('deploy/marketplace/config.json', 'marketplace', 'TestDeploymentSafetyConfig'),
             ('deploy/caddy/Caddyfile', 'internal/supervisor', 'TestSwitchPreservesCaddyfilePolicy'),
