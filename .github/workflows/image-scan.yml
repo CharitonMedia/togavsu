@@ -20,7 +20,6 @@ jobs:
   scan:
     name: Scan images
     runs-on: ubuntu-latest
-    timeout-minutes: 60
     env:
       SCAN_INPUT: ${{ inputs.images }}
       GH_TOKEN: ${{ github.token }}

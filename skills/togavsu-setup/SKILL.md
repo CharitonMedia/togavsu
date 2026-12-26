@@ -132,7 +132,7 @@ Start it:
 - Linux: `TOGAVSU_DOMAIN=<address> docker compose up -d --wait --pull never`
 - Windows PowerShell: `$env:TOGAVSU_DOMAIN="<address>"; docker compose up -d --wait --pull never`
 
-On the source route, leave `--pull never` off; the stack builds its database image and still has to pull its web server image. A source build takes about ten minutes the first time.
+On the source route, leave `--pull never` off; the stack builds every image it runs from the Dockerfiles in the repository, including the database (`togavsu-postgres`) and the web server (`togavsu-caddy`), and those builds download their base images. A source build takes about ten minutes the first time.
 
 Get the setup code in step 6. `docker compose exec -T core /usr/local/bin/core setup-code` makes a new one-time setup code and prints it as `TOGAVSU SETUP CODE: XXXX-XXXX-XXXX`. Any earlier code stops working, along with any setup link made from it. The setup page is `https://<address>/setup`; `https://<address>/setup?code=<code>` opens it with the code filled in.
 

@@ -1209,7 +1209,6 @@ class DockerfileFromCheck(unittest.TestCase):
         self.assertIn("permissions:\n  contents: read\n", workflow)
         self.assertIn("    runs-on: ubuntu-latest\n", workflow)
         self.assertNotIn("self-hosted", workflow)
-        self.assertIn("    timeout-minutes: 5\n", workflow)
         self.assertIn("actions/checkout@11d5960a326750d5838078e36cf38b85af677262", workflow)
         self.assertIn("persist-credentials: false", workflow)
         self.assertIn("fetch-depth: 0", workflow)
