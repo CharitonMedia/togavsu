@@ -2,6 +2,7 @@ package trust
 
 import (
 	"encoding/base64"
+	"html"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,11 +17,28 @@ import (
 // three-way figures happen to agree and even when unbalanced signing is allowed.
 
 const (
-	a02DepositCents    int64 = 125025
-	a02WithdrawalCents int64 = 25010
-	a02BookCents       int64 = 100015
-	a02End                   = "2026-11-30"
+	a02DepositCents     int64 = 125025
+	a02WithdrawalCents  int64 = 25010
+	a02BookCents        int64 = 100015
+	a02End                    = "2026-11-30"
+	a02UnresolvedReason       = "This reconciliation still has an imported bank line that isn't matched. Match each imported bank line or create its ledger entry, then sign. An unmatched imported line is not an outstanding book item."
 )
+
+// a02ErrorBanner is the rendered error banner's text, or empty when the page has none.
+func a02ErrorBanner(page []byte) string {
+	text := string(page)
+	const open = `<p class="error" role="alert">`
+	i := strings.Index(text, open)
+	if i < 0 {
+		return ""
+	}
+	rest := text[i+len(open):]
+	j := strings.Index(rest, "</p>")
+	if j < 0 {
+		return html.UnescapeString(rest)
+	}
+	return html.UnescapeString(rest[:j])
+}
 
 func a02ImportPair(t *testing.T, e *env, statementBalance string) {
 	t.Helper()
@@ -283,6 +301,9 @@ func TestPGA02SignoffPagesRefuseUnresolvedImportedLines(t *testing.T) {
 	if lineAt < 0 || (signAt >= 0 && lineAt > signAt) {
 		t.Fatalf("unresolved imported line is not shown before sign-off: %s", page)
 	}
+	if banner := a02ErrorBanner(page); banner != "" {
+		t.Fatalf("worksheet already shows an error banner before the refused post: %s", banner)
+	}
 
 	code, _, h := attorney.do("POST", action, url.Values{
 		"end": {a02End}, "statement_balance": {"1250.25"}, "explanation": {"Synthetic bypass"}, "idempotency_key": {"a02-ui-refuse"},
@@ -295,8 +316,11 @@ func TestPGA02SignoffPagesRefuseUnresolvedImportedLines(t *testing.T) {
 		t.Fatal("UI sign-off stored a version while an imported line was unresolved")
 	}
 	code, page, _ = attorney.do("GET", loc, nil)
-	if code != http.StatusOK || !strings.Contains(string(page), "imported bank line") {
-		t.Fatalf("rejection reason not retained on the worksheet %d %s", code, page)
+	if code != http.StatusOK {
+		t.Fatalf("worksheet after refused sign-off %d %s", code, page)
+	}
+	if got := a02ErrorBanner(page); got != a02UnresolvedReason {
+		t.Fatalf("worksheet error banner %q, want %q; page %s", got, a02UnresolvedReason, page)
 	}
 
 	if _, err := e.svc.Match(e.ctx, e.staff, MatchInput{TrustAccountID: e.account, BankLineIDs: wdMatch.BankLineIDs, LedgerIDs: wdMatch.LedgerIDs}, ""); err != nil {
@@ -340,9 +364,20 @@ func TestPGA02SignoffPagesRefuseUnresolvedImportedLines(t *testing.T) {
 	if code != http.StatusOK || len(pageForms(t, page)[nextPath+"/signoff"]) != 0 || !strings.Contains(string(page), "imported bank line") {
 		t.Fatalf("unsigned version still offers sign-off %d %s", code, page)
 	}
+	if banner := a02ErrorBanner(page); banner != "" {
+		t.Fatalf("reopened page already shows an error banner before the refused post: %s", banner)
+	}
 	code, _, h = attorney.do("POST", nextPath+"/signoff", url.Values{"explanation": {"Synthetic"}, "idempotency_key": {"a02-ui-refuse-2"}})
-	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "error=") {
-		t.Fatalf("page sign-off refuse %d %v", code, h)
+	loc = h.Get("Location")
+	if code != http.StatusSeeOther || !strings.Contains(loc, "error=") {
+		t.Fatalf("page sign-off refuse %d %s", code, loc)
+	}
+	code, page, _ = attorney.do("GET", loc, nil)
+	if code != http.StatusOK {
+		t.Fatalf("reopened page after refused sign-off %d %s", code, page)
+	}
+	if got := a02ErrorBanner(page); got != a02UnresolvedReason {
+		t.Fatalf("reopened page error banner %q, want %q; page %s", got, a02UnresolvedReason, page)
 	}
 	if a02SignoffCount(e) != 2 { // version 1 sign-off plus its reopen row
 		t.Fatalf("refused page sign-off changed stored rows: %d", a02SignoffCount(e))
