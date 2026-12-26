@@ -16,6 +16,8 @@
 .pasu-filter :is(input,select),.pasu-card-action :is(input,select) { max-inline-size: 100%; }
 .pasu-tabs a,.pasu-filter :is(input,select,button),.pasu-card-action :is(select,button),.pasu-new summary,.pasu-card-actions summary { min-block-size: 2.75rem; }
 .pasu-new summary,.pasu-card-actions summary { align-content: center; cursor: pointer; }
+.pasu-plan-stages { display: grid; gap: .65rem; margin-block: .5rem; padding: .65rem; border: 1px solid currentColor; }
+.pasu-plan-stage { display: flex; flex-wrap: wrap; gap: .65rem; }
 /* A desktop board can be narrow too: users can resize it or move it to the side. */
 .pasu-panel,.area-pasu > section.card { container: pasu-board / inline-size; }
 .pasu-columns { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .75rem; }

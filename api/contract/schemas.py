@@ -5228,7 +5228,7 @@ SCHEMAS.update({
         "objective": {"type": "string", "minLength": 1, "maxLength": 4000},
         "title": {"type": "string", "minLength": 1, "maxLength": 250},
         "input_file_id": _null(_uuid()), "input_version_id": _null(_uuid()),
-        "stages": _arr(_ref("PasuAssistantStageDraft"), "Explicit stage list; omitted proposes from the objective."),
+        "stages": _arr(_ref("PasuAssistantStageDraft"), "Explicit stage list; omitted proposes from the objective using the documented keyword and ordinary-draft rules."),
     }, ["objective"]),
     "PasuAssistantEdit": _obj({
         "version": _pasu_assistant_version, "title": {"type": "string", "minLength": 1, "maxLength": 250},

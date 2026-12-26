@@ -140,6 +140,29 @@ func planKinds(objective string) []StageKind {
 	return kinds
 }
 
+// ordinaryObjective reports whether an objective is a multi-word office
+// request. A single vague token such as "hello" stays unmatched so the
+// caller can pin an input or supply stages.
+func ordinaryObjective(objective string) bool {
+	return len(strings.Fields(objective)) >= 2
+}
+
+// derivedKinds maps one objective to the bounded specialist stages used when
+// a proposal has no explicit stage list. Keyword matches keep their existing
+// order. An ordinary multi-word objective that matches none of those keywords
+// becomes a draft, so the same request always yields the same plan shape.
+func derivedKinds(objective string, pinned bool) []StageKind {
+	keyword := planKinds(objective)
+	kinds := slices.Clone(keyword)
+	if pinned && !slices.Contains(kinds, DocumentSummary) {
+		kinds = append([]StageKind{DocumentSummary}, kinds...)
+	}
+	if len(keyword) == 0 && ordinaryObjective(objective) && !slices.Contains(kinds, Draft) {
+		kinds = append(kinds, Draft)
+	}
+	return kinds
+}
+
 func defaultStage(kind StageKind) (title, output string) {
 	switch kind {
 	case DocumentSummary:
@@ -307,10 +330,7 @@ func (s *Service) Propose(ctx context.Context, p domain.Principal, in ProposeInp
 	drafts := in.Stages
 	pinned := in.InputFileID != nil || in.InputVersionID != nil
 	if len(drafts) == 0 {
-		kinds := planKinds(objective)
-		if pinned && !slices.Contains(kinds, DocumentSummary) {
-			kinds = append([]StageKind{DocumentSummary}, kinds...)
-		}
+		kinds := derivedKinds(objective, pinned)
 		if len(kinds) == 0 {
 			return Plan{}, domain.Invalid("objective", "describe the work, pin an input file, or provide the stage list")
 		}
