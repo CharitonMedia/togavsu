@@ -25,10 +25,6 @@ POLICY = re.compile(
     rb"user_role|actor_role|role_id|\brole\b|GrantScope|trust\.|TrustAccount|"
     rb"Backup|Restore|Migrat|TwoPhaseReady)", re.I | re.M
 )
-_HTML_TAG = re.compile(rb"<[^>]*>")
-_HTML_ROLE_ATTR = re.compile(
-    rb"""(?i)(?<![A-Za-z0-9_:-])role\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)"""
-)
 _ARIA_ROLES = (
     b"alert|alertdialog|application|article|banner|blockquote|button|caption|cell|"
     b"checkbox|code|columnheader|combobox|comment|complementary|contentinfo|"
@@ -41,21 +37,60 @@ _ARIA_ROLES = (
     b"superscript|switch|tab|table|tablist|tabpanel|term|textbox|time|timer|"
     b"toolbar|tooltip|tree|treegrid|treeitem"
 )
-_HTML_ROLE_CONTINUATION = re.compile(
-    rb"(?im)^([+-][ \t]*)role\s*=\s*(?:\"" + b"(?:" + _ARIA_ROLES + rb")\"|'(?:"
-    + _ARIA_ROLES + rb")'|(?:" + _ARIA_ROLES + rb"))[ \t]*/?>?[ \t]*$"
+_ARIA_LIST = rb"(?:" + _ARIA_ROLES + rb")(?:[ \t]+(?:" + _ARIA_ROLES + rb"))*"
+_ARIA_ROLE_ATTR = re.compile(
+    rb'(?i)(?<![A-Za-z0-9_:-])role[ \t]*=[ \t]*(?:"' + _ARIA_LIST + rb'"|\''
+    + _ARIA_LIST + rb'\'|' + _ARIA_LIST + rb'(?=[ \t/>]|$))'
 )
+# Real HTML opening tags only. SQL/Go comparisons such as "< 3" never match.
+_HTML_OPEN_TAG = re.compile(rb"<[a-zA-Z][\w:-]*(?:\s+[^<>]*)?(?:>|$)")
+_HTML_TEMPLATE_FILE = re.compile(rb"(?i)(?:\.(?:html?|tmpl|gohtml|tpl)$|(?:^|/)templates/)")
+_SQL_OR_GO = re.compile(
+    rb"(?i)(?:\b(?:where|select|insert|update|delete|from|join|and|or|into|values|set)\b"
+    rb"|:=|==|!=|<=|>=|\{|\}|\b(?:func|if|return|package|import)\b)"
+)
+_HTML_ATTR_CONTINUATION = re.compile(
+    rb"""(?i)^[ \t]*(?:[A-Za-z_:][\w:.-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?[ \t]*)+/?>?[ \t]*$"""
+)
+
+
+def _diff_new_path(header):
+    path = header[4:].strip()
+    if path.startswith(b'"') and path.endswith(b'"'):
+        path = path[1:-1]
+    if path.startswith(b"b/"):
+        path = path[2:]
+    return b"" if path == b"/dev/null" else path
+
+
+def _html_attr_continuation(payload):
+    return bool(payload) and b"<" not in payload and not _SQL_OR_GO.search(payload) and bool(
+        _HTML_ATTR_CONTINUATION.match(payload)
+    )
 
 
 def _strip_html_role_attrs(patch):
     def strip_tag(match):
-        return _HTML_ROLE_ATTR.sub(b"", match.group(0))
+        return _ARIA_ROLE_ATTR.sub(b"", match.group(0))
 
+    html_file = False
     stripped = []
-    for line in _HTML_TAG.sub(strip_tag, patch).splitlines(keepends=True):
-        if b"<" in line:
-            line = _HTML_ROLE_ATTR.sub(b"", line)
-        stripped.append(_HTML_ROLE_CONTINUATION.sub(rb"\1", line))
+    for line in patch.splitlines(keepends=True):
+        raw = line.rstrip(b"\r\n")
+        if raw.startswith((b"diff --git ", b"--- ")):
+            html_file = False
+            stripped.append(line)
+            continue
+        if raw.startswith(b"+++ "):
+            html_file = bool(_HTML_TEMPLATE_FILE.search(_diff_new_path(raw)))
+            stripped.append(line)
+            continue
+        tagged = _HTML_OPEN_TAG.sub(strip_tag, line)
+        payload = tagged[1:] if tagged[:1] in (b"+", b"-") and not tagged.startswith((b"+++", b"---")) else tagged
+        payload = payload.rstrip(b"\r\n")
+        if html_file or _html_attr_continuation(payload):
+            tagged = _ARIA_ROLE_ATTR.sub(b"", tagged)
+        stripped.append(tagged)
     return b"".join(stripped)
 
 

@@ -138,6 +138,39 @@ class RepairScope(unittest.TestCase):
             self.assertTrue(scope['recursive'](['web/templates/calendar.html']))
             self.assertTrue(scope['recursive'](['internal/calendar/event.go']))
 
+    def test_sql_less_than_does_not_strip_authorization_role(self):
+        with patch('subprocess.check_output') as diff:
+            diff.return_value = b"- WHERE retry_count < 3 AND role='staff'\n+ WHERE retry_count < 3 AND role='admin'"
+            self.assertTrue(scope['recursive'](['internal/core/page.go']))
+            self.assertTrue(scope['recursive'](['internal/calendar/event.go']))
+
+    def test_template_role_attribute_is_authorization_not_aria(self):
+        with patch('subprocess.check_output') as diff:
+            diff.return_value = (
+                b"- <div role='{{if eq .Role \"staff\"}}status{{else}}alert{{end}}'>Notice</div>\n"
+                b"+ <div role='{{if eq .Role \"admin\"}}status{{else}}alert{{end}}'>Notice</div>"
+            )
+            self.assertTrue(scope['recursive'](['web/templates/calendar.html']))
+            self.assertTrue(scope['recursive'](['internal/calendar/event.go']))
+
+    def test_multiline_html_role_continuation_ignores_neighbor_attributes(self):
+        with patch('subprocess.check_output') as diff:
+            hunks = (
+                b"-   role=\"status\" aria-live=\"polite\"\n+   role = \"status\" aria-live=\"polite\"",
+                b"-   id=\"msg\" role=\"status\" aria-live=\"polite\"\n+   id=\"msg\" role = \"status\" aria-live=\"polite\"",
+                b"-   class=\"x\" role=\"status\" aria-live=\"polite\">\n+   class=\"x\" role = \"status\" aria-live=\"polite\">",
+                b"+++ b/web/templates/calendar.html\n"
+                b"-   role=\"status\" aria-live=\"polite\"\n"
+                b"+   role = \"status\" aria-live=\"polite\"",
+                b"+++ b/web/templates/calendar.html\n"
+                b"-   id=\"msg\" role=\"status\" aria-live=\"polite\"\n"
+                b"+   id=\"msg\" role = \"status\" aria-live=\"polite\"",
+            )
+            for hunk in hunks:
+                diff.return_value = hunk
+                self.assertFalse(scope['recursive'](['web/templates/calendar.html']), hunk)
+                self.assertFalse(scope['recursive'](['internal/calendar/event.go']), hunk)
+
     def test_matrix_shard_numbers_match_total(self):
         text = (ROOT / '.github/workflows/product-ci.yml').read_text()
         block = text.split('\n  core-go:', 1)[1].split('\n    services:', 1)[0]
