@@ -64,7 +64,7 @@ jobs:
       pull-requests: read
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17-alpine
         env:
           POSTGRES_USER: togavsu
           POSTGRES_PASSWORD: synthetic-postgres-password
@@ -77,7 +77,7 @@ jobs:
           --health-timeout 5s
           --health-retries 12
       postgres_b:
-        image: postgres:17
+        image: postgres:17-alpine
         env:
           POSTGRES_USER: togavsu
           POSTGRES_PASSWORD: synthetic-postgres-password
