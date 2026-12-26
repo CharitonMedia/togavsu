@@ -98,7 +98,7 @@ grep -Fq '/lawcraft/assets/fonts/OFL-Inter.txt' "$root/deploy/core.Dockerfile"
 grep -Fq '/lawcraft/assets/fonts/OFL-JetBrainsMono.txt' "$root/deploy/core.Dockerfile"
 grep -Fq '/usr/share/licenses/togavsu/sbom-python.json' "$root/deploy/laya/Dockerfile"
 grep -Fq 'platform.python_version()' "$root/deploy/laya/Dockerfile"
-grep -Fq '/usr/share/licenses/togavsu/sbom-debian.txt' "$root/deploy/laya/Dockerfile"
+grep -Fq '/usr/share/licenses/togavsu/sbom-packages.txt' "$root/deploy/laya/Dockerfile"
 grep -Fq 'THIRD-PARTY-NOTICES.md' "$root/deploy/laya/Dockerfile"
 test -s "$root/deploy/laya/THIRD-PARTY-NOTICES.md"
 grep -Fq 'three (3) years' "$root/deploy/laya/THIRD-PARTY-NOTICES.md"
@@ -138,8 +138,10 @@ assert "fetch-laya-model" not in core_workflow and "laya-model-v4" not in core_w
 dockerfile = (root / "deploy/laya/Dockerfile").read_text()
 dockerignore = (root / "deploy/laya/.dockerignore").read_text()
 assert [line for line in dockerignore.splitlines() if line and not line.startswith("#")] == [
-    "*", "!server.py", "!train.py", "!question.json", "!LICENSE", "!NOTICE", "!THIRD-PARTY-NOTICES.md"]
+    "*", "!server.py", "!train.py", "!question.json", "!requirements.txt", "!LICENSE", "!NOTICE", "!THIRD-PARTY-NOTICES.md"]
 assert [line for line in dockerfile.splitlines() if line.startswith(("COPY ", "ADD "))] == [
+    "COPY requirements.txt /tmp/requirements.txt",
+    "COPY --from=python-env /opt/venv /opt/venv",
     "COPY server.py train.py question.json /opt/laya/",
     "COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /usr/share/licenses/togavsu/"]
 print("core publish: no Laya model fetch; runtime build only copies runtime source files and notices")
