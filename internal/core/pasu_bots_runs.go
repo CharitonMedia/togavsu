@@ -1398,19 +1398,11 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 					parts = append(parts, doctender.Part{Text: icmContext})
 				}
 				parts = append(parts, doctender.Part{Text: run.Input})
-				maxTokens := run.MaxTokens
-				if bot.MaxTokens > none && (maxTokens <= none || bot.MaxTokens < maxTokens) {
-					maxTokens = bot.MaxTokens
-				}
-				if pol.MaxTokensPerRun > none && (maxTokens <= none || pol.MaxTokensPerRun < maxTokens) {
-					maxTokens = pol.MaxTokensPerRun
-				}
 				prompt := doctender.Request{
-					Task:      "pasu_bot_stage",
-					System:    pasuBotSystemPrompt,
-					Parts:     parts,
-					Effort:    run.Effort,
-					MaxTokens: maxTokens,
+					Task:   "pasu_bot_stage",
+					System: pasuBotSystemPrompt,
+					Parts:  parts,
+					Effort: run.Effort,
 				}
 				maxSeconds := pasuBotEffectiveRunSeconds(run.MaxRunSeconds, bot.MaxRunSeconds, pol.MaxRunSeconds)
 				callCtx, callCancel := context.WithTimeout(runCtx, time.Duration(maxSeconds)*domain.PasuBotSecond)
@@ -1476,77 +1468,83 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 	cpID, _ := domain.NewID()
 	apID, _ := domain.NewID()
 	elapsedMs := a.now().Sub(started).Milliseconds()
-	_, _ = rows.mutateRun(fin, run.ActorID, run.ID, func(cur *pasuBotRunRecord) error {
-		if cur.Attempt != run.Attempt {
-			return errPasuBotSkip
-		}
-		if cur.State == "cancelled" {
-			if provider != "" && cur.Provider == "" {
-				cur.Provider = provider
+	persist := func() error {
+		_, persistErr := rows.mutateRun(fin, run.ActorID, run.ID, func(cur *pasuBotRunRecord) error {
+			if cur.Attempt != run.Attempt {
+				return errPasuBotSkip
 			}
-			if marker != "" && cur.Marker == "" {
-				cur.Marker = marker
+			if cur.State == "cancelled" {
+				if provider != "" && cur.Provider == "" {
+					cur.Provider = provider
+				}
+				if marker != "" && cur.Marker == "" {
+					cur.Marker = marker
+				}
+				return nil
 			}
-			return nil
-		}
-		if cur.State != "running" {
-			return errPasuBotSkip
-		}
-		at := domain.UnixMicroUTC(a.now())
-		if class == inference.Protected {
-			cur.DataClass = string(inference.Protected)
-		}
-		cur.Provider = provider
-		cur.Marker = marker
-		cur.Metrics.DurationMs = elapsedMs
-		cur.UpdatedAt = at
-		if runErr != nil {
-			if errors.Is(runErr, context.Canceled) {
-				cur.State = "cancelled"
-			} else {
-				cur.State = "failed"
-				cur.Error = runErr.Error()
+			if cur.State != "running" {
+				return errPasuBotSkip
 			}
+			at := domain.UnixMicroUTC(a.now())
+			if class == inference.Protected {
+				cur.DataClass = string(inference.Protected)
+			}
+			cur.Provider = provider
+			cur.Marker = marker
+			cur.Metrics.DurationMs = elapsedMs
+			cur.UpdatedAt = at
+			if runErr != nil {
+				if errors.Is(runErr, context.Canceled) {
+					cur.State = "cancelled"
+				} else {
+					cur.State = "failed"
+					cur.Error = pasuInferencePublicError(runErr, run.Input)
+				}
+				cur.CompletedAt = at
+				if len(cur.Stages) > none {
+					cur.Stages[none].Status = cur.State
+					cur.Stages[none].CompletedAt = at
+				}
+				return nil
+			}
+			cur.Output = resp.Text
+			stageID := cur.ID
+			if len(cur.Stages) > none {
+				stageID = cur.Stages[none].ID
+				cur.Stages[none].Status = "complete"
+				cur.Stages[none].CheckpointID = cpID
+				cur.Stages[none].CompletedAt = at
+			}
+			cur.Checkpoints = append(cur.Checkpoints, pasuBotCheckpointRecord{
+				ID: cpID, Seq: int64(len(cur.Checkpoints) + oneTask), StageID: stageID,
+				StageName: "inference", Status: "complete", Output: resp.Text,
+				ConnectionID: run.ConnectionID, ConnectionRevision: run.ConnectionRevision,
+				Model: run.Model, Effort: run.Effort, Provider: provider, Marker: marker,
+				CreatedAt: at,
+			})
+			if cur.RequestedAction != "" {
+				cur.State = "awaiting_approval"
+				if len(cur.Stages) > oneTask {
+					cur.Stages[oneTask].Status = "awaiting_approval"
+				}
+				cur.PendingApproval = &pasuBotApprovalRecord{
+					ID:              apID,
+					Action:          cur.RequestedAction,
+					Summary:         "Approve writing stage output to " + cur.ActionNamespace + "/" + cur.ActionPath,
+					TargetNamespace: cur.ActionNamespace,
+					TargetPath:      cur.ActionPath,
+					Payload:         resp.Text,
+					Status:          "pending",
+				}
+				return nil
+			}
+			cur.State = "complete"
 			cur.CompletedAt = at
-			if len(cur.Stages) > 0 {
-				cur.Stages[0].Status = cur.State
-				cur.Stages[0].CompletedAt = at
-			}
 			return nil
-		}
-		cur.Output = resp.Text
-		stageID := cur.ID
-		if len(cur.Stages) > 0 {
-			stageID = cur.Stages[0].ID
-			cur.Stages[0].Status = "complete"
-			cur.Stages[0].CheckpointID = cpID
-			cur.Stages[0].CompletedAt = at
-		}
-		cur.Checkpoints = append(cur.Checkpoints, pasuBotCheckpointRecord{
-			ID: cpID, Seq: int64(len(cur.Checkpoints) + oneTask), StageID: stageID,
-			StageName: "inference", Status: "complete", Output: resp.Text,
-			ConnectionID: run.ConnectionID, ConnectionRevision: run.ConnectionRevision,
-			Model: run.Model, Effort: run.Effort, Provider: provider, Marker: marker,
-			CreatedAt: at,
 		})
-		if cur.RequestedAction != "" {
-			cur.State = "awaiting_approval"
-			if len(cur.Stages) > oneTask {
-				cur.Stages[oneTask].Status = "awaiting_approval"
-			}
-			cur.PendingApproval = &pasuBotApprovalRecord{
-				ID:              apID,
-				Action:          cur.RequestedAction,
-				Summary:         "Approve writing stage output to " + cur.ActionNamespace + "/" + cur.ActionPath,
-				TargetNamespace: cur.ActionNamespace,
-				TargetPath:      cur.ActionPath,
-				Payload:         resp.Text,
-				Status:          "pending",
-			}
-			return nil
-		}
-		cur.State = "complete"
-		cur.CompletedAt = at
-		return nil
-	})
+		return persistErr
+	}
+	if persist() != nil {
+		_ = persist()
+	}
 }

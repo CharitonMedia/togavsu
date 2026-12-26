@@ -576,7 +576,7 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 	var out struct {
 		Choices []struct {
 			Message struct {
-				Content string `json:"content"`
+				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
@@ -590,7 +590,37 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 	if len(out.Choices) == 0 {
 		return Response{}, errors.New("model returned no choices")
 	}
-	return Response{Text: out.Choices[0].Message.Content, PromptTokens: out.Usage.PromptTokens, CompletionTokens: out.Usage.CompletionTokens}, nil
+	return Response{Text: chatContentText(out.Choices[0].Message.Content), PromptTokens: out.Usage.PromptTokens, CompletionTokens: out.Usage.CompletionTokens}, nil
+}
+
+// chatContentText accepts the OpenAI string form and the later content-part
+// array form so a usable answer is not dropped during response normalization.
+func chatContentText(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, part := range parts {
+		if part.Text == "" {
+			continue
+		}
+		if part.Type == "" || part.Type == "text" || part.Type == "output_text" {
+			b.WriteString(part.Text)
+		}
+	}
+	return b.String()
 }
 
 // anthropic speaks the Anthropic messages wire.

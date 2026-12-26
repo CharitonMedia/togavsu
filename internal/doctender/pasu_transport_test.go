@@ -438,3 +438,28 @@ func TestPasuTransportEffortMetadataAndDispatch(t *testing.T) {
 		t.Fatalf("unset MaxTokens unexpectedly set max_tokens: %v", gotBody["max_tokens"])
 	}
 }
+
+func TestPasuTransportAcceptsArrayContent(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"model":"fixture","choices":[{"message":{"content":[{"type":"text","text":"52"}]}}]}`))
+	}))
+	defer server.Close()
+	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
+	ans, _, err := tr.Call(t.Context(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "fixture"},
+		func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}})
+	if err != nil || ans.Text != "52" || ans.Model != "fixture" {
+		t.Fatalf("array content answer = %#v err %v", ans, err)
+	}
+}
+
+func TestChatContentText(t *testing.T) {
+	if got := chatContentText([]byte(`"52"`)); got != "52" {
+		t.Fatalf("string content = %q", got)
+	}
+	if got := chatContentText([]byte(`[{"type":"text","text":"5"},{"type":"text","text":"2"}]`)); got != "52" {
+		t.Fatalf("array content = %q", got)
+	}
+	if got := chatContentText([]byte(`null`)); got != "" {
+		t.Fatalf("null content = %q", got)
+	}
+}
