@@ -21,6 +21,8 @@ fi
   . /etc/os-release
   test "$ID" = ubuntu && test "$VERSION_ID" = 26.04
   test ! -e /usr/bin/pebble
+  # Time zone data, which core reads to check the time zone given at setup.
+  test -s /usr/share/zoneinfo/America/Chicago || { echo "core image has no time zone data" >&2; exit 1; }
   tesseract --version 2>&1 | head -1 | grep -qx "tesseract 5.5.6" || { echo "tesseract is not 5.5.6" >&2; tesseract --version >&2; exit 1; }
   tesseract --version 2>&1 | grep -q "leptonica-1.87.0" || { echo "tesseract was not built with Leptonica 1.87.0" >&2; exit 1; }
   for lib in "libpng 1.6.59" "libtiff 4.7.2" "libjpeg-turbo 3.2.2" "zlib 1.4"; do

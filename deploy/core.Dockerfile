@@ -198,10 +198,11 @@ FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab0
 # Every package is brought up to date, and pebble, which nothing in Togavsu runs, is
 # taken out of the base. libdav1d and zlib are what the image's own ffmpeg links, and
 # the C++ and GCC runtimes what its own Tesseract links; all four are Ubuntu packages.
-# No Tesseract, Leptonica, libpng, libtiff or libjpeg package is installed.
+# No Tesseract, Leptonica, libpng, libtiff or libjpeg package is installed. tzdata is
+# the time zone data core reads to check a firm's or a person's time zone.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates libdav1d7 libgcc-s1 libstdc++6 zlib1g \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates libdav1d7 libgcc-s1 libstdc++6 tzdata zlib1g \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /usr/bin/pebble
 # Tesseract from the tesseract stage, with its configs and the pinned English data at
