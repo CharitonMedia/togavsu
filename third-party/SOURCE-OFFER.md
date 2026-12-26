@@ -4,7 +4,7 @@ Chariton Media's Apache-2.0 grant applies to Chariton Media's original Togavsu c
 
 ## Written Offer for Corresponding Source (GPL / LGPL Packages)
 
-Certain OS runtime libraries packaged in the base images (`ubuntu:26.04` for `togavsu-core`; Debian's `postgres:17` and `python:3.12-slim`), GNU system packages among them, are licensed under the GNU General Public License (GPL) or GNU Lesser General Public License (LGPL). `togavsu-core` also carries `ffmpeg` and `ffprobe`, which its build compiles from FFmpeg's release source under the LGPL, version 2.1 or later, with no GPL or nonfree part enabled (`third-party/ffmpeg/README.md`).
+Certain OS runtime libraries packaged in the Ubuntu 26.04 base image (`ubuntu:26.04`) that `togavsu-core`, `togavsu-supervisor`, and `togavsu-laya` are all built on, GNU system packages among them, are licensed under the GNU General Public License (GPL) or GNU Lesser General Public License (LGPL). `togavsu-core` also carries `ffmpeg` and `ffprobe`, which its build compiles from FFmpeg's release source under the LGPL, version 2.1 or later, with no GPL or nonfree part enabled (`third-party/ffmpeg/README.md`).
 
 In accordance with those licenses, Chariton Media offers to provide any third party, for a charge no more than the cost of physically performing source distribution, a complete machine-readable copy of the corresponding source code for all GPL/LGPL components distributed in any Togavsu container image. This offer is valid for at least three (3) years from the date of binary distribution and for as long as Chariton Media offers support or updates for the corresponding release.
 
@@ -35,7 +35,7 @@ Each released image embeds its exact installed package inventory at build time u
 
 ## Upstream Source Coordinates
 
-- Ubuntu 26.04 corresponding source packages (`togavsu-core`): `https://launchpad.net/ubuntu/+source/` and `http://archive.ubuntu.com/ubuntu/pool/` matched by exact `source:Package` and `source:Version` in `sbom-packages.txt`
+- Ubuntu 26.04 corresponding source packages: `https://launchpad.net/ubuntu/+source/` and `http://archive.ubuntu.com/ubuntu/pool/` matched by exact `source:Package` and `source:Version` in `sbom-packages.txt`
 - FFmpeg (`togavsu-core`): `https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz`, SHA-256 `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`, built as released
 - Debian bookworm corresponding source packages: `https://snapshot.debian.org/` and `https://deb.debian.org/debian/pool/` matched by exact `source:Package` and `source:Version` in `sbom-debian.txt`
 - PostgreSQL 17 packages: `https://apt.postgresql.org/pub/repos/apt/` matched by exact version in `sbom-debian.txt`
