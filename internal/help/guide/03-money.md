@@ -22,7 +22,7 @@ While it's a draft, **Edit draft** lets you add unbilled work on the matter, add
 
 The Collections panel handles the balance with Apply trust, Apply late interest, and Write off.
 
-- Apply trust moves money from a client's trust funds to the invoice.
+- Apply trust moves money from a client's trust funds to the invoice. Each funding choice shows the client, trust account, matter, and available funds. When more than one account holds funds, pick the funding account; Togavsu never picks or switches accounts for you. The payment, receipt, and payment history keep the account you chose.
 - Record outside payment logs a check, cash, card, ACH, or other payment you got outside Togavsu.
 - Request replenishment asks a client to add money to trust.
 - Apply late interest charges the firm's late interest for days past the grace period. It shows only when the firm turns late interest on.
@@ -112,13 +112,13 @@ To arrange this screen, click **Customize** and use the buttons on each panel to
 
 ## Payments {#billing-payments}
 <!-- template: billing/payments.html | path: /billing/payments | where: Money > Payments | keywords: record payment, reverse, operating, trust -->
-Money > Payments lists payments you can see. Each row shows the date received, matter, destination (operating or trust), method, reference, status, amount, and invoice. Click a payment's date to open it. You can't record a payment on this page. Record an outside payment from the invoice's Collections panel.
+Money > Payments lists payments you can see. Each row shows the date received, matter, destination (operating or trust), funding account when the payment drew from trust, method, reference, status, amount, and invoice. Click a payment's date to open it. You can't record a payment on this page. Record an outside payment from the invoice's Collections panel.
 
 A notice at the top lists any payment whose trust entry was reversed in the trust ledger while billing still counts it as paid. Open each one and click **Reverse** to finish it. Togavsu uses the reversal already in the ledger and posts no second one.
 
 ## Payment {#billing-payment}
 <!-- template: billing/payment.html | path: /billing/payments/{payment_id} | where: Money > Payments > a payment | keywords: refund, reverse, pending payment, completed, failed, refund check number -->
-Open a payment from Money > Payments or from its invoice. The page shows the payer, matter, amount, refunds, invoice, and trust entry, and the date and reason if it was reversed. A button shows only when you can use it.
+Open a payment from Money > Payments or from its invoice. The page shows the payer, matter, amount, refunds, invoice, funding account when the payment drew from trust, and trust entry, and the date and reason if it was reversed. A button shows only when you can use it.
 
 **Reverse** undoes a payment and keeps its row, with the status changed to reversed. Type a reason. The part not already refunded goes back on the invoice. A payment with a trust entry also gets a reversal entry in the trust ledger, for the entry's full amount, and you can give that entry a date.
 

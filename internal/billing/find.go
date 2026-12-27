@@ -2,7 +2,9 @@ package billing
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -224,6 +226,37 @@ func (m *Memory) Find(_ context.Context, kind string, w Where) ([][]byte, []stri
 		out, cursors = append(out, r.b), append(cursors, cur)
 	}
 	return out, cursors, nil
+}
+
+// The inner LIMIT keeps the lateral lookup correlated even before ANALYZE,
+// so each invoice probes one (kind, id) key. The uncorrelated EXISTS skips
+// invoices entirely when there are no claims. Bind both hash parts as bytea
+// to preserve Go's original bytes, including 0x00 and 0xff.
+const legacyApplyTrustIdemSQL = `SELECT idem.id, idem.body
+FROM billing_records inv
+CROSS JOIN LATERAL (
+  SELECT id, body FROM billing_records
+  WHERE kind = $1
+    AND id = encode(sha256($2::bytea || convert_to(inv.id, 'UTF8') || $3::bytea), 'hex')
+  LIMIT 1
+) idem
+WHERE inv.kind = $4
+  AND inv.id <> $5
+  AND EXISTS (SELECT 1 FROM billing_records WHERE kind = $1)
+LIMIT 1`
+
+// FindHashedIdem looks up a legacy apply-trust idempotency claim by hashing each
+// invoice id in SQL and joining billing_records on (kind, id).
+func (p *Postgres) FindHashedIdem(ctx context.Context, prefix, suffix, skipInvoice string) (string, []byte, bool, error) {
+	var id, body string
+	err := audit.Conn(ctx, p.pool).QueryRowContext(ctx, legacyApplyTrustIdemSQL, kindIdem, []byte(prefix), []byte(suffix), kindInvoice, skipInvoice).Scan(&id, &body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, false, nil
+	}
+	if err != nil {
+		return "", nil, false, err
+	}
+	return id, []byte(body), true, nil
 }
 
 // Find reads the documents of kind that match w through the indexes of migration 1200.

@@ -2424,22 +2424,45 @@ def _billing(api: Contract) -> None:
         extra_access=MATTER,
     )
     api.add(
+        "get",
+        "/api/v1/invoices/{invoice_id}/apply-trust",
+        operation_id="getInvoiceApplyTrust",
+        summary="List eligible trust funding sources for an invoice",
+        description=(
+            "Returns the active trust accounts that can fund this invoice, each with trust_account_id, label, "
+            "matter_id, matter_label, and available_cents. Inactive accounts are omitted. need_choice is true "
+            "when more than one eligible account is listed."
+        ),
+        tag="Billing",
+        features=["collections", "trust-ledger"],
+        roles=BILLING,
+        scopes=["invoices:read"],
+        response="InvoiceApplyTrust",
+        writes=False,
+        replaceable="time",
+        extra_access=MATTER,
+    )
+    api.add(
         "post",
         "/api/v1/invoices/{invoice_id}/apply-trust",
         operation_id="applyTrustToInvoice",
         summary="Apply trust to an invoice",
         description=(
-            "Posts one trust transfer to operating and a matching payment. The amount is required in the body. "
+            "Posts trust transfers to operating and matching payments. The amount is required in the body. "
             "An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust "
-            "handler posts the one ledger row; a time module never posts a second. An amount above the "
-            "matter's available trust funds returns 409 conflict."
+            "handler posts the ledger rows; a time module never posts a second. On a flat-fee invoice with other lines, "
+            "the amount settles the unpaid fee first and any rest is a second transfer and payment, so applied_cents "
+            "and payments report the full amount. The named trust_account_id is the only account drawn; the server never "
+            "substitutes another. Available funds on that account are rechecked at commit. An amount above the named "
+            "account's available trust funds returns 409 conflict. A repeated Idempotency-Key with the same body returns "
+            "the original result and sets Idempotent-Replay."
         ),
         tag="Billing",
         features=["collections", "trust-ledger"],
         roles=STAFF,
         scopes=["trust:withdraw"],
         body="ApplyTrust",
-        response="Payment",
+        response="ApplyTrustResult",
         events=["payment.completed", "trust.entry_posted"],
         replaceable="time",
         domain_dispatch=TRUST_BILLING_DISPATCH,
