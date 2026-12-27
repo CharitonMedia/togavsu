@@ -69,6 +69,8 @@
   var needsPick = false;
   var listNextCursor = null;
   var listNextBefore = null;
+  var listSequence = 0;
+  var listEpoch = 0;
   var usersCache = null;
   var picker = null;
 
@@ -406,6 +408,10 @@
         applyBackgroundRefresh(view);
       } catch (e) {
         if (!current || current.id !== polledId || polledOpen !== openSequence) return;
+        if (conversationUnavailable(e)) {
+          dropUnavailableConversation();
+          return;
+        }
         // A transient poll failure must not spam: stop and let the user retry.
         clearInterval(pollTimer);
         pollTimer = null;
@@ -418,13 +424,81 @@
     if (!current) return;
     var id = current.id;
     var opened = openSequence;
-    var next = await api("GET", "/conversations/" + encodeURIComponent(id));
-    if (!current || current.id !== id || opened !== openSequence || next.version < current.version) return;
-    applyBackgroundRefresh(next);
+    try {
+      var next = await api("GET", "/conversations/" + encodeURIComponent(id));
+      if (!current || current.id !== id || opened !== openSequence || next.version < current.version) return;
+      applyBackgroundRefresh(next);
+    } catch (e) {
+      if (!current || current.id !== id || opened !== openSequence) return;
+      if (conversationUnavailable(e)) {
+        dropUnavailableConversation();
+        return;
+      }
+      throw e;
+    }
   }
 
   function viewIsOwner(view) {
     return view.owner_id === (me && me.id) && !!view.draft;
+  }
+
+  function conversationUnavailable(err) {
+    return err && (err.status === 404 || err.status === 403);
+  }
+
+  function dropUnavailableConversation() {
+    navSequence++;
+    openSequence++;
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
+    current = null;
+    isOwner = false;
+    draftDirty = false;
+    draftVersion = null;
+    needsPick = false;
+    clearDraftConflict();
+    showBlocked("");
+    if (picker) picker.reset();
+    messagesEl.replaceChildren();
+    threadTitleEl.textContent = "Conversation";
+    threadMetaEl.textContent = "";
+    threadEmptyEl.hidden = true;
+    threadEl.hidden = true;
+    composerEl.hidden = true;
+    shareForm.hidden = true;
+    filingForm.hidden = true;
+    taskLinkEl.hidden = true;
+    textEl.value = "";
+    sharedEl.checked = false;
+    sharesListEl.replaceChildren();
+    taskLinksEl.replaceChildren();
+    filingStateEl.textContent = "";
+    filingFolderEl.replaceChildren();
+    filingFolderField.hidden = true;
+    Array.prototype.forEach.call(listEl.querySelectorAll("button"), function (b) {
+      b.removeAttribute("aria-current");
+    });
+    notice("This conversation is no longer available.");
+  }
+
+  async function reconcileActiveConversation(seq) {
+    if (!current) return;
+    var id = current.id;
+    var opened = openSequence;
+    try {
+      var view = await api("GET", "/conversations/" + encodeURIComponent(id));
+      if (seq !== listSequence || !current || current.id !== id || opened !== openSequence) return;
+      // Access remains, including a still-shared thread that is off the first
+      // page. Keep the open transcript and any unrelated owner draft.
+      if (view.version >= current.version) applyBackgroundRefresh(view);
+    } catch (e) {
+      if (seq !== listSequence || opened !== openSequence) return;
+      if (conversationUnavailable(e)) {
+        dropUnavailableConversation();
+        return;
+      }
+      notice(e.message);
+    }
   }
 
   // ---------------------------------------------------------------- drafts
@@ -558,13 +632,31 @@
 
   async function openConversation(id) {
     var nav = ++navSequence;
+    var listed = listSequence;
+    var epoch = listEpoch;
     try {
       await flushDraft();
       if (nav !== navSequence) return;
       var view = await api("GET", "/conversations/" + encodeURIComponent(id));
       if (nav !== navSequence) return;
+      if (!view || view.id !== id) return;
       await flushDraft();
       if (nav !== navSequence) return;
+      while (listed !== listSequence || epoch !== listEpoch) {
+        // A list refresh started or finished while this open was in flight.
+        // Re-read membership so a late response cannot restore a revoked thread
+        // from the list snapshot that refresh already replaced.
+        listed = listSequence;
+        epoch = listEpoch;
+        view = await api("GET", "/conversations/" + encodeURIComponent(id));
+        if (nav !== navSequence) return;
+        if (!view || view.id !== id) return;
+        // The previous conversation's composer stays editable during the
+        // reread. Flush those edits, then recheck so a newer open or another
+        // list refresh still wins before the destination replaces the thread.
+        await flushDraft();
+        if (nav !== navSequence) return;
+      }
       var opening = ++openSequence;
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       clearDraftConflict();
@@ -621,6 +713,8 @@
   }
 
   async function loadList(keepSelection, append) {
+    var seq = append ? listSequence : ++listSequence;
+    var epoch = listEpoch;
     try {
       var path = "/conversations";
       if (append) {
@@ -628,6 +722,10 @@
         path += "?before=" + encodeURIComponent(String(listNextBefore)) + "&cursor=" + encodeURIComponent(listNextCursor);
       }
       var out = await api("GET", path);
+      // A refresh that started or finished after this request must win. Load
+      // more reuses listSequence, so listEpoch is what discards an append that
+      // began while Refresh list was already in flight.
+      if (seq !== listSequence || epoch !== listEpoch) return;
       var rows = out.conversations || [];
       if (!append) listEl.replaceChildren();
       rows.forEach(function (c) {
@@ -638,7 +736,10 @@
       listNextBefore = page.next_before != null ? page.next_before : null;
       if (loadMoreBtn) loadMoreBtn.hidden = !(listNextCursor && listNextBefore != null);
       listEmptyEl.hidden = listEl.children.length > 0;
+      if (!append) listEpoch++;
+      if (!append && keepSelection) await reconcileActiveConversation(seq);
     } catch (e) {
+      if (seq !== listSequence || epoch !== listEpoch) return;
       notice(e.message);
     }
   }
