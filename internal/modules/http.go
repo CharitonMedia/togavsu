@@ -21,7 +21,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
-	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
@@ -794,11 +793,7 @@ func (h *Handler) readView(w http.ResponseWriter, r *http.Request, c Caller) {
 
 func (h *Handler) listDomains(w http.ResponseWriter, r *http.Request, c Caller) {
 	v, err := h.Svc.DomainHandlers(r.Context(), c.Principal)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	help.ListPage(w, r, h.Svc.d.Settings, v)
+	h.writePaged(w, r, v, func(row DomainHandler) string { return row.Domain }, err)
 }
 
 func (h *Handler) switchDomain(w http.ResponseWriter, r *http.Request, c Caller) {

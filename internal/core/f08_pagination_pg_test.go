@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -306,6 +307,155 @@ func TestPGF08LiveErrorsMatchOpenAPI(t *testing.T) {
 	}
 	assertProblem(t, fail, http.StatusInternalServerError, "internal", false)
 	assertOpenAPIBody(t, "post", "/api/v1/matters", http.StatusInternalServerError, "application/problem+json", []byte(fail.body))
+}
+
+// TestPGF08WrongMethodMatchesOpenAPI checks PUT on GET /api/v1/settings stays the
+// ServeMux 405 with Allow and validates against the published MethodNotAllowed contract.
+func TestPGF08WrongMethodMatchesOpenAPI(t *testing.T) {
+	_, srv := start(t, testDSN(t))
+	admin := firstRun(t, srv.URL)
+	req, err := http.NewRequest(http.MethodPut, srv.URL+"/api/v1/settings", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if admin.csrf != "" {
+		req.Header.Set("X-CSRF-Token", admin.csrf)
+	}
+	res, err := admin.http.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("PUT /api/v1/settings: %d %s", res.StatusCode, body)
+	}
+	if allow := res.Header.Get("Allow"); allow != "GET, HEAD" {
+		t.Fatalf("Allow = %q, want GET, HEAD", allow)
+	}
+	if ct := res.Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Fatalf("Content-Type = %q", ct)
+	}
+	if string(body) != "Method Not Allowed\n" {
+		t.Fatalf("body = %q", body)
+	}
+	assertOpenAPIBody(t, "put", "/api/v1/settings", http.StatusMethodNotAllowed, res.Header.Get("Content-Type"), body)
+}
+
+// TestPGF08Domain500sMatchOpenAPI forces billing and practice 500s and validates
+// both against the strict OpenAPI media type and schema.
+func TestPGF08Domain500sMatchOpenAPI(t *testing.T) {
+	app, srv := start(t, testDSN(t))
+	admin := firstRun(t, srv.URL)
+	area := str(t, admin.must(http.StatusCreated, "POST", "/api/v1/practice-areas", map[string]any{"name": "Probate", "stages": []string{"Intake"}}).json, "id")
+
+	if _, err := app.Pool.Exec(`ALTER TABLE core.billing_records RENAME TO billing_records_f08_hidden`); err != nil {
+		t.Fatal(err)
+	}
+	billingReq, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/invoices", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	billingRes, err := admin.http.Do(billingReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	billingBody, _ := io.ReadAll(billingRes.Body)
+	billingRes.Body.Close()
+	if billingRes.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("billing 500: %d %s", billingRes.StatusCode, billingBody)
+	}
+	if ct := billingRes.Header.Get("Content-Type"); ct != "application/problem+json" {
+		t.Fatalf("billing 500 Content-Type = %q", ct)
+	}
+	billing := resp{code: billingRes.StatusCode, body: string(billingBody)}
+	_ = json.Unmarshal(billingBody, &billing.json)
+	assertProblem(t, billing, http.StatusInternalServerError, "internal", false)
+	assertOpenAPIBody(t, "get", "/api/v1/invoices", http.StatusInternalServerError, billingRes.Header.Get("Content-Type"), billingBody)
+
+	if _, err := app.Pool.Exec(`CREATE OR REPLACE FUNCTION core.f08_fail_matter() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'synthetic f08 insert failure'; END; $$ LANGUAGE plpgsql`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Pool.Exec(`CREATE TRIGGER f08_fail_matter BEFORE INSERT ON core.matters FOR EACH ROW EXECUTE FUNCTION core.f08_fail_matter()`); err != nil {
+		if _, err2 := app.Pool.Exec(`CREATE TRIGGER f08_fail_matter BEFORE INSERT ON core.matters FOR EACH ROW EXECUTE PROCEDURE core.f08_fail_matter()`); err2 != nil {
+			t.Fatal(err)
+		}
+	}
+	practicePayload, err := json.Marshal(map[string]any{"name": "F08 boom", "practice_area_id": area, "billing_type": "hourly"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	practiceReq, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/matters", bytes.NewReader(practicePayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	practiceReq.Header.Set("Content-Type", "application/json")
+	if admin.csrf != "" {
+		practiceReq.Header.Set("X-CSRF-Token", admin.csrf)
+	}
+	practiceRes, err := admin.http.Do(practiceReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	practiceBody, _ := io.ReadAll(practiceRes.Body)
+	practiceRes.Body.Close()
+	if practiceRes.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("practice 500: %d %s", practiceRes.StatusCode, practiceBody)
+	}
+	if ct := practiceRes.Header.Get("Content-Type"); ct != "application/problem+json" {
+		t.Fatalf("practice 500 Content-Type = %q", ct)
+	}
+	practice := resp{code: practiceRes.StatusCode, body: string(practiceBody)}
+	_ = json.Unmarshal(practiceBody, &practice.json)
+	assertProblem(t, practice, http.StatusInternalServerError, "internal", false)
+	assertOpenAPIBody(t, "post", "/api/v1/matters", http.StatusInternalServerError, practiceRes.Header.Get("Content-Type"), practiceBody)
+}
+
+// TestPGF08SettingsAndTrustedKeysMatchOpenAPI validates live settings and trusted
+// signing key lists against the compiled OpenAPI schemas.
+func TestPGF08SettingsAndTrustedKeysMatchOpenAPI(t *testing.T) {
+	_, srv := start(t, testDSN(t))
+	admin := firstRun(t, srv.URL)
+	settings := admin.must(http.StatusOK, "GET", "/api/v1/settings", nil)
+	assertOpenAPIBody(t, "get", "/api/v1/settings", http.StatusOK, "application/json", []byte(settings.body))
+	sawBool := false
+	for _, row := range items(t, settings) {
+		if row["type"] == "bool" {
+			sawBool = true
+			break
+		}
+	}
+	if !sawBool {
+		t.Fatalf("settings omitted type bool: %s", settings.body)
+	}
+	keys := admin.must(http.StatusOK, "GET", "/api/v1/trusted-signing-keys", nil)
+	assertOpenAPIBody(t, "get", "/api/v1/trusted-signing-keys", http.StatusOK, "application/json", []byte(keys.body))
+	if rows := items(t, keys); len(rows) == 0 || rows[0]["key_id"] == nil || rows[0]["key_id"] == "" {
+		t.Fatalf("trusted keys omitted key_id: %s", keys.body)
+	}
+}
+
+// TestPGF08DomainHandlersRejectBadPages checks module domain-handler lists refuse
+// over-cap, non-positive, non-integer limits and invalid cursors.
+func TestPGF08DomainHandlersRejectBadPages(t *testing.T) {
+	_, srv := start(t, testDSN(t))
+	admin := firstRun(t, srv.URL)
+	ok := admin.must(http.StatusOK, "GET", "/api/v1/domain-handlers", nil)
+	assertPageEnvelope(t, ok, 0)
+	assertOpenAPIBody(t, "get", "/api/v1/domain-handlers", http.StatusOK, "application/json", []byte(ok.body))
+	for _, path := range []string{
+		"/api/v1/domain-handlers?limit=0",
+		"/api/v1/domain-handlers?limit=201",
+		"/api/v1/domain-handlers?limit=abc",
+		"/api/v1/domain-handlers?cursor=not-a-cursor",
+	} {
+		r := admin.do("GET", path, nil)
+		if r.code != http.StatusBadRequest || r.json["code"] != "validation" {
+			t.Fatalf("%s: want 400 validation, got %d %s", path, r.code, r.body)
+		}
+		assertOpenAPIBody(t, "get", "/api/v1/domain-handlers", http.StatusBadRequest, "application/problem+json", []byte(r.body))
+	}
 }
 
 // TestPGF08UnpagedListsMatchPublishedContract checks lists that conventions keep

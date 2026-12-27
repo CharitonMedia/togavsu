@@ -1002,10 +1002,54 @@ class ContractTest(unittest.TestCase):
             self.assertTrue(keyed, f"{method} {path}")
 
     def test_list_operations_use_cursor_pages(self):
+        whole_list = {
+            "listUser",
+            "listApiToken",
+            "listSessions",
+            "listSettings",
+            "listContact",
+            "listContactAddress",
+            "listContactEmail",
+            "listContactPhone",
+            "listContactTag",
+            "listMatterMarker",
+            "listMatterParty",
+            "listConflictRecord",
+            "listConflictChecks",
+            "listPracticeArea",
+            "listCounty",
+            "listReferralSource",
+            "listCustomFieldDefinition",
+            "listFileVersions",
+            "listFileLinks",
+            "listFileRenditions",
+            "listFolder",
+            "listStorageBackend",
+            "listStorageMove",
+            "listEditorCommands",
+            "listCourtProfile",
+            "listModuleBanners",
+            "listBackup",
+            "listBackupDestination",
+            "listRestore",
+            "listCarryover",
+            "listUpdates",
+            "listAiProviders",
+            "listCalendarAccounts",
+            "listCalendarLinks",
+            "listDocCategory",
+            "listDocumentType",
+            "listMeAppointments",
+        }
         for _method, path, operation in _ops(self.spec):
-            if not operation["operationId"].startswith("list"):
-                continue
+            operation_id = operation["operationId"]
             names = [_param_name(parameter) for parameter in operation["parameters"]]
+            if operation_id in whole_list:
+                self.assertNotIn("cursor", names, path)
+                self.assertNotIn("limit", names, path)
+                continue
+            if not operation_id.startswith("list"):
+                continue
             self.assertIn("cursor", names, path)
             self.assertIn("limit", names, path)
         from contract.settings import SETTINGS
@@ -9833,6 +9877,54 @@ class ContractTest(unittest.TestCase):
         self.assertIn("They do not start cursor paging.", conventions)
         self.assertIn("The JSON has no `is_reversal` or `reversed` flag.", conventions)
         self.assertIn("unsupported_operation", conventions)
+        self.assertEqual(problem["properties"]["message"]["minLength"], 1)
+        self.assertIn("bool", self.spec["components"]["schemas"]["Setting"]["properties"]["type"]["enum"])
+        self.assertIn("key_id", self.spec["components"]["schemas"]["TrustedKey"]["required"])
+        method_not_allowed = self.spec["components"]["responses"]["MethodNotAllowed"]
+        self.assertIn("Allow", method_not_allowed["headers"])
+        self.assertEqual(
+            method_not_allowed["content"]["text/plain"]["schema"]["const"],
+            "Method Not Allowed\n",
+        )
+        settings = _operation(self.spec, "listSettings")
+        self.assertEqual(settings["responses"]["405"]["$ref"], "#/components/responses/MethodNotAllowed")
+        banners = _operation(self.spec, "listModuleBanners")
+        banner_params = [_param_name(parameter) for parameter in banners["parameters"]]
+        self.assertNotIn("cursor", banner_params)
+        self.assertNotIn("limit", banner_params)
+        internal = self.spec["components"]["responses"]["InternalError"]["content"]
+        self.assertIn("application/problem+json", internal)
+        self.assertIn("application/json", internal)
+
+        import copy
+
+        from jsonschema import Draft202012Validator
+
+        schemas = copy.deepcopy(self.spec["components"]["schemas"])
+
+        def rewrite(node):
+            if isinstance(node, dict):
+                ref = node.get("$ref")
+                if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+                    node["$ref"] = "#/$defs/" + ref.rsplit("/", 1)[1]
+                for value in node.values():
+                    rewrite(value)
+            elif isinstance(node, list):
+                for value in node:
+                    rewrite(value)
+
+        problem_schema = copy.deepcopy(problem)
+        rewrite(problem_schema)
+        rewrite(schemas)
+        validator = Draft202012Validator(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "$defs": schemas,
+                **problem_schema,
+            }
+        )
+        self.assertTrue(validator.is_valid({"code": "internal", "message": "try again"}))
+        self.assertFalse(validator.is_valid({"code": "internal", "message": ""}))
 
 
 def _operation(spec: dict, operation_id: str) -> dict:

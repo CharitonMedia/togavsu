@@ -560,7 +560,9 @@ func writeErr(w http.ResponseWriter, err error) {
 		_ = json.NewEncoder(w).Encode(api)
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "Court dates could not be updated. Try again."})
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "Court dates could not be updated. Try again."})
 }
 
 func clip(s string, n int) string {

@@ -35,16 +35,40 @@ def resolve_response(spec: dict, operation: dict, status: str) -> dict:
     return raw
 
 
+def media_type_of(content_type: str) -> str:
+    return content_type.split(";", 1)[0].strip()
+
+
+def decode_body(media_type: str, raw: bytes):
+    if media_type.endswith("json") or media_type.endswith("+json"):
+        return json.loads(raw.decode("utf-8"))
+    return raw.decode("utf-8")
+
+
 def main() -> None:
     spec_path, method, path, status, content_type, body_path = sys.argv[1:7]
     spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
-    body = json.loads(Path(body_path).read_text(encoding="utf-8"))
-    operation = spec["paths"][path][method.lower()]
+    raw_body = Path(body_path).read_bytes()
+    path_item = spec["paths"][path]
+    method_key = method.lower()
+    operation = path_item.get(method_key)
+    if operation is None and status == "405":
+        for candidate in ("get", "post", "put", "patch", "delete", "head"):
+            if candidate in path_item:
+                operation = path_item[candidate]
+                break
+    if operation is None:
+        raise SystemExit(f"operation has no {method} {path}")
     response = resolve_response(spec, operation, status)
     content = response.get("content") or {}
-    media = content.get(content_type) or content.get("application/json") or content.get("application/problem+json")
+    media_type = media_type_of(content_type)
+    media = content.get(media_type)
     if not media or "schema" not in media:
-        raise SystemExit(f"no schema for {content_type} on {method} {path} {status}")
+        declared = ", ".join(sorted(content)) or "(none)"
+        raise SystemExit(
+            f"no schema for {media_type} on {method} {path} {status}; declared: {declared}"
+        )
+    body = decode_body(media_type, raw_body)
     schemas = json.loads(json.dumps(spec["components"]["schemas"]))
     responses = json.loads(json.dumps(spec["components"].get("responses") or {}))
     defs = dict(schemas)

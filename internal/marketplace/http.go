@@ -93,7 +93,9 @@ func writeErr(w http.ResponseWriter, err error) {
 		_ = json.NewEncoder(w).Encode(me)
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "Togavsu couldn't finish this request; try again, and if it keeps failing, use Report a problem at the bottom of the sidebar"})
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "Togavsu couldn't finish this request; try again, and if it keeps failing, use Report a problem at the bottom of the sidebar"})
 }
 
 var (

@@ -389,7 +389,7 @@ SCHEMAS = _register(
             **_obj(
                 {
                     "code": _enum(PROBLEM_CODES),
-                    "message": {"type": "string"},
+                    "message": {"type": "string", "minLength": 1},
                     "field": {"type": "string"},
                     "status": {"type": "integer"},
                     "details": {"type": "object", "additionalProperties": True},
@@ -3200,7 +3200,7 @@ SCHEMAS = _register(
             {
                 "key": {"type": "string"},
                 "label": {"type": "string", "description": "Plain name shown on the admin Settings page."},
-                "type": _enum(["string", "integer", "number", "boolean", "json", "uuid"]),
+                "type": _enum(["string", "int", "bool", "cents", "duration", "enum", "json"]),
                 "tab": {"type": "string"},
                 "value": {"description": "Current value. A secret setting returns null and sets configured instead."},
                 "default": {"description": "Starting value from the registry."},
@@ -4268,11 +4268,17 @@ SCHEMAS = _register(
             {
                 "name": {"type": "string"},
                 "public_key_pem": {"type": "string"},
+                "key_id": {"type": "string", "minLength": 1, "description": "SHA-256 key id of public_key_pem."},
                 "built_in": {"type": "boolean", "readOnly": True, "description": "True for the Chariton Media (built in) key that ships with the core."},
                 "removed": {"type": "boolean", "readOnly": True, "description": "True when built-in trust has been removed; false for ordinary local keys."},
             },
-            ["name", "public_key_pem", "built_in", "removed"],
+            ["name", "public_key_pem", "key_id", "built_in", "removed"],
             TRUSTED_KEY_DESCRIPTION,
+        ),
+        "DocTenderError": _obj(
+            {"error": _ref("Problem")},
+            ["error"],
+            "Doc Tender error body. The running core wraps code and message as {\"error\": {\"code\": ..., \"message\": ...}}.",
         ),
         "TrustedKeyWrite": _obj({"name": {"type": "string", "minLength": 1}, "public_key_pem": {"type": "string", "minLength": 1}}, ["name", "public_key_pem"]),
         "DomainHandler": _obj(
@@ -5574,14 +5580,22 @@ COMPONENTS = {
             "description": "Seconds to wait.",
             "schema": {"type": "integer", "minimum": 0},
         },
+        "Allow": {
+            "description": "Methods this path accepts. GET routes also list HEAD.",
+            "schema": {"type": "string"},
+        },
     },
     "responses": {},
     "schemas": SCHEMAS,
 }
 
-_PROBLEM_CONTENT = {"application/problem+json": {"schema": _ref("Problem")}}
+_PROBLEM_CONTENT = {
+    "application/problem+json": {"schema": _ref("Problem")},
+    "application/json": {"schema": _ref("Problem")},
+}
+_DOC_TENDER_ERROR_CONTENT = {"application/json": {"schema": _ref("DocTenderError")}}
 COMPONENTS["responses"] = {
-    "Problem": {"description": "A problem+json error.", "content": _PROBLEM_CONTENT},
+    "Problem": {"description": "A problem+json error. Some billing payment errors send the same fields as application/json.", "content": _PROBLEM_CONTENT},
     "Unauthorized": {"description": "Missing or invalid authentication.", "content": _PROBLEM_CONTENT},
     "Forbidden": {"description": "Signed in, but the role or scope doesn't allow this.", "content": _PROBLEM_CONTENT},
     "NotFound": {
@@ -5598,6 +5612,29 @@ COMPONENTS["responses"] = {
     "InternalError": {
         "description": "The core could not finish the request. The body is code internal with a message.",
         "content": _PROBLEM_CONTENT,
+    },
+    "MethodNotAllowed": {
+        "description": "The path is mounted, but this method is not. The body is the plain ServeMux text Method Not Allowed.",
+        "headers": {"Allow": {"$ref": "#/components/headers/Allow"}},
+        "content": {"text/plain": {"schema": {"type": "string", "const": "Method Not Allowed\n"}}},
+    },
+    "DocTenderProblem": {"description": "A Doc Tender error. The body wraps the problem as {\"error\": {...}}.", "content": _DOC_TENDER_ERROR_CONTENT},
+    "DocTenderUnauthorized": {"description": "Missing or invalid authentication.", "content": _DOC_TENDER_ERROR_CONTENT},
+    "DocTenderForbidden": {"description": "Signed in, but the role or scope doesn't allow this.", "content": _DOC_TENDER_ERROR_CONTENT},
+    "DocTenderNotFound": {
+        "description": "The record is missing, or the caller's role or client scope doesn't reach it. The body is the same either way.",
+        "content": _DOC_TENDER_ERROR_CONTENT,
+    },
+    "DocTenderConflict": {"description": "The write conflicts with the record's current state, or an Idempotency-Key was reused with a different body.", "content": _DOC_TENDER_ERROR_CONTENT},
+    "DocTenderUnprocessable": {"description": "The body or a batch failed validation. A failed batch writes nothing.", "content": _DOC_TENDER_ERROR_CONTENT},
+    "DocTenderTooManyRequests": {
+        "description": "Too many requests.",
+        "headers": {"Retry-After": {"$ref": "#/components/headers/RetryAfter"}},
+        "content": _DOC_TENDER_ERROR_CONTENT,
+    },
+    "DocTenderInternalError": {
+        "description": "Doc Tender could not finish the request. The body wraps code internal with a message.",
+        "content": _DOC_TENDER_ERROR_CONTENT,
     },
 }
 

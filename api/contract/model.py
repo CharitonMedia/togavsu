@@ -545,6 +545,9 @@ class Contract:
                 csv,
                 extra_responses,
                 public,
+                path.startswith("/api/v1/doc-tender/")
+                or "/doc-tender-" in path
+                or path.startswith("/api/v1/reports/doc-tender"),
             ),
             "x-togavsu-features": features,
             "x-togavsu-access": access,
@@ -735,7 +738,7 @@ class Contract:
                 roles=read_roles,
                 scopes=[read_scope],
                 response_schema=_page("AuditEntry"),
-                paginate=True,
+                paginate=False,
             )
         if bulk:
             self.add(
@@ -873,6 +876,7 @@ def _responses(
     csv: bool,
     extra_responses: dict | None,
     public: bool,
+    doc_tender_errors: bool = False,
 ) -> dict:
     headers = {"X-Request-Id": {"$ref": "#/components/headers/RequestId"}}
     responses: dict = {}
@@ -892,17 +896,19 @@ def _responses(
             "headers": headers,
             "content": content,
         }
-    problem = {"$ref": "#/components/responses/Problem"}
+    prefix = "DocTender" if doc_tender_errors else ""
+    problem = {"$ref": f"#/components/responses/{prefix}Problem"}
     if not public:
-        responses["401"] = {"$ref": "#/components/responses/Unauthorized"}
-        responses["403"] = {"$ref": "#/components/responses/Forbidden"}
+        responses["401"] = {"$ref": f"#/components/responses/{prefix}Unauthorized"}
+        responses["403"] = {"$ref": f"#/components/responses/{prefix}Forbidden"}
     responses["400"] = problem
-    responses["404"] = {"$ref": "#/components/responses/NotFound"}
+    responses["404"] = {"$ref": f"#/components/responses/{prefix}NotFound"}
+    responses["405"] = {"$ref": "#/components/responses/MethodNotAllowed"}
     if method in UNSAFE:
-        responses["409"] = {"$ref": "#/components/responses/Conflict"}
-        responses["422"] = {"$ref": "#/components/responses/Unprocessable"}
-    responses["429"] = {"$ref": "#/components/responses/TooManyRequests"}
-    responses["500"] = {"$ref": "#/components/responses/InternalError"}
+        responses["409"] = {"$ref": f"#/components/responses/{prefix}Conflict"}
+        responses["422"] = {"$ref": f"#/components/responses/{prefix}Unprocessable"}
+    responses["429"] = {"$ref": f"#/components/responses/{prefix}TooManyRequests"}
+    responses["500"] = {"$ref": f"#/components/responses/{prefix}InternalError"}
     if extra_responses:
         responses.update(extra_responses)
     return responses
