@@ -437,6 +437,13 @@ func TestPGFilePagesShowClientsNoControls(t *testing.T) {
 				t.Fatalf("client %s shows %q:\n%s", path, not, page)
 			}
 		}
+		if strings.Contains(path, "/practice/matters/") {
+			for _, not := range []string{`id="pick"`, `id="upload"`, `data-panel="upload"`} {
+				if strings.Contains(page, not) {
+					t.Fatalf("client %s shows upload control %q:\n%s", path, not, page)
+				}
+			}
+		}
 	}
 	for _, c := range []struct{ method, path, body string }{
 		{"POST", "/api/v1/files/" + string(f.ID) + "/rename", `{"name":"mine"}`},
@@ -452,6 +459,9 @@ func TestPGFilePagesShowClientsNoControls(t *testing.T) {
 	_, page := e.call(e.screens(e.staff), "GET", "/files/"+string(f.ID), "")
 	if !strings.Contains(page, `id="file-rename"`) || !strings.Contains(page, "/restore") {
 		t.Fatalf("staff file page lacks the controls:\n%s", page)
+	}
+	if code, staffTab := e.call(e.screens(e.staff), "GET", "/practice/matters/"+string(e.open)+"/files", ""); code != http.StatusOK || !strings.Contains(staffTab, `id="pick"`) || !strings.Contains(staffTab, `id="upload"`) {
+		t.Fatalf("staff files tab lost the upload panel: %d\n%s", code, staffTab)
 	}
 }
 
@@ -471,6 +481,13 @@ func TestPGSharedTextFileHidesStaffControlsFromClients(t *testing.T) {
 				t.Fatalf("client %s shows %q:\n%s", path, not, page)
 			}
 		}
+		if strings.Contains(path, "/practice/matters/") {
+			for _, not := range []string{`id="pick"`, `id="upload"`, `data-panel="upload"`} {
+				if strings.Contains(page, not) {
+					t.Fatalf("client %s shows upload control %q:\n%s", path, not, page)
+				}
+			}
+		}
 		if !strings.Contains(page, "Download") {
 			t.Fatalf("client %s lost download:\n%s", path, page)
 		}
@@ -481,7 +498,7 @@ func TestPGSharedTextFileHidesStaffControlsFromClients(t *testing.T) {
 	} else {
 		staffTab = page
 	}
-	if !strings.Contains(staffTab, "Move to trash") || !strings.Contains(staffTab, "Keep as a record") {
+	if !strings.Contains(staffTab, "Move to trash") || !strings.Contains(staffTab, "Keep as a record") || !strings.Contains(staffTab, `id="pick"`) {
 		t.Fatalf("staff files tab lost staff controls:\n%s", staffTab)
 	}
 	if code, page := e.call(e.screens(e.staff), "GET", "/files/"+string(f.ID), ""); code != http.StatusOK || !strings.Contains(page, "/files/"+string(f.ID)+"/edit") {

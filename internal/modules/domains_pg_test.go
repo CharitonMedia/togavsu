@@ -105,6 +105,46 @@ func handlers(t *testing.T, e *env, want map[string]string) {
 	}
 }
 
+// TestPGRouterUsesResolvedReplacement checks that Router forwards from the
+// replacement already resolved on the request, and does not look the domain up again.
+func TestPGRouterUsesResolvedReplacement(t *testing.T) {
+	e := newEnv(t)
+	h, _ := calendarModule(t, true)
+	e.rt.Handle("calendar-plus", h)
+	e.do("POST", "/api/v1/modules", e.build(moduleOnly(calendarManifest)), e.as("admin")...)
+	e.approveAll("calendar-plus")
+	if r := e.do("PUT", "/api/v1/domain-handlers/calendar", map[string]any{"module_id": "calendar-plus"}, e.as("admin")...); r.code != http.StatusOK {
+		t.Fatalf("switch: %d %s", r.code, r.body)
+	}
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"served_by":"core"}`))
+	})
+	router := e.svc.Router(e.principal, next)
+
+	req := httptest.NewRequest(http.MethodGet, "/calendar", nil)
+	req.Header.Set("X-Test-User", "staff")
+	req = req.WithContext(modules.WithResolvedReplacement(req.Context(), modules.DomainCalendar, ""))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"served_by":"core"`) {
+		t.Fatalf("resolved core calendar was forwarded: %d %s", rec.Code, rec.Body.String())
+	}
+
+	if r := e.do("PUT", "/api/v1/domain-handlers/calendar", map[string]any{"module_id": ""}, e.as("admin")...); r.code != http.StatusOK {
+		t.Fatalf("switch back: %d %s", r.code, r.body)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/calendar", nil)
+	req.Header.Set("X-Test-User", "staff")
+	req = req.WithContext(modules.WithResolvedReplacement(req.Context(), modules.DomainCalendar, "calendar-plus"))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"served_by":"calendar-plus"`) {
+		t.Fatalf("resolved calendar-plus was not forwarded: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestPGCalendarReplacement(t *testing.T) {
 	e := newEnv(t)
 	h, seen := calendarModule(t, true)

@@ -122,7 +122,7 @@ func TestA07ClientStaffScreenPolicy(t *testing.T) {
 	if strings.Contains(files.body, "hale-firm-only.txt") {
 		t.Fatal("client files tab showed a firm-only file")
 	}
-	for _, staffOnly := range []string{"Move to trash", "Keep as a record", "/files/" + sharedID + "/edit", ">Edit<"} {
+	for _, staffOnly := range []string{"Move to trash", "Keep as a record", "/files/" + sharedID + "/edit", ">Edit<", `id="pick"`, `id="upload"`, `data-panel="upload"`} {
 		if strings.Contains(files.body, staffOnly) {
 			t.Errorf("client files tab leaked %q", staffOnly)
 		}
@@ -140,7 +140,7 @@ func TestA07ClientStaffScreenPolicy(t *testing.T) {
 		}
 	}
 	staffFiles := x.staff.must(http.StatusOK, "GET", "/practice/matters/"+matter+"/files", nil)
-	if !strings.Contains(staffFiles.body, "Move to trash") || !strings.Contains(staffFiles.body, "Keep as a record") {
+	if !strings.Contains(staffFiles.body, "Move to trash") || !strings.Contains(staffFiles.body, "Keep as a record") || !strings.Contains(staffFiles.body, `id="pick"`) {
 		t.Fatalf("staff files tab lost staff controls: %s", staffFiles.body)
 	}
 	staffShared := x.staff.must(http.StatusOK, "GET", "/files/"+sharedID, nil)
@@ -181,6 +181,8 @@ func TestA07ClientStaffScreenPolicy(t *testing.T) {
 
 // TestA07ClientRefusedReplacedStaffScreens checks that core applies the client
 // staff-screen gate before forwarding a replaced billing or calendar URL.
+// The gate runs for every replaceable-domain request, and forwarding uses the
+// same resolved replacement, so a concurrent activation cannot skip the gate.
 func TestA07ClientRefusedReplacedStaffScreens(t *testing.T) {
 	x := newExt(t)
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))

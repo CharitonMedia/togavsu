@@ -307,6 +307,11 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		h.pageError(w, r, err)
 		return
 	}
+	if !data.CanChange {
+		data.Layout.Panels = slices.DeleteFunc(data.Layout.Panels, func(pl pagelayout.Placed) bool {
+			return pl.ID == pagelayout.PanelFilesUpload
+		})
+	}
 	h.render(w, r, "matter_files.html", data)
 }
 

@@ -5,11 +5,13 @@
 {{end}}
 
 {{define "files-upload"}}
+  {{if .CanChange}}
   <p class="hint">Drag files here, or click below to pick them. Each file goes up in {{bytes .ChunkBytes}} pieces; if the connection drops, the upload picks up where it stopped. Largest file: {{bytes .MaxBytes}}.</p>
   <label class="drop" for="pick">Drop files or <span class="link">choose files</span></label>
   <input id="pick" type="file" multiple>
-  {{if .CanChange}}<p><label><input id="keep-record" type="checkbox"> Keep as a record. Nobody can replace or delete a record file later, admins included.</label></p>{{end}}
+  <p><label><input id="keep-record" type="checkbox"> Keep as a record. Nobody can replace or delete a record file later, admins included.</label></p>
   <ul id="progress" aria-live="polite"></ul>
+  {{end}}
 {{end}}
 
 {{define "files-folders"}}
