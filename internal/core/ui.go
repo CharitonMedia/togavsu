@@ -200,6 +200,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		// Banners are wired in WireStaffBanners after openModules (Modules is nil here).
 	}
 	dh.Audit = app.auditPanel
+	dh.AdminNotice = app.adminTabNotice
 	u.dashH = dh
 	u.dash = dh.Routes()
 	u.shell = dh.Frame

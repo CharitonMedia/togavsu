@@ -103,6 +103,7 @@ func TestReleaseSystemNotificationsAndMail(t *testing.T) {
 	// Password reset: the token arrives by system mail and changes the password once.
 	anon := newClient(t, srv.URL)
 	anon.must(http.StatusAccepted, "POST", "/api/v1/auth/password-resets", map[string]any{"email": "nia@firm.example"})
+	app.waitRecovery()
 	relay.mu.Lock()
 	var body string
 	for _, m := range relay.msgs {

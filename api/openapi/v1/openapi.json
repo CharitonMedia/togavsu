@@ -130629,12 +130629,25 @@
           },
           "csrf_token": {
             "type": "string"
+          },
+          "must_change_password": {
+            "type": "boolean",
+            "description": "True when the signed-in user must change a temporary password before other work."
+          },
+          "next": {
+            "type": "string",
+            "enum": [
+              "totp",
+              "enroll",
+              "change_password",
+              "ready"
+            ]
           }
         },
         "required": [
           "status"
         ],
-        "description": "totp_required carries totp_token for a user who already enrolled. enrollment_required carries enrollment_token and no session; the secret is returned by startTotpEnrollment or by first-run setup, not here. authenticated sets the session cookie and returns csrf_token."
+        "description": "totp_required carries totp_token and next=totp. enrollment_required carries enrollment_token, next=enroll and no session; the secret is returned by startTotpEnrollment or by first-run setup, not here. authenticated sets the session cookie and returns csrf_token. next=change_password means the session is open but the temporary password must be changed before the account is ready. next=ready means sign-in is complete."
       },
       "EnrollmentChallenge": {
         "type": "object",
@@ -130766,6 +130779,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "must_change_password": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": "string",
+            "enum": [
+              "change_password",
+              "ready"
+            ]
           }
         },
         "required": [
@@ -130774,7 +130797,7 @@
           "csrf_token",
           "recovery_codes"
         ],
-        "description": "Session cookie plus the initial recovery codes, returned once."
+        "description": "Session cookie plus the initial recovery codes, returned once. next=ready unless a temporary password still must be changed."
       },
       "TotpRequest": {
         "type": "object",
