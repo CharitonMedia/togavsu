@@ -152,6 +152,8 @@ type App struct {
 	Modules *modules.Service
 	Market  *marketplace.Service
 	sysMail *systemMailer
+	// recoveryMail is the last password-reset mail outcome for administrators.
+	recoveryMail *recoveryMailStatus
 	// supervisorMailOutbox is Config.SupervisorMailOutbox (resolved), drained by DeliverMail.
 	supervisorMailOutbox string
 
@@ -430,11 +432,12 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	sysMail := &systemMailer{Settings: reg, Now: now}
+	recoveryMail := &recoveryMailStatus{}
 	pg := identity.NewPG(pool)
 	ids, err := identity.New(identity.Deps{
 		Users: pg.Users(), Sessions: pg.Sessions(), Passwords: pg.Passwords(),
 		TOTP: pg.TOTP(), Recovery: pg.Recovery(), Tokens: pg.Tokens(),
-		Audit: aud, Settings: reg, Key: cfg.Key, Now: now, Mail: resetMailer{mail: sysMail},
+		Audit: aud, Settings: reg, Key: cfg.Key, Now: now, Mail: resetMailer{mail: sysMail, note: recoveryMail},
 	})
 	if err != nil {
 		return fail(err)
@@ -446,7 +449,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	app := &App{setupKey: append([]byte(nil), cfg.Key...), installKey: installKey, now: now, domainName: cfg.Domain,
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users, pasuTLSRoots: cfg.PasuTLSRoots,
-		pasuBots: newPasuBotRuntime(),
+		pasuBots: newPasuBotRuntime(), recoveryMail: recoveryMail,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store,
 	}
 	reg.OnChange = func(ctx context.Context, c settings.Change) {

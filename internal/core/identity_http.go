@@ -546,6 +546,7 @@ type resetMailer struct {
 	mail interface {
 		Send(context.Context, billing.Message) error
 	}
+	note *recoveryMailStatus
 }
 
 func (m resetMailer) SendPasswordReset(email, token string) error {
@@ -555,9 +556,12 @@ func (m resetMailer) SendPasswordReset(email, token string) error {
 		Subject: "Reset your Togavsu password",
 		Text: "Someone asked to reset the password for this Togavsu account.\n\n" +
 			"Reset token: " + token + "\n\n" +
-			"To set a new password, send the token and the new password to POST /api/v1/auth/password-resets/confirm. " +
+			"To set a new password, open /recover/confirm and enter the token, or send the token and the new password to POST /api/v1/auth/password-resets/confirm. " +
 			"The token works once and expires after 15 minutes, or the lockout length an admin set. If you didn't ask for this, ignore this message; your password stays the same.",
 	})
+	if m.note != nil {
+		m.note.set(recoveryMailOutcome(err))
+	}
 	if err != nil {
 		// Logged without the token or the address. Returning the error would answer a
 		// known address differently from an unknown one.

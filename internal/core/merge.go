@@ -41,8 +41,9 @@ func ModuleRelinker(schemas *modules.Schemas, pool *sql.DB) practice.Relinker {
 func mergeRecoveryRoute(r *http.Request) bool {
 	p := r.URL.Path
 	switch p {
-	case "/login", "/login/totp", "/logout", "/api/v1/auth/login", "/api/v1/auth/totp",
+	case "/login", "/login/totp", "/logout", "/recover", "/recover/confirm", "/api/v1/auth/login", "/api/v1/auth/totp",
 		"/api/v1/auth/recovery", "/api/v1/auth/totp/enroll", "/api/v1/auth/totp/confirm", "/api/v1/auth/logout",
+		"/api/v1/auth/password-resets", "/api/v1/auth/password-resets/confirm",
 		"/api/v1/backups", "/api/v1/backup-destinations", "/api/v1/backup-uploads", "/api/v1/restores", "/api/v1/restore-notice":
 		return true
 	case "/admin":

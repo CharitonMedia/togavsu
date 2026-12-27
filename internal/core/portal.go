@@ -30,7 +30,7 @@ func (a *App) portalSecurityPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) portalSecurityView(r *http.Request, p domain.Principal, errMsg string) view {
-	v := view{Title: "Security", CSRF: csrfOf(r), Error: errMsg, Form: map[string]string{}, Notice: true}
+	v := view{Title: "Security", CSRF: csrfOf(r), Error: errMsg, Form: map[string]string{}, Notice: true, MustChangePassword: p.MustChangePassword}
 	if a.Identity != nil && !p.UserID.IsZero() {
 		if on, err := a.Identity.TOTPConfirmed(r.Context(), p.UserID); err == nil && on {
 			v.Form["totp_on"] = "1"
@@ -71,6 +71,10 @@ func (a *App) portalTOTPPost(w http.ResponseWriter, r *http.Request) {
 	}
 	if !modules.ClientOnly(c.Principal) {
 		http.NotFound(w, r)
+		return
+	}
+	if c.Principal.MustChangePassword {
+		http.Redirect(w, r, "/portal/security", http.StatusSeeOther)
 		return
 	}
 	en, err := a.Identity.ResetTOTP(r.Context(), c, identity.Factor{Password: r.FormValue("password")})
