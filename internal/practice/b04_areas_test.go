@@ -170,3 +170,171 @@ func TestPGB04ConcurrentPracticeAreaKeepsOneRow(t *testing.T) {
 		t.Fatalf("PostgreSQL Family rows after concurrent create: %d names=%v", family, stored)
 	}
 }
+
+func countPracticeAreasNamed(areas []domain.PracticeArea, name string) int {
+	n := 0
+	for _, area := range areas {
+		if strings.EqualFold(strings.TrimSpace(area.Name), strings.TrimSpace(name)) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestB04PracticeAreaUnicodeReplayKeepsOneRow: Practice Σ and " practice ς "
+// are the same name under Unicode case folding, so the UI stores one row.
+func TestB04PracticeAreaUnicodeReplayKeepsOneRow(t *testing.T) {
+	svc, db := newSvc(t)
+	admin := person(tid(1), domain.RoleAdmin)
+	putUser(t, db, admin, "Ann Admin")
+
+	token, cookie := csrf(t, svc, admin, "/practice/areas")
+	code, body := postForm(t, svc, admin, "/practice/areas", url.Values{"csrf": {token}, "name": {"Practice Σ"}, "stages": {"Intake"}}, cookie)
+	if code != http.StatusSeeOther {
+		t.Fatalf("first Practice Σ create: %d %s", code, body)
+	}
+	code, body = postForm(t, svc, admin, "/practice/areas", url.Values{"csrf": {token}, "name": {" practice ς "}, "stages": {"Intake"}}, cookie)
+	if code != http.StatusSeeOther {
+		t.Fatalf("Unicode variant Practice ς create: %d %s", code, body)
+	}
+
+	if n := countPracticeAreasNamed(db.Areas(), "Practice Σ"); n != 1 {
+		t.Fatalf("Practice Σ rows after Unicode replay: %d areas=%+v", n, db.Areas())
+	}
+}
+
+// TestPGB04ConcurrentPracticeAreaUnicodeKeepsOneRow: submitting Practice Σ and
+// " practice ς " at the same time stores exactly one practice-area row.
+func TestPGB04ConcurrentPracticeAreaUnicodeKeepsOneRow(t *testing.T) {
+	pool := requirePG(t)
+	store, err := OpenDurable(context.Background(), pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(1), domain.RoleAdmin)
+	putUser(t, store.Memory, admin, "Ann Admin")
+
+	token, cookie := csrf(t, svc, admin, "/practice/areas")
+	h := testHandler(t, svc)
+	names := []string{"Practice Σ", " practice ς "}
+	codes := make([]int, len(names))
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	wg.Add(len(names))
+	for i, name := range names {
+		go func(i int, name string) {
+			defer wg.Done()
+			<-start
+			form := url.Values{"csrf": {token}, "name": {name}, "stages": {"Intake"}}
+			req := authReq(http.MethodPost, "/practice/areas", strings.NewReader(form.Encode()), admin)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.AddCookie(&http.Cookie{Name: csrfCookie, Value: cookie})
+			res := httptest.NewRecorder()
+			h.Routes().ServeHTTP(res, req)
+			codes[i] = res.Code
+		}(i, name)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, code := range codes {
+		if code != http.StatusSeeOther {
+			t.Fatalf("concurrent practice area %q: HTTP %d", names[i], code)
+		}
+	}
+
+	rows, err := pool.QueryContext(context.Background(), `SELECT body FROM practice_records WHERE kind = $1`, "area")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var matched int
+	var stored []string
+	for rows.Next() {
+		var body string
+		if err := rows.Scan(&body); err != nil {
+			t.Fatal(err)
+		}
+		var area domain.PracticeArea
+		if err := json.Unmarshal([]byte(body), &area); err != nil {
+			t.Fatal(err)
+		}
+		stored = append(stored, area.Name)
+		if strings.EqualFold(strings.TrimSpace(area.Name), "Practice Σ") {
+			matched++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if matched != 1 {
+		t.Fatalf("PostgreSQL Practice Σ rows after concurrent Unicode create: %d names=%v", matched, stored)
+	}
+}
+
+// TestB04PracticeAreaAPIDistinctKeysKeepStages: two POST /api/v1/practice-areas
+// calls with the same name, distinct idempotency keys, and different stages keep
+// both requests instead of returning the first row's stages.
+func TestB04PracticeAreaAPIDistinctKeysKeepStages(t *testing.T) {
+	svc, db := newSvc(t)
+	admin := person(tid(1), domain.RoleAdmin)
+	putUser(t, db, admin, "Ann Admin")
+
+	status, body := postJSON(t, svc, admin, "/api/v1/practice-areas", map[string]any{
+		"name": "Estate", "stages": []string{"Open"},
+	}, "area-estate-open")
+	if status != http.StatusCreated {
+		t.Fatalf("first API practice area: %d %s", status, body)
+	}
+	var first struct {
+		ID     domain.ID `json:"id"`
+		Stages []string  `json:"stages"`
+	}
+	if err := json.Unmarshal([]byte(body), &first); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body = postJSON(t, svc, admin, "/api/v1/practice-areas", map[string]any{
+		"name": "Estate", "stages": []string{"Closed"},
+	}, "area-estate-closed")
+	if status != http.StatusCreated {
+		t.Fatalf("second API practice area: %d %s", status, body)
+	}
+	var second struct {
+		ID     domain.ID `json:"id"`
+		Stages []string  `json:"stages"`
+	}
+	if err := json.Unmarshal([]byte(body), &second); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(first.Stages) != 1 || first.Stages[0] != "Open" {
+		t.Fatalf("first API create stages: %+v", first.Stages)
+	}
+	if len(second.Stages) != 1 || second.Stages[0] != "Closed" {
+		t.Fatalf("second API create discarded stages: id=%s stages=%+v first=%s", second.ID, second.Stages, first.ID)
+	}
+
+	var sawOpen, sawClosed bool
+	for _, area := range db.Areas() {
+		var stages []string
+		if err := json.Unmarshal([]byte(area.Stages), &stages); err != nil {
+			t.Fatal(err)
+		}
+		for _, stage := range stages {
+			if stage == "Open" {
+				sawOpen = true
+			}
+			if stage == "Closed" {
+				sawClosed = true
+			}
+		}
+	}
+	if !sawOpen || !sawClosed {
+		t.Fatalf("API creates discarded a stage: open=%v closed=%v areas=%+v", sawOpen, sawClosed, db.Areas())
+	}
+}

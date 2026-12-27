@@ -38,7 +38,7 @@ func (h *Handler) createAreaPost(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
 	stages := splitStages(r.FormValue("stages"))
-	if _, err := h.Svc.CreateArea(r.Context(), p, name, "", stages); err != nil {
+	if _, err := h.Svc.EnsureArea(r.Context(), p, name, "", stages); err != nil {
 		if forbidden(err) {
 			h.notAllowed(w, r, "Only an admin can add a practice area.", "/practice/areas", "Practice areas")
 			return

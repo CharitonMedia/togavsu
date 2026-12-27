@@ -598,19 +598,15 @@ func (m *Memory) InsertArea(ctx context.Context, row domain.PracticeArea) error 
 	return nil
 }
 
-func areaNameKey(name string) string {
-	return strings.ToLower(strings.TrimSpace(name))
-}
-
 func (m *Memory) InsertAreaIfAbsent(ctx context.Context, row domain.PracticeArea) (domain.PracticeArea, bool, error) {
 	if err := ready(ctx); err != nil {
 		return domain.PracticeArea{}, false, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	want := areaNameKey(row.Name)
+	want := strings.TrimSpace(row.Name)
 	for _, existing := range m.areas {
-		if areaNameKey(existing.Name) == want {
+		if strings.EqualFold(strings.TrimSpace(existing.Name), want) {
 			return existing, false, nil
 		}
 	}
