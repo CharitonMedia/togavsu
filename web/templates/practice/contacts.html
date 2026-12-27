@@ -15,6 +15,7 @@
 {{end}}
 
 {{define "contacts-list"}}
+<p>{{if .ArchivedList}}Archived contacts · <a href="/practice/contacts">Show active contacts</a>{{else}}Active contacts · <a href="/practice/contacts?archived=true">Show archived contacts</a>{{end}}</p>
 <table>
   <thead><tr><th>Name</th><th>Kind</th></tr></thead>
   <tbody>

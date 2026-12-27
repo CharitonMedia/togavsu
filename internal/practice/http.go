@@ -497,6 +497,7 @@ type page struct {
 	NoteFrom       string
 	NoteTo         string
 	Contacts       []domain.Contact
+	ArchivedList   bool
 	Contact        domain.Contact
 	PhoneRows      []PhoneRow
 	Activity       []ActivityGroup
@@ -845,12 +846,12 @@ func (h *Handler) contactsPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	rows, err := h.Svc.ListContacts(r.Context(), p)
+	rows, archived, err := h.filteredContacts(r, p)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	pg := page{Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows}
+	pg := page{Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows, ArchivedList: archived}
 	if err := h.arrangeContact(r, p, &pg.ContactScreen, ContactsPageID, "/practice/contacts", nil); err != nil {
 		writeErr(w, err)
 		return

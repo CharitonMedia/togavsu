@@ -37,6 +37,25 @@ func customQuery(r *http.Request) map[string]string {
 	return out
 }
 
+// Filter the two public lists without changing internal lookups or contact history.
+func (h *Handler) filteredContacts(r *http.Request, p domain.Principal) ([]domain.Contact, bool, error) {
+	keep, err := archivedFilter(r)
+	if err != nil {
+		return nil, false, err
+	}
+	rows, err := h.Svc.ListContacts(r.Context(), p)
+	if err != nil {
+		return nil, false, err
+	}
+	out := rows[:0]
+	for _, row := range rows {
+		if keep(row.Archived) {
+			out = append(out, row)
+		}
+	}
+	return out, keep(true), nil
+}
+
 func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	q := r.URL.Query()
 	custom := customQuery(r)
@@ -58,7 +77,7 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 			return
 		}
 	}
-	rows, err := h.Svc.ListContacts(r.Context(), p)
+	rows, _, err := h.filteredContacts(r, p)
 	if err != nil {
 		writeErr(w, err)
 		return
