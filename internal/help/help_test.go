@@ -381,3 +381,15 @@ func TestModuleGuidesUseTheManifestModuleID(t *testing.T) {
 		t.Fatalf("matter-clock: %v", err)
 	}
 }
+
+func TestDecisionModelGuides(t *testing.T) {
+	g, err := LoadGuide()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"doc-tender-category-model", "doc-tender-cloud"} {
+		if topic, ok := g.Topic(id); !ok || topic.Path() != "/help/topics/"+id {
+			t.Errorf("missing decision model guide %s", id)
+		}
+	}
+}

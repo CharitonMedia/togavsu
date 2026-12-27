@@ -205,6 +205,8 @@ Don't check by tag (`togavsu-core:<tag>`). A tag can move on the registry; Compo
 
 ### Enable the optional Laya runtime
 
+For setup, see [Train a decision model with your AI](https://github.com/CharitonMedia/togavsu/blob/main/internal/help/guide/06-doc-tender.md#train-a-decision-model-with-your-firms-ai-doc-tender-category-model) or [Configure cloud classification](https://github.com/CharitonMedia/togavsu/blob/main/internal/help/guide/06-doc-tender.md#configure-a-cloud-provider-for-doc-tender-doc-tender-cloud). Both guides are available in Doc Tender under Categories.
+
 The signed runtime has no trained model files. If your firm already uses Laya, keep a copy of the old Compose files and make sure you have a model your firm is authorized to use. The new runtime cannot use weights baked into an old image.
 
 Update the supervisor and Compose files together before your next core-only update (see [Upgrade an older install](#upgrade-an-older-install), below). An older supervisor does not attach a replacement core to the private decision-service network. Until that network is present, the core does not send documents to a plaintext Compose alias; it uses the AI tab's categorizing model instead.
