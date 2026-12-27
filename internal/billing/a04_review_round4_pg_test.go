@@ -686,6 +686,91 @@ func TestPGApplyTrustLegacyReplayPreservesLargeIntegerCents(t *testing.T) {
 	}
 }
 
+func TestPGApplyTrustLegacySplitReplayPreservesSiblingLargeIntegerCents(t *testing.T) {
+	r := realTrustFx(t)
+	a := newAPI(t, r.fx)
+	m, client := r.matter("Legacy split large sibling cents", "flat", 500_00, 0)
+	r.expense(m.ID, 40_00, 0)
+	inv := r.sent(m.ID)
+	r.deposit(m.ID, client, 540_00)
+	seedBody := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": 540_00}
+	code, raw, _ := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", seedBody)
+	if code != 200 {
+		t.Fatalf("seed split apply: %d %s", code, raw)
+	}
+	posted := decodeMap(t, raw)
+	legacy := legacyPaymentBody(t, raw)
+	var stored map[string]json.RawMessage
+	if err := json.Unmarshal(legacy, &stored); err != nil {
+		t.Fatal(err)
+	}
+	stored["amount_cents"] = json.RawMessage("50000")
+	legacy, err := json.Marshal(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pays, err := r.svc.Payments(r.ctx, r.attorney, PaymentFilter{InvoiceID: inv.ID})
+	if err != nil || len(pays) != 2 {
+		t.Fatalf("split payments: %v %+v", err, pays)
+	}
+	primary := domain.ID(posted["id"].(string))
+	var sibling Payment
+	for _, row := range pays {
+		if row.ID != primary {
+			sibling = row
+		}
+	}
+	if sibling.ID.IsZero() {
+		t.Fatal("missing split sibling")
+	}
+	const siblingCents int64 = 9007199254740993
+	const feeCents int64 = 50000
+	const totalCents int64 = 9007199254790993
+	sibling.AmountCents = domain.Cents(siblingCents)
+	sibling.CreatedAt = sibling.CreatedAt.Add(1200 * time.Millisecond)
+	sibling.UpdatedAt = sibling.CreatedAt
+	if err := r.svc.d.Store.Put(r.ctx, kindPayment, string(sibling.ID), sibling); err != nil {
+		t.Fatal(err)
+	}
+
+	replayBody := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": totalCents}
+	req, err := json.Marshal(replayBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(req)
+	key := "a04-legacy-split-large-sibling-cents"
+	id := IdemID(r.attorney.UserID, r.attorney.TokenID, r.attorney.ModuleID, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", key)
+	if err := r.svc.d.Store.Put(r.ctx, kindIdem, id, idemRecord{Fingerprint: hex.EncodeToString(sum[:]), Status: http.StatusOK, Body: legacy}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, raw, hdr := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", replayBody, "Idempotency-Key", key)
+	if code != 200 || hdr.Get("Idempotent-Replay") != "true" {
+		t.Fatalf("legacy split large sibling cents replay: %d %s %v", code, raw, hdr)
+	}
+	if !bytes.Contains(raw, []byte(`"amount_cents":9007199254740993`)) {
+		t.Fatalf("raw JSON lost sibling amount_cents 9007199254740993: %s", raw)
+	}
+	got := decodeExactMap(t, raw)
+	if exactInt(t, got["applied_cents"]) != totalCents {
+		t.Fatalf("applied_cents rounded: %s", raw)
+	}
+	replayed, _ := got["payments"].([]any)
+	if len(replayed) != 2 {
+		t.Fatalf("split replay payments: %s", raw)
+	}
+	fee, _ := replayed[0].(map[string]any)
+	sib, _ := replayed[1].(map[string]any)
+	if exactInt(t, fee["amount_cents"]) != feeCents {
+		t.Fatalf("payments[0].amount_cents: %s", raw)
+	}
+	if exactInt(t, sib["amount_cents"]) != siblingCents {
+		t.Fatalf("payments[1].amount_cents rounded: %s", raw)
+	}
+}
+
 func TestPGApplyTrustLegacySplitReplayKeepsSiblingSnapshotAfterReverseOrRefund(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

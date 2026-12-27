@@ -187,7 +187,9 @@ func applyTrustReplayPaymentView(ctx context.Context, s *Service, p Payment) map
 		return map[string]any{}
 	}
 	var view map[string]any
-	if err := json.Unmarshal(raw, &view); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&view); err != nil {
 		return map[string]any{}
 	}
 	if p.TrustAccountID.IsZero() {
