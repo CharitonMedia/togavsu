@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unittest
+from pathlib import Path
 
 from openapi_spec_validator import validate
 
@@ -1001,10 +1002,54 @@ class ContractTest(unittest.TestCase):
             self.assertTrue(keyed, f"{method} {path}")
 
     def test_list_operations_use_cursor_pages(self):
+        whole_list = {
+            "listUser",
+            "listApiToken",
+            "listSessions",
+            "listSettings",
+            "listContact",
+            "listContactAddress",
+            "listContactEmail",
+            "listContactPhone",
+            "listContactTag",
+            "listMatterMarker",
+            "listMatterParty",
+            "listConflictRecord",
+            "listConflictChecks",
+            "listPracticeArea",
+            "listCounty",
+            "listReferralSource",
+            "listCustomFieldDefinition",
+            "listFileVersions",
+            "listFileLinks",
+            "listFileRenditions",
+            "listFolder",
+            "listStorageBackend",
+            "listStorageMove",
+            "listEditorCommands",
+            "listCourtProfile",
+            "listModuleBanners",
+            "listBackup",
+            "listBackupDestination",
+            "listRestore",
+            "listCarryover",
+            "listUpdates",
+            "listAiProviders",
+            "listCalendarAccounts", "listCalendarLinks", "listDeletedCalendarEvents",
+            "historyContact", "historyMatter", "historyFile",
+            "listDocCategory",
+            "listDocumentType",
+            "listMeAppointments",
+        }
         for _method, path, operation in _ops(self.spec):
-            if not operation["operationId"].startswith("list"):
-                continue
+            operation_id = operation["operationId"]
             names = [_param_name(parameter) for parameter in operation["parameters"]]
+            if operation_id in whole_list:
+                self.assertNotIn("cursor", names, path)
+                self.assertNotIn("limit", names, path)
+                continue
+            if not operation_id.startswith(("list", "history")):
+                continue
             self.assertIn("cursor", names, path)
             self.assertIn("limit", names, path)
         from contract.settings import SETTINGS
@@ -9809,6 +9854,87 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(file_download_decision(download, {**direct, "stored_version": version(), "quarantined": False}), "quarantine_confirmation_required")
         self.assertEqual(file_download_decision(download, {**direct, "stored_version": version(), "confirm": True}), "audited")
         self.assertEqual(file_download_decision(download, {**direct, "stored_version": version(quarantined=None), "confirm": True}), "not_found")
+
+    def test_f08_page_and_trust_and_problem_contracts(self):
+        page = self.spec["components"]["schemas"]["Page"]
+        self.assertEqual(page["required"], ["limit", "next_cursor"])
+        self.assertEqual(page["properties"]["limit"]["minimum"], 1)
+        self.assertIn({"type": "null"}, page["properties"]["next_cursor"]["anyOf"])
+        listed = _operation(self.spec, "listMatter")
+        self.assertEqual(listed["responses"]["200"]["content"]["application/json"]["schema"]["properties"]["page"]["$ref"], "#/components/schemas/Page")
+        reversal = self.spec["components"]["schemas"]["TrustEntry"]["oneOf"][2]
+        self.assertEqual(reversal["properties"]["entry_type"]["const"], "reversal")
+        self.assertIn("reverses_entry_id", reversal["required"])
+        self.assertIn("direction", reversal["required"])
+        self.assertNotIn("is_reversal", reversal["properties"])
+        self.assertNotIn("reversed", reversal["properties"])
+        problem = self.spec["components"]["schemas"]["Problem"]
+        self.assertIn("running core sends code and message", problem["description"])
+        conventions = (Path(__file__).resolve().parents[2] / "docs" / "api" / "conventions.md").read_text(encoding="utf-8")
+        self.assertIn('"next_cursor": null', conventions)
+        self.assertIn("Help lists cut it down to the cap", conventions)
+        self.assertIn('An empty list is `"data": []`, never `null`.', conventions)
+        self.assertIn("They do not start cursor paging.", conventions)
+        self.assertIn("The JSON has no `is_reversal` or `reversed` flag.", conventions)
+        self.assertIn("unsupported_operation", conventions)
+        self.assertEqual(problem["properties"]["message"]["minLength"], 1)
+        self.assertIn("bool", self.spec["components"]["schemas"]["Setting"]["properties"]["type"]["enum"])
+        trusted_key = self.spec["components"]["schemas"]["TrustedKey"]
+        self.assertIn("key_id", trusted_key["required"])
+        self.assertEqual(trusted_key["properties"]["key_id"]["type"], "string")
+        self.assertEqual(trusted_key["properties"]["key_id"]["minLength"], 1)
+        method_not_allowed = self.spec["components"]["responses"]["MethodNotAllowed"]
+        self.assertIn("Allow", method_not_allowed["headers"])
+        self.assertEqual(
+            method_not_allowed["content"]["text/plain"]["schema"]["const"],
+            "Method Not Allowed\n",
+        )
+        settings = _operation(self.spec, "listSettings")
+        self.assertEqual(settings["responses"]["405"]["$ref"], "#/components/responses/MethodNotAllowed")
+        banners = _operation(self.spec, "listModuleBanners")
+        banner_params = [_param_name(parameter) for parameter in banners["parameters"]]
+        self.assertNotIn("cursor", banner_params)
+        self.assertNotIn("limit", banner_params)
+        internal = self.spec["components"]["responses"]["InternalError"]["content"]
+        self.assertIn("application/problem+json", internal)
+        self.assertIn("application/json", internal)
+
+        import json
+
+        spec = json.loads(OPENAPI_PATH.read_text(encoding="utf-8"))
+        page = {"limit": 1, "next_cursor": None}
+        for route in (
+            "calendar/accounts", "calendar/links", "calendar/deleted-events",
+            "doc-tender/document-types", "doc-tender/categories", "storage-backends",
+        ):
+            with self.subTest(route=route):
+                responses = spec["paths"]["/api/v1/" + route]["get"]["responses"]
+                schema = responses["200"]["content"]["application/json"]["schema"]
+                validator = _schema_validator(spec, schema)
+                validator.validate({"data": [], "page": page})
+                self.assertFalse(validator.is_valid({"data": []}))
+                self.assertFalse(validator.is_valid({"data": None, "page": page}))
+                self.assertFalse(validator.is_valid({"data": [], "page": {**page, "limit": 0}}))
+                if route == "storage-backends":
+                    backend = {
+                        "id": "019b76da-a800-7000-8000-000000000002",
+                        "created_by": "019b76da-a800-7000-8000-000000000001",
+                        "created_at": "2026-12-04T00:00:00Z", "updated_at": "2026-12-04T00:00:00Z",
+                        "kind": "local_disk", "name": "Local disk", "encryption": True, "default": True,
+                        "health": "unknown", "backed_up": True, "drop_folder": False, "settings": {"path": "/files"},
+                    }
+                    validator.validate({"data": [backend], "page": page})
+                    backend["settings"] = {"secret_key": "must not appear"}
+                    self.assertFalse(validator.is_valid({"data": [backend], "page": page}))
+        response = spec["components"]["responses"]["DocTenderInternalError"]
+        error = _schema_validator(spec, response["content"]["application/json"]["schema"])
+        failure = {"code": "internal", "message": "try again"}
+        error.validate({"error": failure})
+        self.assertFalse(error.is_valid(failure))
+
+        validator = _schema_validator(self.spec, problem)
+        self.assertTrue(validator.is_valid({"code": "internal", "message": "try again"}))
+        self.assertFalse(validator.is_valid({"code": "internal", "message": ""}))
 
 
 def _operation(spec: dict, operation_id: str) -> dict:

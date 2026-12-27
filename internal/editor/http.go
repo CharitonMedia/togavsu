@@ -237,7 +237,11 @@ func listed[T any](rows []T, err error) (map[string]any, error) {
 	if rows == nil {
 		rows = []T{}
 	}
-	return map[string]any{"data": rows, "page": map[string]any{"next_cursor": nil}}, nil
+	limit := len(rows)
+	if limit < domain.APIPageSizeMin {
+		limit = domain.APIPageSizeMin
+	}
+	return map[string]any{"data": rows, "page": map[string]any{"limit": limit, "next_cursor": nil}}, nil
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {

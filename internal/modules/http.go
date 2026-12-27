@@ -165,8 +165,61 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func writeList[T any](w http.ResponseWriter, rows []T, err error) {
-	writeResult(w, http.StatusOK, map[string]any{"data": rows, "page": map[string]any{"limit": len(rows) + 1, "next_cursor": nil}}, err)
+func (h *Handler) writePaged[T any](w http.ResponseWriter, r *http.Request, rows []T, id func(T) string, err error) {
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if rows == nil {
+		rows = []T{}
+	}
+	limit, err := h.pageLimit(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	page, next, err := slicePage(rows, id, r.URL.Query().Get("cursor"), limit)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var cursor any
+	if next != "" {
+		cursor = next
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": page, "page": map[string]any{"limit": limit, "next_cursor": cursor}})
+}
+
+func slicePage[T any](rows []T, id func(T) string, cursor string, limit int) ([]T, string, error) {
+	start := zero
+	if cursor != "" {
+		found := false
+		for i, row := range rows {
+			if id(row) == cursor {
+				start = i + one
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, "", invalid("cursor", "cursor is not from this list")
+		}
+	}
+	end := start + limit
+	next := ""
+	var page []T
+	if end < len(rows) {
+		page = rows[start:end]
+		next = id(rows[end-1])
+	} else if start < len(rows) {
+		page = rows[start:]
+	} else {
+		page = []T{}
+	}
+	if page == nil {
+		page = []T{}
+	}
+	return page, next, nil
 }
 
 func writeResult(w http.ResponseWriter, status int, value any, err error) {
@@ -441,7 +494,7 @@ func packageBody(r *http.Request, js any) ([]byte, bool, error) {
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request, c Caller) {
 	v, err := h.Svc.List(r.Context(), c.Principal)
-	writeList(w, v, err)
+	h.writePaged(w, r, v, func(row View) string { return row.ID }, err)
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -567,11 +620,7 @@ func (h *Handler) createDevice(w http.ResponseWriter, r *http.Request, c Caller)
 
 func (h *Handler) listDevices(w http.ResponseWriter, r *http.Request, c Caller) {
 	v, err := h.Svc.ListModuleDeviceGrants(r.Context(), c.Principal)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": v})
+	h.writePaged(w, r, v, func(row ModuleDevice) string { return string(row.ID) }, err)
 }
 
 func (h *Handler) revokeDevice(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -749,7 +798,13 @@ func (h *Handler) listDomains(w http.ResponseWriter, r *http.Request, c Caller) 
 		writeErr(w, err)
 		return
 	}
-	help.ListPage(w, r, h.Svc.d.Settings, v)
+	limit, err := h.pageLimit(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	// Domain handlers have always used offsets into the fixed contract order.
+	help.WriteOffsetPage(w, r, v, limit)
 }
 
 func (h *Handler) switchDomain(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -782,6 +837,9 @@ func (h *Handler) deliveries(w http.ResponseWriter, r *http.Request, c Caller) {
 	page := map[string]any{"limit": q.Limit, "next_cursor": nil}
 	if next != "" {
 		page["next_cursor"] = next
+	}
+	if d == nil {
+		d = []Delivery{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": d, "page": page})
 }

@@ -93,7 +93,9 @@ func writeErr(w http.ResponseWriter, err error) {
 		_ = json.NewEncoder(w).Encode(me)
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "Togavsu couldn't finish this request; try again, and if it keeps failing, use Report a problem at the bottom of the sidebar"})
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "Togavsu couldn't finish this request; try again, and if it keeps failing, use Report a problem at the bottom of the sidebar"})
 }
 
 var (
@@ -144,11 +146,18 @@ func page[T any](h *Handler, r *http.Request, rows []T) ([]T, map[string]any, er
 		}
 	}
 	end := min(off+limit, len(rows))
-	next := ""
+	var next any
 	if end < len(rows) {
 		next = base64.RawURLEncoding.EncodeToString([]byte("o:" + strconv.Itoa(end)))
 	}
-	return rows[off:end], map[string]any{"next_cursor": next}, nil
+	pageRows := rows[off:end]
+	if pageRows == nil {
+		pageRows = []T{}
+	}
+	if limit < domain.APIPageSizeMin {
+		limit = domain.APIPageSizeMin
+	}
+	return pageRows, map[string]any{"limit": limit, "next_cursor": next}, nil
 }
 
 func listingJSON(l Listing) map[string]any {

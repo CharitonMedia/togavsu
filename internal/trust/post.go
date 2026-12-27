@@ -488,6 +488,9 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 		if err != nil {
 			return PostResult{}, err
 		}
+		if flags == nil {
+			flags = []Flag{}
+		}
 		res.Flags = flags
 		res.Events = append(res.Events, stampActors(who, events)...)
 	}
@@ -601,7 +604,7 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 		}
 	}
 	if len(flags) == 0 {
-		return flags, nil, nil
+		return []Flag{}, nil, nil
 	}
 	people, err := s.flagRecipients(ctx, matter)
 	if err != nil {

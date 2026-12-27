@@ -111,7 +111,9 @@ func writeErr(w http.ResponseWriter, err error) {
 		_ = json.NewEncoder(w).Encode(api)
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "Calendar sync couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "Calendar sync couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
 }
 
 // write runs one JSON write: caller, body, the Idempotency-Key transaction, answer.
@@ -218,7 +220,14 @@ func (h *Handler) listAccounts(w http.ResponseWriter, r *http.Request) {
 	for _, a := range rows {
 		data = append(data, h.accountJSON(r.Context(), a))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": data})
+	writeList(w, data)
+}
+
+func writeList(w http.ResponseWriter, data []map[string]any) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": data,
+		"page": map[string]any{"limit": max(len(data), domain.APIPageSizeMin), "next_cursor": nil},
+	})
 }
 
 type accountBody struct {
@@ -270,7 +279,7 @@ func (h *Handler) listLinks(w http.ResponseWriter, r *http.Request) {
 		}
 		data = append(data, row)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": data})
+	writeList(w, data)
 }
 
 type linkBody struct {
@@ -367,7 +376,7 @@ func (h *Handler) listDeleted(w http.ResponseWriter, r *http.Request) {
 	for _, d := range rows {
 		data = append(data, deletedJSON(p, d))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": data})
+	writeList(w, data)
 }
 
 func (h *Handler) restoreDeleted(w http.ResponseWriter, r *http.Request) {

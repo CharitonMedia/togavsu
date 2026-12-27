@@ -186,7 +186,7 @@ var definitions = []Definition{
 	{Key: "search.excerpt_chars", Label: "File excerpt length", Kind: KindInt, Default: "120", Min: 40, Max: 1000, HasMin: true, HasMax: true, Tab: TabSearch, Help: "Characters of a file's text shown around a search match. Default 120.", PRD: true, Suffix: "characters"},
 	{Key: "activity.window_days", Label: "Activities feed window", Kind: KindInt, Default: strconv.Itoa(domain.ActivityWindowDays), Min: 1, Max: 3650, HasMin: true, HasMax: true, Tab: TabSearch, Help: "How many days back the Activities feed reaches. Default 30.", PRD: true, Suffix: "days"},
 	{Key: "activity.page_size", Label: "Activities feed page size", Kind: KindInt, Default: strconv.Itoa(domain.ActivityPageSize), Min: 1, Max: 500, HasMin: true, HasMax: true, Tab: TabSearch, Help: "Activities shown on one page of the feed. Default 100.", PRD: true},
-	{Key: "notes.page_size", Label: "Notes page size", Kind: KindInt, Default: strconv.Itoa(domain.NotesPageSize), Min: 1, Max: 200, HasMin: true, HasMax: true, Tab: TabSearch, Help: "Notes shown on one page. Default 25.", PRD: true},
+	{Key: "notes.page_size", Label: "Notes page size", Kind: KindInt, Default: strconv.Itoa(domain.NotesPageSize), Min: domain.APIPageSizeMin, Max: domain.NotesPageSizeMax, HasMin: true, HasMax: true, Tab: TabSearch, Help: "Notes shown on one page. Default 25.", PRD: true},
 
 	{Key: "mail.smtp_host", Label: "Mail server", Kind: KindString, Tab: TabMail, Help: "The mail server that sends system mail."},
 	{Key: "mail.smtp_port", Label: "Mail server port", Kind: KindInt, Min: 1, Max: 65535, HasMin: true, HasMax: true, Optional: true, Tab: TabMail, Help: "Port number on the mail server."},

@@ -304,7 +304,9 @@ func writeErr(w http.ResponseWriter, err error) {
 		_ = json.NewEncoder(w).Encode(api)
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "The calendar couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "The calendar couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
 }
 
 // pageLimits reads api.page_size and api.max_page_size, so the admin page sets them.
@@ -336,7 +338,11 @@ func page[T any](s *Service, r *http.Request, rows []T) ([]T, map[string]any, er
 	if end < len(rows) {
 		next = base64.RawURLEncoding.EncodeToString([]byte("o:" + strconv.Itoa(end)))
 	}
-	return rows[off:end], map[string]any{"limit": limit, "next_cursor": next}, nil
+	items := rows[off:end]
+	if items == nil {
+		items = []T{}
+	}
+	return items, map[string]any{"limit": limit, "next_cursor": next}, nil
 }
 
 // pageBounds reads a list request's offset (from its cursor) and page size.

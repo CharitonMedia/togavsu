@@ -674,10 +674,20 @@ func pageDoc(n int) map[string]any {
 }
 
 func listPage(n int, next string) map[string]any {
-	return map[string]any{"limit": n, "next_cursor": next}
+	if n < domain.APIPageSizeMin {
+		n = domain.APIPageSizeMin
+	}
+	var cursor any
+	if next != "" {
+		cursor = next
+	}
+	return map[string]any{"limit": n, "next_cursor": cursor}
 }
 
 func listEnvelope(rows any, n int, next string) map[string]any {
+	if rows == nil {
+		rows = []any{}
+	}
 	return map[string]any{"data": rows, "page": listPage(n, next)}
 }
 

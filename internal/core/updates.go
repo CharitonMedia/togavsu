@@ -87,7 +87,7 @@ func (b *backups) listUpdates(w http.ResponseWriter, r *http.Request) {
 		data = append(data, updateRecord(e, i))
 	}
 	sort.SliceStable(data, func(i, j int) bool { return data[i]["created_at"].(string) > data[j]["created_at"].(string) })
-	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": map[string]any{"next_cursor": nil}})
+	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": page(len(data))})
 }
 
 // startUpdate asks the supervisor for an update now and answers at once: the update

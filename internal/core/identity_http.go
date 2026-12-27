@@ -144,7 +144,7 @@ func (a *App) usersJSON(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		data = append(data, userRowJSON(row))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": map[string]any{"next_cursor": nil}})
+	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": page(len(data))})
 }
 
 func (a *App) userJSON(w http.ResponseWriter, r *http.Request) {
@@ -477,7 +477,7 @@ func (a *App) sessionsJSON(w http.ResponseWriter, r *http.Request) {
 			"expires_at": s.ExpiresAt.UTC().Format(time.RFC3339), "current": s.Current,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": map[string]any{"next_cursor": nil}})
+	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": page(len(data))})
 }
 
 func (a *App) deleteSessionJSON(w http.ResponseWriter, r *http.Request) {

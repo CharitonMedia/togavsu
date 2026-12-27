@@ -51,6 +51,20 @@ PROBLEM_CODES = [
     "carryover_not_ready",
     "operation_in_progress",
     "recovery_required",
+    "refund_exceeds_payment",
+    "contract_unlinked",
+    "ai_unavailable",
+    "supervisor_error",
+    "supervisor_unavailable",
+    "restore_in_progress",
+    "restore_outcome_unknown",
+    "not_configured",
+    "internal",
+    "merge_in_progress",
+    "request_in_progress",
+    "gone",
+    "module_unavailable",
+    "unavailable",
 ]
 
 
@@ -371,19 +385,34 @@ SCHEMAS = _register(
         ),
         "Uuid": _uuid(),
         "Role": _ROLE,
-        "Problem": _obj(
-            {
-                "type": {"type": "string", "format": "uri", "description": "Problem type URI. The running core doesn't send it."},
-                "title": {"type": "string"},
-                "status": {"type": "integer"},
-                "code": _enum(PROBLEM_CODES),
-                "detail": {"type": "string"},
-                "request_id": _uuid("Request id. The running core doesn't send it and doesn't create X-Request-Id."),
-                "errors": _arr(_ref("FieldError")),
-            },
-            ["type", "title", "status", "code", "detail", "request_id"],
-            "Error body as this document defines it. The running core sends code and message, plus field when one field is at fault. Core-package routes such as sign-in, settings, backups, and /mcp also send status; Doc Tender routes wrap code and message as {\"error\": {...}}; a LawPay payment error sends error, code, and lawpay_transaction_id. This schema requires type, title, status, code, detail, and request_id and allows no other field but errors, so a running error body won't validate against it.",
-        ),
+        "Problem": {
+            **_obj(
+                {
+                    "code": _enum(PROBLEM_CODES),
+                    "message": {"type": "string", "minLength": 1},
+                    "field": {"type": "string"},
+                    "status": {"type": "integer"},
+                    "details": {"type": "object", "additionalProperties": True},
+                    "type": {"type": "string", "description": "Problem type URI. Optional RFC 9457 field."},
+                    "title": {"type": "string"},
+                    "detail": {"type": "string"},
+                    "request_id": {"type": "string"},
+                    "errors": _arr(_ref("FieldError")),
+                    "holder": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["user_id", "name"],
+                        "properties": {"user_id": _uuid(), "name": {"type": "string"}},
+                    },
+                    "since": {"type": "string"},
+                    "renewed_at": {"type": "string"},
+                    "items": {"type": "array", "items": {"type": "string"}},
+                },
+                ["code", "message"],
+                "Error body as this document defines it. The running core sends code and message, plus field when one field is at fault. Core-package routes such as sign-in, settings, backups, and /mcp also send status. RFC 9457 type, title, status, and detail are accepted when a route sends them. Doc Tender routes wrap code and message as {\"error\": {...}}; a LawPay payment error sends error, code, and lawpay_transaction_id.",
+            ),
+            "additionalProperties": True,
+        },
         "FieldError": _obj(
             {
                 "path": {"type": "string", "description": "JSON pointer or item index path, such as /items/0/amount_cents."},
@@ -2235,7 +2264,7 @@ SCHEMAS = _register(
             ["provider"],
             "Connects the account for a provider, or changes the one already connected for it.",
         ),
-        "CalendarAccountList": _obj({"data": _arr(_ref("CalendarAccount")), "page": _ref("Page")}, ["data"], "Every CalendarAccount row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."),
+        "CalendarAccountList": _obj({"data": _arr(_ref("CalendarAccount")), "page": _ref("Page")}, ["data", "page"], "Every CalendarAccount row the caller may see, in one page. page.next_cursor is always null."),
         "CalendarLink": _obj(
             {
                 "id": _uuid(),
@@ -2261,7 +2290,7 @@ SCHEMAS = _register(
             ["account_id"],
             "Links an outside calendar to the firm calendar or to a user.",
         ),
-        "CalendarLinkList": _obj({"data": _arr(_ref("CalendarLink")), "page": _ref("Page")}, ["data"], "Every CalendarLink row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."),
+        "CalendarLinkList": _obj({"data": _arr(_ref("CalendarLink")), "page": _ref("Page")}, ["data", "page"], "Every CalendarLink row the caller may see, in one page. page.next_cursor is always null."),
         "CalendarSyncResult": _obj(
             {
                 "added": {"type": "integer", "minimum": 0},
@@ -2303,7 +2332,7 @@ SCHEMAS = _register(
             ["calendar_event_id", "title", "kind", "matter_id", "starts_at", "ends_at", "all_day", "summary", "deleted_at"],
             "An event deleted in an outside calendar that the caller may restore.",
         ),
-        "DeletedCalendarEventList": _obj({"data": _arr(_ref("DeletedCalendarEvent")), "page": _ref("Page")}, ["data"], "Every DeletedCalendarEvent row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."),
+        "DeletedCalendarEventList": _obj({"data": _arr(_ref("DeletedCalendarEvent")), "page": _ref("Page")}, ["data", "page"], "Every DeletedCalendarEvent row the caller may see, in one page. page.next_cursor is always null."),
         "File": _meta(
             {
                 "name": {"type": "string", "description": "The file's only name. The extension is part of the name."},
@@ -2721,6 +2750,16 @@ SCHEMAS = _register(
                 "health": _enum(["unknown", "ok", "failed"]),
                 "backed_up": {"type": "boolean"},
                 "drop_folder": {"type": "boolean"},
+                "settings": _obj(
+                    {
+                        **{key: {"type": "string"} for key in (
+                            "path", "drop_path", "endpoint", "region", "bucket", "prefix",
+                            "access_key", "api_base", "content_base",
+                        )},
+                        "secrets_set": {"type": "boolean"},
+                    },
+                    description="Public settings for this backend. Secret values are never returned.",
+                ),
             },
             ["kind", "name", "encryption", "default", "health", "backed_up", "drop_folder"],
             "Storage adapter settings. Secrets are write-only. S3 and Dropbox encryption can't be turned off.",
@@ -3171,7 +3210,7 @@ SCHEMAS = _register(
             {
                 "key": {"type": "string"},
                 "label": {"type": "string", "description": "Plain name shown on the admin Settings page."},
-                "type": _enum(["string", "integer", "number", "boolean", "json", "uuid"]),
+                "type": _enum(["string", "int", "bool", "cents", "duration", "enum", "json"]),
                 "tab": {"type": "string"},
                 "value": {"description": "Current value. A secret setting returns null and sets configured instead."},
                 "default": {"description": "Starting value from the registry."},
@@ -4239,11 +4278,17 @@ SCHEMAS = _register(
             {
                 "name": {"type": "string"},
                 "public_key_pem": {"type": "string"},
+                "key_id": {"type": "string", "minLength": 1, "description": "SHA-256 key id of public_key_pem."},
                 "built_in": {"type": "boolean", "readOnly": True, "description": "True for the Chariton Media (built in) key that ships with the core."},
                 "removed": {"type": "boolean", "readOnly": True, "description": "True when built-in trust has been removed; false for ordinary local keys."},
             },
-            ["name", "public_key_pem", "built_in", "removed"],
+            ["name", "public_key_pem", "key_id", "built_in", "removed"],
             TRUSTED_KEY_DESCRIPTION,
+        ),
+        "DocTenderError": _obj(
+            {"error": _ref("Problem")},
+            ["error"],
+            "Doc Tender error body. The running core wraps code and message as {\"error\": {\"code\": ..., \"message\": ...}}.",
         ),
         "TrustedKeyWrite": _obj({"name": {"type": "string", "minLength": 1}, "public_key_pem": {"type": "string", "minLength": 1}}, ["name", "public_key_pem"]),
         "DomainHandler": _obj(
@@ -5545,14 +5590,22 @@ COMPONENTS = {
             "description": "Seconds to wait.",
             "schema": {"type": "integer", "minimum": 0},
         },
+        "Allow": {
+            "description": "Methods this path accepts. GET routes also list HEAD.",
+            "schema": {"type": "string"},
+        },
     },
     "responses": {},
     "schemas": SCHEMAS,
 }
 
-_PROBLEM_CONTENT = {"application/problem+json": {"schema": _ref("Problem")}}
+_PROBLEM_CONTENT = {
+    "application/problem+json": {"schema": _ref("Problem")},
+    "application/json": {"schema": _ref("Problem")},
+}
+_DOC_TENDER_ERROR_CONTENT = {"application/json": {"schema": _ref("DocTenderError")}}
 COMPONENTS["responses"] = {
-    "Problem": {"description": "A problem+json error.", "content": _PROBLEM_CONTENT},
+    "Problem": {"description": "A problem+json error. Some billing payment errors send the same fields as application/json.", "content": _PROBLEM_CONTENT},
     "Unauthorized": {"description": "Missing or invalid authentication.", "content": _PROBLEM_CONTENT},
     "Forbidden": {"description": "Signed in, but the role or scope doesn't allow this.", "content": _PROBLEM_CONTENT},
     "NotFound": {
@@ -5565,6 +5618,33 @@ COMPONENTS["responses"] = {
         "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default. Some module service calls also have their own limit for each module, modules.service_call_limit.<operationId>, 120 a minute by default.",
         "headers": {"Retry-After": {"$ref": "#/components/headers/RetryAfter"}},
         "content": _PROBLEM_CONTENT,
+    },
+    "InternalError": {
+        "description": "The core could not finish the request. The body is code internal with a message.",
+        "content": _PROBLEM_CONTENT,
+    },
+    "MethodNotAllowed": {
+        "description": "The path is mounted, but this method is not. The body is the plain ServeMux text Method Not Allowed.",
+        "headers": {"Allow": {"$ref": "#/components/headers/Allow"}},
+        "content": {"text/plain": {"schema": {"type": "string", "const": "Method Not Allowed\n"}}},
+    },
+    "DocTenderProblem": {"description": "A Doc Tender error. The body wraps the problem as {\"error\": {...}}.", "content": _DOC_TENDER_ERROR_CONTENT},
+    "DocTenderUnauthorized": {"description": "Missing or invalid authentication.", "content": _DOC_TENDER_ERROR_CONTENT},
+    "DocTenderForbidden": {"description": "Signed in, but the role or scope doesn't allow this.", "content": _DOC_TENDER_ERROR_CONTENT},
+    "DocTenderNotFound": {
+        "description": "The record is missing, or the caller's role or client scope doesn't reach it. The body is the same either way.",
+        "content": _DOC_TENDER_ERROR_CONTENT,
+    },
+    "DocTenderConflict": {"description": "The write conflicts with the record's current state, or an Idempotency-Key was reused with a different body.", "content": _DOC_TENDER_ERROR_CONTENT},
+    "DocTenderUnprocessable": {"description": "The body or a batch failed validation. A failed batch writes nothing.", "content": _DOC_TENDER_ERROR_CONTENT},
+    "DocTenderTooManyRequests": {
+        "description": "Too many requests.",
+        "headers": {"Retry-After": {"$ref": "#/components/headers/RetryAfter"}},
+        "content": _DOC_TENDER_ERROR_CONTENT,
+    },
+    "DocTenderInternalError": {
+        "description": "Doc Tender could not finish the request. The body wraps code internal with a message.",
+        "content": _DOC_TENDER_ERROR_CONTENT,
     },
 }
 

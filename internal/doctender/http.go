@@ -548,7 +548,7 @@ func paged[T any](rows []T, next domain.ID, limit int) map[string]any {
 	if rows == nil {
 		rows = []T{}
 	}
-	pg := map[string]any{"limit": limit, "next_cursor": nil}
+	pg := map[string]any{"limit": max(limit, domain.APIPageSizeMin), "next_cursor": nil}
 	if next != "" {
 		pg["next_cursor"] = string(next)
 	}

@@ -26,7 +26,7 @@ func (h *Handler) listContractProviders(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	list, err := h.Svc.ListLinkedProviders(r.Context(), c.Principal, r.PathValue("contract"))
-	writeList(w, list, err)
+	h.writePaged(w, r, list, func(id string) string { return id }, err)
 }
 
 // callContract is POST /api/v1/modules/contracts/{contract}/{operation} (CORE-31).
@@ -148,13 +148,15 @@ func (h *Handler) pushContractEvent(w http.ResponseWriter, r *http.Request, c Ca
 // listContractLinks is GET /api/v1/modules/contract-links.
 func (h *Handler) listContractLinks(w http.ResponseWriter, r *http.Request, c Caller) {
 	list, err := h.Svc.ListContractLinks(r.Context(), c.Principal)
-	writeList(w, list, err)
+	h.writePaged(w, r, list, func(row ContractLink) string { return row.ID }, err)
 }
 
 // listContractLinkOptions is GET /api/v1/modules/contract-link-options.
 func (h *Handler) listContractLinkOptions(w http.ResponseWriter, r *http.Request, c Caller) {
 	list, err := h.Svc.ContractLinkOptions(r.Context(), c.Principal)
-	writeList(w, list, err)
+	h.writePaged(w, r, list, func(row ContractLinkOption) string {
+		return row.Contract + "/" + row.ConsumerID + "/" + row.ProviderID
+	}, err)
 }
 
 // linkContract is POST /api/v1/modules/contract-links.

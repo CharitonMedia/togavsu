@@ -678,7 +678,7 @@ def _identity(api: Contract) -> None:
         roles=CLIENT,
         scopes=["calendar:read"],
         response_schema=_page("ClientAppointment"),
-        paginate=True,
+        paginate=False,
         extra_access={**VIEWER, "client": "own"},
     )
     api.add(
@@ -724,7 +724,6 @@ def _identity(api: Contract) -> None:
         scopes=["trust:read"],
         query=["matter_id"],
         response_schema=_page("ClientTrustLedgerEntry"),
-        paginate=True,
         extra_access={**VIEWER, "client": "own"},
     )
     api.add(
@@ -969,7 +968,7 @@ def _identity(api: Contract) -> None:
         roles=ANY,
         scopes=["sessions:read"],
         response_schema=_page("Session"),
-        paginate=True,
+        paginate=False,
         query=["user_id"],
         extra_access=SESSION_OWNERSHIP,
     )
@@ -1004,6 +1003,7 @@ def _identity(api: Contract) -> None:
         create=True,
         update=True,
         include=True,
+        paginate=False,
     )
     api.add(
         "post",
@@ -1233,6 +1233,7 @@ def _identity(api: Contract) -> None:
         update=False,
         extra_features=["profile"],
         extra_access=TOKEN_OWNERSHIP,
+        paginate=False,
     )
     api.add(
         "post",
@@ -1284,9 +1285,11 @@ def _practice(api: Contract) -> None:
         write_scope="contacts:write",
         bulk=True,
         history=True,
+        paginate_history=False,
         archive=True,
         include=True,
         csv=True,
+        paginate=False,
         filters=["q", "archived", "tag", "kind", "custom", "email", "phone"],
         events={"created": "contact.created", "updated": "contact.updated", "archived": "contact.archived"},
         extra_access={"attorney_only": ["identifier"]},
@@ -1310,6 +1313,7 @@ def _practice(api: Contract) -> None:
             write_scope="contacts:write",
             bulk=True,
             include=True,
+            paginate=False,
             filters=["contact_id"],
             events={"created": "contact.updated", "updated": "contact.updated"},
         )
@@ -1422,6 +1426,7 @@ def _practice(api: Contract) -> None:
         write_scope="matters:write",
         bulk=True,
         history=True,
+        paginate_history=False,
         include=True,
         csv=True,
         filters=["q", "status", "practice_area_id", "responsible_user_id", "billing_type", "archived", "custom"],
@@ -1581,6 +1586,7 @@ def _practice(api: Contract) -> None:
         events={"created": "matter.updated", "updated": "matter.updated"},
         include=True,
         extra_access=MATTER,
+        paginate=False,
     )
     api.add(
         "delete",
@@ -1622,6 +1628,7 @@ def _practice(api: Contract) -> None:
         bulk=True,
         include=True,
         extra_access=MATTER,
+        paginate=False,
     )
     api.resource(
         collection="/api/v1/marker-definitions",
@@ -1760,6 +1767,7 @@ def _practice(api: Contract) -> None:
         events={"created": "conflict_record.created", "updated": "conflict_record.updated"},
         include=True,
         extra_access={"attorney_only": ["reason"], "access_inherits": "matter"},
+        paginate=False,
     )
     api.add(
         "post",
@@ -1789,7 +1797,7 @@ def _practice(api: Contract) -> None:
         roles=STAFF,
         scopes=["conflicts:read"],
         response_schema=_page("ConflictCheck"),
-        paginate=True,
+        paginate=False,
         include=True,
         query=["matter_id"],
         extra_access=MATTER,
@@ -1977,6 +1985,7 @@ def _admin_lists(api: Contract) -> None:
             filters=["active"] if schema != "CustomFieldDefinition" else ["record_type", "practice_area_id"],
             events={"created": "setting.updated", "updated": "setting.updated", "deleted": "setting.updated"},
             delete=schema in ("ActivityType", "ExpenseType"),
+            paginate=schema in ("PartyRole", "FeeItem", "ActivityType", "ExpenseType"),
         )
     for feature, id_param, uses in (
         ("activity-types", "activity_type_id", "a time entry or an open timer"),
@@ -3730,7 +3739,7 @@ def _files(api: Contract) -> None:
         roles=BILLING + ["client"],
         scopes=["files:read"],
         response_schema=_page("FileVersion"),
-        paginate=True,
+        paginate=False,
         include=True,
         extra_access={**SHARED, "include_scope_pattern": "views:{module_id}.{view}:read"},
     )
@@ -3766,7 +3775,6 @@ def _files(api: Contract) -> None:
         roles=BILLING,
         scopes=["files:read"],
         response_schema=_page("FileHistoryEntry"),
-        paginate=True,
         extra_access={**FILE_ACCESS, "accountant": SHARED["accountant"]},
     )
     api.add(
@@ -3780,7 +3788,7 @@ def _files(api: Contract) -> None:
         roles=BILLING + ["client"],
         scopes=["files:read"],
         response_schema=_page("FileLink"),
-        paginate=True,
+        paginate=False,
         include=True,
         extra_access=SHARED,
     )
@@ -3938,7 +3946,7 @@ def _files(api: Contract) -> None:
         scopes=["files:read"],
         query=["kind"],
         response_schema=_page("FileRendition"),
-        paginate=True,
+        paginate=False,
         include=True,
         extra_access=SHARED,
     )
@@ -4158,6 +4166,7 @@ def _files(api: Contract) -> None:
         delete=True,
         include=True,
         extra_access=MATTER,
+        paginate=False,
     )
     api.spec["paths"]["/api/v1/folders/{folder_id}"]["delete"]["description"] = (
         "Deletes a folder that holds no files. A folder with any file that hasn't been purged returns conflict; "
@@ -4229,7 +4238,7 @@ def _files(api: Contract) -> None:
         roles=STAFF,
         scopes=["editor:run"],
         response_schema=_page("EditorCommand"),
-        paginate=True,
+        paginate=False,
     )
     api.add(
         "post",
@@ -4307,6 +4316,7 @@ def _files(api: Contract) -> None:
         write_scope="files:write",
         include=True,
         events={"created": "court_profile.created", "updated": "court_profile.updated"},
+        paginate=False,
     )
     api.add(
         "post",
@@ -4333,6 +4343,7 @@ def _files(api: Contract) -> None:
         read_scope="files:write",
         write_scope="files:write",
         events={"created": "storage_backend.created", "updated": "storage_backend.updated"},
+        paginate=False,
     )
     api.add(
         "post",
@@ -4359,6 +4370,7 @@ def _files(api: Contract) -> None:
         write_scope="files:write",
         update=False,
         events={"created": "storage_move.started"},
+        paginate=False,
     )
     storage_move = api.spec["paths"]["/api/v1/storage-moves"]["post"]
     storage_move["description"] = (
@@ -4640,6 +4652,7 @@ def _doc_tender(api: Contract) -> None:
         include=True,
         filters=["active"],
         events={"created": "doc_tender.category_updated", "updated": "doc_tender.category_updated"},
+        paginate=False,
     )
     api.resource(
         collection="/api/v1/doc-tender/document-types",
@@ -4654,6 +4667,7 @@ def _doc_tender(api: Contract) -> None:
         write_scope="doc_tender:write",
         filters=["active"],
         events={"created": "doc_tender.document_type_updated", "updated": "doc_tender.document_type_updated"},
+        paginate=False,
     )
     api.add(
         "get",
@@ -5334,7 +5348,7 @@ def _admin(api: Contract) -> None:
         roles=ADMIN,
         scopes=["settings:read"],
         response_schema=_page("Setting"),
-        paginate=True,
+        paginate=False,
         query=["tab"],
     )
     api.add(
@@ -5415,7 +5429,7 @@ def _admin(api: Contract) -> None:
         roles=ADMIN,
         scopes=["ai:admin"],
         response_schema=_page("AiProvider"),
-        paginate=True,
+        paginate=False,
     )
     api.add(
         "put",
@@ -5628,6 +5642,7 @@ def _admin(api: Contract) -> None:
         update=False,
         delete=True,
         events={"deleted": "backup.deleted"},
+        paginate=False,
     )
     api.add(
         "post",
@@ -5701,6 +5716,7 @@ def _admin(api: Contract) -> None:
         write_scope="backups:admin",
         delete=True,
         events={"created": "backup_destination.created", "updated": "backup_destination.updated", "deleted": "backup_destination.deleted"},
+        paginate=False,
     )
     api.add(
         "post",
@@ -5727,6 +5743,7 @@ def _admin(api: Contract) -> None:
         write_scope="backups:admin",
         update=False,
         events={"created": "restore.started"},
+        paginate=False,
     )
     api.spec["paths"]["/api/v1/restores"]["post"]["description"] = (
         "Starts a restore. By default every signed-in user first gets a countdown, set by "
@@ -5884,7 +5901,7 @@ def _admin(api: Contract) -> None:
         roles=ADMIN,
         scopes=["updates:admin"],
         response_schema=_page("UpdateRecord"),
-        paginate=True,
+        paginate=False,
     )
     api.add(
         "post",
@@ -5928,6 +5945,7 @@ def _carryovers(api: Contract) -> None:
         create=False,
         update=False,
         delete=True,
+        paginate=False,
     )
     paths = api.spec["paths"]
     paths["/api/v1/carryovers"]["get"]["description"] = (
@@ -6605,8 +6623,8 @@ def _modules(api: Contract) -> None:
         features=["modules"],
         roles=ADMIN,
         scopes=["modules:read"],
-        response="ModuleStaffBanner",
-        paginate=True,
+        response_schema=_page("ModuleStaffBanner"),
+        paginate=False,
     )
     api.add(
         "put",
@@ -6899,7 +6917,7 @@ def _calendar_sync(api: Contract) -> None:
         roles=ADMIN,
         scopes=["calendar:read"],
         response="CalendarAccountList",
-        paginate=True,
+        paginate=False,
         **sync,
     )
     api.add(
@@ -6937,7 +6955,7 @@ def _calendar_sync(api: Contract) -> None:
         roles=STAFF,
         scopes=["calendar:read"],
         response="CalendarLinkList",
-        paginate=True,
+        paginate=False,
         **sync,
     )
     api.add(
@@ -7014,7 +7032,6 @@ def _calendar_sync(api: Contract) -> None:
         roles=STAFF,
         scopes=["calendar:read"],
         response="DeletedCalendarEventList",
-        paginate=True,
         extra_access=MATTER,
         **sync,
     )

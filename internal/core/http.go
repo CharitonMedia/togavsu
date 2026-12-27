@@ -1190,7 +1190,7 @@ func (a *App) settingsJSON(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"data": []map[string]any{settingJSON(e)}, "page": map[string]any{"next_cursor": nil}})
+		writeJSON(w, http.StatusOK, map[string]any{"data": []map[string]any{settingJSON(e)}, "page": page(domain.APIPageSizeMin)})
 		return
 	}
 	if !p.HasRole(domain.RoleAdmin) {
@@ -1209,7 +1209,7 @@ func (a *App) settingsJSON(w http.ResponseWriter, r *http.Request) {
 		}
 		data = append(data, settingJSON(e))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": map[string]any{"next_cursor": nil}})
+	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": page(len(data))})
 }
 
 func (a *App) settingJSON(w http.ResponseWriter, r *http.Request) {
@@ -1329,7 +1329,7 @@ func (a *App) tokensJSON(w http.ResponseWriter, r *http.Request) {
 	for _, t := range list {
 		data = append(data, tokenJSON(t))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": map[string]any{"next_cursor": nil}})
+	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": page(len(data))})
 }
 
 func (a *App) issueTokenJSON(w http.ResponseWriter, r *http.Request) {

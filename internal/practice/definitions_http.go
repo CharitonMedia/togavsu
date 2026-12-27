@@ -80,7 +80,11 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request, items []map[strin
 		from = len(items)
 	}
 	to := min(from+limit, len(items))
-	writeJSON(w, http.StatusOK, map[string]any{"data": items[from:to], "page": pageInfo(limit, to, to < len(items))})
+	data := items[from:to]
+	if data == nil {
+		data = []map[string]any{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": pageInfo(limit, to, to < len(items))})
 }
 
 // pageArgs reads cursor and limit: the default is api.page_size, the cap

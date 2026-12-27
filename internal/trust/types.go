@@ -1,6 +1,7 @@
 package trust
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -173,6 +174,15 @@ type PostResult struct {
 	Events   []Event  `json:"-"`
 
 	cached []domain.TrustBalance
+}
+
+// MarshalJSON keeps flags as [] when no below-zero flag was raised.
+func (r PostResult) MarshalJSON() ([]byte, error) {
+	type out PostResult
+	if r.Flags == nil {
+		r.Flags = []Flag{}
+	}
+	return json.Marshal(out(r))
 }
 
 // BalanceRow is TrustBalanceRow.

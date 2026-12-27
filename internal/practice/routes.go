@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -464,9 +465,22 @@ func (h *Handler) removePartyJSON(w http.ResponseWriter, r *http.Request, p doma
 
 func (h *Handler) notesJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	q := r.URL.Query()
+	var limit int
+	if raw := q.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < domain.APIPageSizeMin {
+			writeErr(w, domain.Invalid("limit", "limit must be a positive integer"))
+			return
+		}
+		if n > domain.NotesPageSizeMax {
+			writeErr(w, domain.Invalid("limit", "limit must not exceed notes.page_size maximum ("+strconv.Itoa(domain.NotesPageSizeMax)+")"))
+			return
+		}
+		limit = n
+	}
 	notes, next, err := h.Svc.ListNotes(r.Context(), p, NoteFilter{
 		Query: q.Get("q"), MatterID: domain.ID(q.Get("matter_id")), AuthorID: domain.ID(q.Get("author_id")),
-		Tag: q.Get("tag"), From: q.Get("from"), To: q.Get("to"), Cursor: q.Get("cursor"),
+		Tag: q.Get("tag"), From: q.Get("from"), To: q.Get("to"), Cursor: q.Get("cursor"), Limit: limit,
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -476,7 +490,11 @@ func (h *Handler) notesJSON(w http.ResponseWriter, r *http.Request, p domain.Pri
 	for _, note := range notes {
 		items = append(items, h.noteDoc(note))
 	}
-	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), next))
+	pageLimit := limit
+	if pageLimit < domain.APIPageSizeMin {
+		pageLimit = h.Svc.intSetting(r.Context(), "notes.page_size", domain.NotesPageSize)
+	}
+	writeJSON(w, http.StatusOK, listEnvelope(items, pageLimit, next))
 }
 
 func (h *Handler) createNoteJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

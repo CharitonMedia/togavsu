@@ -419,7 +419,14 @@ func (h *Handler) queueJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"proposals": page, "next_cursor": next})
+	if page == nil {
+		page = []Proposal{}
+	}
+	var cursor any
+	if next != "" {
+		cursor = next
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"proposals": page, "next_cursor": cursor})
 }
 
 func pageProposals(r *http.Request, limits func(context.Context) (int, int, error), rows []Proposal) ([]Proposal, string, error) {
@@ -553,7 +560,9 @@ func writeErr(w http.ResponseWriter, err error) {
 		_ = json.NewEncoder(w).Encode(api)
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "Court dates could not be updated. Try again."})
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "Court dates could not be updated. Try again."})
 }
 
 func clip(s string, n int) string {

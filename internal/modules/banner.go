@@ -162,5 +162,12 @@ func (h *Handler) listBannersJSON(w http.ResponseWriter, r *http.Request, c Call
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": list, "page": map[string]any{"limit": len(list) + 1, "next_cursor": nil}})
+	if list == nil {
+		list = []StaffBannerView{}
+	}
+	limit := len(list)
+	if limit < domain.APIPageSizeMin {
+		limit = domain.APIPageSizeMin
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": list, "page": map[string]any{"limit": limit, "next_cursor": nil}})
 }

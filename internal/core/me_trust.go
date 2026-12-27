@@ -5,6 +5,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/internal/trust"
 )
 
 // meTrustRoutes mounts CORE-12 client trust reads.
@@ -56,8 +57,11 @@ func (a *App) getMeTrustLedgerJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if rows == nil {
+		rows = []trust.ClientLedgerEntry{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": rows,
-		"page": map[string]any{"limit": len(rows), "next_cursor": nil},
+		"page": page(len(rows)),
 	})
 }

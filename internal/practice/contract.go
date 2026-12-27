@@ -63,7 +63,7 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 		writeErr(w, err)
 		return
 	}
-	var out []map[string]any
+	out := make([]map[string]any, 0)
 	for _, row := range rows {
 		if kind != "" && row.Kind != kind {
 			continue

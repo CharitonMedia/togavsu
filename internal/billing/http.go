@@ -207,7 +207,9 @@ func writeErr(w http.ResponseWriter, err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "Billing couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusInternalServerError)
+	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "Billing couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {
@@ -561,6 +563,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, name string, item
 		writeErr(w, err)
 		return
 	}
+	if items == nil {
+		items = []any{}
+	}
 	if r.URL.Query().Get("format") == "csv" {
 		writeCSV(w, name, items)
 		return
@@ -570,7 +575,11 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, name string, item
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": items[from:to], "page": map[string]any{"limit": limit, "next_cursor": next}})
+	pageItems := items[from:to]
+	if pageItems == nil {
+		pageItems = []any{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": pageItems, "page": map[string]any{"limit": limit, "next_cursor": next}})
 }
 
 func writeCSV(w http.ResponseWriter, name string, items []any) {

@@ -545,6 +545,9 @@ class Contract:
                 csv,
                 extra_responses,
                 public,
+                path.startswith("/api/v1/doc-tender/")
+                or "/doc-tender-" in path
+                or path.startswith("/api/v1/reports/doc-tender"),
             ),
             "x-togavsu-features": features,
             "x-togavsu-access": access,
@@ -601,6 +604,7 @@ class Contract:
         create: bool = True,
         bulk: bool = False,
         history: bool = False,
+        paginate_history: bool = True,
         archive: bool = False,
         update: bool = True,
         delete: bool = False,
@@ -615,6 +619,7 @@ class Contract:
         extra_access: dict | None = None,
         create_success: str = "201",
         extra_features: list[str] | None = None,
+        paginate: bool = True,
     ) -> None:
         if write is None:
             write = f"{schema}Write"
@@ -635,13 +640,17 @@ class Contract:
             collection,
             operation_id=f"list{schema}",
             summary=f"List {plural}",
-            description=f"Cursor-paginated {plural} the caller is allowed to see.",
+            description=(
+                f"Cursor-paginated {plural} the caller is allowed to see."
+                if paginate
+                else f"{plural[0].upper() + plural[1:]} the caller is allowed to see. The whole collection is returned in one page."
+            ),
             **common,
             features=features,
             roles=read_roles,
             scopes=[read_scope],
             response_schema=_page(schema),
-            paginate=True,
+            paginate=paginate,
             csv=csv,
             include=include,
             query=filters,
@@ -730,7 +739,7 @@ class Contract:
                 roles=read_roles,
                 scopes=[read_scope],
                 response_schema=_page("AuditEntry"),
-                paginate=True,
+                paginate=paginate_history,
             )
         if bulk:
             self.add(
@@ -766,8 +775,8 @@ def _skeleton() -> dict:
             "description": (
                 "Covers /api/v1, the agent card at /llms.txt (no sign-in), and the MCP transport at /mcp. "
                 "Money is integer cents, ids are UUIDv7, timestamps are UTC, and lists page with an opaque cursor. "
-                "The running core sends error bodies with code, message, and, when one field is at fault, field, "
-                "and they don't match the Problem schema here. Where an operation lists validation_failed, the "
+                "The running core sends error bodies with code, message, and, when one field is at fault, field. "
+                "Where an operation lists validation_failed, the "
                 "running core sends validation; only the routes under /api/v1/backups, /api/v1/backup-destinations, /api/v1/backup-uploads, and /api/v1/restores send validation_failed. "
                 "docs/api/conventions.md describes what the running core does."
             ),
@@ -868,6 +877,7 @@ def _responses(
     csv: bool,
     extra_responses: dict | None,
     public: bool,
+    doc_tender_errors: bool = False,
 ) -> dict:
     headers = {"X-Request-Id": {"$ref": "#/components/headers/RequestId"}}
     responses: dict = {}
@@ -887,16 +897,19 @@ def _responses(
             "headers": headers,
             "content": content,
         }
-    problem = {"$ref": "#/components/responses/Problem"}
+    prefix = "DocTender" if doc_tender_errors else ""
+    problem = {"$ref": f"#/components/responses/{prefix}Problem"}
     if not public:
-        responses["401"] = {"$ref": "#/components/responses/Unauthorized"}
-        responses["403"] = {"$ref": "#/components/responses/Forbidden"}
+        responses["401"] = {"$ref": f"#/components/responses/{prefix}Unauthorized"}
+        responses["403"] = {"$ref": f"#/components/responses/{prefix}Forbidden"}
     responses["400"] = problem
-    responses["404"] = {"$ref": "#/components/responses/NotFound"}
+    responses["404"] = {"$ref": f"#/components/responses/{prefix}NotFound"}
+    responses["405"] = {"$ref": "#/components/responses/MethodNotAllowed"}
     if method in UNSAFE:
-        responses["409"] = {"$ref": "#/components/responses/Conflict"}
-        responses["422"] = {"$ref": "#/components/responses/Unprocessable"}
-    responses["429"] = {"$ref": "#/components/responses/TooManyRequests"}
+        responses["409"] = {"$ref": f"#/components/responses/{prefix}Conflict"}
+        responses["422"] = {"$ref": f"#/components/responses/{prefix}Unprocessable"}
+    responses["429"] = {"$ref": f"#/components/responses/{prefix}TooManyRequests"}
+    responses["500"] = {"$ref": f"#/components/responses/{prefix}InternalError"}
     if extra_responses:
         responses.update(extra_responses)
     return responses

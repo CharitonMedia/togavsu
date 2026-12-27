@@ -440,12 +440,6 @@
         "client"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -526,12 +520,6 @@
         "client"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1108,12 +1096,6 @@
         "accountant",
         "client"
       ],
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1172,12 +1154,6 @@
       "roles": [
         "admin"
       ],
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1872,12 +1848,6 @@
         "accountant",
         "client"
       ],
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2004,12 +1974,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer_or_service_principal",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2258,12 +2222,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2355,12 +2313,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer_or_service_principal",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2611,12 +2563,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer_or_service_principal",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2874,12 +2820,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer_or_service_principal",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3137,12 +3077,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3806,12 +3740,6 @@
         "client"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4237,12 +4165,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer_or_service_principal",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4535,12 +4457,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -5663,12 +5579,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -5960,12 +5870,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6105,12 +6009,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer_or_service_principal",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6275,12 +6173,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6425,12 +6317,6 @@
         "attorney",
         "staff"
       ],
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7170,12 +7056,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer_or_service_principal",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13232,12 +13112,6 @@
         "admin"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13369,12 +13243,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13647,12 +13515,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -15502,12 +15364,6 @@
         "client"
       ],
       "module_delegation": "delegated_viewer_or_noninteractive",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -15612,12 +15468,6 @@
         "accountant"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -15663,12 +15513,6 @@
         "client"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -16019,12 +15863,6 @@
         "client"
       ],
       "module_delegation": "delegated_viewer_or_service_principal",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -16436,12 +16274,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -16836,12 +16668,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -17028,12 +16854,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -17255,12 +17075,6 @@
         "admin"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -17474,12 +17288,6 @@
         "admin"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -18172,12 +17980,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -18354,12 +18156,6 @@
         "staff"
       ],
       "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -20944,12 +20740,6 @@
         "admin"
       ],
       "module_delegation": "delegated_viewer_or_service_principal",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -21167,12 +20957,6 @@
       "roles": [
         "admin"
       ],
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -21694,12 +21478,6 @@
       "roles": [
         "admin"
       ],
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -21850,12 +21628,6 @@
       "roles": [
         "admin"
       ],
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -22031,12 +21803,6 @@
       "roles": [
         "admin"
       ],
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -22248,12 +22014,6 @@
       "roles": [
         "admin"
       ],
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -22431,12 +22191,6 @@
       "roles": [
         "admin"
       ],
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -23498,12 +23252,6 @@
       "roles": [
         "admin"
       ],
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
