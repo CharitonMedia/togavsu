@@ -42,6 +42,7 @@ func TestClientStaffScreenPath(t *testing.T) {
 		"/files/f1",
 		"/files/f1/edit",
 		"/files/static/files.js",
+		"/modules/navigation-phone/navigate",
 		"/login",
 		"/healthz",
 	}

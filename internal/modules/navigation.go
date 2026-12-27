@@ -91,10 +91,6 @@ func safeNavigationPage(page string) bool {
 }
 
 func (h *Handler) navigate(w http.ResponseWriter, r *http.Request, c Caller) {
-	if ClientOnly(c.Principal) {
-		writeErr(w, domain.NotFound("page"))
-		return
-	}
 	params := map[string]string{}
 	if raw := r.URL.Query().Get("params"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &params); err != nil {

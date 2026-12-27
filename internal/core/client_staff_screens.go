@@ -43,6 +43,11 @@ func clientStaffScreenPath(path string) bool {
 	if path == "/pasu/notices" {
 		return false
 	}
+	// Linked navigation is a JSON authorization check for the frame bridge, not a
+	// staff HTML screen; keep the handler's 403 for a non-staff viewer.
+	if moduleNavigateJSON(path) {
+		return false
+	}
 	if isScreen(path) {
 		return true
 	}
@@ -88,6 +93,15 @@ func clientSharedScreenPath(path string) bool {
 		return true
 	}
 	return false
+}
+
+func moduleNavigateJSON(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/modules/")
+	if !ok {
+		return false
+	}
+	id, tail, found := strings.Cut(rest, "/")
+	return found && id != "" && tail == "navigate"
 }
 
 func matterFilesTab(path string) bool {
