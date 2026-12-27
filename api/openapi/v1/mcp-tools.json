@@ -25814,6 +25814,42 @@
       }
     },
     {
+      "name": "searchPasuChatTaskCandidates",
+      "method": "GET",
+      "path": "/api/v1/pasu/chat/conversations/{conversation_id}/task-candidates",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:read",
+        "pasu_tasks:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
       "name": "linkPasuChatTask",
       "method": "POST",
       "path": "/api/v1/pasu/chat/conversations/{conversation_id}/task-links",

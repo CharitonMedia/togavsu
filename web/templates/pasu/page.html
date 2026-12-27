@@ -3,6 +3,7 @@
 <nav class="pasu-tabs" aria-label="Pasu views">
   {{range .Tabs}}<a href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}
 </nav>
+{{if .ReturnPath}}<p class="pasu-return"><a href="{{.ReturnPath}}">Return to conversation</a></p>{{end}}
 {{if .Inspecting}}<p class="notice" role="status">Viewing {{.MemberName}} as an admin. Their tasks and layout preferences cannot be changed from this inspection.</p>{{end}}
 {{if .Focused}}<section class="card" aria-label="Pasu notification item">
   <h2>From your notifications</h2>
@@ -223,21 +224,27 @@
             <label>File the transcript to
               <select data-chat-filing-destination name="destination">
                 <option value="office">Office library</option>
-                <option value="matter" data-chat-filing-matter hidden>This conversation's matter</option>
               </select>
             </label>
+            <p class="muted" data-chat-filing-matter-missing hidden>This office conversation has no matter context. File the transcript to the office library.</p>
+            <p class="muted" data-chat-filing-matter-ineligible hidden>This matter is closed or archived. File the transcript to the office library.</p>
             <label data-chat-folder-field hidden>Matter folder
               <select data-chat-filing-folder></select>
             </label>
-            <button type="submit">File transcript</button>
+            <button type="submit" data-chat-filing-submit>File transcript</button>
             <span class="muted" data-chat-filing-state role="status"></span>
           </form>
           <details class="pasu-chat-tasklink" data-chat-tasklink hidden>
             <summary>Link a board task</summary>
             <form class="pasu-filter" data-chat-tasklink-form>
-              <label>Task ID <input name="task_id" required></label>
-              <button type="submit">Link task</button>
+              <label>Find a card
+                <input data-chat-task-search type="search" maxlength="250" placeholder="Search by title or owner" autocomplete="off">
+              </label>
+              <input type="hidden" data-chat-task-id>
+              <button type="submit" data-chat-task-submit disabled>Link card</button>
             </form>
+            <ul class="pasu-chat-task-results" data-chat-task-results role="listbox" aria-label="Authorized board cards"></ul>
+            <button type="button" data-chat-task-more hidden>Load more cards</button>
             <ul class="pasu-chat-tasklinks" data-chat-tasklinks role="list" aria-label="Linked tasks"></ul>
           </details>
         </section>
@@ -257,6 +264,7 @@
 {{if .Selection.Receipt}}<input type="hidden" name="focus_receipt" value="{{.Selection.Receipt}}">{{end}}
 {{if .Selection.UseFilters}}<input type="hidden" name="filters" value="1">{{end}}
 {{if .Selection.Member}}<input type="hidden" name="member" value="{{.Selection.Member}}">{{end}}
+{{if .ReturnPath}}<input type="hidden" name="return" value="{{.ReturnPath}}">{{end}}
 {{end}}
 
 {{define "pasu-form-filters"}}
@@ -329,25 +337,25 @@
 <section class="pasu-column" data-state="{{.State}}" aria-labelledby="pasu-column-{{.State}}">
   <h3 id="pasu-column-{{.State}}">{{.Label}} <span class="pasu-count">{{len .Cards}}</span></h3>
   {{range .Cards}}{{$task:=.}}
-  <article class="pasu-card" id="task-{{.ID}}" data-task-id="{{.ID}}" data-version="{{.Version}}">
+  <article class="pasu-card" id="task-{{.ID}}" data-task-id="{{.ID}}" data-version="{{.Version}}"{{if eq $v.OpenCard (printf "%s" .ID)}} aria-current="true"{{end}}>
     <h4>{{.Title}}</h4>
     {{if .Description}}<p>{{.Description}}</p>{{end}}
     <p class="muted">{{if .MatterID}}<a href="/practice/matters/{{.MatterID}}">{{.MatterName}}</a>{{else}}{{.MatterName}}{{end}} · {{.AssigneeName}}</p>
     <p><span class="pasu-tag">{{.Lane}}</span> <span class="pasu-tag">{{.Priority}} priority</span>{{if .DueOn}} <time datetime="{{.DueOn}}">{{.DueOn}}</time>{{end}}</p>
     {{if $v.CanChange}}
     <form class="pasu-card-action" method="post" action="/pasu/actions/move" aria-label="Move {{.Title}}">
-      {{template "pasu-form-base" $v}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
+      {{template "pasu-form-base" $v}}{{if $v.Selection.Card}}<input type="hidden" name="card" value="{{.ID}}">{{end}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
       <label>Move to <select name="new_state">{{range $v.Columns}}<option value="{{.State}}"{{if eq $task.State .State}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
       <button type="submit">Move task</button>
     </form>
     <details class="pasu-card-actions"><summary>Assignment and handoff</summary>
       <form class="pasu-card-action" method="post" action="/pasu/actions/assign">
-        {{template "pasu-form-base" $v}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
+        {{template "pasu-form-base" $v}}{{if $v.Selection.Card}}<input type="hidden" name="card" value="{{.ID}}">{{end}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
         <label>Assign to <select name="assignee_id"><option value="">Unassigned</option>{{if .AssigneeUnavailable}}<option value="{{.AssigneeID}}" selected>Keep current assignee (unavailable)</option>{{end}}{{range $v.Staff}}<option value="{{.ID}}"{{if $v.AssignedTo $task .ID}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
         <button type="submit">Save assignment</button>
       </form>
       {{if eq .State "open"}}<form class="pasu-card-action" method="post" action="/pasu/actions/send">
-        {{template "pasu-form-base" $v}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="request_key" value="{{.ActionKey}}">
+        {{template "pasu-form-base" $v}}{{if $v.Selection.Card}}<input type="hidden" name="card" value="{{.ID}}">{{end}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="request_key" value="{{.ActionKey}}">
         <label>Send to inbox <select name="recipient_id" required><option value="">Choose a recipient</option>{{range $v.Staff}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
         <button type="submit">Send handoff</button>
       </form>{{end}}

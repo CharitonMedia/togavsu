@@ -357,6 +357,68 @@ func (s *Service) List(ctx context.Context, p domain.Principal, f TaskQuery) (Pa
 	return out, nil
 }
 
+func escapeLike(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return s
+}
+
+// SearchCards returns authorized tasks whose title, owner, creator, or matter
+// context matches q. An empty q lists recent authorized cards. Inaccessible
+// matters never appear, even when the search text matches them. Results use
+// keyset pagination on id DESC so identical titles remain reachable.
+func (s *Service) SearchCards(ctx context.Context, p domain.Principal, q string, limit int, cursor domain.ID) ([]Task, domain.ID, error) {
+	if err := authorize(p, taskRead); err != nil {
+		return nil, "", err
+	}
+	q, ok := clean(q, domain.PasuTaskTitleMaxChars)
+	if !ok {
+		return nil, "", domain.Invalid("q", "search text is too long")
+	}
+	limit, cursor, err := bounds(limit, cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	pattern := "%" + escapeLike(q) + "%"
+	want := limit + 1
+	out := make([]Task, 0, want)
+	for len(out) < want {
+		rows, err := audit.QueryRows(ctx, s.q(ctx), loadTask, `SELECT `+taskColumns+` FROM pasu_tasks
+			WHERE ($1='' OR id<$1) AND ($2='' OR title ILIKE $3 ESCAPE '\'
+			  OR EXISTS (SELECT 1 FROM users u WHERE u.id = pasu_tasks.assignee_id AND u.name ILIKE $3 ESCAPE '\')
+			  OR EXISTS (SELECT 1 FROM users u WHERE u.id = pasu_tasks.created_by AND u.name ILIKE $3 ESCAPE '\')
+			  OR EXISTS (SELECT 1 FROM matters m WHERE m.id = pasu_tasks.matter_id AND m.name ILIKE $3 ESCAPE '\')
+			  OR (pasu_tasks.matter_id IS NULL AND 'General office' ILIKE $3 ESCAPE '\'))
+			ORDER BY id DESC LIMIT $4`, cursor, q, pattern, want)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, t := range rows {
+			cursor = t.ID
+			if err := s.allowMatter(ctx, p, t.MatterID); err != nil {
+				continue
+			}
+			out = append(out, s.project(ctx, p, t))
+			if len(out) == want {
+				break
+			}
+		}
+		if len(rows) < want {
+			break
+		}
+	}
+	var next domain.ID
+	if len(out) > limit {
+		out = out[:limit]
+		next = out[len(out)-1].ID
+	}
+	return out, next, nil
+}
+
 func clean(s string, max int) (string, bool) {
 	v := strings.TrimSpace(s)
 	return v, utf8.ValidString(v) && utf8.RuneCountInString(v) <= max && !strings.ContainsRune(v, '\x00')
