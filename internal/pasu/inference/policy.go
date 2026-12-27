@@ -71,15 +71,16 @@ var (
 // Connection stores no secrets; the server resolves CredentialRef in existing
 // sealed storage. A revision binds an approval to unchanged connection settings.
 type Connection struct {
-	ID            string
-	Revision      uint64
-	Provider      Provider
-	EndpointID    string
-	BaseURL       string
-	AccountID     string
-	CredentialRef string
-	Mode          string // "api_key" or "local"; native-login entitlement is not inferred.
-	Enabled       bool
+	ID               string
+	Revision         uint64
+	Provider         Provider
+	EndpointID       string
+	BaseURL          string
+	AllowPrivateHTTP bool `json:",omitempty"`
+	AccountID        string
+	CredentialRef    string
+	Mode             string // "api_key" or "local"; native-login entitlement is not inferred.
+	Enabled          bool
 }
 
 // Key is the canonical selected model/operation on a named connection. It is
@@ -269,6 +270,22 @@ func LocalTailnetIP(ip netip.Addr) bool {
 	return privateTailnet.Contains(ip) || privateTailnetV6.Contains(ip)
 }
 
+// AllowsLocalHTTP is limited to loopback or an explicitly approved private network.
+// The transport must also vet every resolved address before dialing.
+func (c Connection) AllowsLocalHTTP(u *url.URL) bool {
+	if c.Provider != Local || u.Scheme != "http" {
+		return false
+	}
+	if strings.EqualFold(u.Hostname(), "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	if err != nil {
+		return c.AllowPrivateHTTP && LocalDNSName(u.Hostname())
+	}
+	return ip.Zone() == "" && LocalIP(ip) && (ip.Unmap().IsLoopback() || c.AllowPrivateHTTP)
+}
+
 func (c Connection) valid() bool {
 	if !opaque(c.ID) || len(c.ID) > domain.PasuConnectionNameMaxBytes || !validRevision(c.Revision) || !opaque(c.EndpointID) || !opaque(c.AccountID) {
 		return false
@@ -280,8 +297,8 @@ func (c Connection) valid() bool {
 	ip, addrErr := netip.ParseAddr(u.Hostname())
 	if c.Provider == Local {
 		hostOK := addrErr == nil && ip.Zone() == "" && LocalIP(ip) || addrErr != nil && LocalDNSName(u.Hostname())
-		return c.Mode == "local" && hostOK && strings.TrimSuffix(u.Path, "/") == "/v1" &&
-			u.Scheme == "https" && (c.CredentialRef == "" || opaque(c.CredentialRef))
+		return c.Mode == "local" && (hostOK || strings.EqualFold(u.Hostname(), "localhost")) && strings.TrimSuffix(u.Path, "/") == "/v1" &&
+			(u.Scheme == "https" || c.AllowsLocalHTTP(u)) && (c.CredentialRef == "" || opaque(c.CredentialRef))
 	}
 	if addrErr == nil && (ip.Zone() != "" || !netpolicy.PublicIP(net.IP(ip.AsSlice()))) {
 		return false

@@ -26,7 +26,7 @@ _APPROVAL = _obj({
 }, ["route", "revision", "approved", "allow_general", "allow_protected"])
 _CONNECTION = _obj({
     "id": _TEXT, "revision": _REV, "provider": _PROVIDER, "endpoint_id": _TEXT, "base_url": _TEXT, "account_id": _TEXT,
-    "mode": {"type": "string", "enum": ["api_key", "local"]}, "enabled": _BOOL, "has_credential": _BOOL,
+    "mode": {"type": "string", "enum": ["api_key", "local"]}, "enabled": _BOOL, "has_credential": _BOOL, "allow_private_http": _BOOL,
 }, ["id", "revision", "provider", "endpoint_id", "base_url", "account_id", "mode", "enabled", "has_credential"])
 _RECEIPT = _obj({
     **_KEY["properties"],

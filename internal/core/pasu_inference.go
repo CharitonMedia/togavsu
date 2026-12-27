@@ -62,15 +62,16 @@ func (a *App) inPasuConnectionRecord(ctx context.Context, fn func(context.Contex
 }
 
 type pasuConnectionView struct {
-	ID            string             `json:"id"`
-	Revision      uint64             `json:"revision"`
-	Provider      inference.Provider `json:"provider"`
-	EndpointID    string             `json:"endpoint_id"`
-	BaseURL       string             `json:"base_url"`
-	AccountID     string             `json:"account_id"`
-	Mode          string             `json:"mode"`
-	Enabled       bool               `json:"enabled"`
-	HasCredential bool               `json:"has_credential"`
+	ID               string             `json:"id"`
+	Revision         uint64             `json:"revision"`
+	Provider         inference.Provider `json:"provider"`
+	EndpointID       string             `json:"endpoint_id"`
+	AllowPrivateHTTP bool               `json:"allow_private_http,omitempty"`
+	BaseURL          string             `json:"base_url"`
+	AccountID        string             `json:"account_id"`
+	Mode             string             `json:"mode"`
+	Enabled          bool               `json:"enabled"`
+	HasCredential    bool               `json:"has_credential"`
 }
 
 func (c *pasuConnectionView) UnmarshalJSON(raw []byte) error {
@@ -105,7 +106,7 @@ func viewPasuRegistry(r inference.Registry, now time.Time) pasuRegistryView {
 	}
 	for _, c := range r.Connections {
 		v.Connections = append(v.Connections, pasuConnectionView{ID: c.ID, Revision: c.Revision, Provider: c.Provider, EndpointID: c.EndpointID,
-			BaseURL: c.BaseURL, AccountID: c.AccountID, Mode: c.Mode, Enabled: c.Enabled, HasCredential: c.CredentialRef != ""})
+			AllowPrivateHTTP: c.AllowPrivateHTTP, BaseURL: c.BaseURL, AccountID: c.AccountID, Mode: c.Mode, Enabled: c.Enabled, HasCredential: c.CredentialRef != ""})
 	}
 	for _, route := range r.Approvals {
 		if !route.Approved {
@@ -192,7 +193,7 @@ func preparePasuRegistry(old inference.Registry, next pasuRegistryView, credenti
 	keys := map[string]string{}
 	for _, v := range next.Connections {
 		c := inference.Connection{ID: v.ID, Revision: v.Revision, Provider: v.Provider, EndpointID: v.EndpointID,
-			BaseURL: v.BaseURL, AccountID: v.AccountID, Mode: v.Mode, Enabled: v.Enabled}
+			AllowPrivateHTTP: v.AllowPrivateHTTP, BaseURL: v.BaseURL, AccountID: v.AccountID, Mode: v.Mode, Enabled: v.Enabled}
 		if v.HasCredential {
 			c.CredentialRef = inference.CredentialReference(c)
 		}

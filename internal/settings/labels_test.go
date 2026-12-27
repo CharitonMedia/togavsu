@@ -241,6 +241,7 @@ var expectedLabels = map[string]string{
 	"ai.compatible_api_key":                    "Compatible endpoint API key",
 	"ai.local_api_key":                         "Local endpoint API key",
 	"ai.compatible_base_url":                   "Compatible endpoint URL",
+	"ai.allow_private_http":                    "Allow private HTTP for Doc Tender",
 	"ai.local_base_url":                        "Local model URL",
 	"ai.speech_to_text_model":                  "Speech-to-text model",
 	"ai.labeling_model":                        "Labeling model",

@@ -413,6 +413,11 @@ func (r *Router) Health(ctx context.Context, provider string) error {
 		return err
 	}
 	defer cancel()
+	r, err = r.localRouter(ctx, provider, base)
+	if err != nil {
+		return err
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
 	if err != nil {
 		return err
@@ -562,6 +567,11 @@ func (r *Router) callRoute(ctx context.Context, rt Route, req Request) (Response
 		return Response{}, err
 	}
 	defer cancel()
+	r, err = r.localRouter(ctx, rt.Provider, base)
+	if err != nil {
+		return Response{}, err
+	}
+
 	var resp Response
 	switch {
 	case req.Task == TaskTranscription:

@@ -185,3 +185,23 @@ func TestEvidenceEqualityUsesInstants(t *testing.T) {
 		t.Fatal("different expiry instant was treated as unchanged")
 	}
 }
+
+func TestLocalHTTPApproval(t *testing.T) {
+	r, _, _, _ := fixture()
+	c := r.Connections[0]
+	c.Mode, c.Provider = "local", Local
+	for _, tc := range []struct {
+		host      string
+		allow, ok bool
+	}{
+		{"localhost", false, true}, {"127.0.0.1", false, true}, {"[::1]", false, true},
+		{"192.168.1.5", false, false}, {"192.168.1.5", true, true}, {"100.64.0.7", false, false}, {"100.64.0.7", true, true},
+		{"model.example.ts.net", false, false}, {"model.example.ts.net", true, true}, {"example.com", true, false}, {"8.8.8.8", true, false},
+	} {
+		c.BaseURL = "http://" + tc.host + "/v1"
+		c.AllowPrivateHTTP = tc.allow
+		if c.valid() != tc.ok {
+			t.Errorf("unexpected decision %+v", tc)
+		}
+	}
+}

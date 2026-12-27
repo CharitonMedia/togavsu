@@ -90512,6 +90512,9 @@
                           },
                           "has_credential": {
                             "type": "boolean"
+                          },
+                          "allow_private_http": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -91007,6 +91010,9 @@
                           },
                           "has_credential": {
                             "type": "boolean"
+                          },
+                          "allow_private_http": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -91495,6 +91501,9 @@
                           "type": "boolean"
                         },
                         "has_credential": {
+                          "type": "boolean"
+                        },
+                        "allow_private_http": {
                           "type": "boolean"
                         }
                       },
@@ -127167,6 +127176,7 @@
           "ai.task_overrides",
           "ai.model_prices",
           "ai.compatible_base_url",
+          "ai.allow_private_http",
           "ai.local_base_url",
           "ai.speech_to_text_model",
           "ai.labeling_model",
@@ -143113,6 +143123,15 @@
       "secret": false,
       "locked": false,
       "help": "Base address of an OpenAI-compatible endpoint."
+    },
+    {
+      "key": "ai.allow_private_http",
+      "type": "boolean",
+      "tab": "ai",
+      "default": false,
+      "secret": false,
+      "locked": false,
+      "help": "Allow HTTP to private LAN or Tailscale model servers. HTTP sends client data and keys without TLS. Use only on a trusted network."
     },
     {
       "key": "ai.local_base_url",

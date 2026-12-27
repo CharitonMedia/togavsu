@@ -269,6 +269,7 @@ SETTINGS: list[dict] = [
     _s("ai.task_overrides", "json", "ai", {}, "Pick a different provider and model for one task."),
     _s("ai.model_prices", "json", "ai", {}, "What each model costs, in cents per million tokens, such as {\"gpt-6.1-sol\": {\"input\": 300, \"output\": 1500}}. The admin page shows and takes dollars. A model with no price costs nothing in the AI call log."),
     _s('ai.compatible_base_url', 'string', 'ai', '', 'Base address of an OpenAI-compatible endpoint.'),
+    _s("ai.allow_private_http", "boolean", "ai", False, "Allow HTTP to private LAN or Tailscale model servers. HTTP sends client data and keys without TLS. Use only on a trusted network."),
     _s("ai.local_base_url", "string", "ai", "", "Base address of a model server on your own network."),
     _s('ai.speech_to_text_model', 'string', 'ai', '', 'Model that transcribes recordings, on the primary provider. A backup transcription uses it on the secondary provider.'),
     _s('ai.labeling_model', 'string', 'ai', 'gpt-6.1-sol', 'Model that labels documents. With gpt-6.1-sol, labeling goes to OpenAI if an OpenAI key is set, or to the primary strong model if not. Any other model runs on the primary provider, a local endpoint included.'),
