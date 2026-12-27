@@ -604,6 +604,7 @@ class Contract:
         create: bool = True,
         bulk: bool = False,
         history: bool = False,
+        paginate_history: bool = True,
         archive: bool = False,
         update: bool = True,
         delete: bool = False,
@@ -738,7 +739,7 @@ class Contract:
                 roles=read_roles,
                 scopes=[read_scope],
                 response_schema=_page("AuditEntry"),
-                paginate=False,
+                paginate=paginate_history,
             )
         if bulk:
             self.add(

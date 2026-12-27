@@ -16,24 +16,24 @@
     "setup_methods": 1,
     "meaning": "121 ContractTest methods are 120 unittest tests plus 1 setUpClass.",
     "top_level_helpers": 28,
-    "nested_functions_inside_test_methods": 76,
+    "nested_functions_inside_test_methods": 75,
     "nested_structural_helpers_inside_top_level_helpers": [
       {
         "helper": "_schema_validator",
         "name": "rewrite",
-        "line": 10061,
+        "line": 10071,
         "structural": true
       },
       {
         "helper": "_component_validator",
         "name": "rewrite",
-        "line": 10084,
+        "line": 10094,
         "structural": true
       },
       {
         "helper": "_response_record_schemas",
         "name": "walk",
-        "line": 10269,
+        "line": 10279,
         "structural": true
       }
     ],
@@ -72,16 +72,16 @@
     "behavioral_methods": 63,
     "local_helpers": 28,
     "simulator_helpers": 9,
-    "nested_helpers": 76,
+    "nested_helpers": 75,
     "blocking_gaps": 63,
     "explicit_cases_in_behavioral_methods": 393,
     "assertion_calls_in_behavioral_methods": 2121,
     "runtime_fixtures": 46
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "a02a6a20ee1ffbc36246464bfab08626ebdd7f94ec2b0d618100687992073aa6",
+    "api/openapi/v1/openapi.json": "57b024ae39090e277001de4e8e8751ce6fb1687c860807c671957389d521830c",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
-    "api/openapi/v1/mcp-tools.json": "ac3d127127457db5e7f631439bd19a2172ddf20643b2df4d036569107d15f5a3",
+    "api/openapi/v1/mcp-tools.json": "ac7e4b5e5472874e3e6604f42c8a9cb6cb1687dfeed7dbd284267cde9f3d0d67",
     "docs/api/coverage.md": "35e8829e962417f96d733167b422fa3b57755f700e81de813d30310e0e9dd0f9"
   },
   "intentional_generated_deltas": [
@@ -3419,7 +3419,7 @@
       "id": "ContractTest.test_f08_page_and_trust_and_problem_contracts",
       "source": "api/tests/test_contract.py",
       "line": 9858,
-      "end_line": 9927,
+      "end_line": 9937,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -3433,8 +3433,8 @@
       ],
       "source_line_basis": "current_worktree",
       "source_line_note": "line and end_line are the current file. They are not positions in baseline b4350f8.",
-      "assertion_count": 28,
-      "loop_count": 2,
+      "assertion_count": 35,
+      "loop_count": 1,
       "explicit_case_count": 0,
       "runtime_status": "contract_check",
       "blocking_removal": false,
@@ -3451,137 +3451,137 @@
     },
     {
       "name": "_operation",
-      "line": 9930,
+      "line": 9940,
       "kind": "contract_helper"
     },
     {
       "name": "_schema_name",
-      "line": 9937,
-      "kind": "contract_helper"
-    },
-    {
-      "name": "_schema_name_from_page",
-      "line": 9943,
-      "kind": "contract_helper"
-    },
-    {
-      "name": "_as_trusted_grant_fixture",
       "line": 9947,
       "kind": "contract_helper"
     },
     {
-      "name": "_session_csrf",
+      "name": "_schema_name_from_page",
+      "line": 9953,
+      "kind": "contract_helper"
+    },
+    {
+      "name": "_as_trusted_grant_fixture",
       "line": 9957,
       "kind": "contract_helper"
     },
     {
+      "name": "_session_csrf",
+      "line": 9967,
+      "kind": "contract_helper"
+    },
+    {
       "name": "_issue_malware_grant",
-      "line": 9966,
+      "line": 9976,
       "kind": "contract_helper"
     },
     {
       "name": "_malware_call",
-      "line": 9987,
+      "line": 9997,
       "kind": "simulator_helper"
     },
     {
       "name": "_case_matches",
-      "line": 9991,
+      "line": 10001,
       "kind": "contract_helper"
     },
     {
       "name": "operation_denies_other_client",
-      "line": 10000,
+      "line": 10010,
       "kind": "contract_helper"
     },
     {
       "name": "_upload_step_result",
-      "line": 10008,
+      "line": 10018,
       "kind": "simulator_helper"
     },
     {
       "name": "_file_byte_downloads",
-      "line": 10027,
+      "line": 10037,
       "kind": "contract_helper"
     },
     {
       "name": "_client_portal_result",
-      "line": 10033,
+      "line": 10043,
       "kind": "simulator_helper"
     },
     {
       "name": "_schema_validator",
-      "line": 10053,
+      "line": 10063,
       "kind": "contract_helper"
     },
     {
       "name": "_component_validator",
-      "line": 10077,
+      "line": 10087,
       "kind": "contract_helper"
     },
     {
       "name": "_download_outcome",
-      "line": 10099,
+      "line": 10109,
       "kind": "simulator_helper"
     },
     {
       "name": "_background_result",
-      "line": 10118,
+      "line": 10128,
       "kind": "simulator_helper"
     },
     {
       "name": "_client_context_result",
-      "line": 10135,
+      "line": 10145,
       "kind": "simulator_helper"
     },
     {
       "name": "_trust_poster",
-      "line": 10143,
+      "line": 10153,
       "kind": "simulator_helper"
     },
     {
       "name": "_delegation_result",
-      "line": 10152,
+      "line": 10162,
       "kind": "simulator_helper"
     },
     {
       "name": "_adjustment_body",
-      "line": 10164,
+      "line": 10174,
       "kind": "contract_helper"
     },
     {
       "name": "_adjustment_row",
-      "line": 10177,
+      "line": 10187,
       "kind": "contract_helper"
     },
     {
       "name": "_scope_decision",
-      "line": 10186,
+      "line": 10196,
       "kind": "simulator_helper"
     },
     {
       "name": "_with_canonical_file",
-      "line": 10193,
+      "line": 10203,
       "kind": "contract_helper"
     },
     {
       "name": "_with_served_version",
-      "line": 10221,
+      "line": 10231,
       "kind": "contract_helper"
     },
     {
       "name": "_schema_accepts_included",
-      "line": 10255,
+      "line": 10265,
       "kind": "contract_helper"
     },
     {
       "name": "_response_record_schemas",
-      "line": 10266,
+      "line": 10276,
       "kind": "contract_helper"
     },
     {
       "name": "_param_name",
-      "line": 10285,
+      "line": 10295,
       "kind": "contract_helper"
     }
   ],
@@ -3960,11 +3960,6 @@
       "test": "ContractTest.test_single_download_quarantine_comes_from_the_served_version",
       "name": "hidden",
       "line": 9785
-    },
-    {
-      "test": "ContractTest.test_f08_page_and_trust_and_problem_contracts",
-      "name": "rewrite",
-      "line": 9905
     }
   ],
   "behavioral_helpers": [

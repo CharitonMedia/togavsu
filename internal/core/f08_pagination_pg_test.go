@@ -8,13 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/CharitonMedia/togavsu/api"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
@@ -340,7 +336,7 @@ func TestPGF08WrongMethodMatchesOpenAPI(t *testing.T) {
 	if string(body) != "Method Not Allowed\n" {
 		t.Fatalf("body = %q", body)
 	}
-	assertOpenAPIBody(t, "put", "/api/v1/settings", http.StatusMethodNotAllowed, res.Header.Get("Content-Type"), body)
+	assertOpenAPIResponse(t, "put", "/api/v1/settings", res.StatusCode, res.Header, body)
 }
 
 // TestPGF08Domain500sMatchOpenAPI forces billing and practice 500s and validates
@@ -444,17 +440,144 @@ func TestPGF08DomainHandlersRejectBadPages(t *testing.T) {
 	ok := admin.must(http.StatusOK, "GET", "/api/v1/domain-handlers", nil)
 	assertPageEnvelope(t, ok, 0)
 	assertOpenAPIBody(t, "get", "/api/v1/domain-handlers", http.StatusOK, "application/json", []byte(ok.body))
+	// The original contract issued decimal offsets. Follow the returned cursor
+	// and check that replaying "1" still selects the second domain.
+	const first = "/api/v1/domain-handlers?limit=1"
+	path := first
+	for _, want := range []struct {
+		domain string
+		next   any
+	}{{"time", "1"}, {"trust", "2"}, {"calendar", nil}} {
+		page := admin.must(http.StatusOK, "GET", path, nil)
+		assertPageEnvelope(t, page, 1)
+		if rows := items(t, page); len(rows) != 1 || rows[0]["domain"] != want.domain {
+			t.Fatalf("%s: want just %s, got %s", path, want.domain, page.body)
+		}
+		next := page.json["page"].(map[string]any)["next_cursor"]
+		if next != want.next {
+			t.Fatalf("%s: want cursor %v, got %v", path, want.next, next)
+		}
+		if next != nil {
+			path = first + "&cursor=" + next.(string)
+		}
+	}
 	for _, path := range []string{
 		"/api/v1/domain-handlers?limit=0",
+		"/api/v1/domain-handlers?limit=-1",
 		"/api/v1/domain-handlers?limit=201",
 		"/api/v1/domain-handlers?limit=abc",
 		"/api/v1/domain-handlers?cursor=not-a-cursor",
+		"/api/v1/domain-handlers?cursor=-1",
 	} {
 		r := admin.do("GET", path, nil)
 		if r.code != http.StatusBadRequest || r.json["code"] != "validation" {
 			t.Fatalf("%s: want 400 validation, got %d %s", path, r.code, r.body)
 		}
 		assertOpenAPIBody(t, "get", "/api/v1/domain-handlers", http.StatusBadRequest, "application/problem+json", []byte(r.body))
+	}
+}
+
+func TestPGF08WholePagesMatchOpenAPI(t *testing.T) {
+	app, srv := start(t, testDSN(t))
+	admin := firstRun(t, srv.URL)
+	const types = "/api/v1/doc-tender/document-types"
+	for _, path := range []string{
+		types, "/api/v1/doc-tender/categories", "/api/v1/storage-backends",
+		"/api/v1/calendar/accounts", "/api/v1/calendar/links", "/api/v1/calendar/deleted-events",
+	} {
+		t.Run(path, func(t *testing.T) {
+			r := f08GetJSON(t, admin, path, "", http.StatusOK)
+			assertPageEnvelope(t, r, 0)
+			if r.json["page"].(map[string]any)["next_cursor"] != nil {
+				t.Fatalf("whole list returned a cursor: %s", r.body)
+			}
+			rows := items(t, r)
+			switch path {
+			case types:
+				if len(rows) != 0 {
+					t.Fatalf("expected no document types: %s", r.body)
+				}
+			case "/api/v1/storage-backends":
+				if len(rows) != 1 || rows[0]["default"] != true || rows[0]["settings"] == nil {
+					t.Fatalf("missing default backend settings: %s", r.body)
+				}
+			}
+			ignored := f08GetJSON(t, admin, path, "?limit=1&cursor=not-a-cursor", http.StatusOK)
+			if ignored.body != r.body {
+				t.Fatalf("whole list changed with pagination parameters: %s", ignored.body)
+			}
+		})
+	}
+	if _, err := app.Pool.Exec(`ALTER TABLE core.document_types RENAME TO document_types_f08_hidden`); err != nil {
+		t.Fatal(err)
+	}
+	r := f08GetJSON(t, admin, types, "", http.StatusInternalServerError)
+	if problem, _ := r.json["error"].(map[string]any); problem["code"] != "internal" {
+		t.Fatalf("expected nested Doc Tender error: %s", r.body)
+	}
+}
+
+func f08GetJSON(t *testing.T, c *client, path, query string, status int) resp {
+	t.Helper()
+	res, err := c.http.Get(c.base + path + query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct := res.Header.Get("Content-Type")
+	if res.StatusCode != status || ct != "application/json" {
+		t.Fatalf("%s: got %d %s: %s", path, res.StatusCode, ct, body)
+	}
+	assertOpenAPIBody(t, "get", path, status, ct, body)
+	r := resp{code: status, body: string(body)}
+	if err := json.Unmarshal(body, &r.json); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestPGF08BillingHistoryPages(t *testing.T) {
+	f := newFin(t)
+	matter, _ := f.matter("History", "history@client.example", nil)
+	agreement := str(t, f.staff.must(http.StatusCreated, "POST", "/api/v1/fee-agreements", map[string]any{
+		"matter_id": matter, "fee_type": "hourly", "services_description": "Drafting",
+	}).json, "id")
+	f.staff.must(http.StatusOK, "PATCH", "/api/v1/fee-agreements/"+agreement, map[string]any{"status": "sent"})
+	entry := f.timeEntry(matter, 2, 10000)
+	expType := str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/expense-types", map[string]any{"name": "Filing"}).json, "id")
+	expense := str(t, f.staff.must(http.StatusCreated, "POST", "/api/v1/expenses", map[string]any{
+		"matter_id": matter, "incurred_on": "2026-02-01", "description": "Filing fee",
+		"amount_cents": 7500, "expense_type_id": expType, "billable": true,
+	}).json, "id")
+	for _, path := range []string{"time-entries/" + entry, "expenses/" + expense} {
+		f.atty.must(http.StatusOK, "PATCH", "/api/v1/"+path, map[string]any{"description": "Updated description"})
+	}
+	drafts := f.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": matter})
+	invoice := str(t, items(t, drafts)[0], "id")
+	f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+invoice+"/approve", nil)
+	for _, record := range []string{"fee-agreements/" + agreement, "time-entries/" + entry, "expenses/" + expense, "invoices/" + invoice} {
+		path := "/api/v1/" + record + "/history"
+		want := items(t, f.atty.must(http.StatusOK, "GET", path, nil))
+		if len(want) < 2 {
+			t.Fatalf("%s: need at least two audit entries, got %d", path, len(want))
+		}
+		query := "?limit=1"
+		for i, row := range want {
+			r := f.atty.must(http.StatusOK, "GET", path+query, nil)
+			assertPageEnvelope(t, r, 1)
+			if rows := items(t, r); len(rows) != 1 || rows[0]["id"] != row["id"] {
+				t.Fatalf("%s page %d: want %v, got %s", path, i, row["id"], r.body)
+			}
+			if i+1 < len(want) {
+				query = "?limit=1&cursor=" + str(t, r.json, "page", "next_cursor")
+			} else if next := r.json["page"].(map[string]any)["next_cursor"]; next != nil {
+				t.Fatalf("%s: final cursor = %v", path, next)
+			}
+		}
 	}
 }
 
@@ -638,24 +761,4 @@ func httptestJSON(t *testing.T, h http.Handler, method, path string) kitResp {
 	out := kitResp{code: rec.Code, body: rec.Body.String()}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out.json)
 	return out
-}
-
-func assertOpenAPIBody(t *testing.T, method, path string, status int, contentType string, body []byte) {
-	t.Helper()
-	dir := t.TempDir()
-	specPath := filepath.Join(dir, "openapi.json")
-	bodyPath := filepath.Join(dir, "body.json")
-	if err := os.WriteFile(specPath, api.OpenAPI, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(bodyPath, body, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	script := filepath.Join("testdata", "f08_openapi_validate.py")
-	cmd := exec.Command("python3", script, specPath, method, path, fmt.Sprintf("%d", status), contentType, bodyPath)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("OpenAPI %s %s %d: %v %s body=%s", method, path, status, err, stderr.String(), body)
-	}
 }

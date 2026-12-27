@@ -17601,6 +17601,27 @@
               "$ref": "#/components/schemas/Uuid"
             },
             "description": "Path parameter fee_agreement_id."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -17718,7 +17739,9 @@
               }
             ],
             "scopes_from": "underlying_record"
-          }
+          },
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
         },
         "x-togavsu-events": [],
         "x-togavsu-writes": false,
@@ -26392,6 +26415,27 @@
               "$ref": "#/components/schemas/Uuid"
             },
             "description": "Path parameter time_entry_id."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -26510,7 +26554,9 @@
               }
             ],
             "scopes_from": "underlying_record"
-          }
+          },
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
         },
         "x-togavsu-events": [],
         "x-togavsu-writes": false,
@@ -28834,6 +28880,27 @@
               "$ref": "#/components/schemas/Uuid"
             },
             "description": "Path parameter expense_id."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -28952,7 +29019,9 @@
               }
             ],
             "scopes_from": "underlying_record"
-          }
+          },
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
         },
         "x-togavsu-events": [],
         "x-togavsu-writes": false,
@@ -29791,6 +29860,27 @@
               "$ref": "#/components/schemas/Uuid"
             },
             "description": "Path parameter invoice_id."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -29925,7 +30015,9 @@
             "at",
             "actor_kind",
             "field"
-          ]
+          ],
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
         },
         "x-togavsu-events": [],
         "x-togavsu-writes": false,
@@ -46416,29 +46508,7 @@
         "tags": [
           "Calendar"
         ],
-        "parameters": [
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Opaque cursor from page.next_cursor."
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 10000,
-              "default": 50
-            },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
-          }
-        ],
+        "parameters": [],
         "responses": {
           "200": {
             "description": "Success.",
@@ -46492,9 +46562,7 @@
           "public": false,
           "client": "deny",
           "access_inherits": "matter",
-          "module_delegation": "delegated_viewer",
-          "page_size_setting": "api.page_size",
-          "page_size_cap_setting": "api.max_page_size"
+          "module_delegation": "delegated_viewer"
         },
         "x-togavsu-events": [],
         "x-togavsu-writes": false,
@@ -122922,9 +122990,10 @@
           }
         },
         "required": [
-          "data"
+          "data",
+          "page"
         ],
-        "description": "Every CalendarAccount row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."
+        "description": "Every CalendarAccount row the caller may see, in one page. page.next_cursor is always null."
       },
       "CalendarLink": {
         "type": "object",
@@ -123066,9 +123135,10 @@
           }
         },
         "required": [
-          "data"
+          "data",
+          "page"
         ],
-        "description": "Every CalendarLink row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."
+        "description": "Every CalendarLink row the caller may see, in one page. page.next_cursor is always null."
       },
       "CalendarSyncResult": {
         "type": "object",
@@ -123245,9 +123315,10 @@
           }
         },
         "required": [
-          "data"
+          "data",
+          "page"
         ],
-        "description": "Every DeletedCalendarEvent row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."
+        "description": "Every DeletedCalendarEvent row the caller may see, in one page. page.next_cursor is always null."
       },
       "File": {
         "type": "object",
@@ -125019,6 +125090,43 @@
           },
           "drop_folder": {
             "type": "boolean"
+          },
+          "settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "drop_path": {
+                "type": "string"
+              },
+              "endpoint": {
+                "type": "string"
+              },
+              "region": {
+                "type": "string"
+              },
+              "bucket": {
+                "type": "string"
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "access_key": {
+                "type": "string"
+              },
+              "api_base": {
+                "type": "string"
+              },
+              "content_base": {
+                "type": "string"
+              },
+              "secrets_set": {
+                "type": "boolean"
+              }
+            },
+            "description": "Public settings for this backend. Secret values are never returned."
           }
         },
         "required": [
@@ -131333,7 +131441,6 @@
           "updated_at",
           "name",
           "public_key_pem",
-          "key_id",
           "built_in",
           "removed"
         ],

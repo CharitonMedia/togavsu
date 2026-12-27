@@ -2264,7 +2264,7 @@ SCHEMAS = _register(
             ["provider"],
             "Connects the account for a provider, or changes the one already connected for it.",
         ),
-        "CalendarAccountList": _obj({"data": _arr(_ref("CalendarAccount")), "page": _ref("Page")}, ["data"], "Every CalendarAccount row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."),
+        "CalendarAccountList": _obj({"data": _arr(_ref("CalendarAccount")), "page": _ref("Page")}, ["data", "page"], "Every CalendarAccount row the caller may see, in one page. page.next_cursor is always null."),
         "CalendarLink": _obj(
             {
                 "id": _uuid(),
@@ -2290,7 +2290,7 @@ SCHEMAS = _register(
             ["account_id"],
             "Links an outside calendar to the firm calendar or to a user.",
         ),
-        "CalendarLinkList": _obj({"data": _arr(_ref("CalendarLink")), "page": _ref("Page")}, ["data"], "Every CalendarLink row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."),
+        "CalendarLinkList": _obj({"data": _arr(_ref("CalendarLink")), "page": _ref("Page")}, ["data", "page"], "Every CalendarLink row the caller may see, in one page. page.next_cursor is always null."),
         "CalendarSyncResult": _obj(
             {
                 "added": {"type": "integer", "minimum": 0},
@@ -2332,7 +2332,7 @@ SCHEMAS = _register(
             ["calendar_event_id", "title", "kind", "matter_id", "starts_at", "ends_at", "all_day", "summary", "deleted_at"],
             "An event deleted in an outside calendar that the caller may restore.",
         ),
-        "DeletedCalendarEventList": _obj({"data": _arr(_ref("DeletedCalendarEvent")), "page": _ref("Page")}, ["data"], "Every DeletedCalendarEvent row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."),
+        "DeletedCalendarEventList": _obj({"data": _arr(_ref("DeletedCalendarEvent")), "page": _ref("Page")}, ["data", "page"], "Every DeletedCalendarEvent row the caller may see, in one page. page.next_cursor is always null."),
         "File": _meta(
             {
                 "name": {"type": "string", "description": "The file's only name. The extension is part of the name."},
@@ -2750,6 +2750,16 @@ SCHEMAS = _register(
                 "health": _enum(["unknown", "ok", "failed"]),
                 "backed_up": {"type": "boolean"},
                 "drop_folder": {"type": "boolean"},
+                "settings": _obj(
+                    {
+                        **{key: {"type": "string"} for key in (
+                            "path", "drop_path", "endpoint", "region", "bucket", "prefix",
+                            "access_key", "api_base", "content_base",
+                        )},
+                        "secrets_set": {"type": "boolean"},
+                    },
+                    description="Public settings for this backend. Secret values are never returned.",
+                ),
             },
             ["kind", "name", "encryption", "default", "health", "backed_up", "drop_folder"],
             "Storage adapter settings. Secrets are write-only. S3 and Dropbox encryption can't be turned off.",
@@ -4272,7 +4282,7 @@ SCHEMAS = _register(
                 "built_in": {"type": "boolean", "readOnly": True, "description": "True for the Chariton Media (built in) key that ships with the core."},
                 "removed": {"type": "boolean", "readOnly": True, "description": "True when built-in trust has been removed; false for ordinary local keys."},
             },
-            ["name", "public_key_pem", "key_id", "built_in", "removed"],
+            ["name", "public_key_pem", "built_in", "removed"],
             TRUSTED_KEY_DESCRIPTION,
         ),
         "DocTenderError": _obj(

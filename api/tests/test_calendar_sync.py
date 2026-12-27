@@ -78,7 +78,8 @@ class CalendarSyncContractTest(unittest.TestCase):
         self.assertEqual(self.schemas["CalendarLinkTestResult"]["required"], ["ok", "message"])
         self.assertEqual(self.schemas["CalendarEventLinkMatter"]["required"], ["matter_id", "kind"])
         for list_name in ("CalendarAccountList", "CalendarLinkList", "DeletedCalendarEventList"):
-            self.assertEqual(self.schemas[list_name]["required"], ["data"], list_name)
+            self.assertEqual(self.schemas[list_name]["required"], ["data", "page"], list_name)
+            self.assertEqual(self.schemas[list_name]["properties"]["page"], {"$ref": "#/components/schemas/Page"})
         for operation_id in ("linkExternalEvent", "restoreCalendarEvent"):
             method, path = OPERATIONS[operation_id][:2]
             schema = self.spec["paths"][path][method]["responses"]["200"]["content"]["application/json"]["schema"]

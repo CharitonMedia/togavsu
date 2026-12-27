@@ -107,7 +107,11 @@ func ListPage[T any](w http.ResponseWriter, r *http.Request, s Settings, rows []
 		}
 		limit, _ = strconv.Atoi(q)
 	}
-	limit = min(limit, max)
+	WriteOffsetPage(w, r, rows, min(limit, max))
+}
+
+// WriteOffsetPage serves an offset cursor with the caller's validated page size.
+func WriteOffsetPage[T any](w http.ResponseWriter, r *http.Request, rows []T, limit int) {
 	var start int
 	if c := r.URL.Query().Get("cursor"); c != "" {
 		n, err := strconv.ParseUint(c, 10, 31)

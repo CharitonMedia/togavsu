@@ -220,7 +220,14 @@ func (h *Handler) listAccounts(w http.ResponseWriter, r *http.Request) {
 	for _, a := range rows {
 		data = append(data, h.accountJSON(r.Context(), a))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": data})
+	writeList(w, data)
+}
+
+func writeList(w http.ResponseWriter, data []map[string]any) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data": data,
+		"page": map[string]any{"limit": max(len(data), domain.APIPageSizeMin), "next_cursor": nil},
+	})
 }
 
 type accountBody struct {
@@ -272,7 +279,7 @@ func (h *Handler) listLinks(w http.ResponseWriter, r *http.Request) {
 		}
 		data = append(data, row)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": data})
+	writeList(w, data)
 }
 
 type linkBody struct {
@@ -369,7 +376,7 @@ func (h *Handler) listDeleted(w http.ResponseWriter, r *http.Request) {
 	for _, d := range rows {
 		data = append(data, deletedJSON(p, d))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": data})
+	writeList(w, data)
 }
 
 func (h *Handler) restoreDeleted(w http.ResponseWriter, r *http.Request) {

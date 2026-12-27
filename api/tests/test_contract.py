@@ -1035,8 +1035,8 @@ class ContractTest(unittest.TestCase):
             "listCarryover",
             "listUpdates",
             "listAiProviders",
-            "listCalendarAccounts",
-            "listCalendarLinks",
+            "listCalendarAccounts", "listCalendarLinks", "listDeletedCalendarEvents",
+            "historyContact", "historyMatter", "historyFile",
             "listDocCategory",
             "listDocumentType",
             "listMeAppointments",
@@ -1048,7 +1048,7 @@ class ContractTest(unittest.TestCase):
                 self.assertNotIn("cursor", names, path)
                 self.assertNotIn("limit", names, path)
                 continue
-            if not operation_id.startswith("list"):
+            if not operation_id.startswith(("list", "history")):
                 continue
             self.assertIn("cursor", names, path)
             self.assertIn("limit", names, path)
@@ -9879,7 +9879,10 @@ class ContractTest(unittest.TestCase):
         self.assertIn("unsupported_operation", conventions)
         self.assertEqual(problem["properties"]["message"]["minLength"], 1)
         self.assertIn("bool", self.spec["components"]["schemas"]["Setting"]["properties"]["type"]["enum"])
-        self.assertIn("key_id", self.spec["components"]["schemas"]["TrustedKey"]["required"])
+        trusted_key = self.spec["components"]["schemas"]["TrustedKey"]
+        self.assertNotIn("key_id", trusted_key["required"])
+        self.assertEqual(trusted_key["properties"]["key_id"]["type"], "string")
+        self.assertEqual(trusted_key["properties"]["key_id"]["minLength"], 1)
         method_not_allowed = self.spec["components"]["responses"]["MethodNotAllowed"]
         self.assertIn("Allow", method_not_allowed["headers"])
         self.assertEqual(
@@ -9896,33 +9899,40 @@ class ContractTest(unittest.TestCase):
         self.assertIn("application/problem+json", internal)
         self.assertIn("application/json", internal)
 
-        import copy
+        import json
 
-        from jsonschema import Draft202012Validator
+        spec = json.loads(OPENAPI_PATH.read_text(encoding="utf-8"))
+        page = {"limit": 1, "next_cursor": None}
+        for route in (
+            "calendar/accounts", "calendar/links", "calendar/deleted-events",
+            "doc-tender/document-types", "doc-tender/categories", "storage-backends",
+        ):
+            with self.subTest(route=route):
+                responses = spec["paths"]["/api/v1/" + route]["get"]["responses"]
+                schema = responses["200"]["content"]["application/json"]["schema"]
+                validator = _schema_validator(spec, schema)
+                validator.validate({"data": [], "page": page})
+                self.assertFalse(validator.is_valid({"data": []}))
+                self.assertFalse(validator.is_valid({"data": None, "page": page}))
+                self.assertFalse(validator.is_valid({"data": [], "page": {**page, "limit": 0}}))
+                if route == "storage-backends":
+                    backend = {
+                        "id": "019b76da-a800-7000-8000-000000000002",
+                        "created_by": "019b76da-a800-7000-8000-000000000001",
+                        "created_at": "2026-12-04T00:00:00Z", "updated_at": "2026-12-04T00:00:00Z",
+                        "kind": "local_disk", "name": "Local disk", "encryption": True, "default": True,
+                        "health": "unknown", "backed_up": True, "drop_folder": False, "settings": {"path": "/files"},
+                    }
+                    validator.validate({"data": [backend], "page": page})
+                    backend["settings"] = {"secret_key": "must not appear"}
+                    self.assertFalse(validator.is_valid({"data": [backend], "page": page}))
+        response = spec["components"]["responses"]["DocTenderInternalError"]
+        error = _schema_validator(spec, response["content"]["application/json"]["schema"])
+        failure = {"code": "internal", "message": "try again"}
+        error.validate({"error": failure})
+        self.assertFalse(error.is_valid(failure))
 
-        schemas = copy.deepcopy(self.spec["components"]["schemas"])
-
-        def rewrite(node):
-            if isinstance(node, dict):
-                ref = node.get("$ref")
-                if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
-                    node["$ref"] = "#/$defs/" + ref.rsplit("/", 1)[1]
-                for value in node.values():
-                    rewrite(value)
-            elif isinstance(node, list):
-                for value in node:
-                    rewrite(value)
-
-        problem_schema = copy.deepcopy(problem)
-        rewrite(problem_schema)
-        rewrite(schemas)
-        validator = Draft202012Validator(
-            {
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "$defs": schemas,
-                **problem_schema,
-            }
-        )
+        validator = _schema_validator(self.spec, problem)
         self.assertTrue(validator.is_valid({"code": "internal", "message": "try again"}))
         self.assertFalse(validator.is_valid({"code": "internal", "message": ""}))
 

@@ -1285,6 +1285,7 @@ def _practice(api: Contract) -> None:
         write_scope="contacts:write",
         bulk=True,
         history=True,
+        paginate_history=False,
         archive=True,
         include=True,
         csv=True,
@@ -1425,6 +1426,7 @@ def _practice(api: Contract) -> None:
         write_scope="matters:write",
         bulk=True,
         history=True,
+        paginate_history=False,
         include=True,
         csv=True,
         filters=["q", "status", "practice_area_id", "responsible_user_id", "billing_type", "archived", "custom"],
@@ -7030,7 +7032,6 @@ def _calendar_sync(api: Contract) -> None:
         roles=STAFF,
         scopes=["calendar:read"],
         response="DeletedCalendarEventList",
-        paginate=True,
         extra_access=MATTER,
         **sync,
     )
