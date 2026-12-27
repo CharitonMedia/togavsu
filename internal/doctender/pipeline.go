@@ -494,8 +494,12 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 	}
 	ext := extOf(w.file.Name)
 	proposed := ""
+	nameCategory := cat.Answer.Category
+	if nameCategory == "" && fileHasCategory(w) {
+		nameCategory = *w.file.CategoryID
+	}
 	if labelOK {
-		proposed, err = renderName(pattern, nameParts{Matter: w.matter, WhatItIs: l.WhatItIs, DocDate: l.DocDate, Received: received, Category: cat.Answer.Category, Ext: ext})
+		proposed, err = renderName(pattern, nameParts{Matter: w.matter, WhatItIs: l.WhatItIs, DocDate: l.DocDate, Received: received, Category: nameCategory, Ext: ext})
 		if err != nil {
 			return err
 		}

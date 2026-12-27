@@ -77,6 +77,40 @@ func TestF09SkippedCategoryIsNeverPassed(t *testing.T) {
 	}
 }
 
+func TestF09SkippedCategorySuppliesStaffCategoryToNaming(t *testing.T) {
+	e := newEnv(t)
+	e.set("doctender.naming_pattern", "<category>.<ext>")
+	f := e.upload(e.staff, e.open, "letter.txt", "text/plain", []byte("Letter about the hearing on 2026-10-15.\n"))
+	cat := "correspondence"
+	if _, err := e.files.UpdateMetadata(e.ctx, e.staff, f.ID, files.Metadata{CategoryID: &cat}); err != nil {
+		t.Fatal(err)
+	}
+	e.drain()
+	j := e.jobFor(f.ID)
+	if j.Status != StatusPublished && j.Status != StatusException {
+		t.Fatalf("staff-set category naming job %s %s", j.Status, j.LastError)
+	}
+	got := e.get(e.attorney, f.ID)
+	if got.Name != "correspondence.txt" {
+		t.Fatalf("published name %q, want staff category in the filename", got.Name)
+	}
+	if got.CategoryID == nil || *got.CategoryID != cat {
+		t.Fatalf("staff category %v, want %s", got.CategoryID, cat)
+	}
+	var catUnit Unit
+	for _, u := range e.unitsFor(j.ID) {
+		if u.Name == "categorize" {
+			catUnit = u
+		}
+	}
+	if catUnit.Status != unitSkipped {
+		t.Fatalf("categorize status %q, want skipped", catUnit.Status)
+	}
+	if e.ai.callCount("categorizing") != 0 {
+		t.Fatal("a skipped category stage still called the categorizing model")
+	}
+}
+
 func TestF09OfficeAndCurrencyKeepOriginalAndReportLimits(t *testing.T) {
 	e := newEnv(t)
 	docx := splitOfficeDocx(t)
@@ -663,6 +697,71 @@ func TestF09XLSXGeneralMalformedAndLocaleFormats(t *testing.T) {
 	got = sheetOriginalText(sheets[0].Rows)
 	if !strings.Contains(got, "$230") || !strings.Contains(got, "$45") {
 		t.Fatalf("locale currency format lost $230 or $45: %q", got)
+	}
+}
+
+func TestF09XLSXCurrencyKeepsStoredDecimalPrecision(t *testing.T) {
+	three := currencyXLSXWithStylesAmounts(t, "230.456", "45.1", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.000"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`, ` s="1"`)
+	sheets, err := readXLSX(three)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "$230.456") {
+		t.Fatalf("three-decimal currency rounded stored 230.456: %q", got)
+	}
+	if sheets[0].CurrencyLimit != "" && strings.Contains(got, "$230.46") && !strings.Contains(got, "$230.456") {
+		t.Fatalf("three-decimal currency reported a limit after rounding: %q %q", sheets[0].CurrencyLimit, got)
+	}
+
+	cents := currencyXLSXWithStylesAmounts(t, "230", "230.45", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`, ` s="1"`)
+	sheets, err = readXLSX(cents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "$230.00") || !strings.Contains(got, "$230.45") {
+		t.Fatalf("two-decimal currency lost $230.00 or $230.45: %q", got)
+	}
+
+	whole := currencyXLSXWithStylesAmounts(t, "230", "45", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`, ` s="1"`)
+	sheets, err = readXLSX(whole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "$230") || !strings.Contains(got, "$45") {
+		t.Fatalf("integer currency lost $230 or $45: %q", got)
+	}
+
+	frac := currencyXLSXWithStylesAmounts(t, "230.456", "45", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`, ` s="1"`)
+	sheets, err = readXLSX(frac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = sheetOriginalText(sheets[0].Rows)
+	kept := strings.Contains(got, "$230.456") || strings.Contains(got, "230.456")
+	if !kept && sheets[0].CurrencyLimit == "" {
+		t.Fatalf("integer currency silently rounded stored 230.456: %q limit %q", got, sheets[0].CurrencyLimit)
+	}
+	if strings.Contains(got, "$230") && !strings.Contains(got, "$230.456") && sheets[0].CurrencyLimit == "" {
+		t.Fatalf("integer currency rounded 230.456 to $230 without a conversion limit: %q", got)
+	}
+
+	if got := formatSheetNumber("230.456", `"$"#,##0.000`); got != "$230.456" {
+		t.Fatalf("formatSheetNumber three-decimal = %q", got)
+	}
+	if got := formatSheetNumber("230", `"$"#,##0.00`); got != "$230.00" {
+		t.Fatalf("formatSheetNumber two-decimal whole = %q", got)
+	}
+	if got := formatSheetNumber("230.45", `"$"#,##0.00`); got != "$230.45" {
+		t.Fatalf("formatSheetNumber two-decimal cents = %q", got)
+	}
+	if got := formatSheetNumber("230", `"$"#,##0`); got != "$230" {
+		t.Fatalf("formatSheetNumber integer = %q", got)
+	}
+	if got := formatSheetNumber("45", `"$"#,##0`); got != "$45" {
+		t.Fatalf("formatSheetNumber integer 45 = %q", got)
 	}
 }
 

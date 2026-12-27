@@ -3,7 +3,6 @@ package doctender
 import (
 	"archive/zip"
 	"encoding/xml"
-	"fmt"
 	"strconv"
 	"strings"
 )
@@ -181,17 +180,134 @@ func formatSheetNumber(raw, format string) string {
 	if raw == "" || visible == "" || !strings.Contains(visible, "$") {
 		return raw
 	}
-	n, err := strconv.ParseFloat(raw, floatBits)
-	if err != nil {
+	if _, err := strconv.ParseFloat(raw, floatBits); err != nil {
 		return raw
 	}
-	if strings.Contains(visible, ".00") {
-		return fmt.Sprintf("$%.2f", n)
+	decimals := currencyFormatDecimals(visible)
+	if storedFractionalDigits(raw) > decimals {
+		if strings.HasPrefix(strings.TrimSpace(raw), "$") {
+			return raw
+		}
+		return "$" + raw
 	}
-	if n == float64(int64(n)) {
-		return "$" + strconv.Itoa(int(n))
+	return "$" + formatStoredCurrency(raw, decimals)
+}
+
+// currencyFormatDecimals counts 0, # and ? placeholders after the decimal point in
+// the positive number-format section. "$"#,##0.000 is three decimals, not two.
+func currencyFormatDecimals(format string) int {
+	section := positiveFormatSection(format)
+	decimals := zero
+	seenDot := false
+	inQuote := false
+	for i := zero; i < len(section); i++ {
+		c := section[i]
+		if c == '"' {
+			inQuote = !inQuote
+			continue
+		}
+		if inQuote {
+			continue
+		}
+		if c == '\\' && i+one < len(section) {
+			i++
+			continue
+		}
+		if c == '[' {
+			if end := strings.IndexByte(section[i:], ']'); end >= zero {
+				i += end
+				continue
+			}
+		}
+		if c == '.' {
+			seenDot = true
+			decimals = zero
+			continue
+		}
+		if !seenDot {
+			continue
+		}
+		if c == '0' || c == '#' || c == '?' {
+			decimals++
+			continue
+		}
+		if decimals > zero {
+			break
+		}
 	}
-	return "$" + raw
+	if !seenDot {
+		return zero
+	}
+	return decimals
+}
+
+func positiveFormatSection(format string) string {
+	inQuote := false
+	for i := zero; i < len(format); i++ {
+		c := format[i]
+		if c == '"' {
+			inQuote = !inQuote
+			continue
+		}
+		if inQuote {
+			continue
+		}
+		if c == '\\' && i+one < len(format) {
+			i++
+			continue
+		}
+		if c == ';' {
+			return format[:i]
+		}
+	}
+	return format
+}
+
+func storedFractionalDigits(raw string) int {
+	raw = strings.TrimSpace(raw)
+	if i := strings.IndexAny(raw, "eE"); i >= zero {
+		raw = raw[:i]
+	}
+	dot := strings.IndexByte(raw, '.')
+	if dot < zero {
+		return zero
+	}
+	return len(strings.TrimRight(raw[dot+one:], "0"))
+}
+
+func formatStoredCurrency(raw string, decimals int) string {
+	raw = strings.TrimSpace(raw)
+	neg := strings.HasPrefix(raw, "-")
+	if neg {
+		raw = raw[one:]
+	}
+	intPart, frac := raw, ""
+	if i := strings.IndexByte(raw, '.'); i >= zero {
+		intPart, frac = raw[:i], raw[i+one:]
+	}
+	if i := strings.IndexAny(frac, "eE"); i >= zero {
+		frac = frac[:i]
+	}
+	if intPart == "" {
+		intPart = "0"
+	}
+	if decimals == zero {
+		if neg {
+			return "-" + intPart
+		}
+		return intPart
+	}
+	for len(frac) < decimals {
+		frac += "0"
+	}
+	if len(frac) > decimals {
+		frac = frac[:decimals]
+	}
+	out := intPart + "." + frac
+	if neg {
+		return "-" + out
+	}
+	return out
 }
 
 // sheetFormatHasCurrency reports a stored currency format after locale, color and
