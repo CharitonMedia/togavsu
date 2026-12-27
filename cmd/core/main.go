@@ -209,7 +209,12 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "core: refusing to serve with "+bootstrap.AdminDatabaseURLName+" set; only core migrate may hold the superuser url")
 		return 2
 	}
-	app, err := core.Open(ctx, core.Config{DatabaseURL: cfg.DatabaseURL, Key: cfg.EncryptionKey, Domain: cfg.Domain,
+	publicHost, err := bootstrap.PublicHost(cfg.Domain)
+	if err != nil {
+		fmt.Fprintln(stderr, err.Error())
+		return 2
+	}
+	app, err := core.Open(ctx, core.Config{DatabaseURL: cfg.DatabaseURL, Key: cfg.EncryptionKey, Domain: publicHost,
 		SupervisorURL: core.SupervisorURL, SupervisorSecret: cfg.SupervisorSecret, RequireSealed: true})
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
@@ -276,7 +281,12 @@ func setupLink(ctx context.Context, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	if err := core.PrintSetupLink(ctx, cfg.DatabaseURL, cfg.EncryptionKey, cfg.Domain, stdout); err != nil {
+	publicHost, err := bootstrap.PublicHost(cfg.Domain)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if err := core.PrintSetupLink(ctx, cfg.DatabaseURL, cfg.EncryptionKey, publicHost, stdout); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

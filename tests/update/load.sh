@@ -34,6 +34,7 @@ done
 free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 http_port=${TOGAVSU_UPD_HTTP_PORT:-$(free_port)}
 https_port=${TOGAVSU_UPD_HTTPS_PORT:-$(free_port)}
+export TOGAVSU_HTTPS_PORT=$https_port
 sup_port=${TOGAVSU_UPD_SUPERVISOR_PORT:-$(free_port)}
 reg_port=${TOGAVSU_UPD_REGISTRY_PORT:-$(free_port)}
 idx_port=${TOGAVSU_UPD_INDEX_PORT:-15001}

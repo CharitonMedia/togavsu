@@ -59,6 +59,7 @@ subcommand); `examples/matter-clock` shows both. Import `pkg/modulekit/coretest`
 | Network declarations and an outbound client | `Network(manifest)`, `HTTPClient()`, `DialProxy(ctx, dialer, address)` (see [Network access](#network-access)) |
 | The core's settings source check: no environment read outside a directory named `internal/bootstrap`, and no numeric or duration configuration literal outside settings. Name your fixed numbers as constants, as Matter Clock does; the check's built-in allowances cover only core functions | `CheckSource(root)` |
 | The code the install API would answer with | `Code(err)`: `migration_refused`, `tampered_module`, `unsigned_module`, `validation` |
+| Serve module API routes and `/api/openapi.json` from one table, so MCP discovery and invocation stay aligned | `NewAPI(moduleID)`, `SetInfo(title, version)`, `Handle(method, path, operationID, summary, handler)`, `HandleJSON(method, path, operationID, summary, schema, handler)`, `Handler()`; see [the module MCP route contract](../api/mcp-module-routes.md) |
 
 `Check` refuses a scope the core's scope list doesn't hold (`Scopes()`, the list the core
 checks approved scopes against). The install API reads scopes only when the admin

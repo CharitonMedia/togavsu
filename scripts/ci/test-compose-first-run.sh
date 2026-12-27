@@ -70,6 +70,8 @@ EOF
   if [ -z "${TOGAVSU_CI_BASE:-}" ]; then
     base=https://localhost:$https_port
   fi
+  # Redirects and setup links must name the host HTTPS port, not container 443.
+  export TOGAVSU_HTTPS_PORT=$https_port
   echo "hosted first-run publishes Caddy on 127.0.0.1:$http_port and 127.0.0.1:$https_port; probes use $base"
 fi
 if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && grep -q 'ports: !override' "$work/marketplace-ci.yaml"; then

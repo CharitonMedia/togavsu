@@ -144,6 +144,15 @@ func TestStartCoreReproducesComposeSpec(t *testing.T) {
 	}
 }
 
+func TestCoreEnvPassesHTTPSPort(t *testing.T) {
+	t.Setenv("TOGAVSU_DOMAIN", "firm.example")
+	t.Setenv("TOGAVSU_HTTPS_PORT", "8443")
+	got := strings.Join(CoreEnv(), "\n")
+	if !strings.Contains(got, "TOGAVSU_HTTPS_PORT=8443") {
+		t.Fatalf("CoreEnv omitted the HTTPS host port: %s", got)
+	}
+}
+
 func TestPullConsumesStream(t *testing.T) {
 	image := testReleaseImage
 	t.Run("delayed completion", func(t *testing.T) {

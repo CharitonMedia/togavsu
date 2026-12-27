@@ -1,6 +1,13 @@
 {{template "subnav" .}}
 {{template "dt-panels" .}}
-{{define "dtp-admin-status"}}<p>Doc Tender is <strong>{{if .Enabled}}on{{else}}off{{end}}</strong>. Its models are on the <a href="/admin?tab=ai">AI tab</a>; labeling and categorizing can run on {{join (index .Choices "labeling") ", "}}.</p>{{end}}
+{{define "dtp-admin-status"}}<p>Doc Tender is <strong>{{if .Enabled}}on{{else}}off{{end}}</strong>. Its models are on the <a href="/admin?tab=ai">AI tab</a>; labeling and categorizing can run on {{join (index .Choices "labeling") ", "}}.</p>
+  {{if .SkippedClosed}}<p id="dt-skipped">{{.SkippedClosed}} file(s) skipped because the matter is closed. Skipped work is not processed and is not a passed zero-cost run.</p>{{end}}
+  <h3>Effective stage models</h3>
+  <p class="hint">These are the models processing will use now. Inherited choices follow fast, strong and the default labeling model. Explicit overrides stay until they are reset.</p>
+  {{if .Stages}}<div class="scroll"><table class="dt-table" id="effective-models">
+    <thead><tr><th scope="col">Stage</th><th scope="col">Role</th><th scope="col">Provider</th><th scope="col">Model</th><th scope="col">Choice</th></tr></thead>
+    <tbody>{{range .Stages}}<tr><td>{{.Task}}</td><td>{{if .Check}}check{{else}}model{{end}}</td><td>{{.Provider}}</td><td><code>{{.Model}}</code></td><td>{{.Source}}{{if .Error}} ({{.Error}}){{end}}</td></tr>{{end}}</tbody>
+  </table></div>{{else}}<p class="empty">No stage models are resolved yet.</p>{{end}}{{end}}
 {{define "dtp-admin-naming"}}<form method="post" action="/admin/doc-tender/naming">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <p><label for="pattern">Pattern</label> <input id="pattern" name="pattern" size="60" value="{{.Naming.Pattern}}" required></p>
@@ -37,8 +44,8 @@
   </form>{{end}}
 {{define "dtp-admin-spend"}}{{if .Spend}}
   <div class="scroll"><table class="dt-table">
-    <thead><tr><th scope="col">Day</th><th scope="col">Matter</th><th scope="col">File type</th><th scope="col">Calls</th><th scope="col">Tokens in</th><th scope="col">Tokens out</th><th scope="col">Cost (cents)</th></tr></thead>
-    <tbody>{{range .Spend}}<tr><td>{{.Day}}</td><td>{{.MatterID}}</td><td>{{.FileType}}</td><td>{{.Calls}}</td><td>{{.PromptTokens}}</td><td>{{.CompletionTokens}}</td><td>{{.CostCents}}</td></tr>{{end}}</tbody>
+    <thead><tr><th scope="col">Day</th><th scope="col">Matter</th><th scope="col">File type</th><th scope="col">Calls</th><th scope="col">Tokens in</th><th scope="col">Tokens out</th><th scope="col">Cost (cents)</th><th scope="col">Pricing</th></tr></thead>
+    <tbody>{{range .Spend}}<tr><td>{{.Day}}</td><td>{{.MatterID}}</td><td>{{.FileType}}</td><td>{{.Calls}}</td><td>{{.PromptTokens}}</td><td>{{.CompletionTokens}}</td><td>{{if eq .Pricing "unpriced"}}unpriced{{else}}{{.CostCents}}{{end}}</td><td>{{.Pricing}}</td></tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="empty">No model calls yet.</p>{{end}}
   <p><a href="/api/v1/reports/doc-tender-spend?format=csv">Download CSV</a></p>{{end}}
