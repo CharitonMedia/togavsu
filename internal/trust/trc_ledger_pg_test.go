@@ -476,9 +476,16 @@ func TestPGTRC01Forms(t *testing.T) {
 		if page == "/trust/ledger" {
 			set["matter_id"] = string(e.matter.ID)
 		}
-		code, _, h := attorney.do("POST", "/trust/ledger", fill(t, fields, set))
-		if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "error=Type+the+check+number") {
-			t.Fatalf("%s without a number: %d %v", page, code, h)
+		code, body, h := attorney.do("POST", "/trust/ledger", fill(t, fields, set))
+		shown := string(body)
+		if code == http.StatusSeeOther {
+			shown = h.Get("Location")
+		}
+		if !strings.Contains(shown, "Type the check number") && !strings.Contains(shown, "Type+the+check+number") {
+			t.Fatalf("%s without a number: %d %s %v", page, code, body, h)
+		}
+		if !strings.Contains(string(body), "12.50") || !strings.Contains(string(body), "Recording fee") {
+			t.Fatalf("%s discarded the refused withdrawal draft: %s", page, body)
 		}
 		set["check_number"], set["effective_on"] = "4410", "2026-11-29"
 		code, _, h = attorney.do("POST", "/trust/ledger", fill(t, fields, set))

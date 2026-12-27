@@ -7,11 +7,26 @@
 <p><a href="/practice/matters">Cancel</a></p>{{end}}
 
 {{define "pp-practice-matter-new-details"}}{{$n := .NewMatter}}<p><label>Name<br><input name="name" form="new-matter-form" value="{{$n.Form.Get "name"}}" required></label></p>
+  {{if not .Areas}}
+  <p>Add a practice area before you can open a matter.</p>
+  {{if .CanManageAreas}}
+  <p><a href="/practice/areas">Add a practice area</a></p>
+  <form method="post" action="/practice/areas" class="grid">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>Practice area name <input name="name" required></label>
+    <label>Stages <input name="stages" placeholder="Intake, Active" autocomplete="off"></label>
+    <button type="submit" class="primary">Add practice area</button>
+  </form>
+  {{else}}
+  <p>Ask an admin to add a practice area.</p>
+  {{end}}
+  {{else}}
   <p><label>Practice area<br>
     <select id="new-matter-area" name="practice_area_id" form="new-matter-form" required>
       {{range .Areas}}<option value="{{.ID}}"{{if eq .ID $n.Area}} selected{{end}}>{{.Name}}</option>{{end}}
     </select>
   </label></p>
+  {{end}}
   {{if $n.ByArea}}<p id="new-matter-show-fields"><button type="submit" name="show_fields" value="1" form="new-matter-form" formnovalidate>Show fields for this area</button></p>{{end}}
   {{range $n.Fields}}<fieldset class="plain" data-areas="{{.Areas}}"{{if not .Shown}} hidden disabled{{end}}><label>{{.Label}}{{if .Required}} (required){{end}}<br>{{template "contact_custom_input" .ShownField}}</label></fieldset>
   {{end}}{{end}}
