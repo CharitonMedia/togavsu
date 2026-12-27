@@ -205,11 +205,11 @@ Set **Starting invoice number** on the Time and billing tab before you import. I
 
 ## Trust overview {#trust-ledger}
 <!-- template: trust/ledger.html | path: /trust, /trust/ledger | where: Money > Trust > Trust Ledger | keywords: deposit, withdrawal, transfer, refund, adjustment, reversal, customize, panels, page setups -->
-The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. Fix one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one. An entry that belongs to a payment or a refund shows **Open payment** in place of Reverse. Reverse the [payment](/help/topics/billing-payment) there, so billing and trust stay the same. A flat fee application still reverses here, and so does a LawPay deposit, such as one the bank returned.
+The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. Fix one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new reversal entry that cancels the old one. The reversal keeps its own type, amount, and link to the original. An entry that belongs to a payment or a refund shows **Open payment** in place of Reverse. Reverse the [payment](/help/topics/billing-payment) there, so billing and trust stay the same. A flat fee application still reverses here, and so does a LawPay deposit, such as one the bank returned.
 
 To post, open **New entry**. Pick the account, matter, and type. Type the amount and a description, and pick the method. Click **Post entry**. Attorneys, staff and admins post deposits, withdrawals, transfers to operating, refunds, and adjustments. An adjustment also needs a direction, credit or debit.
 
-A withdrawal or refund paid by check needs the check number. A check deposit can have one too, and other methods can't. **Check or slip date** is the date on the check or deposit slip. It starts at today. The ledger and its CSV show both. Entries posted before Togavsu kept check numbers show them blank.
+A withdrawal or refund paid by check needs the check number. A check deposit can have one too, and other methods can't. **Check or slip date** is the date on the check or deposit slip. It starts at today. A date after today is refused: Togavsu does not schedule trust entries, and a future receipt would otherwise sit in spendable funds before that date. Yesterday and today are allowed. The ledger and its CSV show both. Entries posted before Togavsu kept check numbers show them blank.
 
 An entry that would take this matter's balance below zero is refused. A restored balance below zero still raises a trust flag and emails the admins and the lead attorney.
 

@@ -373,7 +373,9 @@ func twoCandidates(t *testing.T) {
 // A check number on both sides must agree.
 func checkNumbersDiffer(t *testing.T) {
 	e3 := newEnv(t)
-	e3.post(e3.staff, e3.in(TypeDeposit, 25000))
+	funded := e3.in(TypeDeposit, 25000)
+	funded.EffectiveOn = "2026-11-10"
+	e3.post(e3.staff, funded)
 	wd := e3.in(TypeWithdrawal, 25000)
 	wd.EffectiveOn, wd.CheckNumber = "2026-11-10", "1002"
 	e3.post(e3.attorney, wd)
@@ -628,7 +630,12 @@ func worksheetFixture(t *testing.T, without string) (*env, string) {
 			continue
 		}
 		in := e.in(r.typ, r.cents)
-		in.Description, in.EffectiveOn, in.CheckNumber = r.desc, r.on, r.check
+		on := r.on
+		if without == "Retainer Avery Sample" && r.desc == "Deposit in transit" {
+			// The remaining deposit must already be on the books before the Nov 10 check.
+			on = "2026-11-03"
+		}
+		in.Description, in.EffectiveOn, in.CheckNumber = r.desc, on, r.check
 		who := e.staff
 		if r.typ != TypeDeposit {
 			who = e.attorney
@@ -818,7 +825,9 @@ func TestPGTRCMatchPages(t *testing.T) {
 		ev.Get("method") != "other" || ev.Get("bank_line_id") == "" || ev.Get("trust_account_id") != string(e.account) {
 		t.Fatalf("prefilled form %v", ev)
 	}
-	e.post(e.staff, e.in(TypeDeposit, 15_00))
+	funded := e.in(TypeDeposit, 15_00)
+	funded.EffectiveOn = "2026-11-21"
+	e.post(e.staff, funded)
 	ev.Set("matter_id", string(e.matter.ID))
 	code, _, h = attorney.do("POST", "/trust/ledger", ev)
 	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "/trust/bank/"+string(e.account)) || !strings.Contains(h.Get("Location"), "matched+to+the+bank+line") {

@@ -19,7 +19,7 @@ type txValue struct {
 	tx   *sql.Tx
 	// done holds what OnFinish registered, run once the transaction has committed or
 	// rolled back.
-	done *[]func(context.Context)
+	done *[]func(context.Context, bool)
 }
 
 // WithTx runs fn in one transaction on pool. Audit appends and the store writes they
@@ -54,11 +54,12 @@ func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn
 	if err != nil {
 		return err
 	}
-	var done []func(context.Context)
+	var done []func(context.Context, bool)
+	var committed bool
 	defer func() {
 		_ = tx.Rollback()
 		for _, f := range done {
-			f(context.WithoutCancel(ctx))
+			f(context.WithoutCancel(ctx), committed)
 		}
 	}()
 	if err := fn(context.WithValue(ctx, txKey{}, txValue{pool: pool, tx: tx, done: &done})); err != nil {
@@ -67,7 +68,9 @@ func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return tx.Commit()
+	err = tx.Commit()
+	committed = err == nil
+	return err
 }
 
 // OnFinish registers f to run once the WithTx transaction tx has committed or rolled
@@ -76,6 +79,12 @@ func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn
 // A change that spans another session's prepared transaction uses it to commit or roll
 // back that part as the core's transaction did.
 func OnFinish(ctx context.Context, tx *sql.Tx, f func(context.Context)) bool {
+	return OnOutcome(ctx, tx, func(ctx context.Context, _ bool) { f(ctx) })
+}
+
+// OnOutcome is OnFinish with the commit result, for publishing in-memory
+// copies only after the corresponding database changes commit.
+func OnOutcome(ctx context.Context, tx *sql.Tx, f func(context.Context, bool)) bool {
 	v, ok := ctx.Value(txKey{}).(txValue)
 	if !ok || v.tx == nil || v.tx != tx || v.done == nil {
 		return false

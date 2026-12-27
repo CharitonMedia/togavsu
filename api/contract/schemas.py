@@ -121,7 +121,7 @@ def _trust_check_details(*, read: bool) -> dict:
         "effective_on": {
             "type": "string",
             "format": "date",
-            "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone.",
+            "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries.",
         },
     }
 
@@ -1247,7 +1247,7 @@ SCHEMAS = _register(
         "TrustReversalRequest": _obj(
             {
                 "reason": {"type": "string", "minLength": 1},
-                "effective_on": _date("Optional historical effective date (YYYY-MM-DD) on or after the original entry's effective_on. Defaults to today in the firm's time zone."),
+                "effective_on": _date("Optional effective date (YYYY-MM-DD) on or after the original entry's effective_on. Omitting it defaults to today in the firm's time zone, or inherits the original entry's future effective date when reversing a leftover future-dated entry. A date after today is refused when the original is not future-dated. A date later than a leftover future original's effective_on is refused."),
             },
             ["reason"],
             "Reversal reason and optional historical effective date.",
@@ -1942,6 +1942,8 @@ SCHEMAS = _register(
                 "description": {"type": "string"},
                 "check_number": {"type": "string"},
                 "amount_cents": _cents("Positive, also for money out."),
+                "entry_type": {"type": "string", "description": "reversal when this row undoes an earlier entry, including a legacy reversal that kept the original type in storage."},
+                "reverses_entry_id": _uuid("The original ledger entry this reversal undoes."),
             },
             ["entry_id", "book_on", "matter_id", "matter_label", "client_name", "description", "amount_cents"],
         ),

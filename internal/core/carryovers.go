@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
@@ -304,13 +305,39 @@ func waitForCarryover(ctx context.Context, pool *sql.DB, cfg Config) error {
 		target = SupervisorURL
 	}
 	b := backups{url: strings.TrimRight(target, "/"), secret: cfg.SupervisorSecret, client: http.DefaultClient}
-	return modules.WaitCarryOver(ctx, pool, log.Printf, func(ctx context.Context) (bool, error) {
+	// A transaction already prepared by an older supervisor cannot mark
+	// its owners for rebuild. Remember only confirmed bring-back writers.
+	prepared := []string{}
+	err := modules.WaitCarryOver(ctx, pool, log.Printf, func(ctx context.Context) (bool, error) {
+		ids, err := audit.QueryRows(ctx, pool, func(row audit.RowScanner) (string, error) {
+			var id string
+			err := row.Scan(&id)
+			return id, err
+		}, `SELECT transaction::text FROM pg_catalog.pg_prepared_xacts
+			WHERE database=current_database() AND owner=current_user AND starts_with(gid,$1)
+			AND transaction::text <> ALL($2)`, modules.CarryPrefix, prepared)
+		if err != nil {
+			return false, err
+		}
 		var state struct {
 			Active bool `json:"active"`
 		}
-		err := b.call(ctx, http.MethodGet, "/v1/carryover-write-status", "", nil, &state)
+		err = b.call(ctx, http.MethodGet, "/v1/carryover-write-status", "", nil, &state)
+		if state.Active {
+			prepared = append(prepared, ids...)
+		}
 		return state.Active, err
 	})
+	if err != nil || len(prepared) == 0 {
+		return err
+	}
+	// Restoring an effective date alone leaves the ledger row's xmin unchanged.
+	// Match either committed row and preserve every other owner's cutoff.
+	_, err = pool.ExecContext(ctx, `UPDATE trust_balance_cache c SET balance_day=''
+		FROM trust_ledger l LEFT JOIN trust_ledger_details d ON d.ledger_id=l.id
+		WHERE (l.xmin::text = ANY($1) OR d.xmin::text = ANY($1))
+		AND (c.trust_account_id,c.client_id,c.matter_id)=(l.trust_account_id,l.client_id,l.matter_id)`, prepared)
+	return err
 }
 
 func (b *backups) bringBackCarryover(w http.ResponseWriter, r *http.Request) {

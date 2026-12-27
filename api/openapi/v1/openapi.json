@@ -34459,7 +34459,7 @@
       "get": {
         "operationId": "reportTrustBalances",
         "summary": "Trust balances report",
-        "description": "Report rows. format=csv returns text/csv with every matching row. Trust balances by client.",
+        "description": "Report rows. format=csv returns text/csv with every matching row. Trust balances by client. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
         "tags": [
           "Reports"
         ],
@@ -34472,6 +34472,28 @@
               "$ref": "#/components/schemas/Uuid"
             },
             "description": "Trust account filter."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Inclusive end date."
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Report as-of date."
           },
           {
             "name": "format",
@@ -34631,7 +34653,7 @@
       "get": {
         "operationId": "reportTrustClientLedger",
         "summary": "Trust client ledger report",
-        "description": "Report rows. format=csv returns text/csv with every matching row. One client's ledger.",
+        "description": "Report rows. format=csv returns text/csv with every matching row. One client's ledger. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
         "tags": [
           "Reports"
         ],
@@ -34653,6 +34675,28 @@
               "$ref": "#/components/schemas/Uuid"
             },
             "description": "Matter filter."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Inclusive end date."
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Report as-of date."
           },
           {
             "name": "format",
@@ -34812,7 +34856,7 @@
       "get": {
         "operationId": "reportTrustAccountLedger",
         "summary": "Trust account ledger report",
-        "description": "Report rows. format=csv returns text/csv with every matching row. One trust account's ledger.",
+        "description": "Report rows. format=csv returns text/csv with every matching row. One trust account's ledger. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
         "tags": [
           "Reports"
         ],
@@ -34847,6 +34891,17 @@
               "description": "Calendar date, YYYY-MM-DD."
             },
             "description": "Inclusive end date."
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Report as-of date."
           },
           {
             "name": "format",
@@ -37008,7 +37063,7 @@
       "get": {
         "operationId": "getTrustBalances",
         "summary": "Trust balances",
-        "description": "One row per balance. A matter row names client_id, matter_id, and trust_account_id, a client row names client_id, and an account row names trust_account_id. The three-amount snapshot on a posted entry is TrustBalances, a different shape.",
+        "description": "One row per balance. A matter row names client_id, matter_id, and trust_account_id, a client row names client_id, and an account row names trust_account_id. The three-amount snapshot on a posted entry is TrustBalances, a different shape. to_date or as_of, when supplied, is the inclusive book-date cutoff; omitted, balances are current spendable funds as of the firm's today. to_date and as_of must agree when both are supplied.",
         "tags": [
           "Trust"
         ],
@@ -37060,6 +37115,28 @@
               "$ref": "#/components/schemas/Uuid"
             },
             "description": "Trust account filter."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Inclusive end date."
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Report as-of date."
           }
         ],
         "responses": {
@@ -114759,7 +114836,7 @@
           "effective_on": {
             "type": "string",
             "format": "date",
-            "description": "Optional historical effective date (YYYY-MM-DD) on or after the original entry's effective_on. Defaults to today in the firm's time zone."
+            "description": "Optional effective date (YYYY-MM-DD) on or after the original entry's effective_on. Omitting it defaults to today in the firm's time zone, or inherits the original entry's future effective date when reversing a leftover future-dated entry. A date after today is refused when the original is not future-dated. A date later than a leftover future original's effective_on is refused."
           }
         },
         "required": [
@@ -116452,7 +116529,7 @@
               "effective_on": {
                 "type": "string",
                 "format": "date",
-                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries."
               },
               "entry_type": {
                 "type": "string",
@@ -116544,7 +116621,7 @@
               "effective_on": {
                 "type": "string",
                 "format": "date",
-                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries."
               },
               "entry_type": {
                 "const": "adjustment"
@@ -118290,6 +118367,15 @@
             "type": "integer",
             "minimum": 0,
             "description": "Positive, also for money out."
+          },
+          "entry_type": {
+            "type": "string",
+            "description": "reversal when this row undoes an earlier entry, including a legacy reversal that kept the original type in storage."
+          },
+          "reverses_entry_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The original ledger entry this reversal undoes."
           }
         },
         "required": [
@@ -133515,7 +133601,7 @@
               "effective_on": {
                 "type": "string",
                 "format": "date",
-                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries."
               },
               "entry_type": {
                 "type": "string",
@@ -133607,7 +133693,7 @@
               "effective_on": {
                 "type": "string",
                 "format": "date",
-                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries."
               },
               "entry_type": {
                 "const": "adjustment"

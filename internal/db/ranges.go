@@ -79,6 +79,10 @@ func MigrationRanges() []MigrationRange {
 		// 2600 continues Doc Tender. 2004 is below installs that have already applied
 		// 2590, and goose refuses a lower version that arrives later.
 		{Task: "f09-doc-tender-skipped", Min: 2600, Max: 2609},
+		// 2620 continues trust. 400-499 is below installs that have already applied
+		// 2600, and goose refuses a lower version that arrives later. 2610-2619 stays
+		// free for other work that reserved that block.
+		{Task: "a05-future-trust-reversals", Min: 2620, Max: 2629},
 	}
 }
 
