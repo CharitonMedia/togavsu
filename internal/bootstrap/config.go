@@ -6,10 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // EnvNames is the normal core's pre-database environment. DemoSMTP is the
@@ -31,6 +35,7 @@ type Config struct {
 }
 
 var domainName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+var canonicalHTTPSPort = regexp.MustCompile(`^[1-9][0-9]*$`)
 
 // Load reads EnvNames, falling back to the installed secret files.
 func Load() (Config, error) {
@@ -66,6 +71,47 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("bootstrap: supervisor secret must be at least 16 characters")
 	}
 	return cfg, nil
+}
+
+// HTTPSPortName is the host HTTPS port staff type. Empty means 443. It is install
+// binding, not one of the four bootstrap secrets, so it is not in EnvNames.
+const HTTPSPortName = "TOGAVSU_HTTPS_PORT"
+
+// HTTPSPort returns the validated HTTPS host port, defaulting to 443.
+func HTTPSPort() (string, error) {
+	return ParseHTTPSPort(os.Getenv(HTTPSPortName))
+}
+
+// ParseHTTPSPort accepts empty (443) or a canonical whole number from 1 to 65535.
+// Leading or trailing spaces are rejected so Compose, Caddy, and Core agree.
+func ParseHTTPSPort(raw string) (string, error) {
+	if raw == "" {
+		return "443", nil
+	}
+	if !canonicalHTTPSPort.MatchString(raw) {
+		return "", fmt.Errorf("bootstrap: %s must be a whole number from 1 to 65535", HTTPSPortName)
+	}
+	port, err := strconv.Atoi(raw)
+	if err != nil || port <= int(0) || port > domain.ModuleNetworkMaxPort {
+		return "", fmt.Errorf("bootstrap: %s must be a whole number from 1 to 65535", HTTPSPortName)
+	}
+	return raw, nil
+}
+
+// PublicHost is the host staff type, with the HTTPS port when it is not 443.
+func PublicHost(domain string) (string, error) {
+	port, err := HTTPSPort()
+	if err != nil {
+		return "", err
+	}
+	host := domain
+	if ip := net.ParseIP(domain); ip != nil && strings.Contains(domain, ":") {
+		host = "[" + domain + "]"
+	}
+	if port == "443" {
+		return host, nil
+	}
+	return host + ":" + port, nil
 }
 
 // AdminDatabaseURLName is read only by "core migrate": a superuser URL that seals the

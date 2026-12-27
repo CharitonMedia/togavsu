@@ -75,6 +75,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "billing-time-rows", Min: 2560, Max: 2569},
 		{Task: "audit-log-paging", Min: 2570, Max: 2579},
 		{Task: "firm-only-files-not-shared", Min: 2580, Max: 2589},
+		{Task: "d08-ai-call-pricing", Min: 2590, Max: 2599},
 	}
 }
 

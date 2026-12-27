@@ -1,4 +1,4 @@
-# Install Togavsu: Docker on Windows or Linux, ports 80 and 443 free
+# Install Togavsu: Docker on Windows or Linux, with configurable bind address and ports
 
 Pick a computer that stays on overnight. By default, backups start at 1:00 a.m. and updates install between 2:00 and 4:00 a.m., in the firm's time zone from first-run setup. Until setup saves that zone, the times are UTC. An admin can change them under Administrative > Updates and Administrative > Backups and logs.
 
@@ -10,10 +10,21 @@ Install from a signed release when the [release page](https://github.com/Charito
 
 - Docker Engine with the Compose plugin on Linux, or Docker Desktop with the WSL 2 backend on Windows. Docker Desktop on macOS works for testing; don't run a firm on it.
 - At least 4 CPUs, 8 GB of memory, and 40 GB of disk set aside for Docker.
-- Ports 80 and 443 free. Togavsu's own web server, Caddy, answers on both.
+- The host ports Togavsu will publish, free on the bind address you choose. Defaults are `0.0.0.0` (every IPv4 address), HTTP port 80, and HTTPS port 443. Togavsu's own web server, Caddy, answers on both host ports.
+- Python 3, used by the port preflight before the first start.
 - The address staff will type: a domain name, an IPv4 address, or `localhost` for one computer. An IPv6 address won't work as the install address; give the computer a hostname instead.
 
-A public domain gets a real certificate on its own once its DNS points at this computer and ports 80 and 443 reach it from the internet. Certificates, below, covers every other address.
+A public domain gets a real certificate on its own once its DNS points at this computer and the HTTP and HTTPS host ports reach it from the internet. Public certificates need host ports 80 and 443. Certificates, below, covers every other address.
+
+To publish on one address, or on other host ports, put these names in `.env` (or the shell that starts Togavsu). Leave a name out to keep its default. Do not edit `compose.yaml`.
+
+| Name | Default | Meaning |
+|---|---|---|
+| `TOGAVSU_BIND_ADDRESS` | `0.0.0.0` | IPv4 address Caddy publishes on. Use `127.0.0.1` to stay on this computer, or another local address when a wildcard bind would collide with a listener on a different address. |
+| `TOGAVSU_HTTP_PORT` | `80` | Host port for HTTP. Caddy still listens on 80 inside the container. |
+| `TOGAVSU_HTTPS_PORT` | `443` | Host port for HTTPS. Setup links, HTTP-to-HTTPS redirects, and other generated `https://` links include this port when it is not 443. |
+
+Staff then open `https://<address>/` on the default HTTPS port, or `https://<address>:<TOGAVSU_HTTPS_PORT>/` when that port is not 443.
 
 ## Install
 
@@ -21,25 +32,30 @@ A public domain gets a real certificate on its own once its DNS points at this c
    - From a release: download `togavsu-install-<tag>.zip` from the release page and unzip it. You get a folder named `togavsu` holding `compose.yaml` and the `deploy/` files it needs.
    - From source: `git clone https://github.com/CharitonMedia/togavsu`, then `cd togavsu`.
 2. Open a terminal in that folder.
-3. Skip this step for `localhost`. For any other address, make a file named `.env` in the folder with one line: `TOGAVSU_DOMAIN=togavsu.yourfirm.com`. Docker Compose reads it every time it runs. Togavsu records the address on its first start and won't start under a different one later.
+3. Skip the domain line for `localhost`. For any other address, make a file named `.env` in the folder with `TOGAVSU_DOMAIN=togavsu.yourfirm.com`. Add `TOGAVSU_BIND_ADDRESS`, `TOGAVSU_HTTP_PORT`, or `TOGAVSU_HTTPS_PORT` when you are not using the defaults. Docker Compose reads `.env` every time it runs. Togavsu records the address on its first start and won't start under a different one later.
 4. On a release, follow [Check a release's signatures](#check-a-releases-signatures) before the first start. A source build has no signatures to check.
-5. Start the stack, then print the setup link. The same two commands work in PowerShell.
+5. Check the bind address and host ports, then start the stack and print the setup link. The same commands work in PowerShell when you use `python` in place of `python3`.
 
    ```sh
+   python3 deploy/install/preflight.py
    docker compose up -d --wait
    docker compose exec -T core /usr/local/bin/core setup-link
    ```
+
+   On Linux you can run `sh deploy/install/preflight.sh` instead of `python3`. On Windows, `powershell -ExecutionPolicy Bypass -File deploy\install\preflight.ps1` does the same check. Preflight reads `.env`, refuses invalid values, and stops if the HTTP or HTTPS host port is already taken on that bind address. It does not edit `compose.yaml` or stop the other listener. Fix `.env` or free the port, then run preflight again.
 
    A source build takes about ten minutes the first time.
 6. Do this step on every install. On `localhost`, an IP address, a private name, or any address in internal mode (Certificates, below), trust the local certificate on this computer so the browser doesn't show Not secure. On a public certificate there is nothing to trust, and you go on to step 7.
 
    On Linux, run `sh deploy/trust/trust-local-certificate.sh` the way you ran `docker compose up`: without `sudo` if you started Togavsu without it. The script asks the running Togavsu which certificate it uses; on a public certificate it says so and trusts nothing. It asks Docker as you, so it reaches the same Togavsu, and uses `sudo` only to add the certificate, which can ask for your password. It prints the certificate's SHA-256 fingerprint and SHA-1 thumbprint; keep both for staff computers.
 
-   On Windows, the script doesn't ask Togavsu itself. Follow Copying the certificate out, under Certificates below. If its first command prints `public`, go on to step 7. Otherwise keep the fingerprint and the thumbprint it has you read, then, in PowerShell opened as administrator, in the same folder, run this with the SHA-256 fingerprint in place of `AB:CD:...`:
+   On Windows, the script doesn't ask Togavsu itself. Follow Copying the certificate out, under Certificates below. If its first command prints `public`, go on to step 7. Otherwise keep the fingerprint and the thumbprint it has you read, then, in PowerShell opened as administrator, in the same folder, run this with the reachable host, the HTTP host port, and the SHA-256 fingerprint in place of `AB:CD:...`. Use `localhost` when `TOGAVSU_BIND_ADDRESS` is `0.0.0.0` or `127.0.0.1`; otherwise use the bind address or the address staff type. Use `80` unless `TOGAVSU_HTTP_PORT` is set:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1 -Address localhost -Fingerprint AB:CD:...
+   powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1 -Address localhost -HttpPort 80 -Fingerprint AB:CD:...
    ```
+
+   When Caddy publishes on another address or HTTP port, pass those values, for example `-Address 192.168.1.10 -HttpPort 18080`.
 
    Then close and reopen the browser. Certificates, below, covers staff computers.
 7. Open the setup link. The setup code is already in it.
@@ -95,13 +111,13 @@ Setting up optional Pasu models? See [Pasu HTTPS setup for one computer or a sma
 
 Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate, and so does any address when `TOGAVSU_TLS=internal` is set, in `.env` (below) or in the shell that starts Togavsu. Browsers show Not secure on a local certificate until the computer trusts it.
 
-Trust it once on each computer staff use. Copy `deploy/trust/trust-local-certificate.ps1` (Windows) or `deploy/trust/trust-local-certificate.sh` (Mac and Linux) to the staff computer and run it as administrator with the address staff type and the SHA-256 fingerprint from install step 6. On Windows, in PowerShell opened as administrator:
+Trust it once on each computer staff use. Copy `deploy/trust/trust-local-certificate.ps1` (Windows) or `deploy/trust/trust-local-certificate.sh` (Mac and Linux) to the staff computer and run it as administrator with the address staff type, the HTTP host port (`TOGAVSU_HTTP_PORT`, or 80 when that name is unset), and the SHA-256 fingerprint from install step 6. On Windows, in PowerShell opened as administrator:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address togavsu.lan -Fingerprint <SHA-256 fingerprint>
+powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address togavsu.lan -HttpPort 80 -Fingerprint <SHA-256 fingerprint>
 ```
 
-On a Mac or Linux, in Terminal, run `sudo sh trust-local-certificate.sh togavsu.lan <SHA-256 fingerprint>`. On a Mac it adds the certificate to the System keychain, and macOS can ask for an administrator password in a window; allow it. The script downloads the certificate from `http://<address>/togavsu-local-root.crt`. That download isn't protected, so the script trusts the certificate for every user on that computer only when it is exactly one certificate and its fingerprint matches; otherwise it changes nothing. Then close and reopen the browser. Help & Training > Trust the local certificate (`/help/topics/trust-local-certificate`) has the same steps, but staff can read it only once their computer trusts the certificate, so give them these. The certificate lasts ten years; trust it again only after a reinstall with new data.
+When HTTP is published on another host port, pass that port with `-HttpPort`. On a Mac or Linux, in Terminal, run `sudo sh trust-local-certificate.sh togavsu.lan <SHA-256 fingerprint>`, and add the HTTP host port as a third argument when it is not 80. On a Mac it adds the certificate to the System keychain, and macOS can ask for an administrator password in a window; allow it. The script downloads the certificate from `http://<address>/togavsu-local-root.crt` on HTTP port 80, or from `http://<address>:<TOGAVSU_HTTP_PORT>/togavsu-local-root.crt` when that port is not 80. That download isn't protected, so the script trusts the certificate for every user on that computer only when it is exactly one certificate and its fingerprint matches; otherwise it changes nothing. Then close and reopen the browser. Help & Training > Trust the local certificate (`/help/topics/trust-local-certificate`) has the same steps, but staff can read it only once their computer trusts the certificate, so give them these. The certificate lasts ten years; trust it again only after a reinstall with new data.
 
 Firefox on Windows and Mac uses the computer's list when Settings > Privacy & Security > Certificates > **Allow Firefox to automatically trust third-party root certificates you install** is ticked; tick it if Firefox still warns. Firefox on Linux, and sometimes Chrome on Linux, keep a list of their own; see By hand, below.
 
@@ -315,7 +331,8 @@ The backup carries the key to the firm's saved secrets (the mail server password
 ## Troubleshooting
 
 - **The browser warns about the certificate.** On a local certificate, that computer doesn't trust it yet; see Certificates, above. If it did before, Togavsu may have been reinstalled with new data, which makes a new certificate: run the trust script again. For a public domain, check DNS, inbound ports 80 and 443, and `docker compose logs caddy`. Public mode gets and renews the certificate on its own.
-- **`docker compose up` says port 80 or 443 is in use.** Stop the other web server on the computer, or give Togavsu a computer of its own.
+- **Preflight or `docker compose up` says a host port is in use.** Leave the other listener running. Set `TOGAVSU_BIND_ADDRESS` to a free local address, or set `TOGAVSU_HTTP_PORT` and `TOGAVSU_HTTPS_PORT` to free ports, in `.env`. Run `python3 deploy/install/preflight.py` again, then start Togavsu. Do not edit `compose.yaml`. A public certificate still needs host ports 80 and 443 reachable from the internet.
+- **Preflight says a bind address or port is invalid.** Use an IPv4 address for `TOGAVSU_BIND_ADDRESS` and whole numbers from 1 to 65535 for the two ports. HTTP and HTTPS must use different host ports.
 - **Startup fails with "domain file does not match TOGAVSU_DOMAIN".** It shows in `docker compose logs bootstrap`. You started with a different address than the first time. Put the original address back in `.env`.
 - **The core keeps restarting.** Run `docker compose logs core`. If it says "the append-only tables are not sealed", the `migrate` step didn't run or failed. Read `docker compose logs migrate`, fix what it reports, then run `docker compose up -d --wait` again.
 - **Something inside Togavsu is wrong.** Use Report a problem at the bottom of the sidebar. The report is saved and emailed to the firm's admins.
