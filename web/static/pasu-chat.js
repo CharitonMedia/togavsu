@@ -651,6 +651,11 @@
         view = await api("GET", "/conversations/" + encodeURIComponent(id));
         if (nav !== navSequence) return;
         if (!view || view.id !== id) return;
+        // The previous conversation's composer stays editable during the
+        // reread. Flush those edits, then recheck so a newer open or another
+        // list refresh still wins before the destination replaces the thread.
+        await flushDraft();
+        if (nav !== navSequence) return;
       }
       var opening = ++openSequence;
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }

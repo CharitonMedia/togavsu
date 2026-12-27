@@ -215,15 +215,16 @@ function conversation(id, extra = {}) {
 async function boot(world) {
   const { document, nodes, root } = chatDom();
   const pending = [];
-  async function fetch(path) {
+  async function fetch(path, options = {}) {
     const url = String(path);
+    const method = String(options.method || "GET").toUpperCase();
     const detail = url.match(/^\/api\/v1\/pasu\/chat\/conversations\/([^/?]+)$/);
     const stale = !!world.staleDetail;
     const captured = detail ? world.detail(decodeURIComponent(detail[1])) : undefined;
     const listURL = url.startsWith("/api/v1/pasu/chat/conversations?") || url === "/api/v1/pasu/chat/conversations";
     const capturedRows = listURL ? world.list(url) : undefined;
     const capturedPage = listURL ? (world.page || { next_cursor: null, next_before: null }) : undefined;
-    if (world.delay) await world.delay(url);
+    if (world.delay) await world.delay(url, method);
     if (url === "/api/v1/me") return jsonResponse(200, { id: world.me });
     if (url.startsWith("/api/v1/user-directory")) {
       return jsonResponse(200, { data: world.users || [], page: {} });
@@ -234,13 +235,27 @@ async function boot(world) {
       world.listResponses = (world.listResponses || 0) + 1;
       return jsonResponse(200, { conversations: rows, page });
     }
+    if (detail && method === "PATCH") {
+      const id = decodeURIComponent(detail[1]);
+      const body = options.body ? JSON.parse(options.body) : {};
+      world.patches = world.patches || [];
+      world.patches.push({
+        id,
+        draft_text: body.draft_text,
+        composer: nodes.text.value,
+        destinationInstalled: world.destinationInstalled ? world.destinationInstalled() : false,
+      });
+      const view = world.patch ? world.patch(id, body) : world.detail(id);
+      if (!view) return jsonResponse(404, { message: "conversation not found" });
+      return jsonResponse(200, view);
+    }
     if (detail) {
       const view = stale ? captured : world.detail(decodeURIComponent(detail[1]));
       world.detailResponses = (world.detailResponses || 0) + 1;
       if (!view) return jsonResponse(404, { message: "conversation not found" });
       return jsonResponse(200, view);
     }
-    throw new Error("unexpected fetch " + url);
+    throw new Error("unexpected fetch " + method + " " + url);
   }
   const context = {
     document,
@@ -602,6 +617,94 @@ async function testLoadMoreDuringInFlightRefreshDoesNotReinsertRevokedRow() {
   assert.equal(nodes.loadMore.hidden, true, "Load more started during refresh restored a stale pagination cursor");
 }
 
+async function testDraftTypedDuringMembershipRereadIsFlushed() {
+  const original = conversation("own-original", {
+    owner_id: "owner-1",
+    visibility: "private",
+    version: 3,
+    draft: { text: "", blocked: false },
+    messages: [{
+      id: "msg-own-1", seq: 1, role: "user", body: "ORIGINAL_THREAD", state: "complete",
+      created_at: "2026-04-05T00:00:00Z", updated_at: "2026-04-05T00:00:00Z",
+    }],
+  });
+  const destination = conversation("own-destination", {
+    owner_id: "owner-1",
+    visibility: "private",
+    version: 4,
+    draft: { text: "", blocked: false },
+    messages: [{
+      id: "msg-own-2", seq: 1, role: "user", body: "DESTINATION_THREAD", state: "complete",
+      created_at: "2026-04-05T00:00:00Z", updated_at: "2026-04-05T00:00:00Z",
+    }],
+  });
+  const store = {
+    [original.id]: original,
+    [destination.id]: destination,
+  };
+  let releaseFirst;
+  let releaseReread;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  const rereadGate = new Promise((resolve) => { releaseReread = resolve; });
+  let destGets = 0;
+  let holdFirst = false;
+  let holdReread = false;
+  const world = {
+    me: "owner-1",
+    patches: [],
+    destinationInstalled() {
+      return nodesRef && nodesRef.text.value !== "TYPED_DURING_REREAD" && threadText(nodesRef).includes("DESTINATION_THREAD");
+    },
+    async delay(url) {
+      if (!url.includes("/conversations/" + destination.id)) return;
+      destGets += 1;
+      if (holdFirst && destGets === 1) await firstGate;
+      if (holdReread && destGets >= 2) await rereadGate;
+    },
+    list() { return [store[original.id], store[destination.id]]; },
+    detail(id) { return store[id] || null; },
+    patch(id, body) {
+      const current = store[id];
+      if (!current) return null;
+      const next = {
+        ...current,
+        version: (current.version || 1) + 1,
+        draft: { text: body.draft_text || "", blocked: false },
+      };
+      store[id] = next;
+      return next;
+    },
+  };
+  let nodesRef = null;
+  const { nodes } = await boot(world);
+  nodesRef = nodes;
+  await openFirst(nodes, original.id);
+  assert.match(threadText(nodes), /ORIGINAL_THREAD/);
+  holdFirst = true;
+  holdReread = true;
+  const destButton = nodes.list.querySelectorAll("button").find((b) => b.dataset.conversationId === destination.id);
+  assert.ok(destButton, "destination conversation is listed");
+  destButton.dispatch("click");
+  await waitFor(() => destGets >= 1, "destination open started");
+  nodes.refresh.dispatch("click");
+  await waitFor(() => world.listResponses >= 2, "list refresh overlapped the open");
+  holdFirst = false;
+  releaseFirst();
+  await waitFor(() => destGets >= 2, "membership reread started");
+  nodes.text.value = "TYPED_DURING_REREAD";
+  nodes.text.dispatch("input");
+  holdReread = false;
+  releaseReread();
+  await waitFor(() => threadText(nodes).includes("DESTINATION_THREAD"), "destination conversation installed");
+  await tick();
+  await tick();
+  const originalPatch = (world.patches || []).find((p) => p.id === original.id && p.draft_text === "TYPED_DURING_REREAD");
+  assert.ok(originalPatch, "draft PATCH was not sent for the original conversation");
+  assert.equal(originalPatch.composer, "TYPED_DURING_REREAD", "draft PATCH ran after the destination conversation replaced the composer");
+  assert.equal(originalPatch.destinationInstalled, false, "draft PATCH ran after the destination conversation replaced the composer");
+  assert.equal(store[original.id].draft.text, "TYPED_DURING_REREAD", "typed draft was not preserved on the original conversation");
+}
+
 const tests = [
   testRevokedRefreshClearsThread,
   testStillSharedAndUnrelatedDraftSurvive,
@@ -611,6 +714,7 @@ const tests = [
   testOpenDuringInFlightRefreshDoesNotRestoreRevokedThread,
   testLateLoadMoreDoesNotReinsertRevokedRow,
   testLoadMoreDuringInFlightRefreshDoesNotReinsertRevokedRow,
+  testDraftTypedDuringMembershipRereadIsFlushed,
 ];
 
 for (const test of tests) {
