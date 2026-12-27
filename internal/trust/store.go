@@ -458,10 +458,11 @@ func bookOnOrBeforeSQL(alias, on, createdBefore string) string {
 }
 
 // liveSpendableSQL is true for a row that counts toward current spendable funds:
-// every row effective today or earlier, plus a future-dated debit, except a future
-// reversal of a future credit that was already left out of spendable funds. A
-// compensating reversal of a debit that is already counted is included immediately
-// so the reversed pair nets to zero.
+// every row effective today or earlier, plus a future-dated debit, except a
+// reversal of a future credit that was already left out of spendable funds. That
+// exclusion applies even when a leftover origin/main reversal is dated today or
+// earlier. A compensating reversal of a debit that is already counted is included
+// immediately so the reversed pair nets to zero.
 func liveSpendableSQL(alias, today string) string {
 	id := ledgerCol(alias, "id")
 	amount := ledgerCol(alias, "amount_cents")
@@ -469,7 +470,7 @@ func liveSpendableSQL(alias, today string) string {
 	future := `EXISTS (SELECT 1 FROM trust_ledger_details fd WHERE fd.ledger_id = ` + id + ` AND fd.effective_on > ` + today + `)`
 	reversesFutureCredit := `(` + reverses + ` IS NOT NULL AND EXISTS (SELECT 1 FROM trust_ledger orig JOIN trust_ledger_details od ON od.ledger_id = orig.id WHERE orig.id = ` + reverses + ` AND orig.amount_cents > 0 AND od.effective_on > ` + today + `))`
 	countedDebitOriginal := `(` + reverses + ` IS NOT NULL AND EXISTS (SELECT 1 FROM trust_ledger orig WHERE orig.id = ` + reverses + ` AND orig.amount_cents < 0 AND (` + asOfSQL("orig", today) + ` OR (EXISTS (SELECT 1 FROM trust_ledger_details od WHERE od.ledger_id = orig.id AND od.effective_on > ` + today + `) AND NOT (orig.reverses_id IS NOT NULL AND EXISTS (SELECT 1 FROM trust_ledger o2 JOIN trust_ledger_details o2d ON o2d.ledger_id = o2.id WHERE o2.id = orig.reverses_id AND o2.amount_cents > 0 AND o2d.effective_on > ` + today + `))))))`
-	return `(` + asOfSQL(alias, today) + ` OR (` + amount + ` < 0 AND ` + future + ` AND NOT ` + reversesFutureCredit + `) OR ` + countedDebitOriginal + `)`
+	return `((` + asOfSQL(alias, today) + ` OR (` + amount + ` < 0 AND ` + future + ` AND NOT ` + reversesFutureCredit + `) OR ` + countedDebitOriginal + `) AND NOT ` + reversesFutureCredit + `)`
 }
 
 func (s *Service) spendableToday(ctx context.Context) string {
@@ -574,16 +575,18 @@ func (s *Service) sumSpendable(ctx context.Context, where string, args ...any) (
 }
 
 // sumSpendableBig sums current spendable cents: rows effective today or earlier,
-// plus booked future-dated debits that are not reversals of excluded future credits,
-// plus compensating reversals of debits already counted toward spendable funds.
+// plus booked future-dated debits, plus compensating reversals of debits already
+// counted toward spendable funds. A reversal of an excluded future credit stays
+// out even when that reversal is dated today or earlier.
 func (s *Service) sumSpendableBig(ctx context.Context, where string, args ...any) (*big.Int, error) {
 	return s.sumSpendableAsOfBig(ctx, s.spendableToday(ctx), where, args...)
 }
 
 // sumSpendableAsOfBig sums spendable cents as of asOf, using the same live-spendable
 // rule as the cache: rows effective that day or earlier, plus booked future-dated
-// debits that are not reversals of excluded future credits, plus compensating
-// reversals of debits already counted toward spendable funds.
+// debits, plus compensating reversals of debits already counted toward spendable
+// funds. A reversal of an excluded future credit stays out even when that reversal
+// is dated asOf or earlier.
 func (s *Service) sumSpendableAsOfBig(ctx context.Context, asOf, where string, args ...any) (*big.Int, error) {
 	args = append(append([]any{}, args...), asOf)
 	var v sql.NullString
