@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release gate (PRD 2, 3, 12): the release tag's core, supervisor, Postgres and optional
+# Release gate (PRD 2, 3, 12): the release tag's core, supervisor, Postgres, Caddy and optional
 # Laya runtime (togavsu-laya) images on ghcr.io/charitonmedia verify with cosign against the Togavsu
 # release public key, deploy/release/cosign.pub, which the supervisor image also ships at
 # /usr/share/togavsu/cosign.pub (compose.yaml COSIGN_KEY) and checks every update

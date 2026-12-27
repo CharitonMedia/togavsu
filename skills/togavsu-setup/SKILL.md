@@ -208,11 +208,13 @@ For each module the person chose:
 1. Download `https://github.com/CharitonMedia/togavsu/releases/download/$TAG/<id>.signed.json` into a scratch folder. Check that its SHA-256 (`sha256sum`, or `Get-FileHash -Algorithm SHA256` in PowerShell) equals the module's `package_sha256` in `modules.json`. If it doesn't, stop and tell the person; don't upload it.
 2. Upload it: `POST /api/v1/modules` as multipart, with the file in the field `package`. The core checks the signature against its trusted keys. If it refuses the signer, stop and tell the person. Never add a trusted signing key yourself.
 3. The answer lists the permissions the module asks for, each with its reason. The person decides them in the browser, signed in as the admin: Administrative > Modules and marketplace (`/admin?tab=modules`), under Installed modules, Approve or Decline each permission, then Save decisions. Don't approve with the setup token. Approving gives the module a token that can hold only scopes the approver holds. The setup token holds only the setup scopes; most modules ask for more and fail with `scope_denied`. The admin's own session holds every admin scope. Declining a required permission cancels that module's install.
-4. Check that `GET /api/v1/modules/<id>` shows `installed` and `enabled`, and that its container is running; its status starts with `Up`:
+4. After Save decisions the module's card on the tab reports its actual startup: Starting while the container comes up, then that it is running. `GET /api/v1/modules/<id>` agrees: `status` `installed`, `enabled` true, and `startup` `starting`, then `running`. Wait for `running`, then check that its container is running; its status starts with `Up`:
 
    ```sh
    docker ps --filter label=togavsu.module --format '{{.Names}}  {{.Status}}'
    ```
+
+   If `startup` turns `failed`, the card names the module's error and shows **Retry start** under it. Press it once: it starts the same module again instead of installing a second copy. If it fails again, leave it, tell the person, and list it in the report.
 
 ## 8. Mail, the AI provider, and billing types
 

@@ -1,9 +1,10 @@
 """Release documentation drift checks (repair B05).
 
-The setup skill, the install guide and the release record must agree with the packaged
-module manifest, the release tooling and the pinned cosign: module counts and names,
-release tag examples, and the five signed release images. These checks fail when the
-docs drift, so a new module, a new release line, or a new cosign pin cannot land
+The setup skill, the install guide, the release record and the release scripts must
+agree with the packaged module manifest, the release tooling and the pinned cosign:
+module counts and names, release tag examples, the five signed release images, and
+the image lists the scripts' headers and defaults describe. These checks fail when
+the docs drift, so a new module, a new release line, or a new cosign pin cannot land
 without the documentation moving with them. The offline signer suite
 (scripts/ci/test-sign-release.sh) covers the same counts on the tooling side.
 """
@@ -107,6 +108,20 @@ class SigningMetadataDrift(unittest.TestCase):
         # refuses anything else, so both sides must keep saying signed: false.
         self.assertIn("signed: false", workflow)
         self.assertIn("doc['signed'] is False", LIB_RELEASE.read_text(encoding="utf-8"))
+
+    def test_release_scripts_default_to_and_describe_the_five_images(self):
+        attach = (ROOT / "scripts" / "release" / "attach-signature.sh").read_text(encoding="utf-8")
+        verify = (ROOT / "scripts" / "release" / "verify-release.sh").read_text(encoding="utf-8")
+        found = re.search(r"\$\{ALLOWED_IMAGES-([^}]+)\}", attach)
+        self.assertIsNotNone(found, attach)
+        self.assertEqual(found.group(1).split(), core_images(),
+                         "attach-signature.sh's ALLOWED_IMAGES default drifted from CORE_IMAGES")
+        self.assertIn("default core, supervisor, postgres, caddy and laya", attach,
+                      "attach-signature.sh's header no longer names all five allowed images")
+        self.assertIn("core, supervisor, Postgres, Caddy and optional", verify,
+                      "verify-release.sh's header no longer names all five verified images")
+        self.assertIn("Laya runtime (togavsu-laya)", verify,
+                      "verify-release.sh's header no longer names the optional runtime")
 
     def test_recorder_verifies_five_images_and_says_five(self):
         source = RECORDER.read_text(encoding="utf-8")
