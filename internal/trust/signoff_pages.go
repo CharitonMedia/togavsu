@@ -29,8 +29,10 @@ type signoffScreen struct {
 	// Balanced is today's worksheet result for an unsigned reconciliation, and
 	// UnbalancedAllowed is trust.recon_allow_unbalanced_signoff.
 	Balanced, UnbalancedAllowed bool
-	Sections                    []reportLink
-	Key                         string
+	// UnmatchedBankLines are imported lines in the period that are still unresolved.
+	UnmatchedBankLines []BankLine
+	Sections           []reportLink
+	Key                string
 }
 
 type reportLink struct {
@@ -157,6 +159,7 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sv.Balanced = ws.Balanced
+		sv.UnmatchedBankLines = ws.UnmatchedBankLines
 		sv.UnbalancedAllowed, err = h.Svc.unbalancedAllowed(ctx)
 		if err != nil {
 			h.fail(w, r, err)

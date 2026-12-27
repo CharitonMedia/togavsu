@@ -13,7 +13,7 @@
 {{end}}
 
 {{define "panel-three-way"}}{{with .Bank.Worksheet}}
-<p>On {{.EndOn}}. {{if .Balanced}}<strong>Balanced.</strong> The adjusted bank balance, the trust ledger and the client balances agree.{{else if not .StatementBalanceCents}}No statement balance for this date. Import the statement for this end date or type the balance.{{else}}<strong>Not balanced.</strong> The differences are below.{{end}}</p>
+<p>On {{.EndOn}}. {{if .Balanced}}<strong>Balanced.</strong> The adjusted bank balance, the trust ledger and the client balances agree.{{else if not .StatementBalanceCents}}No statement balance for this date. Import the statement for this end date or type the balance.{{else if .UnmatchedBankLines}}<strong>Not ready to sign.</strong> An imported bank line in this period is still unmatched. Match each imported bank line or create its ledger entry. An unmatched imported line is not an outstanding book item.{{else}}<strong>Not balanced.</strong> The differences are below.{{end}}</p>
 <div class="table-wrap"><table>
 <tbody>
 <tr><th>Statement balance</th><td class="num">{{if .StatementBalanceCents}}{{money (derefc .StatementBalanceCents)}}{{else}}Missing{{end}}</td></tr>
@@ -55,6 +55,7 @@
 {{define "panel-worksheet-sign"}}{{$b := .Bank}}{{with $b.Sign}}
 {{if .Signed}}<p>Signed by {{.Signed.SignerName}}, version {{.Signed.Version}}. <a href="/trust/reconciliations/{{.Signed.ReconciliationID}}">Open the signed reconciliation and its report</a>.</p>
 {{else if not .CanSign}}<p class="hint">Your role can't sign trust reconciliations. An admin sets who can sign on the Trust tab of the Administrative page.</p>
+{{else if $b.Worksheet.UnmatchedBankLines}}<p class="hint">This reconciliation still has an imported bank line that isn't matched. Match each imported bank line or create its ledger entry, then sign. An unmatched imported line is not an outstanding book item.</p>
 {{else if and (not $b.Worksheet.Balanced) (not .UnbalancedAllowed)}}<p class="hint">This doesn't balance, and the firm's settings don't allow signing it until it does.</p>
 {{else}}<form method="post" action="/trust/bank/{{$b.Account.ID}}/signoff" class="grid">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">

@@ -313,8 +313,9 @@ func (s *Service) personName(ctx context.Context, who domain.Principal) string {
 
 // SignReconciliation signs one stored reconciliation (PRD 7.7): the worksheet on its
 // statement date with its statement balance is frozen with the period's match groups,
-// and the report PDF is saved. A reconciliation that doesn't balance needs an
-// explanation, and is refused when trust.recon_allow_unbalanced_signoff is off.
+// and the report PDF is saved. Every imported bank line in the period must be matched.
+// A reconciliation that doesn't balance needs an explanation, and is refused when
+// trust.recon_allow_unbalanced_signoff is off.
 func (s *Service) SignReconciliation(ctx context.Context, who domain.Principal, id domain.ID, in SignoffInput, key string) (Signoff, error) {
 	if err := s.allowRead(ctx, who); err != nil {
 		return Signoff{}, err
@@ -443,6 +444,9 @@ func (s *Service) signOne(ctx context.Context, who domain.Principal, r Reconcili
 	bal := r.StatementBalanceCents
 	ws, err := s.buildWorksheet(ctx, b, r.StatementOn, &bal)
 	if err != nil {
+		return Signoff{}, err
+	}
+	if err := unresolvedImportedLines(ws); err != nil {
 		return Signoff{}, err
 	}
 	if !ws.Balanced {

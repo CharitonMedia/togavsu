@@ -90,6 +90,9 @@ func CoreEnv() []string {
 	if domain := strings.TrimSpace(os.Getenv("TOGAVSU_DOMAIN")); domain != "" {
 		env = append(env, "TOGAVSU_DOMAIN="+domain)
 	}
+	if port := strings.TrimSpace(os.Getenv("TOGAVSU_HTTPS_PORT")); port != "" {
+		env = append(env, "TOGAVSU_HTTPS_PORT="+port)
+	}
 	return env
 }
 

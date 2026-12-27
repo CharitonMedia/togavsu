@@ -59,7 +59,7 @@ http:// {
 		respond "ok" 200
 	}
 	handle {
-		redir https://{host}{uri} 308
+		redir https://{host}{$TOGAVSU_HTTPS_SUFFIX}{uri} 308
 	}
 }
 
