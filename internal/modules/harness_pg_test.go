@@ -204,7 +204,7 @@ func (e *env) service(t *testing.T, now func() time.Time, configure ...func(*mod
 
 func (e *env) user(name, email string, roles ...domain.Role) domain.Principal {
 	e.t.Helper()
-	u, err := e.app.Identity.CreateUser(e.ctx, identity.Caller{Principal: e.admin}, identity.NewUser{Name: name, Email: email, Password: "synthetic-password-" + email, Roles: roles})
+	u, err := e.app.Identity.CreateUser(e.ctx, identity.Caller{Principal: e.admin}, identity.NewUser{Name: name, Email: email, Password: "synthetic-password-" + name, Roles: roles})
 	if err != nil {
 		e.t.Fatal(err)
 	}

@@ -41,7 +41,8 @@ if (setupAddress.searchParams.has('code')) {
   history.replaceState(null, '', setupAddress.pathname + setupAddress.search + setupAddress.hash);
 }
 </script>
-<p>Name the firm and create the first administrator. Two-factor sign-in is offered next; you can skip it.</p>
+<p>Name the firm and create the first administrator. {{if .MFARequired}}Two-factor is required for administrators; you will set it up next.{{else}}Two-factor is optional; you can skip it after this step.{{end}}</p>
+<p>Use a password and backup passphrase of at least 12 characters. Avoid a repeated character, a common guess, or your email.</p>
 <form class="card" method="post" action="/setup">
 <p><label>Setup code<br><input name="setup_code" value="{{.Form.setup_code}}" required autocomplete="one-time-code" aria-describedby="setup-code-help"></label></p>
 <p id="setup-code-help">Open the setup link printed by the installer, or run <code>docker compose exec core /usr/local/bin/core setup-link</code> on the install computer to get it again.</p>
@@ -49,13 +50,13 @@ if (setupAddress.searchParams.has('code')) {
 <p><label>Time zone<br><input name="time_zone" required value="{{or .Form.time_zone "America/Chicago"}}"></label></p>
 <p><label>Your name<br><input name="admin_name" required value="{{.Form.admin_name}}"></label></p>
 <p><label>Email<br><input name="admin_email" type="email" required value="{{.Form.admin_email}}"></label></p>
-<p><label>Password<br><input name="password" type="password" required autocomplete="new-password"></label></p>
-<p><label>Backup passphrase<br><input name="backup_passphrase" type="password" required autocomplete="new-password"></label></p>
+<p><label>Password<br><input name="password" type="password" required autocomplete="new-password" minlength="12"></label></p>
+<p><label>Backup passphrase<br><input name="backup_passphrase" type="password" required autocomplete="new-password" minlength="12"></label></p>
 <p><button type="submit">Continue</button></p></form>
 {{template "bottom" .}}{{end}}
 
 {{define "enroll"}}{{template "top" .}}
-<p>Scan this code with your authenticator app, then enter the six-digit code it shows.{{if .Enroll.Optional}} Two-factor is optional; you can skip it and sign in with your password.{{end}}</p>
+<p>Scan this code with your authenticator app, then enter the six-digit code it shows.{{if .Enroll.Optional}} Two-factor is optional; you can skip it and sign in with your password.{{else}} Two-factor is required for this account.{{end}}</p>
 <div class="card qr">{{qr .Enroll.OTPAuthURI}}
 <p>Can't scan it? Enter this key in the app instead: <code>{{.Enroll.Secret}}</code></p></div>
 <form class="card" method="post" action="/setup/confirm"><input type="hidden" name="enrollment_token" value="{{.Enroll.EnrollmentToken}}">
@@ -75,8 +76,27 @@ if (setupAddress.searchParams.has('code')) {
 <form class="card" method="post" action="/login">
 <p><label>{{if .Demo}}Username{{else}}Email{{end}}<br><input name="email" type="{{if .Demo}}text{{else}}email{{end}}" required value="{{.Form.email}}" autocomplete="username"></label></p>
 <p><label>{{if .PasswordOptional}}Password (optional on this install){{else}}Password{{end}}<br><input name="password" type="password"{{if not .PasswordOptional}} required{{end}} autocomplete="current-password"></label></p>
-<p><button type="submit">Sign in</button></p></form>{{if .Demo}}
+<p><button type="submit">Sign in</button></p></form>
+<p><a href="/recover">Forgot your password?</a></p>{{if .Demo}}
 <div class="card" aria-label="Demo roles"><p>{{.DemoRolesPrompt}}</p>{{range .DemoRoles}}<form method="post" action="/demo/sign-in/{{.}}" style="display:inline"><button type="submit">{{.}}</button></form>{{end}}</div>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "recover"}}{{template "top" .}}
+<p>Enter the email for your account. If that email has an account, reset instructions were sent when mail is available. If you do not receive a message, ask an administrator.</p>
+{{if .Form.sent}}<p role="status">If that email has an account, reset instructions were sent when mail is available. If you do not receive a message, ask an administrator.</p>{{end}}
+<form class="card" method="post" action="/recover">
+<p><label>Email<br><input name="email" type="email" required value="{{.Form.email}}" autocomplete="username"></label></p>
+<p><button type="submit">Send reset instructions</button></p></form>
+<p><a href="/recover/confirm">I have a reset token</a> · <a href="/login">Back to sign in</a></p>
+{{template "bottom" .}}{{end}}
+
+{{define "recover_confirm"}}{{template "top" .}}
+<p>Enter the reset token from your email and choose a new password of at least 12 characters.</p>
+<form class="card" method="post" action="/recover/confirm">
+<p><label>Reset token<br><input name="token" required value="{{.Form.token}}" autocomplete="one-time-code"></label></p>
+<p><label>New password<br><input name="new_password" type="password" required autocomplete="new-password" minlength="12"></label></p>
+<p><button type="submit">Set new password</button></p></form>
+<p><a href="/login">Back to sign in</a></p>
 {{template "bottom" .}}{{end}}
 
 {{define "totp"}}{{template "top" .}}
@@ -87,16 +107,17 @@ if (setupAddress.searchParams.has('code')) {
 {{template "bottom" .}}{{end}}
 
 {{define "portal_security"}}{{template "top" .}}
-<p>Change the password you use to sign in to the client portal. Two-factor is optional.</p>
+{{if .MustChangePassword}}<p>Change your password before continuing. This temporary password cannot open the rest of the portal.</p>
+{{else}}<p>Change the password you use to sign in to the client portal. Two-factor is optional.</p>{{end}}
 <form class="card" method="post" action="/portal/security"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <p><label>Current password<br><input name="current_password" type="password" required autocomplete="current-password"></label></p>
-<p><label>New password<br><input name="new_password" type="password" required autocomplete="new-password"></label></p>
-<p><label>Confirm new password<br><input name="confirm_password" type="password" required autocomplete="new-password"></label></p>
-<p><button type="submit">Change password</button> <a href="/portal">Back to portal</a></p></form>
+<p><label>New password<br><input name="new_password" type="password" required autocomplete="new-password" minlength="12"></label></p>
+<p><label>Confirm new password<br><input name="confirm_password" type="password" required autocomplete="new-password" minlength="12"></label></p>
+<p><button type="submit">Change password</button>{{if not .MustChangePassword}} <a href="/portal">Back to portal</a>{{end}}</p></form>
 {{if .Codes}}<section class="card" id="recovery-codes"><h2>Your new recovery codes</h2>
 <p>Save these somewhere safe; they are shown only once.</p>
 <ul>{{range .Codes}}<li><code>{{.}}</code></li>{{end}}</ul></section>{{end}}
-{{if .Enroll.EnrollmentToken}}<section class="card" id="totp-reset"><h2>Finish setting up two-factor</h2>
+{{if not .MustChangePassword}}{{if .Enroll.EnrollmentToken}}<section class="card" id="totp-reset"><h2>Finish setting up two-factor</h2>
 <p>Scan this code with your authenticator app, then enter the 6-digit code it shows.</p>
 <div class="qr">{{qr .Enroll.OTPAuthURI}}</div>
 <p>Can't scan it? Enter this key instead: <code>{{.Enroll.Secret}}</code></p>
@@ -110,7 +131,7 @@ if (setupAddress.searchParams.has('code')) {
 {{if eq .Form.totp_on "1"}}<p>Two-factor is on. Set it up again to move it to a new authenticator.</p>{{else}}<p>Two-factor is optional. Turn it on to require an authenticator code at sign-in.</p>{{end}}
 <form method="post" action="/portal/security/totp"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <p><label>Password<br><input name="password" type="password" required autocomplete="current-password"></label></p>
-<p><button type="submit">{{if eq .Form.totp_on "1"}}Replace authenticator{{else}}Set up two-factor{{end}}</button></p></form></section>{{end}}
+<p><button type="submit">{{if eq .Form.totp_on "1"}}Replace authenticator{{else}}Set up two-factor{{end}}</button></p></form></section>{{end}}{{end}}
 <form class="card" method="post" action="/portal/sign-out"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <p><button type="submit">Sign out</button></p></form>
 {{template "bottom" .}}{{end}}
@@ -149,22 +170,24 @@ func tabLabel(tab string) string {
 }
 
 type view struct {
-	Title            string
-	Error            string
-	Nav              bool
-	CSRF             string
-	Form             map[string]string
-	Enroll           identity.Enrollment
-	Codes            []string
-	Token            string
-	Tabs             []string
-	Tab              string
-	Settings         []coreSettingRow
-	Demo             bool
-	DemoRoles        []string
-	DemoPrompt       string
-	DemoRolesPrompt  string
-	PasswordOptional bool
+	Title              string
+	Error              string
+	Nav                bool
+	CSRF               string
+	Form               map[string]string
+	Enroll             identity.Enrollment
+	Codes              []string
+	Token              string
+	Tabs               []string
+	Tab                string
+	Settings           []coreSettingRow
+	Demo               bool
+	DemoRoles          []string
+	DemoPrompt         string
+	DemoRolesPrompt    string
+	PasswordOptional   bool
+	MFARequired        bool
+	MustChangePassword bool
 	// Notice shows the restore notice on a signed-in page outside the shell.
 	Notice bool
 }
@@ -222,7 +245,17 @@ func (a *App) setupPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	render(w, http.StatusOK, "setup", view{Title: "Set up Togavsu", Form: map[string]string{"setup_code": r.URL.Query().Get("code")}})
+	render(w, http.StatusOK, "setup", a.setupView(r, "", map[string]string{"setup_code": r.URL.Query().Get("code")}))
+}
+
+func (a *App) setupView(r *http.Request, errText string, form map[string]string) view {
+	v := view{Title: "Set up Togavsu", Error: errText, Form: form}
+	if a.Settings != nil {
+		if on, err := a.Settings.Get(r.Context(), "security.totp_required.admin"); err == nil {
+			v.MFARequired = on == "true"
+		}
+	}
+	return v
 }
 
 func (a *App) setupPost(w http.ResponseWriter, r *http.Request) {
@@ -234,7 +267,7 @@ func (a *App) setupPost(w http.ResponseWriter, r *http.Request) {
 		if api, ok := err.(*domain.APIError); ok && api.Code == domain.CodeValidation {
 			form["setup_code"] = in.SetupCode
 		}
-		render(w, status(err), "setup", view{Title: "Set up Togavsu", Error: message(err), Form: form})
+		render(w, status(err), "setup", a.setupView(r, message(err), form))
 		return
 	}
 	render(w, http.StatusOK, "enroll", view{Title: "Turn on two-factor sign-in", Enroll: e})
@@ -332,6 +365,37 @@ func (a *App) totpPost(w http.ResponseWriter, r *http.Request) {
 	a.loginStep(w, r, res)
 }
 
+const publicResetNotice = "If that email has an account, reset instructions were sent when mail is available. If you do not receive a message, ask an administrator."
+
+func (a *App) recoverPage(w http.ResponseWriter, r *http.Request) {
+	render(w, http.StatusOK, "recover", view{Title: "Reset your password", Form: map[string]string{}})
+}
+
+func (a *App) recoverPost(w http.ResponseWriter, r *http.Request) {
+	email := r.FormValue("email")
+	if strings.TrimSpace(email) == "" {
+		if err := a.Identity.RequestPasswordReset(r.Context(), email); err != nil {
+			render(w, status(err), "recover", view{Title: "Reset your password", Error: message(err), Form: map[string]string{"email": email}})
+			return
+		}
+	}
+	a.enqueuePasswordReset(email)
+	render(w, http.StatusOK, "recover", view{Title: "Reset your password", Form: map[string]string{"sent": "1"}})
+}
+
+func (a *App) recoverConfirmPage(w http.ResponseWriter, r *http.Request) {
+	render(w, http.StatusOK, "recover_confirm", view{Title: "Set a new password", Form: map[string]string{}})
+}
+
+func (a *App) recoverConfirmPost(w http.ResponseWriter, r *http.Request) {
+	token, next := r.FormValue("token"), r.FormValue("new_password")
+	if err := a.Identity.ConfirmPasswordReset(r.Context(), token, next); err != nil {
+		render(w, status(err), "recover_confirm", view{Title: "Set a new password", Error: message(err), Form: map[string]string{"token": token}})
+		return
+	}
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
 func (a *App) logoutPage(w http.ResponseWriter, r *http.Request) {
 	if _, err := a.principal(r); err != nil {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -375,7 +439,13 @@ func (a *App) settingsView(r *http.Request, errText string) (view, error) {
 			})
 		}
 	}
-	return view{Title: "Settings", Nav: true, CSRF: csrfOf(r), Error: errText, Tabs: tabs, Tab: tab, Settings: rows, Notice: true}, nil
+	v := view{Title: "Settings", Nav: true, CSRF: csrfOf(r), Error: errText, Tabs: tabs, Tab: tab, Settings: rows, Notice: true}
+	if tab == settings.TabSecurity || tab == settings.TabMail {
+		if notice := a.adminTabNotice(r.Context(), tab); notice != "" {
+			v.Error = strings.TrimSpace(v.Error + " " + notice)
+		}
+	}
+	return v, nil
 }
 
 type coreSettingRow struct {
