@@ -950,6 +950,187 @@ func TestPGApplyTrustHTMLFormKeyWithNULByte(t *testing.T) {
 	}
 }
 
+func originMainApplyTrustBody(t *testing.T, raw []byte) json.RawMessage {
+	t.Helper()
+	posted := decodeMap(t, raw)
+	legacy := map[string]any{}
+	for k, v := range posted {
+		if k == "payments" || k == "applied_cents" || k == "trust_account_label" {
+			continue
+		}
+		legacy[k] = v
+	}
+	// origin/main paymentView cleared trust_account_id for operating payments,
+	// including apply-trust transfers, and never emitted trust_account_label.
+	legacy["trust_account_id"] = nil
+	stored, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := decodeMap(t, stored)
+	if saved["trust_account_id"] != nil {
+		t.Fatalf("origin/main-shaped body kept trust_account_id: %s", stored)
+	}
+	if _, ok := saved["trust_account_label"]; ok {
+		t.Fatalf("origin/main-shaped body kept trust_account_label: %s", stored)
+	}
+	if _, ok := saved["payments"]; ok {
+		t.Fatalf("origin/main-shaped body kept payments: %s", stored)
+	}
+	return stored
+}
+
+func requireTrustAccountString(t *testing.T, got map[string]any, field, wantID, wantLabel string, raw []byte) {
+	t.Helper()
+	if got[field] != wantID {
+		t.Fatalf("%s %v, want %s: %s", field, got[field], wantID, raw)
+	}
+	label, ok := got["trust_account_label"].(string)
+	if !ok || label == "" || label != wantLabel {
+		t.Fatalf("trust_account_label %#v, want non-null string %q: %s", got["trust_account_label"], wantLabel, raw)
+	}
+}
+
+func TestPGApplyTrustLegacyReplayRecoversOriginMainNullTrustAccount(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		split  bool
+		mutate func(*testing.T, *realTrust, domain.ID)
+	}{
+		{name: "active"},
+		{name: "deactivated", mutate: func(t *testing.T, r *realTrust, _ domain.ID) {
+			t.Helper()
+			off := false
+			if _, err := r.tr.UpdateAccount(r.ctx, r.admin, r.account, trust.AccountPatch{Active: &off}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "reversed", mutate: func(t *testing.T, r *realTrust, payID domain.ID) {
+			t.Helper()
+			if _, err := r.svc.ReversePayment(r.ctx, r.attorney, payID, "posted in error"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "refunded", mutate: func(t *testing.T, r *realTrust, payID domain.ID) {
+			t.Helper()
+			live, err := r.svc.payment(r.ctx, payID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			live.RefundedCents = 20_00
+			live.RefundState = RefundPartial
+			if err := r.svc.d.Store.Put(r.ctx, kindPayment, string(payID), live); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "split", split: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := realTrustFx(t)
+			a := newAPI(t, r.fx)
+			var inv Invoice
+			var client domain.ID
+			amount := 60_00
+			if tc.split {
+				m, c := r.matter("Origin/main split "+tc.name, "flat", 500_00, 0)
+				client = c
+				r.expense(m.ID, 40_00, 0)
+				inv = r.sent(m.ID)
+				r.deposit(m.ID, client, 540_00)
+				amount = 540_00
+			} else {
+				m, c := r.matter("Origin/main replay "+tc.name, "hourly", 0, 0)
+				client = c
+				r.logTime(r.attorney, m.ID, "2026-06-01", 20, nil)
+				inv = r.sent(m.ID)
+				r.depositOn(m.ID, client, r.account, 60_00)
+			}
+			body := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": amount}
+			code, raw, _ := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body)
+			if code != 200 {
+				t.Fatalf("seed apply: %d %s", code, raw)
+			}
+			posted := decodeMap(t, raw)
+			payID := domain.ID(posted["id"].(string))
+			live, err := r.svc.payment(r.ctx, payID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if live.TrustAccountID != r.account {
+				t.Fatalf("stored payment TrustAccountID %s, want %s", live.TrustAccountID, r.account)
+			}
+			if live.TrustEntryID.IsZero() {
+				t.Fatal("stored payment missing TrustEntryID")
+			}
+			legacy := originMainApplyTrustBody(t, raw)
+			saved := decodeMap(t, legacy)
+			req, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(req)
+			key := "a04-origin-main-null-" + tc.name
+			id := IdemID(r.attorney.UserID, r.attorney.TokenID, r.attorney.ModuleID, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", key)
+			if err := r.svc.d.Store.Put(r.ctx, kindIdem, id, idemRecord{Fingerprint: hex.EncodeToString(sum[:]), Status: http.StatusOK, Body: legacy}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.mutate != nil {
+				tc.mutate(t, r, payID)
+			}
+			live, err = r.svc.payment(r.ctx, payID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if live.TrustAccountID != r.account {
+				t.Fatalf("live payment lost TrustAccountID after mutation: %s", live.TrustAccountID)
+			}
+			label := r.svc.TrustAccountLabel(r.ctx, r.account)
+			if label == "" || label == string(r.account) {
+				t.Fatalf("trust account label %q", label)
+			}
+
+			before := r.ledgerRows()
+			code, raw, hdr := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body, "Idempotency-Key", key)
+			if code != 200 || hdr.Get("Idempotent-Replay") != "true" {
+				t.Fatalf("origin/main replay: %d %s %v", code, raw, hdr)
+			}
+			if r.ledgerRows() != before {
+				t.Fatalf("origin/main replay wrote %d extra ledger rows", r.ledgerRows()-before)
+			}
+			got := decodeMap(t, raw)
+			loadContract(t).check(t, "ApplyTrustResult", got)
+			requireTrustAccountString(t, got, "trust_account_id", string(r.account), label, raw)
+			pays, _ := got["payments"].([]any)
+			wantPays := 1
+			if tc.split {
+				wantPays = 2
+			}
+			if len(pays) != wantPays {
+				t.Fatalf("replay payments: %s", raw)
+			}
+			primary, _ := pays[0].(map[string]any)
+			requireTrustAccountString(t, primary, "trust_account_id", string(r.account), label, raw)
+			for _, field := range []string{"status", "refunded_cents", "refund_state", "reversed_at", "reverse_reason", "reversal_entry_id", "amount_cents", "notes"} {
+				if _, ok := saved[field]; !ok && field == "notes" {
+					continue
+				}
+				if fmt.Sprint(got[field]) != fmt.Sprint(saved[field]) {
+					t.Fatalf("replay changed saved %s: got %#v want %#v body %s", field, got[field], saved[field], raw)
+				}
+				if fmt.Sprint(primary[field]) != fmt.Sprint(saved[field]) {
+					t.Fatalf("payments[0] changed saved %s: got %#v want %#v body %s", field, primary[field], saved[field], raw)
+				}
+			}
+			if got["status"] != PayCompleted {
+				t.Fatalf("replay status %v, want saved completed: %s", got["status"], raw)
+			}
+			if tc.split && got["applied_cents"] != float64(540_00) {
+				t.Fatalf("split replay applied_cents: %s", raw)
+			}
+		})
+	}
+}
+
 func TestPGFindHashedIdemBinaryKeyParityWithMemory(t *testing.T) {
 	r := realTrustFx(t)
 	mem := NewMemory()
