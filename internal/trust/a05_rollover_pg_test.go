@@ -275,14 +275,13 @@ func TestPGA05RolloverYieldsToPracticeWriter(t *testing.T) {
 	}
 }
 
-func BenchmarkA05SameDayRefresh(b *testing.B) {
+func TestA05SameDayRefresh(t *testing.T) {
 	now := time.Now()
 	s := &Service{now: time.Now, checkedFrom: now, checkedUntil: now.Add(time.Hour)}
 	ctx := context.Background()
-	b.ReportAllocs()
-	for b.Loop() {
+	for range 1000 {
 		if err := s.RefreshBalances(ctx); err != nil {
-			b.Fatal(err)
+			t.Fatal(err)
 		}
 	}
 }

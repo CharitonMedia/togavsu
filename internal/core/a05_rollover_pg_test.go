@@ -318,3 +318,128 @@ func queuedClose(t *testing.T, f *fin, matter string, advance func()) {
 		t.Fatal("close blocked with one PostgreSQL connection")
 	}
 }
+
+// Reversing a leftover future withdrawal must restore At a Glance, close preview,
+// the SQL cache, and live balances on the same firm day.
+func TestA05ReversedFutureDebitRestoresGlance(t *testing.T) {
+	june15 := time.Date(2026, 6, 16, 4, 59, 0, 0, time.UTC) // 23:59 America/Chicago on June 15
+	var clock atomic.Int64
+	clock.Store(june15.Unix())
+	f := newFin(t, func(c *Config) { c.Now = func() time.Time { return time.Unix(clock.Load(), 0).UTC() } })
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/firm.time_zone", map[string]any{"value": "America/Chicago"})
+	matter, client := f.matter("Restored future debit", "future.debit@client.example", nil)
+	f.post(f.staff, matter, client, "deposit", 200_00)
+
+	id, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	stamp := june15.UnixMicro()
+	if _, err := f.app.Pool.Exec(`INSERT INTO trust_ledger (id,created_at,updated_at,created_by,trust_account_id,client_id,matter_id,entry_type,amount_cents,method,description)
+ VALUES ($1,$2,$2,$3,$4,$5,$6,'withdrawal',-5000,'check','Leftover June 16 withdrawal')`, id, stamp, f.adminID, f.account, client, matter); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Pool.Exec(`INSERT INTO trust_ledger_details (id,created_at,created_by,ledger_id,check_number,effective_on,invoice_id)
+ VALUES ($1,$2,$3,$1,'1001','2026-06-16','')`, id, stamp, f.adminID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.Trust.RebuildBalances(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	copies := func(want int64) {
+		t.Helper()
+		var got int64
+		if err := f.app.Pool.QueryRow("SELECT balance_cents FROM trust_balance_cache WHERE matter_id=$1", matter).Scan(&got); err != nil || got != want {
+			t.Fatalf("SQL cache %d, want %d: %v", got, want, err)
+		}
+	}
+	balances := func(want int64) {
+		t.Helper()
+		data := items(t, f.atty.must(http.StatusOK, "GET", "/api/v1/trust/balances?matter_id="+matter, nil))
+		var got int64
+		for _, r := range data {
+			if r["matter_id"] == matter {
+				got = int64(r["balance_cents"].(float64))
+			}
+		}
+		if got != want {
+			t.Fatalf("balances %v, want %d", data, want)
+		}
+	}
+	glance := func(want int64) {
+		t.Helper()
+		v, err := f.app.Practice.GetMatter(ctx, domain.SystemPrincipal(), domain.ID(matter))
+		if err != nil || int64(v.Glance.TrustCents) != want {
+			t.Fatalf("At a Glance %v, want %d: %v", v.Glance, want, err)
+		}
+	}
+	preview := func(wantCents int64) {
+		t.Helper()
+		p := f.atty.must(http.StatusOK, "GET", "/api/v1/matters/"+matter+"/close-preview", nil)
+		shown := domain.Cents(wantCents).String()
+		if wantCents == 0 {
+			if strings.Contains(p.body, "nonzero_trust") {
+				t.Fatalf("close preview %s", p.body)
+			}
+			return
+		}
+		if !strings.Contains(p.body, "nonzero_trust") || !strings.Contains(p.body, shown) {
+			t.Fatalf("close preview want %s: %s", shown, p.body)
+		}
+	}
+
+	copies(15000)
+	balances(15000)
+	glance(15000)
+	preview(15000)
+	if err := f.app.Trust.VerifyBalances(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	f.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger/"+string(id)+"/reversals", map[string]any{"reason": "payment cancelled"})
+
+	copies(20000)
+	balances(20000)
+	glance(20000)
+	preview(20000)
+	if err := f.app.Trust.VerifyBalances(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := items(t, f.atty.must(http.StatusOK, "GET", "/api/v1/trust/balances?matter_id="+matter+"&to_date=2026-06-15", nil)); len(got) == 0 {
+		t.Fatal("dated June 15 balances missing")
+	} else {
+		var dated int64
+		for _, r := range got {
+			if r["matter_id"] == matter {
+				dated = int64(r["balance_cents"].(float64))
+			}
+		}
+		if dated != 20000 {
+			t.Fatalf("June 15 dated balances %d, want 20000", dated)
+		}
+	}
+	if got := items(t, f.atty.must(http.StatusOK, "GET", "/api/v1/trust/balances?matter_id="+matter+"&to_date=2026-06-16", nil)); len(got) == 0 {
+		t.Fatal("dated June 16 balances missing")
+	} else {
+		var dated int64
+		for _, r := range got {
+			if r["matter_id"] == matter {
+				dated = int64(r["balance_cents"].(float64))
+			}
+		}
+		if dated != 20000 {
+			t.Fatalf("June 16 dated balances %d, want 20000", dated)
+		}
+	}
+
+	clock.Store(time.Date(2026, 6, 16, 5, 0, 0, 0, time.UTC).Unix())
+	copies(20000)
+	balances(20000)
+	glance(20000)
+	preview(20000)
+	if err := f.app.Trust.VerifyBalances(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
