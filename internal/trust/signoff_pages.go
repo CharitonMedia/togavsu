@@ -36,10 +36,10 @@ type signoffScreen struct {
 	// CurrentChanged is set when this live signed version's frozen figures or
 	// matches no longer agree with the current worksheet.
 	CurrentChanged bool
-	// WorksheetHref is the worksheet for this date. A live signed version keeps
-	// its typed statement balance when no imported statement for the date supplies
-	// one. A reopened historical version links to the current worksheet without
-	// injecting that version's old typed balance.
+	// WorksheetHref is the worksheet for this date. Signed records use a date-only
+	// link so the worksheet resolves the current balance when it is opened. An
+	// unsigned reconciliation may still carry its saved typed balance when no
+	// imported statement for the date supplies one.
 	WorksheetHref string
 }
 
@@ -150,8 +150,7 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	q := url.Values{"end": {rec.StatementOn}}
-	historical := sv.Signoff != nil && sv.Signoff.Reopened
-	if !historical {
+	if sv.Signoff == nil {
 		imported, err := h.Svc.importedStatementBalance(ctx, rec.TrustAccountID, rec.StatementOn)
 		if err != nil {
 			h.fail(w, r, err)

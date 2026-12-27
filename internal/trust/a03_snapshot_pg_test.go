@@ -704,3 +704,63 @@ func TestPGA03TypedOverrideOverExistingImportStaysUntilCorrected(t *testing.T) {
 		t.Fatalf("downloaded signed PDF changed after corrected statement %d %s", code, hdr.Get("Content-Type"))
 	}
 }
+
+// A signed page left open before a later import must not keep a typed
+// statement_balance on Worksheet for this date. Opening that already-extracted
+// link after a corrected $345.20 statement has to resolve the current balance.
+func TestPGA03OpenSignedPageWorksheetLinkResolvesBalanceAfterImport(t *testing.T) {
+	e := newEnv(t)
+	e.withReports()
+	dep := e.in(TypeDeposit, a03SignedCents)
+	dep.Description, dep.EffectiveOn, dep.Method, dep.CheckNumber = "Synthetic retainer", a03DepositOn, "ach", ""
+	e.post(e.staff, dep)
+	file := ofxFileNoLedgerBalance(a03End, ofxLine{"A03-OPEN", a03DepositOn, "360.25", "Synthetic retainer", ""})
+	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "a03-open.ofx", ContentBase64: base64.StdEncoding.EncodeToString(file)}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+	signedPath := a03HTTPSignTyped(t, attorney, e.account, a03End, "360.25")
+	code, signedPage, _ := attorney.do("GET", signedPath, nil)
+	if code != http.StatusOK || !strings.Contains(string(signedPage), "Signed, version 1") || !strings.Contains(string(signedPage), "360.25") {
+		t.Fatalf("signed page after typed $360.25 %d %s", code, signedPage)
+	}
+
+	link := a03PageLink(t, signedPage, "Worksheet for this date")
+	if strings.Contains(link, "statement_balance") {
+		t.Fatalf("signed Worksheet for this date still embeds a statement balance: %s", link)
+	}
+
+	code, wsPage, _ := attorney.do("GET", link, nil)
+	text := string(wsPage)
+	if code != http.StatusOK {
+		t.Fatalf("worksheet for this date before import %d %s", code, wsPage)
+	}
+	if strings.Contains(text, "No statement balance for this date") {
+		t.Fatalf("date-only worksheet link lost the signed typed $360.25: %s", wsPage)
+	}
+	if strings.Contains(text, "Review required") {
+		t.Fatalf("unchanged signed worksheet falsely requires review: %s", wsPage)
+	}
+	if !strings.Contains(text, "360.25") || !strings.Contains(text, "Signed by Avery Attorney, version 1") {
+		t.Fatalf("date-only worksheet link did not keep the signed $360.25 state: %s", wsPage)
+	}
+
+	corrected := ofxFile(a03End, "345.20", ofxLine{"A03-OPEN", a03DepositOn, "360.25", "Synthetic retainer", ""})
+	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "a03-open-corrected.ofx", ContentBase64: base64.StdEncoding.EncodeToString(corrected)}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stalePage, _ := attorney.do("GET", link, nil)
+	staleText := string(stalePage)
+	if code != http.StatusOK {
+		t.Fatalf("already-open Worksheet for this date after corrected import %d %s", code, stalePage)
+	}
+	if !strings.Contains(staleText, "345.20") {
+		t.Fatalf("already-open worksheet link did not resolve the corrected $345.20 balance: %s", stalePage)
+	}
+	if !strings.Contains(staleText, "Review required") {
+		t.Fatalf("already-open worksheet link did not require review after the corrected import: %s", stalePage)
+	}
+}
