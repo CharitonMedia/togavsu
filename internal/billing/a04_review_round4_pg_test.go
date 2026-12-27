@@ -768,3 +768,207 @@ func TestPGApplyTrustLegacySplitReplayKeepsSiblingSnapshotAfterReverseOrRefund(t
 		})
 	}
 }
+
+func TestPGApplyTrustAPIKeyWithRawFFByte(t *testing.T) {
+	r := realTrustFx(t)
+	a := newAPI(t, r.fx)
+	m, client := r.matter("API key raw 0xff", "hourly", 0, 0)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 20, nil)
+	inv := r.sent(m.ID)
+	r.depositOn(m.ID, client, r.account, 200_00)
+	body := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": 40_00}
+	key := "a04-api-\xff-fresh"
+	code, raw, hdr := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body, "Idempotency-Key", key)
+	if code != 200 {
+		t.Fatalf("fresh API key with 0xff: %d %s %v, want 200", code, raw, hdr)
+	}
+	if hdr.Get("Idempotent-Replay") == "true" {
+		t.Fatal("fresh API key with 0xff must not be a replay")
+	}
+
+	before := r.ledgerRows()
+	code, raw, hdr = a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body, "Idempotency-Key", key)
+	if code != 200 || hdr.Get("Idempotent-Replay") != "true" {
+		t.Fatalf("same-invoice replay of API key with 0xff: %d %s %v", code, raw, hdr)
+	}
+	if r.ledgerRows() != before {
+		t.Fatalf("same-invoice replay of API key with 0xff wrote %d ledger rows", r.ledgerRows()-before)
+	}
+
+	r.logTime(r.attorney, m.ID, "2026-06-02", 20, nil)
+	invB := r.sent(m.ID)
+	code, raw, hdr = a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(invB.ID)+"/apply-trust", body, "Idempotency-Key", key)
+	if code != 409 {
+		t.Fatalf("cross-invoice retry of API key with 0xff: %d %s %v, want 409", code, raw, hdr)
+	}
+	if r.ledgerRows() != before {
+		t.Fatalf("cross-invoice retry of API key with 0xff wrote %d ledger rows", r.ledgerRows()-before)
+	}
+
+	r.logTime(r.attorney, m.ID, "2026-06-03", 20, nil)
+	invA := r.sent(m.ID)
+	r.logTime(r.attorney, m.ID, "2026-06-04", 20, nil)
+	invC := r.sent(m.ID)
+	seedBody := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": 30_00}
+	code, raw, _ = a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(invA.ID)+"/apply-trust", seedBody)
+	if code != 200 {
+		t.Fatalf("seed apply A: %d %s", code, raw)
+	}
+	legacyKey := "a04-api-\xff-legacy"
+	storeLegacyAPIClaim(t, r, invA, seedBody, legacyKey, raw)
+	legacyBefore := r.ledgerRows()
+	code, raw, hdr = a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(invA.ID)+"/apply-trust", seedBody, "Idempotency-Key", legacyKey)
+	if code != 200 || hdr.Get("Idempotent-Replay") != "true" {
+		t.Fatalf("legacy API key with 0xff retry of invoice A: %d %s %v", code, raw, hdr)
+	}
+	code, raw, hdr = a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(invC.ID)+"/apply-trust", seedBody, "Idempotency-Key", legacyKey)
+	if code != 409 {
+		t.Fatalf("legacy API key with 0xff on invoice C: %d %s %v, want 409", code, raw, hdr)
+	}
+	if r.ledgerRows() != legacyBefore {
+		t.Fatalf("legacy API key with 0xff wrote %d ledger rows", r.ledgerRows()-legacyBefore)
+	}
+}
+
+func TestPGApplyTrustHTMLFormKeyWithNULByte(t *testing.T) {
+	r := realTrustFx(t)
+	a := newAPI(t, r.fx)
+	m, client := r.matter("HTML key NUL", "hourly", 0, 0)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 20, nil)
+	inv := r.sent(m.ID)
+	r.depositOn(m.ID, client, r.account, 200_00)
+	form := url.Values{
+		"funds":           {string(client) + "|" + string(r.account)},
+		"amount":          {"20.00"},
+		"idempotency_key": {"a04-html-\x00-fresh"},
+	}
+	if !strings.Contains(form.Encode(), "%00") {
+		t.Fatalf("HTML form key did not encode as %%00: %s", form.Encode())
+	}
+	code, loc := a.form(r.attorney, "/billing/invoices/"+string(inv.ID)+"/apply-trust", form, true)
+	if code != 303 || strings.Contains(loc, "error=") {
+		t.Fatalf("fresh HTML form key with %%00: %d %s, want 303 success", code, loc)
+	}
+
+	r.logTime(r.attorney, m.ID, "2026-06-02", 20, nil)
+	invA := r.sent(m.ID)
+	r.logTime(r.attorney, m.ID, "2026-06-03", 20, nil)
+	invB := r.sent(m.ID)
+	legacyKey := "a04-html-\x00-legacy"
+	htmlForm := url.Values{
+		"funds":           {string(client) + "|" + string(r.account)},
+		"amount":          {"15.00"},
+		"idempotency_key": {legacyKey},
+	}
+	code, loc = a.form(r.attorney, "/billing/invoices/"+string(invA.ID)+"/apply-trust", htmlForm, true)
+	if code != 303 || strings.Contains(loc, "error=") {
+		t.Fatalf("HTML seed apply A: %d %s", code, loc)
+	}
+	fields := map[string][]string{
+		"amount":          {"15.00"},
+		"funds":           {string(client) + "|" + string(r.account)},
+		"idempotency_key": {legacyKey},
+	}
+	sent, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlID := digest([]byte("form|" + string(r.attorney.UserID) + "|/billing/invoices/" + string(invA.ID) + "/apply-trust|" + legacyKey))
+	htmlBody, err := json.Marshal(map[string]domain.ID{"id": invA.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.d.Store.Put(r.ctx, kindIdem, htmlID, idemRecord{Fingerprint: digest(sent), Status: http.StatusSeeOther, Body: htmlBody}); err != nil {
+		t.Fatal(err)
+	}
+	newHTML := digest([]byte("form|" + string(r.attorney.UserID) + "|" + applyTrustHTMLScope + "|" + legacyKey))
+	if err := r.svc.d.Store.Delete(r.ctx, kindIdem, newHTML); err != nil {
+		t.Fatal(err)
+	}
+
+	htmlBefore := r.ledgerRows()
+	code, loc = a.form(r.attorney, "/billing/invoices/"+string(invA.ID)+"/apply-trust", htmlForm, true)
+	if code != 303 || strings.Contains(loc, "error=") || !strings.Contains(loc, "Already+saved") && !strings.Contains(loc, "Already%20saved") {
+		t.Fatalf("legacy HTML key with \\x00 retry of invoice A: %d %s, want 303 already-saved notice", code, loc)
+	}
+	code, loc = a.form(r.attorney, "/billing/invoices/"+string(invB.ID)+"/apply-trust", htmlForm, true)
+	if code != 303 || !strings.Contains(loc, "error=") {
+		t.Fatalf("legacy HTML key with \\x00 on invoice B: %d %s, want 303 conflict", code, loc)
+	}
+	if !strings.Contains(loc, "already+sent+with+other+details") && !strings.Contains(loc, "already%20sent%20with%20other%20details") {
+		t.Fatalf("legacy HTML key with \\x00 on invoice B missing conflict message: %s", loc)
+	}
+	if r.ledgerRows() != htmlBefore {
+		t.Fatalf("legacy HTML key with \\x00 wrote %d ledger rows", r.ledgerRows()-htmlBefore)
+	}
+}
+
+func TestPGFindHashedIdemBinaryKeyParityWithMemory(t *testing.T) {
+	r := realTrustFx(t)
+	mem := NewMemory()
+	pg := NewPostgres(r.pool)
+	invA, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	invB, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	utf8ID := domain.ID("inv-café-测试")
+	for _, st := range []Store{mem, pg} {
+		for _, id := range []domain.ID{invA, invB, utf8ID} {
+			inv := Invoice{Status: StatusSent, DueOn: "2026-06-30"}
+			inv.ID = id
+			inv.Number = "PARITY-" + string(id)
+			inv.IssuedOn = "2026-06-01"
+			if err := st.Put(r.ctx, kindInvoice, string(id), inv); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	cases := []struct {
+		name, prefix, suffix, skip, match string
+	}{
+		{"nul-in-suffix", "form|user|/billing/invoices/", "/apply-trust|a04-\x00-key", string(invB), string(invA)},
+		{"ff-in-suffix", "user|token|POST|/api/v1/invoices/", "/apply-trust|a04-\xff-key", string(invB), string(invA)},
+		{"nul-and-ff", "pre\x00fix", "suf\xffix", string(invB), string(invA)},
+		{"empty-prefix", "", "/apply-trust|empty-prefix", string(invB), string(invA)},
+		{"empty-suffix", "form|user|/billing/invoices/", "", string(invB), string(invA)},
+		{"utf8-invoice", "pre\xff", "suf\x00", string(invB), string(utf8ID)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id := digest([]byte(tc.prefix + tc.match + tc.suffix))
+			body := []byte(`{"fingerprint":"parity-` + tc.name + `","status":200,"body":{"ok":true}}`)
+			for _, st := range []Store{mem, pg} {
+				if err := st.Put(r.ctx, kindIdem, id, json.RawMessage(body)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			memID, memBody, memFound, memErr := mem.FindHashedIdem(r.ctx, tc.prefix, tc.suffix, tc.skip)
+			pgID, pgBody, pgFound, pgErr := pg.FindHashedIdem(r.ctx, tc.prefix, tc.suffix, tc.skip)
+			if memErr != nil {
+				t.Fatalf("memory lookup: %v", memErr)
+			}
+			if pgErr != nil {
+				t.Fatalf("postgres lookup: %v", pgErr)
+			}
+			if memFound != pgFound || memID != pgID || !bytes.Equal(memBody, pgBody) {
+				t.Fatalf("parity mismatch: memory found=%v id=%q body=%q; postgres found=%v id=%q body=%q",
+					memFound, memID, memBody, pgFound, pgID, pgBody)
+			}
+			if !pgFound || pgID != id {
+				t.Fatalf("postgres lookup found=%v id=%q, want %q", pgFound, pgID, id)
+			}
+			missID, missBody, missFound, missErr := pg.FindHashedIdem(r.ctx, tc.prefix, tc.suffix, tc.match)
+			if missErr != nil {
+				t.Fatal(missErr)
+			}
+			if tc.match != string(utf8ID) && (missFound || missID != "" || len(missBody) != 0) {
+				t.Fatalf("skipping the matching invoice returned id=%q body=%d found=%v", missID, len(missBody), missFound)
+			}
+		})
+	}
+}

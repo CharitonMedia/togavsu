@@ -229,13 +229,14 @@ func (m *Memory) Find(_ context.Context, kind string, w Where) ([][]byte, []stri
 }
 
 // legacyApplyTrustIdemSQL joins each invoice id to the idempotency primary key
-// hashed from prefix+invoiceID+suffix. Postgres sha256 needs no extension, and
-// the join reads at most one idempotency body.
+// hashed from prefix+invoiceID+suffix. Prefix and suffix bind as bytea so the
+// hash matches Go's original bytes, including 0x00 and 0xff. Postgres sha256
+// needs no extension, and the join reads at most one idempotency body.
 const legacyApplyTrustIdemSQL = `SELECT idem.id, idem.body
 FROM billing_records inv
 JOIN billing_records idem
   ON idem.kind = $1
- AND idem.id = encode(sha256(convert_to($2 || inv.id || $3, 'UTF8')), 'hex')
+ AND idem.id = encode(sha256($2::bytea || convert_to(inv.id, 'UTF8') || $3::bytea), 'hex')
 WHERE inv.kind = $4
   AND inv.id <> $5
 LIMIT 1`
@@ -244,7 +245,7 @@ LIMIT 1`
 // invoice id in SQL and joining billing_records on (kind, id).
 func (p *Postgres) FindHashedIdem(ctx context.Context, prefix, suffix, skipInvoice string) (string, []byte, bool, error) {
 	var id, body string
-	err := audit.Conn(ctx, p.pool).QueryRowContext(ctx, legacyApplyTrustIdemSQL, kindIdem, prefix, suffix, kindInvoice, skipInvoice).Scan(&id, &body)
+	err := audit.Conn(ctx, p.pool).QueryRowContext(ctx, legacyApplyTrustIdemSQL, kindIdem, []byte(prefix), []byte(suffix), kindInvoice, skipInvoice).Scan(&id, &body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil, false, nil
 	}
