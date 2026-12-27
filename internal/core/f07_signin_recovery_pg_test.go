@@ -1,11 +1,15 @@
 package core
 
 import (
+	"context"
 	"crypto/ed25519"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -305,6 +309,112 @@ func TestPGF07RecoveryPublicTimingAndErrors(t *testing.T) {
 	failKnown := anon.do("POST", "/recover", url.Values{"email": {"nia@firm.example"}})
 	if failUnknown.code != http.StatusOK || failKnown.code != http.StatusOK || failUnknown.body != failKnown.body {
 		t.Fatalf("failed delivery changed HTML recovery: unknown %d %s known %d %s", failUnknown.code, failUnknown.body, failKnown.code, failKnown.body)
+	}
+}
+
+func TestPGF07CloseDuringSilentRecoveryMail(t *testing.T) {
+	dsn := testDSN(t)
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(app.Handler())
+	closed := false
+	t.Cleanup(func() {
+		srv.Close()
+		if !closed {
+			_ = app.Close()
+		}
+	})
+	admin := firstRun(t, srv.URL)
+	_, _ = enrollUser(t, app, srv.URL, admin, "Nia Staff", "nia@firm.example", domain.RoleStaff)
+	anon := newClient(t, srv.URL)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := make(chan struct{}, 1)
+	var mu sync.Mutex
+	var held []net.Conn
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			held = append(held, c) // never greets, never reads
+			mu.Unlock()
+			select {
+			case accepted <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range held {
+			_ = c.Close()
+		}
+	})
+
+	port := ln.Addr().(*net.TCPAddr).Port
+	for k, v := range map[string]any{
+		"mail.smtp_host": "127.0.0.1", "mail.smtp_port": port, "mail.smtp_from": "system@firm.example",
+		"mail.smtp_starttls": false, "mail.smtp_timeout_seconds": 600,
+	} {
+		admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
+	}
+
+	anon.must(http.StatusAccepted, "POST", "/api/v1/auth/password-resets", map[string]any{"email": "nia@firm.example"})
+	select {
+	case <-accepted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("recovery never connected to the silent mail server")
+	}
+
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- app.Close() }()
+	select {
+	case err := <-done:
+		closed = true
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close waited on a recovery send to a mail server that never greets")
+	}
+	if took := time.Since(start); took >= 2*time.Second {
+		t.Fatalf("Close took %v with a stalled recovery send", took)
+	}
+}
+
+func TestPGF07AdminMailPortRange(t *testing.T) {
+	app, srv := start(t, testDSN(t))
+	admin := firstRun(t, srv.URL)
+	admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.smtp_host", map[string]any{"value": "127.0.0.1"})
+	admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.smtp_from", map[string]any{"value": "system@firm.example"})
+	admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.smtp_port", map[string]any{"value": 587})
+
+	assertMail := func(port, want string) {
+		t.Helper()
+		if _, err := app.Pool.Exec(`UPDATE settings SET value = $1 WHERE key = 'mail.smtp_port'`, port); err != nil {
+			t.Fatal(err)
+		}
+		page := admin.must(http.StatusOK, "GET", "/admin?tab=notifications_mail", nil)
+		if !strings.Contains(page.body, want) {
+			t.Fatalf("port %s: want %q in %s", port, want, page.body)
+		}
+	}
+	for _, port := range []string{"0", "-1", "65536"} {
+		assertMail(port, "Password reset mail cannot be sent")
+	}
+	for _, port := range []string{"1", "587", "65535"} {
+		assertMail(port, "Password reset mail can be sent")
 	}
 }
 

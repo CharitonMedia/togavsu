@@ -549,7 +549,7 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email string) error 
 	if s.mail == nil {
 		return nil
 	}
-	return s.mail.SendPasswordReset(user.Email, token)
+	return s.mail.SendPasswordReset(ctx, user.Email, token)
 }
 
 // ConfirmPasswordReset sets a new password and revokes sessions.

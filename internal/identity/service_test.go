@@ -31,7 +31,7 @@ type box struct {
 
 type mailer struct{ token, email string }
 
-func (m *mailer) SendPasswordReset(email, token string) error {
+func (m *mailer) SendPasswordReset(ctx context.Context, email, token string) error {
 	m.email = email
 	m.token = token
 	return nil

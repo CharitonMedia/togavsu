@@ -54,7 +54,11 @@ func (a *App) enqueuePasswordReset(email string) {
 		return
 	}
 	spawn(&a.recoveryWG, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), a.recoveryTimeout())
+		parent := a.recoveryCtx
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, cancel := context.WithTimeout(parent, a.recoveryTimeout())
 		defer cancel()
 		if err := a.Identity.RequestPasswordReset(ctx, email); err != nil {
 			log.Printf("core: password reset request did not complete")

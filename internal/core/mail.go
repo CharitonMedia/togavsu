@@ -560,7 +560,7 @@ func (m smtpMailer) Send(ctx context.Context, msg billing.Message) error {
 	if host == "" || from == "" {
 		return errMailNotConfigured
 	}
-	if _, err := strconv.Atoi(port); err != nil {
+	if !smtpPortOK(port) {
 		return errMailNotConfigured
 	}
 	if len(msg.To) == 0 {
@@ -681,8 +681,7 @@ func (m *systemMailer) Configured(ctx context.Context) error {
 	host, _ := m.Settings.Get(ctx, "mail.smtp_host")
 	from, _ := m.Settings.Get(ctx, "mail.smtp_from")
 	port, _ := m.Settings.Get(ctx, "mail.smtp_port")
-	_, err = strconv.Atoi(port)
-	if host == "" || from == "" || err != nil {
+	if host == "" || from == "" || !smtpPortOK(port) {
 		return domain.Conflict(errMailNotConfigured.Error())
 	}
 	if _, err := mail.ParseAddress(from); err != nil {
@@ -701,4 +700,19 @@ func (m *systemMailer) Configured(ctx context.Context) error {
 		return domain.Conflict(errMailNotConfigured.Error())
 	}
 	return nil
+}
+
+// smtpPortOK reports whether port is inside the mail.smtp_port range.
+func smtpPortOK(port string) bool {
+	n, err := strconv.Atoi(port)
+	if err != nil {
+		return false
+	}
+	for _, def := range settings.Definitions() {
+		if def.Key != "mail.smtp_port" {
+			continue
+		}
+		return int64(n) >= def.Min && int64(n) <= def.Max
+	}
+	return false
 }

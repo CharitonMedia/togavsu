@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -128,7 +129,7 @@ type SessionView struct {
 
 // ResetMailer receives a password-reset token. Production mail is a later package.
 type ResetMailer interface {
-	SendPasswordReset(email, token string) error
+	SendPasswordReset(ctx context.Context, email, token string) error
 }
 
 // SessionCookie describes the cookie for a session token.

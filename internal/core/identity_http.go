@@ -552,9 +552,12 @@ type resetMailer struct {
 	note *recoveryMailStatus
 }
 
-func (m resetMailer) SendPasswordReset(email, token string) error {
-	// smtpMailer bounds the send with mail.smtp_timeout_seconds.
-	err := m.mail.Send(context.Background(), billing.Message{
+func (m resetMailer) SendPasswordReset(ctx context.Context, email, token string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// smtpMailer bounds the send with mail.smtp_timeout_seconds; Close cancels ctx.
+	err := m.mail.Send(ctx, billing.Message{
 		To:      []string{email},
 		Subject: "Reset your Togavsu password",
 		Text: "Someone asked to reset the password for this Togavsu account.\n\n" +

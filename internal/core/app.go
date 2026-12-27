@@ -156,6 +156,10 @@ type App struct {
 	recoveryMail *recoveryMailStatus
 	// recoveryWG tracks password-reset work that continues after the public response.
 	recoveryWG sync.WaitGroup
+	// recoveryCtx is canceled at the start of Close so a stalled reset send cannot
+	// hold shutdown for the SMTP timeout.
+	recoveryCtx    context.Context
+	recoveryCancel context.CancelFunc
 	// supervisorMailOutbox is Config.SupervisorMailOutbox (resolved), drained by DeliverMail.
 	supervisorMailOutbox string
 
@@ -449,9 +453,11 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(fmt.Errorf("core: practice load: %w", err))
 	}
+	recoveryCtx, recoveryCancel := context.WithCancel(context.Background())
 	app := &App{setupKey: append([]byte(nil), cfg.Key...), installKey: installKey, now: now, domainName: cfg.Domain,
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users, pasuTLSRoots: cfg.PasuTLSRoots,
 		pasuBots: newPasuBotRuntime(), recoveryMail: recoveryMail,
+		recoveryCtx: recoveryCtx, recoveryCancel: recoveryCancel,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store,
 	}
 	reg.OnChange = func(ctx context.Context, c settings.Change) {
@@ -816,6 +822,11 @@ func (a *App) WaitRestores(ctx context.Context) {
 }
 
 func (a *App) Close() error {
+	// Cancel in-flight password-reset work first so a relay that accepts TCP and
+	// never greets cannot hold Close for mail.smtp_timeout_seconds.
+	if a.recoveryCancel != nil {
+		a.recoveryCancel()
+	}
 	// A restore waiting on its countdown is dropped, not started: nothing resumes it.
 	if a.backups != nil {
 		a.backups.sched.close()
