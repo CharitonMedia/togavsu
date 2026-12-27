@@ -183,14 +183,89 @@ func formatSheetNumber(raw, format string) string {
 	if _, err := strconv.ParseFloat(raw, floatBits); err != nil {
 		return raw
 	}
+	plain := expandSheetDecimal(raw)
 	decimals := currencyFormatDecimals(visible)
-	if storedFractionalDigits(raw) > decimals {
-		if strings.HasPrefix(strings.TrimSpace(raw), "$") {
+	if storedFractionalDigits(plain) > decimals {
+		if strings.HasPrefix(strings.TrimSpace(plain), "$") {
+			return plain
+		}
+		return "$" + plain
+	}
+	return "$" + formatStoredCurrency(plain, decimals)
+}
+
+// expandSheetDecimal rewrites a stored XLSX number, including scientific notation
+// such as 2.30E+2, as an exact plain decimal before currency formatting.
+func expandSheetDecimal(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return raw
+	}
+	neg := false
+	switch s[zero] {
+	case '-':
+		neg = true
+		s = s[one:]
+	case '+':
+		s = s[one:]
+	}
+	mant, exp := s, zero
+	if i := strings.IndexAny(s, "eE"); i >= zero {
+		n, err := strconv.Atoi(s[i+one:])
+		if err != nil {
 			return raw
 		}
-		return "$" + raw
+		exp = n
+		mant = s[:i]
 	}
-	return "$" + formatStoredCurrency(raw, decimals)
+	if mant == "" {
+		return raw
+	}
+	intPart, frac := mant, ""
+	if i := strings.IndexByte(mant, '.'); i >= zero {
+		intPart, frac = mant[:i], mant[i+one:]
+	}
+	if intPart == "" && frac == "" {
+		return raw
+	}
+	for _, part := range []string{intPart, frac} {
+		for i := zero; i < len(part); i++ {
+			if part[i] < '0' || part[i] > '9' {
+				return raw
+			}
+		}
+	}
+	digits := intPart + frac
+	point := len(intPart) + exp
+	var plain string
+	switch {
+	case point <= zero:
+		plain = "0." + strings.Repeat("0", -point) + digits
+	case point >= len(digits):
+		plain = digits + strings.Repeat("0", point-len(digits))
+	default:
+		plain = digits[:point] + "." + digits[point:]
+	}
+	plain = trimExpandedDecimal(plain)
+	if neg && plain != "0" {
+		return "-" + plain
+	}
+	return plain
+}
+
+func trimExpandedDecimal(plain string) string {
+	intPart, frac := plain, ""
+	if i := strings.IndexByte(plain, '.'); i >= zero {
+		intPart, frac = plain[:i], strings.TrimRight(plain[i+one:], "0")
+	}
+	intPart = strings.TrimLeft(intPart, "0")
+	if intPart == "" {
+		intPart = "0"
+	}
+	if frac == "" {
+		return intPart
+	}
+	return intPart + "." + frac
 }
 
 // currencyFormatDecimals counts 0, # and ? placeholders after the decimal point in
@@ -276,7 +351,7 @@ func storedFractionalDigits(raw string) int {
 }
 
 func formatStoredCurrency(raw string, decimals int) string {
-	raw = strings.TrimSpace(raw)
+	raw = expandSheetDecimal(raw)
 	neg := strings.HasPrefix(raw, "-")
 	if neg {
 		raw = raw[one:]

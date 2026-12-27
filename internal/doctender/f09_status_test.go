@@ -765,6 +765,97 @@ func TestF09XLSXCurrencyKeepsStoredDecimalPrecision(t *testing.T) {
 	}
 }
 
+func TestF09XLSXCurrencyExpandsScientificNotation(t *testing.T) {
+	centsFmt := `"$"#,##0.00`
+	threeFmt := `"$"#,##0.000`
+	wholeFmt := `"$"#,##0`
+
+	if got := formatSheetNumber("2.30E+2", centsFmt); got != "$230.00" {
+		t.Fatalf("scientific 2.30E+2 with two-decimal currency = %q, want $230.00", got)
+	}
+	if got := formatSheetNumber("2.30456E+2", threeFmt); got != "$230.456" {
+		t.Fatalf("scientific 2.30456E+2 with three-decimal currency = %q, want $230.456", got)
+	}
+	if got := formatSheetNumber("4.5e1", wholeFmt); got != "$45" {
+		t.Fatalf("scientific 4.5e1 with integer currency = %q, want $45", got)
+	}
+	if got := formatSheetNumber("2.3E+2", wholeFmt); got != "$230" {
+		t.Fatalf("scientific 2.3E+2 with integer currency = %q, want $230", got)
+	}
+
+	kept := formatSheetNumber("5E-3", centsFmt)
+	if !strings.Contains(kept, "0.005") && !strings.Contains(kept, ".005") {
+		t.Fatalf("scientific 5E-3 lost .005: %q", kept)
+	}
+	if kept == "$5.00" || kept == "$5E-3.00" || strings.Contains(kept, "5E-3") {
+		t.Fatalf("scientific 5E-3 was formatted without expanding the exponent: %q", kept)
+	}
+
+	small := formatSheetNumber("1.23E-4", centsFmt)
+	if !strings.Contains(small, "0.000123") && !strings.Contains(small, ".000123") {
+		t.Fatalf("scientific 1.23E-4 lost stored precision: %q", small)
+	}
+
+	neg := formatSheetNumber("-2.30E+2", centsFmt)
+	if !strings.Contains(neg, "230.00") || strings.Contains(neg, "2.30") && !strings.Contains(neg, "230.00") {
+		t.Fatalf("negative scientific -2.30E+2 = %q, want expanded -230.00", neg)
+	}
+	if strings.Contains(neg, "2.30E") || strings.Contains(neg, "$2.30") && !strings.Contains(neg, "230") {
+		t.Fatalf("negative scientific -2.30E+2 kept the unexpanded mantissa: %q", neg)
+	}
+
+	if got := formatSheetNumber("230.456", centsFmt); got != "$230.456" {
+		if !strings.Contains(got, "230.456") {
+			t.Fatalf("two-decimal currency silently rounded 230.456: %q", got)
+		}
+	}
+	if got := formatSheetNumber("230.5", wholeFmt); !strings.Contains(got, "230.5") {
+		t.Fatalf("integer currency silently rounded 230.5: %q", got)
+	}
+
+	cents := currencyXLSXWithStylesAmounts(t, "2.30E+2", "5E-3", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`, ` s="1"`)
+	sheets, err := readXLSX(cents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "$230.00") {
+		t.Fatalf("styled workbook scientific 2.30E+2 lost $230.00: %q", got)
+	}
+	if strings.Contains(got, "$2.30") && !strings.Contains(got, "$230.00") {
+		t.Fatalf("styled workbook formatted 2.30E+2 as $2.30: %q", got)
+	}
+	if !strings.Contains(got, "0.005") && !strings.Contains(got, ".005") {
+		t.Fatalf("styled workbook scientific 5E-3 lost .005: %q", got)
+	}
+
+	three := currencyXLSXWithStylesAmounts(t, "2.30456E+2", "230.456", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.000"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`, ` s="1"`)
+	sheets, err = readXLSX(three)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "$230.456") {
+		t.Fatalf("three-decimal currency lost $230.456 from scientific or stored decimals: %q", got)
+	}
+
+	negSheet := currencyXLSXWithStylesAmounts(t, "-2.30E+2", "4.5e1", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`, ` s="1"`)
+	sheets, err = readXLSX(negSheet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "230.00") {
+		t.Fatalf("styled workbook negative scientific lost expanded 230.00: %q", got)
+	}
+	if strings.Contains(got, "$2.30") && !strings.Contains(got, "230.00") {
+		t.Fatalf("styled workbook formatted -2.30E+2 as $2.30: %q", got)
+	}
+	if !strings.Contains(got, "$45.00") && !strings.Contains(got, "45.00") {
+		t.Fatalf("styled workbook scientific 4.5e1 lost 45.00: %q", got)
+	}
+}
+
 func currencyXLSXWithStyles(t *testing.T, styles, styleAttr string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
