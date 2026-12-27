@@ -31,6 +31,8 @@
 <p><strong>Not signed</strong></p>
 {{if $s.Live}}<p>Version {{$s.Live.Version}} for this date is signed. <a href="/trust/reconciliations/{{$s.Live.ReconciliationID}}">Open it</a>.</p>
 {{else if not $s.CanSign}}<p class="hint">Your role can't sign trust reconciliations. An admin sets who can sign on the Trust tab of the Administrative page.</p>
+{{else if $s.UnmatchedBankLines}}<p class="hint">This reconciliation still has an imported bank line that isn't matched. Match each imported bank line or create its ledger entry, then sign. An unmatched imported line is not an outstanding book item.</p>
+{{if $s.UnmatchedBankLines}}<ul>{{range $s.UnmatchedBankLines}}<li>{{.PostedOn}} {{.Description}} {{money .AmountCents}}</li>{{end}}</ul>{{end}}
 {{else if and (not $s.Balanced) (not $s.UnbalancedAllowed)}}<p class="hint">This doesn't balance, and the firm's settings don't allow signing it until it does.</p>
 {{else}}<form method="post" action="/trust/reconciliations/{{$s.Recon.ID}}/signoff" class="grid">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
