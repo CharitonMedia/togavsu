@@ -63,16 +63,17 @@ func Load() (Config, error) {
 }
 
 func LoadFrom(getenv func(string) string) (Config, error) {
+	project := installProjectFromEnv(getenv)
 	cfg := Config{
 		Listen:               envDefault(getenv, "SUPERVISOR_LISTEN", ":8081"),
 		DataDir:              envDefault(getenv, "SUPERVISOR_DATA", "/var/lib/togavsu"),
 		MailOutboxDir:        envDefault(getenv, "SUPERVISOR_MAIL_OUTBOX", MailOutboxDir),
 		CaddyAdminSocket:     envDefault(getenv, "CADDY_ADMIN_SOCKET", "/run/caddy-admin/admin.sock"),
 		DockerSocket:         envDefault(getenv, "DOCKER_SOCKET", "/var/run/docker.sock"),
-		ModuleNetwork:        envDefault(getenv, "TOGAVSU_MODULE_NETWORK", "togavsu_modules"),
+		ModuleNetwork:        envDefault(getenv, "TOGAVSU_MODULE_NETWORK", project+"_modules"),
 		CategoryModelNetwork: strings.TrimSpace(getenv("TOGAVSU_CATEGORY_MODEL_NETWORK")),
-		DockerNetwork:        envDefault(getenv, "TOGAVSU_DOCKER_NETWORK", "togavsu_default"),
-		Project:              installProjectFromEnv(getenv),
+		DockerNetwork:        envDefault(getenv, "TOGAVSU_DOCKER_NETWORK", project+"_default"),
+		Project:              project,
 		AppSecretsVolume:     envDefault(getenv, "TOGAVSU_APPSECRETS_VOLUME", "togavsu_appsecrets"),
 		AdminSecretsVolume:   envDefault(getenv, "TOGAVSU_ADMINSECRETS_VOLUME", "togavsu_adminsecrets"),
 		BackupKeyVolume:      envDefault(getenv, "TOGAVSU_BACKUPKEY_VOLUME", "togavsu_backupkey"),
@@ -274,8 +275,8 @@ func readSecret(getenv func(string) string, envKey, fileKey string, missingOK bo
 }
 
 // installProjectFromEnv is this installation's Compose project. When the
-// project env vars are unset, the name encoded in the configured stack
-// networks is used before the togavsu default.
+// project env vars are unset, the name encoded in whichever stack network or
+// volume prefix is set is used before the togavsu default.
 func installProjectFromEnv(getenv func(string) string) string {
 	if p := strings.TrimSpace(getenv("TOGAVSU_PROJECT")); p != "" {
 		return p

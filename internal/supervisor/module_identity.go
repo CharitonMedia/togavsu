@@ -21,6 +21,7 @@ const (
 	maxDockerName         = 255
 	maxModuleName         = 63
 	projectHashSuffixLen  = 8
+	modulePairHashLen     = 12
 )
 
 // project is this installation's Compose project. Container names, labels and
@@ -109,7 +110,7 @@ func hashedProjectPrefix(raw string) string {
 	}
 	sum := sha256.Sum256([]byte(raw))
 	suffix := hex.EncodeToString(sum[:projectHashSuffixLen/2])
-	maxPrefix := maxDockerName - len(moduleRuntimeInfix) - maxModuleName
+	maxPrefix := maxDockerName - len(moduleRuntimeInfix) - maxModuleName - 1 - modulePairHashLen
 	prefix := base + "-" + suffix
 	if len(prefix) <= maxPrefix {
 		return prefix
@@ -133,9 +134,57 @@ func dockerNameStart(c byte) bool {
 }
 
 // moduleRuntimeName is the Docker container name of a module on this installation.
-// The default project keeps the historical togavsu-mod-{id} name.
+// The default project keeps the historical togavsu-mod-{id} name. Every other
+// (project, module) pair gets a hyphen-free prefix plus a hash of the raw pair
+// so two distinct pairs never share a name and no non-default name can equal
+// togavsu-mod-{module}.
 func (d *DockerRuntime) moduleRuntimeName(module string) string {
-	return dockerProjectPrefix(d.project()) + moduleRuntimeInfix + module
+	return moduleContainerName(d.project(), module)
+}
+
+func moduleContainerName(project, module string) string {
+	project = strings.TrimSpace(project)
+	if project == "" || project == defaultInstallProject {
+		return defaultInstallProject + moduleRuntimeInfix + module
+	}
+	prefix := strings.ReplaceAll(dockerProjectPrefix(project), "-", "_")
+	if prefix == "" || prefix == defaultInstallProject || !dockerNameStart(prefix[0]) {
+		sum := sha256.Sum256([]byte(project))
+		prefix = "p" + hex.EncodeToString(sum[:4])
+	}
+	sum := sha256.Sum256([]byte(project + "\x00" + module))
+	suffix := hex.EncodeToString(sum[:modulePairHashLen/2])
+	name := prefix + moduleRuntimeInfix + module + "-" + suffix
+	if len(name) <= maxDockerName {
+		return name
+	}
+	budget := maxDockerName - len(moduleRuntimeInfix) - 1 - len(suffix)
+	if budget < 2 {
+		budget = 2
+	}
+	keepPrefix := len(prefix)
+	if keepPrefix > budget-1 {
+		keepPrefix = budget - 1
+	}
+	if keepPrefix < 1 {
+		keepPrefix = 1
+	}
+	trimmedPrefix := strings.TrimRight(prefix[:keepPrefix], "-_.")
+	if trimmedPrefix == "" || !dockerNameStart(trimmedPrefix[0]) {
+		trimmedPrefix = "p"
+	}
+	remain := budget - len(trimmedPrefix)
+	trimmedModule := module
+	if remain < len(trimmedModule) {
+		if remain < 1 {
+			remain = 1
+		}
+		if remain > len(module) {
+			remain = len(module)
+		}
+		trimmedModule = module[:remain]
+	}
+	return trimmedPrefix + moduleRuntimeInfix + trimmedModule + "-" + suffix
 }
 
 func moduleFilterName(filters map[string][]string) string {
