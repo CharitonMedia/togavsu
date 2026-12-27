@@ -2,11 +2,19 @@ package core
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
+	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
 	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
 // TestB03UpgradeFromOriginMainAddsStartupState applies origin/main through
@@ -90,5 +98,152 @@ func TestB03UpgradeFromOriginMainAddsStartupState(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatal("startup_state column missing after upgrade")
+	}
+}
+
+// TestB03UpgradeFailedUpdateUnlabeledOldContainer stays failed after migration 2610.
+// Pre-B03 deploy errors lived in last_error with empty startup fields, so an unlabeled
+// 1.0.0 container must not make GET report 1.1.0 as running or let Retry skip deploy.
+func TestB03UpgradeFailedUpdateUnlabeledOldContainer(t *testing.T) {
+	ctx := context.Background()
+	adminDSN := testDSN(t)
+	plain, err := db.OpenPostgres(adminDSN, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = plain.Close() })
+	ms, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after []db.Migration
+	for _, m := range ms {
+		if m.Version <= 2600 {
+			before = append(before, m)
+		} else {
+			after = append(after, m)
+		}
+	}
+	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: before}); err != nil {
+		t.Fatalf("migrations through 2600: %v", err)
+	}
+
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := matterclock.Build(priv, func(f map[string][]byte) {
+		man := string(f["togavsu-module.yaml"])
+		man = strings.Replace(man, `version: "1.0.0"`, `version: "1.1.0"`, 1)
+		f["togavsu-module.yaml"] = []byte(man)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pkgBytes, err := modulekit.ReadSignedFile(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := modules.ReadPackage(pkgBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	man, err := json.Marshal(pkg.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMicro()
+	pkgID := "pkg-b03-upgrade-110"
+	if _, err := plain.ExecContext(ctx, `INSERT INTO core.module_packages (id, created_at, updated_at, created_by, module_id, version, digest, key_id, manifest, archive)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, pkgID, now, now, "upgrade-admin", pkg.Manifest.ID, pkg.Manifest.Version, pkg.Digest, "upgrade-key", string(man), "cGtn"); err != nil {
+		t.Fatalf("seed package: %v", err)
+	}
+	if _, err := plain.ExecContext(ctx, `INSERT INTO core.modules (id, created_at, updated_at, created_by, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, data_quiet_since)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+		pkg.Manifest.ID, now, now, "upgrade-admin", pkg.Manifest.Name, "1.1.0", "installed", 1, "local", pkgID, "", "", "", "", "", "", "none", "container: 1.1.0 image pull failed", 0); err != nil {
+		t.Fatalf("seed module: %v", err)
+	}
+	for i, scope := range []string{"matters:read", "time:read", "events:read"} {
+		if _, err := plain.ExecContext(ctx, `INSERT INTO core.module_permissions (id, created_at, updated_at, created_by, module_id, scope, required, decision, decided_by, decided_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, "perm-b03-upgrade-"+scope, now, now, "upgrade-admin", pkg.Manifest.ID, scope, 1, "approved", "upgrade-admin", now); err != nil {
+			t.Fatalf("seed permission %d %s: %v", i, scope, err)
+		}
+	}
+
+	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: after}); err != nil {
+		t.Fatalf("migration 2610: %v", err)
+	}
+	var startup, startupErr, lastErr, version string
+	if err := plain.QueryRowContext(ctx, `SELECT startup_state, startup_error, last_error, version FROM core.modules WHERE id = $1`, pkg.Manifest.ID).Scan(&startup, &startupErr, &lastErr, &version); err != nil {
+		t.Fatal(err)
+	}
+	if startup != "" || startupErr != "" || lastErr == "" || version != "1.1.0" {
+		t.Fatalf("upgraded row startup=%q startup_error=%q last_error=%q version=%q", startup, startupErr, lastErr, version)
+	}
+
+	rt := testkit.NewRuntime(func() string { return "http://127.0.0.1:1" }, adminDSN)
+	t.Cleanup(rt.Close)
+	rt.HealthOmitVersion = map[string]bool{pkg.Manifest.ID: true}
+	if err := rt.Deploy(ctx, modules.Deployment{Module: pkg.Manifest.ID, Version: "1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+
+	app, err := Open(ctx, Config{SetupLog: testkit.SetupLog(t), DatabaseURL: adminDSN, Key: testKey, Domain: "firm.example", MailEvery: -1, DataDir: t.TempDir(), NoBackground: true, ModuleRuntime: rt, ModuleBackups: &testkit.Backups{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	en, err := app.Identity.Setup(ctx, identity.SetupInput{FirmName: "Synthetic Firm", TimeZone: "America/Chicago", AdminName: "Ann Admin",
+		AdminEmail: "ann@example.test", Password: "synthetic-password-ann", BackupPassphrase: "synthetic backup passphrase"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := app.Identity.ConfirmEnrollment(ctx, en.EnrollmentToken, totp(t, en.Secret, time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := domain.ParseRoles(res.User.Roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := domain.Principal{UserID: res.User.ID, Roles: roles, Source: domain.SourceUI, SessionID: res.SessionID}
+
+	v, err := app.Modules.Get(ctx, admin, pkg.Manifest.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Startup != modules.StartupFailed {
+		t.Fatalf("unlabeled old container masked the failed update: %+v", v)
+	}
+	if v.LastError == "" || !strings.Contains(v.LastError, "1.1.0 image pull failed") {
+		t.Fatalf("upgrade lost the pre-2610 deploy error: %+v", v)
+	}
+	rt.HealthOmitVersion = nil
+	beforeDeploy := 0
+	for _, d := range rt.Deployments() {
+		if d.Module == pkg.Manifest.ID {
+			beforeDeploy++
+		}
+	}
+	enabled, err := app.Modules.Enable(ctx, admin, pkg.Manifest.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enabled.Startup != modules.StartupRunning || enabled.Version != "1.1.0" {
+		t.Fatalf("retry: %+v", enabled)
+	}
+	afterDeploy := 0
+	var last modules.Deployment
+	for _, d := range rt.Deployments() {
+		if d.Module == pkg.Manifest.ID {
+			afterDeploy++
+			last = d
+		}
+	}
+	if afterDeploy != beforeDeploy+1 {
+		t.Fatalf("retry deployments %d, want %d", afterDeploy, beforeDeploy+1)
+	}
+	if last.Version != "1.1.0" {
+		t.Fatalf("retry deployed %s, want 1.1.0", last.Version)
 	}
 }

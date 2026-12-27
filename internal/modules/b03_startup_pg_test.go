@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
@@ -737,6 +740,73 @@ func TestPGHealthyReconcileKeepsHelpAlertContainingDidntStart(t *testing.T) {
 	}
 	if v.LastError != alert {
 		t.Fatalf("help alert lost: %q", v.LastError)
+	}
+}
+
+func TestPGMissingContainerFailsStartingModule(t *testing.T) {
+	e := newEnv(t)
+	e.installRelease("phone")
+	e.approveAll("phone")
+	e.rt.HealthFail = map[string]string{"phone": "starting"}
+	v, err := e.svc.Get(e.ctx, e.admin, "phone")
+	if err != nil || v.Startup != modules.StartupStarting {
+		t.Fatalf("phone never reached starting: %+v %v", v, err)
+	}
+	if err := e.rt.Stop(e.ctx, "phone"); err != nil {
+		t.Fatal(err)
+	}
+	e.rt.HealthFail = map[string]string{"phone": "missing"}
+	e.rt.HealthOmitVersion = map[string]bool{"phone": true}
+	v, err = e.svc.Get(e.ctx, e.admin, "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Startup != modules.StartupFailed {
+		t.Fatalf("missing container left startup %s, want failed: %+v", v.Startup, v)
+	}
+	if v.LastError == "" {
+		t.Fatalf("missing container left an empty error: %+v", v)
+	}
+}
+
+type failingHelpRegistrar struct {
+	modules.Help
+}
+
+func (f failingHelpRegistrar) ReplacePages(context.Context, domain.Principal, string, []help.PageInput) ([]help.Page, error) {
+	return nil, errors.New("the sample page didn't start with a heading")
+}
+
+func TestPGHelpRegistrarDidntStartTextStaysInLastError(t *testing.T) {
+	e := newEnv(t)
+	e.svc = e.service(t, nil, func(d *modules.Deps) {
+		d.Help = failingHelpRegistrar{Help: e.help}
+	})
+	if _, err := e.svc.Install(e.ctx, e.admin, e.releasePackage("phone")); err != nil {
+		t.Fatal(err)
+	}
+	v, err := e.svc.Get(e.ctx, e.admin, "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ds []modules.Decision
+	for _, p := range v.Permissions {
+		if !p.Approved {
+			ds = append(ds, modules.Decision{Scope: p.Scope, Decision: "approve"})
+		}
+	}
+	if _, err := e.svc.DecidePermissions(e.ctx, e.admin, "phone", ds); err != nil {
+		t.Fatal(err)
+	}
+	v, err = e.svc.Get(e.ctx, e.admin, "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Startup != modules.StartupRunning {
+		t.Fatalf("help registrar failure marked startup %s: %+v", v.Startup, v)
+	}
+	if !strings.Contains(v.LastError, "the sample page didn't start with a heading") {
+		t.Fatalf("healthy GET erased the help registrar alert: %+v", v)
 	}
 }
 

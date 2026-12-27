@@ -1239,9 +1239,10 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 		r = fresh
 	}
 	_ = s.markStartup(ctx, &r, StartupStarting, "")
-	var errs []string
+	var other []string
+	runtime := ""
 	if err := s.SyncPublicPages(ctx, r.ID, m.PublicPages); err != nil {
-		errs = append(errs, "public_pages: "+err.Error())
+		other = append(other, "public_pages: "+err.Error())
 	}
 	if s.d.Help != nil {
 		pages := make([]help.PageInput, 0, len(m.Help.Pages))
@@ -1249,9 +1250,9 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 			pages = append(pages, help.PageInput{ID: pg.ID, Title: pg.Title, Markdown: pg.Body, Keywords: pg.Keywords, Covers: pg.Covers})
 		}
 		if _, err := s.d.Help.ReplacePages(ctx, p, r.ID, pages); err != nil {
-			errs = append(errs, "help: "+err.Error())
+			other = append(other, "help: "+err.Error())
 		} else if err := s.d.Help.SetModuleEnabled(ctx, r.ID, true); err != nil {
-			errs = append(errs, "help: "+err.Error())
+			other = append(other, "help: "+err.Error())
 		}
 	}
 	if s.d.Widgets != nil {
@@ -1261,18 +1262,18 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 			err = s.d.Widgets.AddModule(r.ID, ws, func(widgetID string) dashboard.Source { return s.widgetSource(r.ID, widgetID) })
 		}
 		if err != nil {
-			errs = append(errs, "widgets: "+err.Error())
+			other = append(other, "widgets: "+err.Error())
 		}
 	}
 	if s.d.Nav != nil {
 		s.d.Nav.RemoveModuleNav(r.ID)
 		if err := s.d.Nav.AddModuleNav(r.ID, NavEntries(m), s.badgeCounter(r.ID, m)); err != nil {
-			errs = append(errs, "sidebar: "+err.Error())
+			other = append(other, "sidebar: "+err.Error())
 		}
 	}
 	if s.d.Pages != nil {
 		if err := s.d.Pages.AddModulePages(r.ID, m.PageLayouts()); err != nil {
-			errs = append(errs, "layout pages: "+err.Error())
+			other = append(other, "layout pages: "+err.Error())
 		}
 	}
 	if s.d.Runtime != nil {
@@ -1289,16 +1290,15 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 		if err != nil {
 			var download *ImageDownloadError
 			if errors.As(err, &download) {
-				errs = append(errs, download.Error())
+				runtime = download.Error()
 			} else {
-				errs = append(errs, "container: "+err.Error())
+				runtime = "container: " + err.Error()
 			}
 		}
 	}
 	persistCtx, cancel := finishContext(ctx)
 	defer cancel()
-	other, runtime := splitBringUpErrs(errs)
-	r.LastError = joinAlerts(r.LastError, other)
+	r.LastError = joinAlerts(r.LastError, strings.Join(other, "; "))
 	if runtime == "" && s.d.Runtime != nil {
 		if err := s.confirmRunning(persistCtx, &r); err != nil {
 			if r.StartupError == "" {
@@ -1318,18 +1318,6 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 	r.StartupError = runtime
 	r.StartupState = StartupFailed
 	return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
-}
-
-func splitBringUpErrs(errs []string) (other, runtime string) {
-	var kept, failed []string
-	for _, err := range errs {
-		if runtimeAlertPart(err) || strings.HasPrefix(err, "container:") {
-			failed = append(failed, err)
-			continue
-		}
-		kept = append(kept, err)
-	}
-	return strings.Join(kept, "; "), strings.Join(failed, "; ")
 }
 
 // deployWhenFree starts the module's container, waiting while a backup or restore

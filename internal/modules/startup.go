@@ -129,7 +129,7 @@ func combinedLastError(r modRow) string {
 }
 
 func recoveringStartup(r modRow) bool {
-	return r.StartupState == StartupFailed || r.StartupState == StartupStarting || r.StartupError != ""
+	return r.StartupState == StartupFailed || r.StartupState == StartupStarting || r.StartupError != "" || r.LastError != ""
 }
 
 func versionMatches(h ModuleHealth, r modRow) bool {
@@ -137,6 +137,13 @@ func versionMatches(h ModuleHealth, r modRow) bool {
 		return h.Version != "" && h.Version == r.Version
 	}
 	return h.Version == "" || h.Version == r.Version
+}
+
+func unlabeledOrWrongVersion(h ModuleHealth, r modRow) string {
+	if h.Version == "" {
+		return moduleStartError(r.ID, "running container has no version label")
+	}
+	return moduleStartError(r.ID, "running container is version "+h.Version+", not "+r.Version)
 }
 
 func finishContext(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -213,13 +220,32 @@ func (s *Service) reconcile(ctx context.Context, r modRow) modRow {
 		}
 		return r
 	}
+	if h.State == "missing" {
+		detail := r.StartupError
+		if detail == "" {
+			detail = moduleStartError(r.ID, "container is missing")
+		}
+		if r.StartupState != StartupFailed || r.StartupError != detail {
+			_ = s.markStartup(ctx, &r, StartupFailed, detail)
+		}
+		return r
+	}
 	if recoveringStartup(r) && !versionMatches(h, r) {
+		if r.LastError != "" && r.StartupState != StartupStarting {
+			detail := r.StartupError
+			if detail == "" {
+				detail = unlabeledOrWrongVersion(h, r)
+			}
+			if r.StartupState != StartupFailed || r.StartupError != detail {
+				_ = s.markStartup(ctx, &r, StartupFailed, detail)
+			}
+		}
 		return r
 	}
 	if healthRunning(h) && !versionMatches(h, r) {
 		detail := r.StartupError
 		if detail == "" {
-			detail = moduleStartError(r.ID, "running container is version "+h.Version+", not "+r.Version)
+			detail = unlabeledOrWrongVersion(h, r)
 		}
 		_ = s.markStartup(ctx, &r, StartupFailed, detail)
 		return r
