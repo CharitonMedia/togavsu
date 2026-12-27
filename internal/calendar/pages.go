@@ -28,6 +28,19 @@ var funcs = template.FuncMap{
 	"focused": func(d *eventForm, field string) bool {
 		return d != nil && d.Focus == field
 	},
+	"marked": func(html template.HTML, on bool) template.HTML {
+		if !on {
+			return html
+		}
+		s := string(html)
+		for _, tag := range []string{"<select", "<input"} {
+			before, after, ok := strings.Cut(s, tag)
+			if ok {
+				return template.HTML(before + tag + ` autofocus aria-invalid="true"` + after)
+			}
+		}
+		return html
+	},
 }
 
 func kindLabel(k string) string {
@@ -345,6 +358,17 @@ func (h *Handler) showCalendar(w http.ResponseWriter, r *http.Request, draft *ev
 		return
 	}
 	user, matter, kind, origin := domain.ID(q.Get("user_id")), domain.ID(q.Get("matter_id")), q.Get("kind"), q.Get("origin")
+	if draft != nil && !matter.IsZero() && !h.Svc.visible(ctx, p, matter) {
+		// A refused save still has to show the form. An unavailable calendar filter
+		// falls back to the unfiltered view instead of a 404 that drops the draft.
+		matter = ""
+		q.Del("matter_id")
+		u := *r.URL
+		u.RawQuery = q.Encode()
+		cloned := r.Clone(r.Context())
+		cloned.URL = &u
+		r = cloned
+	}
 	events, err := h.Svc.ListEvents(ctx, p, EventFilter{From: start, To: end, UserID: user, MatterID: matter, Kind: kind, Origin: origin})
 	if err != nil {
 		h.pageErr(w, r, err)

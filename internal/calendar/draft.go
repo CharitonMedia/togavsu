@@ -39,7 +39,19 @@ func createRefusal(err error) (int, string, string, bool) {
 	if !errors.As(err, &api) {
 		return 0, "", "", false
 	}
+	if unavailableMatter(api) {
+		return http.StatusBadRequest, "Choose an available matter or leave Matter blank.", "matter_id", true
+	}
 	return api.HTTPStatus(), plainEventProblem(api), api.Field, true
+}
+
+// unavailableMatter is a selected matter the caller cannot use: a field refusal, or
+// the not_found the matter gate returns for a missing or unreadable matter.
+func unavailableMatter(api *domain.APIError) bool {
+	if api.Field == "matter_id" {
+		return true
+	}
+	return api.Code == domain.CodeNotFound && api.Message == "matter not found"
 }
 
 // plainEventProblem is the New event form's guidance for a validation refusal.
@@ -61,7 +73,7 @@ func plainEventProblem(api *domain.APIError) string {
 		return "Pick a kind."
 	}
 	if api.Field == "matter_id" {
-		return "Pick a matter you can use, or leave Matter blank."
+		return "Choose an available matter or leave Matter blank."
 	}
 	if api.Field == "attendee_user_ids" {
 		return "Pick attendees who are active firm users."

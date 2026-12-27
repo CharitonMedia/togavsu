@@ -30,7 +30,7 @@
     <label>Starts <input id="new-event-starts" type="datetime-local" name="starts_at" value="{{$starts}}" required{{if focused $draft "starts_at"}} autofocus aria-invalid="true"{{end}}></label>
     <label>Ends <input id="new-event-ends" type="datetime-local" name="ends_at" value="{{$ends}}" required{{if focused $draft "ends_at"}} autofocus aria-invalid="true"{{end}}></label>
     {{$matter := ""}}{{with .V.Data}}{{$matter = .MatterID}}{{with .Draft}}{{$matter = .MatterID}}{{end}}{{end}}
-    {{if .V.HasMatters}}<label>Matter {{.V.Matters.Pickable.Field "matter_id" "event-matter" "No matter" false $matter}}</label>
+    {{if .V.HasMatters}}<label>Matter {{marked (.V.Matters.Pickable.Field "matter_id" "event-matter" "No matter" false $matter) (focused $draft "matter_id")}}</label>
     {{else}}<label>Matter id <input name="matter_id" value="{{$matter}}" size="38"{{if focused $draft "matter_id"}} autofocus aria-invalid="true"{{end}}></label>{{end}}
     <label>Location <input id="new-event-location" name="location" value="{{$location}}"{{if focused $draft "location"}} autofocus aria-invalid="true"{{end}}></label>
     <label><input type="checkbox" name="attend_me"{{if $attend}} checked{{end}}> I attend</label>

@@ -182,6 +182,99 @@ func TestInvalidCalendarDraftStaysEditablePostgres(t *testing.T) {
 	run("matter", "/calendar?matter_id="+matter)
 }
 
+// An invalid interval with an unavailable calendar matter filter still keeps the
+// draft, writes nothing to Postgres, and does not 404.
+func TestInvalidCalendarDraftUnavailableFilterPostgres(t *testing.T) {
+	d := newDocs(t)
+	matter, _ := d.matter("Draft case", "", nil)
+	missing := string(mustID(t))
+	form := calendarForm(d.staff.csrf, matter, d.attyID)
+	form.Set("cal_matter_id", missing)
+
+	before := d.count(`SELECT COUNT(*) FROM calendar_events`)
+	bad := d.staff.do("POST", "/calendar/events", form)
+	if bad.code != http.StatusBadRequest {
+		t.Fatalf("unavailable filter: %d %s", bad.code, bad.body)
+	}
+	if d.count(`SELECT COUNT(*) FROM calendar_events`) != before {
+		t.Fatal("unavailable filter wrote a calendar_events row")
+	}
+	if !strings.Contains(bad.body, `action="/calendar/events"`) {
+		t.Fatalf("unavailable filter left the form:\n%s", bad.body)
+	}
+	for _, c := range []struct{ field, want string }{
+		{"title", "Consult draft"},
+		{"starts_at", "2026-11-18T16:00"},
+		{"ends_at", "2026-11-18T15:30"},
+		{"matter_id", matter},
+		{"location", "Room 4"},
+		{"attend_me", "on"},
+	} {
+		if got := draftField(bad.body, c.field); got != c.want {
+			t.Fatalf("draft lost %s: got %q want %q\n%s", c.field, got, c.want, bad.body)
+		}
+	}
+	if draftField(bad.body, "kind") != "client_meeting" {
+		t.Error("draft lost kind")
+	}
+	if !strings.Contains(bad.body, `value="`+d.attyID+`" selected`) {
+		t.Error("draft lost the other attendee")
+	}
+	if !strings.Contains(bad.body, "Bring the file") || !strings.Contains(bad.body, "America/Chicago") {
+		t.Error("draft lost notes or time zone")
+	}
+	if !strings.Contains(bad.body, "Ends must be after Starts.") {
+		t.Errorf("plain guidance missing: %s", bad.body)
+	}
+	if !strings.Contains(bad.body, `id="new-event-ends"`) || !strings.Contains(bad.body, "autofocus") {
+		t.Error("invalid end field is not focused")
+	}
+	if strings.Contains(bad.body, missing) {
+		t.Errorf("unavailable filter leaked onto the page:\n%s", bad.body)
+	}
+}
+
+// An unavailable selected matter keeps the draft, writes nothing to Postgres, and
+// focuses the Matter picker with plain guidance.
+func TestInvalidCalendarDraftUnavailableMatterPostgres(t *testing.T) {
+	d := newDocs(t)
+	matter, _ := d.matter("Draft case", "", nil)
+	missing := string(mustID(t))
+	form := calendarForm(d.staff.csrf, missing, d.attyID)
+	form.Set("ends_at", "2026-11-18T16:30")
+	form.Set("cal_matter_id", matter)
+
+	before := d.count(`SELECT COUNT(*) FROM calendar_events`)
+	bad := d.staff.do("POST", "/calendar/events", form)
+	if bad.code != http.StatusBadRequest {
+		t.Fatalf("unavailable matter: %d %s", bad.code, bad.body)
+	}
+	if d.count(`SELECT COUNT(*) FROM calendar_events`) != before {
+		t.Fatal("unavailable matter wrote a calendar_events row")
+	}
+	if !strings.Contains(bad.body, `action="/calendar/events"`) {
+		t.Fatalf("unavailable matter left the form:\n%s", bad.body)
+	}
+	for _, c := range []struct{ field, want string }{
+		{"title", "Consult draft"},
+		{"starts_at", "2026-11-18T16:00"},
+		{"ends_at", "2026-11-18T16:30"},
+		{"matter_id", missing},
+		{"location", "Room 4"},
+		{"attend_me", "on"},
+	} {
+		if got := draftField(bad.body, c.field); got != c.want {
+			t.Fatalf("draft lost %s: got %q want %q\n%s", c.field, got, c.want, bad.body)
+		}
+	}
+	if !strings.Contains(bad.body, "Choose an available matter or leave Matter blank.") {
+		t.Errorf("plain matter guidance missing: %s", bad.body)
+	}
+	if !strings.Contains(bad.body, `id="event-matter"`) || !strings.Contains(bad.body, `aria-invalid="true"`) || !strings.Contains(bad.body, "autofocus") {
+		t.Errorf("matter picker is not marked invalid and focused:\n%s", bad.body)
+	}
+}
+
 // The same invalid-then-correct path in headless Chrome, with persisted Postgres rows.
 func TestInvalidCalendarDraftBrowser(t *testing.T) {
 	out := os.Getenv("TOGAVSU_QC_DIR")

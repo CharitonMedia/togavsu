@@ -198,3 +198,105 @@ func TestInvalidCalendarDraftStaysEditable(t *testing.T) {
 		})
 	}
 }
+
+func matterPickerTag(t *testing.T, page string) string {
+	t.Helper()
+	_, form, ok := strings.Cut(page, `action="/calendar/events"`)
+	if !ok {
+		t.Fatalf("no new event form:\n%s", page)
+	}
+	form, _, _ = strings.Cut(form, "</form>")
+	for _, m := range selectTag.FindAllStringSubmatch(form, -1) {
+		if attr(m[1], "name") == "matter_id" {
+			return m[1]
+		}
+	}
+	for _, m := range inputTag.FindAllStringSubmatch(form, -1) {
+		if attr(m[1], "name") == "matter_id" {
+			return m[1]
+		}
+	}
+	t.Fatalf("no matter picker:\n%s", form)
+	return ""
+}
+
+// An invalid interval still keeps the draft when the calendar matter filter cannot
+// be restored: the page falls back to the unfiltered calendar, not HTTP 404.
+func TestInvalidCalendarDraftUnavailableFilterKeepsForm(t *testing.T) {
+	f := newFixture(t)
+	f.withRoster()
+	srv := f.server()
+	matter := f.matter("Draft case")
+	missing := tid(998)
+
+	form := draftValues(matter.ID, f.attorney.UserID)
+	form.Set("cal_matter_id", string(missing))
+	status, page := postForm(t, srv.URL, f.staff, "/calendar/events", form)
+	if status != http.StatusBadRequest {
+		t.Fatalf("unavailable filter: %d %s", status, page)
+	}
+	if n := countTitled(t, f, "Consult draft"); n != 0 {
+		t.Fatalf("invalid draft wrote %d events", n)
+	}
+	assertDraftKept(t, page, matter.ID, f.attorney.UserID)
+	if !strings.Contains(page, "Ends must be after Starts.") {
+		t.Errorf("plain guidance missing:\n%s", page)
+	}
+	if strings.Contains(page, string(missing)) {
+		t.Errorf("unavailable filter leaked onto the page:\n%s", page)
+	}
+	kept := newEventForm(t, page)
+	if got := kept.Get("cal_matter_id"); got != "" {
+		t.Errorf("unavailable filter stayed on the form: %q", got)
+	}
+}
+
+// An unavailable selected matter keeps the draft, writes nothing, and tells the
+// person how to correct Matter, with the picker marked invalid and focused.
+func TestUnavailableMatterDraftGuidesPicker(t *testing.T) {
+	f := newFixture(t)
+	f.withRoster()
+	srv := f.server()
+	open := f.matter("Draft case")
+	missing := tid(998)
+
+	form := draftValues(missing, f.attorney.UserID)
+	form.Set("ends_at", "2026-11-18T16:30")
+	form.Set("cal_matter_id", string(open.ID))
+	status, page := postForm(t, srv.URL, f.staff, "/calendar/events", form)
+	if status != http.StatusBadRequest {
+		t.Fatalf("unavailable matter: %d %s", status, page)
+	}
+	if n := countTitled(t, f, "Consult draft"); n != 0 {
+		t.Fatalf("unavailable matter wrote %d events", n)
+	}
+	if !strings.Contains(page, `action="/calendar/events"`) {
+		t.Fatalf("unavailable matter left the form:\n%s", page)
+	}
+	kept := newEventForm(t, page)
+	for _, c := range []struct{ field, want string }{
+		{"title", "Consult draft"},
+		{"kind", "client_meeting"},
+		{"starts_at", "2026-11-18T16:00"},
+		{"ends_at", "2026-11-18T16:30"},
+		{"matter_id", string(missing)},
+		{"location", "Room 4"},
+		{"notes", "Bring the file"},
+		{"attend_me", "on"},
+		{"attendee_user_ids", string(f.attorney.UserID)},
+	} {
+		if got := kept.Get(c.field); got != c.want {
+			t.Errorf("draft lost %s: got %q want %q\nform=%v", c.field, got, c.want, kept)
+		}
+	}
+	if !strings.Contains(page, "Choose an available matter or leave Matter blank.") {
+		t.Errorf("plain matter guidance missing:\n%s", page)
+	}
+	if strings.Contains(page, "matter not found") {
+		t.Errorf("generic matter error still shown:\n%s", page)
+	}
+	tag := matterPickerTag(t, page)
+	if !strings.Contains(tag, `aria-invalid="true"`) || !strings.Contains(tag, "autofocus") {
+		t.Errorf("matter picker is not marked invalid and focused: %s", tag)
+	}
+}
