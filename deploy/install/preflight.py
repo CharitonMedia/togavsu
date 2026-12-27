@@ -120,17 +120,6 @@ def public_url(domain: str, https_port: int) -> str:
     return f"https://{host}:{https_port}/"
 
 
-def connectable(address: str, port: int) -> bool:
-    targets = ["127.0.0.1"] if address == "0.0.0.0" else [address]
-    for target in targets:
-        try:
-            with socket.create_connection((target, port), timeout=0.3):
-                return True
-        except OSError:
-            continue
-    return False
-
-
 def error_codes(error: OSError) -> set[int]:
     codes = set()
     if getattr(error, "errno", None) is not None:
@@ -155,10 +144,132 @@ def bind_denied(address: str, port: int, name: str) -> str:
     )
 
 
-def permission_blocks_bind(port: int, codes: set[int]) -> bool:
-    if os.name == "nt" or 10013 in codes:
+def address_unavailable(address: str, name: str) -> str:
+    return (
+        f"{BIND}={address} is not assigned on this host, so {name} cannot bind there. "
+        f"Use an address that belongs to this computer, such as 0.0.0.0 or 127.0.0.1. "
+        f"Set {BIND} in .env or the shell, then run this preflight again. "
+        f"Do not edit compose.yaml."
+    )
+
+
+def ensure_local_bind_address(address: str, name: str) -> None:
+    if address == "0.0.0.0":
+        return
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind((address, 0))
+    except OSError as error:
+        if error_codes(error) & EADDRNOTAVAIL:
+            fail(address_unavailable(address, name))
+        fail(
+            f"{BIND}={address} cannot be used on this host ({error}). "
+            f"Set {BIND} in .env or the shell, then run this preflight again. "
+            f"Do not edit compose.yaml."
+        )
+    finally:
+        sock.close()
+
+
+def decode_proc_ipv4(hex_ip: str) -> str:
+    packed = bytes.fromhex(hex_ip)
+    return socket.inet_ntoa(packed[::-1])
+
+
+def decode_proc_ipv6(hex_ip: str) -> ipaddress.IPv6Address:
+    raw = b"".join(bytes.fromhex(hex_ip[index:index + 8])[::-1] for index in range(0, 32, 8))
+    return ipaddress.IPv6Address(raw)
+
+
+def parse_proc_listeners(text: str, ipv6: bool) -> list[tuple[str, int, str]]:
+    listeners: list[tuple[str, int, str]] = []
+    for raw in text.splitlines()[1:]:
+        parts = raw.split()
+        if len(parts) < 4 or parts[3] != "0A":
+            continue
+        local = parts[1]
+        if ":" not in local:
+            continue
+        hex_ip, hex_port = local.rsplit(":", 1)
+        try:
+            port = int(hex_port, 16)
+            if ipv6:
+                address = decode_proc_ipv6(hex_ip)
+                mapped = address.ipv4_mapped
+                if mapped is not None:
+                    listeners.append(("ipv4", str(mapped), port))
+                else:
+                    listeners.append(("ipv6", str(address), port))
+            else:
+                listeners.append(("ipv4", decode_proc_ipv4(hex_ip), port))
+        except (ValueError, OSError):
+            continue
+    return listeners
+
+
+def read_linux_listeners() -> list[tuple[str, int, str]]:
+    tcp = Path("/proc/net/tcp").read_text(encoding="utf-8")
+    try:
+        tcp6 = Path("/proc/net/tcp6").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        tcp6 = ""
+    return parse_proc_listeners(tcp, ipv6=False) + parse_proc_listeners(tcp6, ipv6=True)
+
+
+def listener_conflicts(bind_address: str, family: str, listener: str) -> bool:
+    if family == "ipv4":
+        if bind_address == "0.0.0.0":
+            return True
+        return listener in ("0.0.0.0", bind_address)
+    if listener == "::":
         return True
-    return not linux_privileged_port(port)
+    return False
+
+
+def format_listener(family: str, listener: str, port: int) -> str:
+    if family == "ipv6":
+        return f"[{listener}]:{port}"
+    return f"{listener}:{port}"
+
+
+def privileged_unverified(address: str, port: int, name: str) -> str:
+    return (
+        f"Could not verify whether port {port} on {address} is free for {name}. "
+        f"This process cannot bind privileged ports, and the Linux listener tables "
+        f"/proc/net/tcp or /proc/net/tcp6 could not be read. "
+        f"Run this preflight with sudo, set {HTTP} and {HTTPS} to 1024 or higher, "
+        f"or inspect listeners with ss -tln. Then run this preflight again. "
+        f"Do not edit compose.yaml."
+    )
+
+
+def privileged_conflict(address: str, port: int, name: str, listener: str) -> str:
+    return (
+        f"Port {port} on {address} conflicts with an existing listener on {listener}. "
+        f"{name} cannot bind there. Leave the existing listener alone. "
+        f"Set {BIND} to a free address, or set {HTTP} or {HTTPS} to a free port, in .env "
+        f"or the shell, then run this preflight again. Do not edit compose.yaml."
+    )
+
+
+def verify_linux_privileged_bind(address: str, port: int, name: str) -> None:
+    ensure_local_bind_address(address, name)
+    try:
+        listeners = read_linux_listeners()
+    except OSError:
+        fail(privileged_unverified(address, port, name))
+    for family, listener, listener_port in listeners:
+        if listener_port != port:
+            continue
+        if listener_conflicts(address, family, listener):
+            fail(privileged_conflict(address, port, name, format_listener(family, listener, port)))
+
+
+def handle_bind_permission(address: str, port: int, name: str) -> None:
+    if linux_privileged_port(port):
+        verify_linux_privileged_bind(address, port, name)
+        return
+    fail(bind_denied(address, port, name))
 
 
 def probe(address: str, port: int, name: str) -> None:
@@ -168,28 +279,17 @@ def probe(address: str, port: int, name: str) -> None:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         sock.bind((address, port))
-    except PermissionError as error:
-        if connectable(address, port):
-            fail(port_conflict(address, port, name))
-        if permission_blocks_bind(port, error_codes(error)):
-            fail(bind_denied(address, port, name))
+    except PermissionError:
+        handle_bind_permission(address, port, name)
         return
     except OSError as error:
         codes = error_codes(error)
         if codes & EADDRNOTAVAIL:
-            fail(
-                f"{BIND}={address} is not assigned on this host, so {name} cannot bind there. "
-                f"Use an address that belongs to this computer, such as 0.0.0.0 or 127.0.0.1. "
-                f"Set {BIND} in .env or the shell, then run this preflight again. "
-                f"Do not edit compose.yaml."
-            )
+            fail(address_unavailable(address, name))
         if codes & EADDRINUSE:
             fail(port_conflict(address, port, name))
         if codes & EACCES:
-            if connectable(address, port):
-                fail(port_conflict(address, port, name))
-            if permission_blocks_bind(port, codes):
-                fail(bind_denied(address, port, name))
+            handle_bind_permission(address, port, name)
             return
         fail(
             f"Port {port} on {address} cannot be bound ({error}). "

@@ -521,6 +521,162 @@ class InstallerBindingTests(unittest.TestCase):
         if os.name != "nt" and not shutil.which("wslpath"):
             self.assertFalse(windows_docker_from_wsl())
 
+    def load_preflight(self):
+        spec = importlib.util.spec_from_file_location("togavsu_preflight", PREFLIGHT)
+        preflight = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(preflight)
+        return preflight
+
+    def proc_tcp_table(self, listeners):
+        lines = [
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode"
+        ]
+        for index, (address, port) in enumerate(listeners):
+            packed = socket.inet_aton(address)
+            hex_ip = packed[::-1].hex().upper()
+            lines.append(
+                f"  {index}: {hex_ip}:{port:04X} 00000000:0000 0A "
+                f"00000000:00000000 00:00000000 00000000     0        0 1 1 0000000000000000 100 0 0 10 0"
+            )
+        return "\n".join(lines) + "\n"
+
+    def proc_tcp6_table(self, listeners):
+        lines = [
+            "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode"
+        ]
+        for index, (address, port) in enumerate(listeners):
+            packed = socket.inet_pton(socket.AF_INET6, address)
+            words = [
+                packed[offset:offset + 4][::-1].hex().upper()
+                for offset in range(0, 16, 4)
+            ]
+            lines.append(
+                f"  {index}: {''.join(words)}:{port:04X} "
+                f"00000000000000000000000000000000:0000 0A "
+                f"00000000:00000000 00:00000000 00000000     0        0 1 1 0000000000000000 100 0 0 10 0"
+            )
+        return "\n".join(lines) + "\n"
+
+    def run_linux_privileged_preflight(self, env, tcp_text, tcp6_text, deny_ports, unreadable=False):
+        preflight = self.load_preflight()
+        original_bind = socket.socket.bind
+        original_read_text = Path.read_text
+
+        def denied_bind(sock, address):
+            port = address[1]
+            if port in deny_ports:
+                error = PermissionError(13, "Permission denied")
+                error.errno = 13
+                raise error
+            return original_bind(sock, address)
+
+        def fake_read_text(path, *args, **kwargs):
+            location = str(path).replace("\\", "/")
+            if location.endswith("/proc/net/tcp") or location.endswith("/proc/net/tcp6"):
+                if unreadable:
+                    raise OSError(13, "Permission denied")
+                if location.endswith("/proc/net/tcp6"):
+                    return tcp6_text
+                return tcp_text
+            return original_read_text(path, *args, **kwargs)
+
+        stdout = StringIO()
+        stderr = StringIO()
+        merged = {
+            BIND: "0.0.0.0",
+            HTTP: str(free_port()),
+            HTTPS: "443",
+            "TOGAVSU_DOMAIN": "localhost",
+        }
+        merged.update(env)
+        with patch.dict(os.environ, merged, clear=False):
+            for name, value in merged.items():
+                os.environ[name] = value
+            with patch.object(preflight.socket.socket, "bind", denied_bind):
+                with patch.object(preflight.Path, "read_text", fake_read_text):
+                    with patch.object(preflight.sys, "stdout", stdout):
+                        with patch.object(preflight.sys, "stderr", stderr):
+                            try:
+                                code = preflight.main()
+                            except SystemExit as raised:
+                                code = raised.code
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def skip_unless_linux_proc(self):
+        if os.name == "nt" or not Path("/proc/net/tcp").is_file():
+            self.skipTest("Linux /proc/net/tcp is required")
+
+    def test_linux_eacces_wildcard_conflicts_with_address_specific_listener(self):
+        self.skip_unless_linux_proc()
+        code, stdout, stderr = self.run_linux_privileged_preflight(
+            {BIND: "0.0.0.0", HTTPS: "443"},
+            self.proc_tcp_table([("127.0.0.2", 443)]),
+            self.proc_tcp6_table([]),
+            deny_ports={443},
+        )
+        self.assertNotEqual(code, 0, stdout)
+        self.assertIn("127.0.0.2:443", stderr)
+        self.assertIn(BIND, stderr)
+        self.assertTrue("in use" in stderr.lower() or "conflict" in stderr.lower(), stderr)
+
+    def test_linux_eacces_specific_bind_ignores_listener_on_another_address(self):
+        self.skip_unless_linux_proc()
+        code, stdout, stderr = self.run_linux_privileged_preflight(
+            {BIND: "127.0.0.1", HTTPS: "443"},
+            self.proc_tcp_table([("127.0.0.2", 443)]),
+            self.proc_tcp6_table([]),
+            deny_ports={443},
+        )
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("127.0.0.1", stdout)
+
+    def test_linux_eacces_wildcard_conflicts_with_ipv6_listeners(self):
+        self.skip_unless_linux_proc()
+        for listener in ("::", "::ffff:127.0.0.2"):
+            code, stdout, stderr = self.run_linux_privileged_preflight(
+                {BIND: "0.0.0.0", HTTPS: "443"},
+                self.proc_tcp_table([]),
+                self.proc_tcp6_table([(listener, 443)]),
+                deny_ports={443},
+            )
+            self.assertNotEqual(code, 0, listener + stdout)
+            self.assertTrue("443" in stderr, stderr)
+            self.assertTrue("in use" in stderr.lower() or "conflict" in stderr.lower(), stderr)
+
+    def test_linux_eacces_unassigned_bind_address_is_rejected(self):
+        self.skip_unless_linux_proc()
+        if address_assigned("192.0.2.123", 0):
+            self.skipTest("this host has 192.0.2.123 assigned")
+        code, stdout, stderr = self.run_linux_privileged_preflight(
+            {BIND: "192.0.2.123", HTTP: "80", HTTPS: "443"},
+            self.proc_tcp_table([]),
+            self.proc_tcp6_table([]),
+            deny_ports={80, 443},
+        )
+        self.assertNotEqual(code, 0, stdout)
+        err = stderr.lower()
+        self.assertIn("192.0.2.123", stderr)
+        self.assertTrue(
+            "not assigned" in err or "cannot assign" in err or "not available" in err,
+            stderr,
+        )
+
+    def test_linux_eacces_fails_closed_when_proc_net_tcp_cannot_be_read(self):
+        self.skip_unless_linux_proc()
+        code, stdout, stderr = self.run_linux_privileged_preflight(
+            {BIND: "0.0.0.0", HTTPS: "443"},
+            "",
+            "",
+            deny_ports={443},
+            unreadable=True,
+        )
+        self.assertNotEqual(code, 0, stdout)
+        err = stderr.lower()
+        self.assertTrue(
+            "sudo" in err or "ss -tln" in err or "1024" in err or "verify" in err,
+            stderr,
+        )
+
     def test_trust_scripts_and_docs_use_the_reachable_host_and_http_port(self):
         ps1 = TRUST_PS1.read_text(encoding="utf-8")
         sh = TRUST_SH.read_text(encoding="utf-8")
