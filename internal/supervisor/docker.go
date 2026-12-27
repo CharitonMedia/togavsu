@@ -709,20 +709,19 @@ func (d *DockerRuntime) ModuleHealth(ctx context.Context, name string) (ModuleHe
 	if err != nil {
 		return ModuleHealth{}, err
 	}
-	var owned []ContainerInfo
-	for _, c := range found {
-		if d.ownsListedModule(c, name) {
-			owned = append(owned, c)
-		}
-	}
-	if len(owned) == 0 {
+	// list already limits module lookups to this installation. An inspect
+	// can race a removal after the list succeeded.
+	if len(found) == 0 {
 		return ModuleHealth{Module: name, State: "missing", Error: "no container"}, nil
 	}
-	inspected, err := d.inspectModuleHealth(ctx, owned[0].ID)
-	if err != nil {
-		return ModuleHealth{}, err
+	if len(found) > 1 {
+		return ModuleHealth{Module: name, State: "failed", Error: "multiple containers for this module"}, nil
 	}
-	return inspected, nil
+	inspected, err := d.inspectModuleHealth(ctx, found[0].ID)
+	if errors.Is(err, ErrNotFound) {
+		return ModuleHealth{Module: name, State: "missing", Error: "no container"}, nil
+	}
+	return inspected, err
 }
 
 func (d *DockerRuntime) inspectModuleHealth(ctx context.Context, id string) (ModuleHealth, error) {

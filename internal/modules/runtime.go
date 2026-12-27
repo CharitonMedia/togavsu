@@ -51,15 +51,14 @@ func (s *Supervisor) Health(ctx context.Context, module string) (ModuleHealth, e
 	var h ModuleHealth
 	err := s.call(ctx, http.MethodGet, "/v1/modules/"+url.PathEscape(module), nil, &h)
 	if err != nil {
-		if errors.Is(err, ErrSupervisorTooOld) || errors.Is(err, errSupervisorNotFound) {
-			// A current supervisor answers 200 with state missing. A 404 means this
-			// supervisor has no health route yet.
-			return ModuleHealth{}, ErrSupervisorTooOld
-		}
+		// call distinguishes the old router's plain 404/405 from a current
+		// supervisor's JSON error. Only the former permits the legacy fallback.
 		return ModuleHealth{}, err
 	}
 	if h.Module == "" {
 		h.Module = module
+	} else if h.Module != module {
+		return ModuleHealth{}, fmt.Errorf("supervisor returned health for %s instead of %s", h.Module, module)
 	}
 	return h, nil
 }

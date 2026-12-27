@@ -41,8 +41,6 @@ const (
 	StatusCancelled    = "cancelled"
 )
 
-// Startup states are declared in startup.go.
-
 // Deps wires the module runtime. DB is the core pool the audit store uses, so a state
 // change and its audit row commit together.
 type Deps struct {
@@ -397,19 +395,25 @@ func b2i(b bool) int {
 }
 
 func (s *Service) saveRow(ctx context.Context, r modRow) error {
+	return s.saveRowReturningStamp(ctx, &r)
+}
+
+// Bring-up must use the timestamp of its own commit. Rereading it later
+// could let an older request claim a newer retry's row and credentials.
+func (s *Service) saveRowReturningStamp(ctx context.Context, r *modRow) error {
 	at := s.now().UnixMicro()
 	price := r.Price.normalize()
-	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+	return s.q(ctx).QueryRowContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, version = EXCLUDED.version, status = EXCLUDED.status, enabled = EXCLUDED.enabled,
 source = EXCLUDED.source, package_id = EXCLUDED.package_id, pending_package_id = EXCLUDED.pending_package_id, token_id = EXCLUDED.token_id,
 token_secret = EXCLUDED.token_secret, webhook_secret = EXCLUDED.webhook_secret, db_role = EXCLUDED.db_role, db_password = EXCLUDED.db_password,
 schema_state = EXCLUDED.schema_state, last_error = EXCLUDED.last_error, data_quiet_since = EXCLUDED.data_quiet_since,
 price_amount_cents = EXCLUDED.price_amount_cents, price_currency = EXCLUDED.price_currency, price_interval = EXCLUDED.price_interval,
-price_note = EXCLUDED.price_note, delete_backup_id = EXCLUDED.delete_backup_id, startup_state = EXCLUDED.startup_state, startup_error = EXCLUDED.startup_error, updated_at = GREATEST(EXCLUDED.updated_at, core.modules.updated_at + 1)`,
+price_note = EXCLUDED.price_note, delete_backup_id = EXCLUDED.delete_backup_id, startup_state = EXCLUDED.startup_state, startup_error = EXCLUDED.startup_error, updated_at = GREATEST(EXCLUDED.updated_at, core.modules.updated_at + 1)
+RETURNING updated_at`,
 		r.ID, r.Name, r.Version, r.Status, b2i(r.Enabled), r.Source, r.PackageID, r.PendingPackageID, r.TokenID, r.TokenSecret,
 		r.WebhookSecret, r.DBRole, r.DBPassword, r.SchemaState, r.LastError, r.CreatedBy, r.CreatedAt, r.DataQuietSince,
-		price.AmountCents, price.Currency, price.Interval, price.Note, r.DeleteBackupID, r.StartupState, r.StartupError, at)
-	return err
+		price.AmountCents, price.Currency, price.Interval, price.Note, r.DeleteBackupID, r.StartupState, r.StartupError, at).Scan(&r.UpdatedAt)
 }
 
 type pkgRow struct {
@@ -702,8 +706,12 @@ func (s *Service) List(ctx context.Context, p domain.Principal) ([]View, error) 
 	}
 	rows.Close()
 	out := []View{}
+	// Bound the entire pass, even when every module uses the same stalled
+	// supervisor. Rendering the stored views still uses the caller's context.
+	healthCtx, cancel := context.WithTimeout(ctx, moduleRecoveryTimeout())
+	defer cancel()
 	for _, r := range mods {
-		r = s.reconcile(ctx, r)
+		r = s.reconcile(healthCtx, r)
 		v, err := s.view(ctx, r)
 		if err != nil {
 			return nil, err
@@ -1218,7 +1226,7 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 	}
 	r.Status, r.Enabled, r.StartupState = StatusInstalled, true, StartupStarting
 	if err := s.commit(ctx, func(ctx context.Context) error {
-		if err := s.saveRow(ctx, r); err != nil {
+		if err := s.saveRowReturningStamp(ctx, &r); err != nil {
 			return err
 		}
 		if err := s.audit(ctx, p, r.ID, "status", StatusAwaiting, StatusInstalled, "installed "+r.Version); err != nil {
@@ -1234,17 +1242,15 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 // bringUp publishes the module's guide and widgets and starts its container. These are
 // live registrations: no core restart (PRD 9.3).
 func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m Manifest) error {
-	s.setInstalledID(r.ID, true)
-	if fresh, err := s.row(ctx, r.ID); err == nil {
-		r = fresh
-	}
-	owned, err := s.markAttemptStart(ctx, &r)
-	if err != nil {
+	s.beginDeploy(r.ID)
+	attemptCtx, cancelAttempt := finishContext(ctx)
+	owned, err := s.markAttemptStart(attemptCtx, &r)
+	cancelAttempt()
+	if err != nil || !owned {
+		s.endDeploy(r.ID)
 		return err
 	}
-	if !owned {
-		return nil
-	}
+	s.setInstalledID(r.ID, true)
 	var other []string
 	runtime := ""
 	if err := s.SyncPublicPages(ctx, r.ID, m.PublicPages); err != nil {
@@ -1283,7 +1289,6 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 		}
 	}
 	if s.d.Runtime != nil {
-		s.beginDeploy(r.ID)
 		dep, err := s.deployment(ctx, r, m)
 		if err == nil {
 			dep.RegistryLogin, err = s.deployLogin(ctx, dep.Image)
@@ -1292,7 +1297,6 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 			err = s.deployWhenFree(ctx, dep)
 		}
 		s.deployed(r.ID)
-		s.endDeploy(r.ID)
 		if err != nil {
 			var download *ImageDownloadError
 			if errors.As(err, &download) {
@@ -1302,29 +1306,21 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 			}
 		}
 	}
+	s.endDeploy(r.ID)
+	warnings := strings.Join(other, "; ")
+	started := r
+	// The health probe can use its entire timeout. Give the outcome write
+	// its own deadline so that even a timed-out probe is recorded.
+	if runtime == "" && s.d.Runtime != nil {
+		s.confirmRunning(ctx, &r)
+	} else if runtime != "" {
+		r.StartupState, r.StartupError = StartupFailed, runtime
+	} else {
+		r.StartupState, r.StartupError = StartupRunning, ""
+	}
 	persistCtx, cancel := finishContext(ctx)
 	defer cancel()
-	warnings := joinAlerts(r.LastError, strings.Join(other, "; "))
-	r.LastError = warnings
-	started := r
-	if runtime == "" && s.d.Runtime != nil {
-		if err := s.confirmRunning(persistCtx, &r); err != nil {
-			startup, startupError := r.StartupState, r.StartupError
-			if startupError == "" {
-				startup, startupError = StartupFailed, err.Error()
-			}
-			return s.persistBringUp(persistCtx, started, warnings, startup, startupError)
-		}
-		startup, startupError := r.StartupState, r.StartupError
-		if startup == "" {
-			startup = StartupRunning
-		}
-		return s.persistBringUp(persistCtx, started, warnings, startup, startupError)
-	}
-	if runtime == "" && s.d.Runtime == nil {
-		return s.persistBringUp(persistCtx, started, warnings, StartupRunning, "")
-	}
-	return s.persistBringUp(persistCtx, started, warnings, StartupFailed, runtime)
+	return s.persistBringUp(persistCtx, started, warnings, r.StartupState, r.StartupError)
 }
 
 // deployWhenFree starts the module's container, waiting while a backup or restore
@@ -1487,8 +1483,20 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 	if err := s.requireRegistryLogin(ctx, pkg.Manifest); err != nil {
 		return View{}, err
 	}
+	// A paused module can be healthy but unable to save. Keep the redeploy
+	// and explicit resume together so a new backup cannot take a write hold
+	// between them. The supervisor may itself have resumed it while we waited.
 	paused := s.backupPause(id) != nil
-	if s.alreadyHealthy(ctx, r) {
+	if paused {
+		var release func()
+		ctx, release, err = s.leaseWhenFree(ctx, id)
+		if err != nil {
+			return View{}, err
+		}
+		defer release()
+		paused = s.backupPause(id) != nil
+	}
+	if !paused && s.alreadyHealthy(ctx, r) {
 		return s.Get(ctx, p, id)
 	}
 	if !r.Enabled {
@@ -1513,7 +1521,7 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 	}
 	r.Status, r.Enabled, r.LastError, r.StartupState, r.StartupError = StatusInstalled, true, "", StartupStarting, ""
 	if err := s.commit(ctx, func(ctx context.Context) error {
-		if err := s.saveRow(ctx, r); err != nil {
+		if err := s.saveRowReturningStamp(ctx, &r); err != nil {
 			return err
 		}
 		if err := s.audit(ctx, p, id, "enabled", "false", "true", ""); err != nil {
@@ -1527,8 +1535,17 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 		return View{}, err
 	}
 	if paused {
-		if _, err := s.Quiesce(ctx, QuiesceActionResume, "", []string{id}); err != nil {
-			log.Printf("modules: resume %s after reconnect: %v", id, err)
+		recovery, cancel := finishContext(ctx)
+		defer cancel()
+		outcome, err := s.row(recovery, id)
+		if err != nil {
+			return View{}, err
+		}
+		if outcome.StartupState == StartupFailed {
+			return View{}, domain.Conflict(combinedLastError(outcome))
+		}
+		if err := s.resumePreparation(recovery, id, ""); err != nil {
+			return View{}, domain.Conflict(err.Error())
 		}
 	}
 	return s.Get(ctx, p, id)
@@ -1825,7 +1842,7 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 		}
 		if save {
 			if serr := s.commit(ctx, func(ctx context.Context) error {
-				if err := s.saveRow(ctx, r); err != nil {
+				if err := s.saveRowReturningStamp(ctx, &r); err != nil {
 					return err
 				}
 				if refused {
@@ -1872,8 +1889,11 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 		}()
 	}
 	r.Version, r.Name, r.PackageID, r.PendingPackageID, r.LastError, r.Price, r.StartupState, r.StartupError = pkg.Manifest.Version, pkg.Manifest.Name, pid, "", "", pkg.Manifest.Price, StartupStarting, ""
+	if !r.Enabled {
+		r.StartupState = StartupInstalled
+	}
 	if err := s.commit(ctx, func(ctx context.Context) error {
-		if err := s.saveRow(ctx, r); err != nil {
+		if err := s.saveRowReturningStamp(ctx, &r); err != nil {
 			return err
 		}
 		if err := s.audit(ctx, p, r.ID, "version", prev, r.Version, "updated"); err != nil {
@@ -1961,14 +1981,13 @@ func (s *Service) keepPrevious(ctx context.Context, p domain.Principal, r *modRo
 	}
 	old := r.TokenID
 	r.TokenID, r.TokenSecret = tid, sealed
-	rr := *r
 	return func() error {
 		if old != "" {
 			if err := s.d.Tokens.RevokeModuleToken(ctx, p, old); err != nil && !isNotFound(err) {
 				return err
 			}
 		}
-		return s.bringUp(ctx, p, rr, running.Manifest)
+		return s.bringUp(ctx, p, *r, running.Manifest)
 	}, nil
 }
 
@@ -2689,9 +2708,17 @@ func (s *Service) Start(ctx context.Context) error {
 			return err
 		}
 	}
-	if _, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = '' WHERE startup_state = $1`, StartupStarting); err != nil {
-		return err
+	// A restart isn't evidence of success. Keep the persisted state until a
+	// health read confirms it, including when the supervisor is unavailable.
+	healthCtx, cancel := context.WithTimeout(ctx, moduleRecoveryTimeout())
+	defer cancel()
+	for _, in := range mods {
+		if healthCtx.Err() != nil {
+			break
+		}
+		if r, err := s.row(healthCtx, in.ID); err == nil {
+			s.reconcile(healthCtx, r)
+		}
 	}
-	s.reconcileAll(ctx)
 	return nil
 }

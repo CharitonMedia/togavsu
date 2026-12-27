@@ -314,6 +314,38 @@ func TestPGReconnectReconcilesHealthAndClearsStaleAlerts(t *testing.T) {
 	}
 }
 
+type unreachableHealth struct{ modules.Runtime }
+
+func (unreachableHealth) Health(context.Context, string) (modules.ModuleHealth, error) {
+	return modules.ModuleHealth{}, context.DeadlineExceeded
+}
+
+func TestPGRestartRequiresEvidenceBeforeSettlingStartup(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET startup_state = 'starting' WHERE id = 'matter-clock'`); err != nil {
+		t.Fatal(err)
+	}
+	offline := e.service(t, nil, func(d *modules.Deps) { d.Runtime = unreachableHealth{d.Runtime} })
+	if err := offline.Start(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if state, _, _ := storedStartup(t, e, "matter-clock"); state != modules.StartupStarting {
+		t.Fatalf("restart without supervisor evidence reported %q", state)
+	}
+	e.rt.SetHealthOmitVersion(map[string]bool{"matter-clock": true})
+	if err := e.svc.Start(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if state, detail, _ := storedStartup(t, e, "matter-clock"); state != modules.StartupFailed || detail == "" {
+		t.Fatalf("unidentified container after interrupted deploy: %q %q", state, detail)
+	}
+	e.rt.SetHealthOmitVersion(nil)
+	if v, err := e.svc.Get(e.ctx, e.admin, "matter-clock"); err != nil || v.Startup != modules.StartupRunning || v.LastError != "" {
+		t.Fatalf("matching health after restart: %+v %v", v, err)
+	}
+}
+
 func TestPGEachReleaseModuleStartsIndependently(t *testing.T) {
 	e := newEnv(t)
 	ids := releaseModuleIDs(t)
@@ -526,13 +558,38 @@ func TestPGReconnectRecoversAModulePausedAfterABackup(t *testing.T) {
 		t.Fatalf("stored startup %q, want running", startup)
 	}
 
+	// A failed replacement leaves the same-version container alive. Even a
+	// responsive resume endpoint on that old container must not mask failure.
 	failing.Store(false)
+	e.rt.SetDeployFail(errors.New("replacement failed"))
+	if _, err := e.svc.Enable(e.ctx, e.admin, "matter-clock"); err == nil || !strings.Contains(err.Error(), "replacement failed") {
+		t.Fatalf("failed replacement reported success: %v", err)
+	}
+	paused, err = e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil || paused.BackupPaused == nil || paused.Startup != modules.StartupFailed || !strings.Contains(paused.LastError, "replacement failed") {
+		t.Fatalf("lost failed reconnect: %+v %v", paused, err)
+	}
+	e.rt.SetDeployFail(nil)
+	failing.Store(true)
+	if _, err := e.svc.Enable(e.ctx, e.admin, "matter-clock"); err == nil || !strings.Contains(err.Error(), "still writing the index") {
+		t.Fatalf("failed resume reported success: %v", err)
+	}
+	paused, err = e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil || paused.BackupPaused == nil || paused.Startup != modules.StartupRunning {
+		t.Fatalf("lost pause after failed resume: %+v %v", paused, err)
+	}
+	failing.Store(false)
+	leases := e.rt.Leases()
 	recovered, err := e.svc.Enable(e.ctx, e.admin, "matter-clock")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := countDeployments(e, "matter-clock"); n != 2 {
-		t.Fatalf("Reconnect skipped redeploy of a backup-paused module: deployments %d, want 2: %+v", n, recovered)
+	if e.rt.Leases() != leases+1 {
+		t.Fatal("reconnect did not hold the backup lease")
+	}
+	leaseKept(t, e, "deploy matter-clock")
+	if n := countDeployments(e, "matter-clock"); n != 3 {
+		t.Fatalf("Reconnect deployments %d, want 3: %+v", n, recovered)
 	}
 	if recovered.BackupPaused != nil {
 		t.Fatalf("BackupPause still set after Reconnect: %+v", recovered.BackupPaused)
@@ -813,6 +870,10 @@ func TestPGRetryWhileStartingDoesNotRedeploy(t *testing.T) {
 	e.approveAll("phone")
 	if n := countDeployments(e, "phone"); n != 1 {
 		t.Fatalf("initial deployments %d", n)
+	}
+	e.rt.SetHealthFail(map[string]string{"phone": "unhealthy"})
+	if v, err := e.svc.Get(e.ctx, e.admin, "phone"); err != nil || v.Startup != modules.StartupFailed {
+		t.Fatalf("unhealthy before automatic restart: %+v %v", v, err)
 	}
 	e.rt.SetHealthFail(map[string]string{"phone": "starting"})
 	if _, err := e.svc.Enable(e.ctx, e.admin, "phone"); err != nil {

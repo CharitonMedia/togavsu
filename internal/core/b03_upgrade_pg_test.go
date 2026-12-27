@@ -20,7 +20,7 @@ import (
 )
 
 // TestB03UpgradeFromOriginMainAddsStartupState applies origin/main through
-// migration 2600, then the rest of this release. startup_state must land after
+// migration 2621, then the rest of this release. startup_state must land after
 // that upgrade, not as an out-of-order earlier version.
 func TestB03UpgradeFromOriginMainAddsStartupState(t *testing.T) {
 	ctx := context.Background()
@@ -41,30 +41,30 @@ func TestB03UpgradeFromOriginMainAddsStartupState(t *testing.T) {
 		if strings.Contains(m.Name, "module_startup_state") {
 			added = m
 		}
-		if m.Version <= 2600 {
+		if m.Version <= 2621 {
 			before = append(before, m)
 		}
 	}
 	if added.Version == 0 {
 		t.Fatal("this release has no module startup_state migration")
 	}
-	if added.Version <= 2600 {
-		t.Fatalf("startup_state migration version %d is not after origin/main 2600", added.Version)
+	if added.Version <= 2621 {
+		t.Fatalf("startup_state migration version %d is not after origin/main 2621", added.Version)
 	}
 	if task, ok := db.TaskForVersion(added.Version); !ok || task != "b03-module-startup" {
 		t.Fatalf("startup_state version %d task %q", added.Version, task)
 	}
-	has2600 := false
+	has2621 := false
 	for _, m := range before {
-		if m.Version == 2600 {
-			has2600 = true
+		if m.Version == 2621 {
+			has2621 = true
 		}
-		if m.Version > 2600 {
+		if m.Version > 2621 {
 			t.Fatalf("origin/main baseline includes later migration %d %s", m.Version, m.Name)
 		}
 	}
-	if !has2600 {
-		t.Fatal("baseline must include origin/main through migration 2600")
+	if !has2621 {
+		t.Fatal("baseline must include origin/main through migration 2621")
 	}
 	pool, err := db.OpenPostgres(dsn, "core")
 	if err != nil {
@@ -76,7 +76,7 @@ func TestB03UpgradeFromOriginMainAddsStartupState(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.ApplySealed(ctx, plain, role, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: before}); err != nil {
-		t.Fatalf("origin/main through 2600: %v", err)
+		t.Fatalf("origin/main through 2621: %v", err)
 	}
 	applied, err := db.ApplySealedVersions(ctx, plain, role, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms})
 	if err != nil {
@@ -87,7 +87,7 @@ func TestB03UpgradeFromOriginMainAddsStartupState(t *testing.T) {
 		if v == added.Version {
 			found = true
 		}
-		if v <= 2600 {
+		if v <= 2621 {
 			t.Fatalf("upgrade reapplied origin/main version %d in %v", v, applied)
 		}
 	}
@@ -133,7 +133,7 @@ func TestB03UpgradeWarningsAndFailedDeploy(t *testing.T) {
 	})
 }
 
-// Before 2610 bringUp appended a deploy failure after any registration warnings.
+// Before 2630 bringUp appended a deploy failure after any registration warnings.
 // The first health report omits the version. A matching label or a retry can
 // then confirm recovery from a failed deploy.
 func testB03UpgradeUnlabeled(t *testing.T, runningVersion, warning, failure string) {
@@ -158,14 +158,14 @@ func testB03UpgradeUnlabeled(t *testing.T, runningVersion, warning, failure stri
 	}
 	var before, after []db.Migration
 	for _, m := range ms {
-		if m.Version <= 2600 {
+		if m.Version <= 2621 {
 			before = append(before, m)
 		} else {
 			after = append(after, m)
 		}
 	}
 	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: before}); err != nil {
-		t.Fatalf("migrations through 2600: %v", err)
+		t.Fatalf("migrations through 2621: %v", err)
 	}
 
 	_, priv, err := ed25519.GenerateKey(nil)
@@ -211,7 +211,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, "perm-b03-upgrade-"+scope, now, now, "
 	}
 
 	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: after}); err != nil {
-		t.Fatalf("migration 2610: %v", err)
+		t.Fatalf("migration 2630: %v", err)
 	}
 	var startup, startupErr, lastErr, version string
 	if err := plain.QueryRowContext(ctx, `SELECT startup_state, startup_error, last_error, version FROM core.modules WHERE id = $1`, pkg.Manifest.ID).Scan(&startup, &startupErr, &lastErr, &version); err != nil {

@@ -3,7 +3,6 @@ package modules
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 )
 
@@ -60,6 +59,8 @@ func (s *Service) healthOf(ctx context.Context, module string) (ModuleHealth, bo
 	if !ok || s.d.Runtime == nil {
 		return ModuleHealth{}, false, nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, moduleRecoveryTimeout())
+	defer cancel()
 	h, err := reporter.Health(ctx, module)
 	return h, true, err
 }
@@ -144,7 +145,6 @@ func laterStamp(now, prev int64) int64 {
 // and it matches the startup fields it read so a stale reader cannot overwrite
 // a deploy outcome that committed after that read.
 func (s *Service) persistReconcile(ctx context.Context, r modRow, startup, startupError string) (modRow, error) {
-	kept := r.LastError
 	res, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = $1, startup_error = $2 WHERE id = $3 AND updated_at = $4 AND status = $5 AND enabled = 1 AND startup_state = $6 AND startup_error = $7`,
 		startup, startupError, r.ID, r.UpdatedAt, StatusInstalled, r.StartupState, r.StartupError)
 	if err != nil {
@@ -158,9 +158,6 @@ func (s *Service) persistReconcile(ctx context.Context, r modRow, startup, start
 		fresh, rerr := s.row(ctx, r.ID)
 		if rerr != nil {
 			return r, rerr
-		}
-		if fresh.Version == r.Version && fresh.PackageID == r.PackageID {
-			fresh.LastError = joinAlerts(kept, fresh.LastError)
 		}
 		return fresh, nil
 	}
@@ -238,10 +235,10 @@ func (s *Service) markStartup(ctx context.Context, r *modRow, startup, startupEr
 // reconcile reads supervisor health for an enabled installed module and stores
 // running or failed. A module whose deploy is still in flight stays starting.
 func (s *Service) reconcile(ctx context.Context, r modRow) modRow {
-	if r.Status != StatusInstalled || !r.Enabled {
+	if r.Status != StatusInstalled || !r.Enabled || ctx.Err() != nil {
 		return r
 	}
-	if r.StartupState == StartupStarting && s.deploying(r.ID) {
+	if s.deploying(r.ID) {
 		return r
 	}
 	h, ok, err := s.healthOf(ctx, r.ID)
@@ -265,14 +262,25 @@ func (s *Service) reconcile(ctx context.Context, r modRow) modRow {
 		return r
 	}
 	matches := versionMatches(h, r)
-	if !matches && recoveringStartup(r) {
-		// Health from a previous or unidentified container cannot settle this deploy.
+	if !matches {
+		// After an interrupted update the previous container may still be
+		// healthy or restarting. Neither proves the new version started.
+		if r.StartupError == "" {
+			detail := wrongVersionDetail(h, r)
+			if h.Version == "" {
+				detail = "the container version could not be confirmed"
+			}
+			_ = s.markStartup(ctx, &r, StartupFailed, moduleStartError(r.ID, detail))
+		}
+		return r
+	}
+	// A failed reconnect can leave the old, same-version container running
+	// with writes held. Its health cannot clear the reconnect failure.
+	if r.StartupState == StartupFailed && s.backupPause(r.ID) != nil {
 		return r
 	}
 	if healthRunning(h) {
-		if !matches {
-			_ = s.markStartup(ctx, &r, StartupFailed, moduleStartError(r.ID, wrongVersionDetail(h, r)))
-		} else if r.StartupState != StartupRunning || r.StartupError != "" {
+		if r.StartupState != StartupRunning || r.StartupError != "" {
 			_ = s.markStartup(ctx, &r, StartupRunning, "")
 		}
 		return r
@@ -292,49 +300,32 @@ func (s *Service) reconcile(ctx context.Context, r modRow) modRow {
 			}
 			detail = moduleStartError(r.ID, runtime)
 		}
-		_ = s.markStartup(ctx, &r, StartupFailed, detail)
+		if r.StartupState != StartupFailed || r.StartupError != detail {
+			_ = s.markStartup(ctx, &r, StartupFailed, detail)
+		}
 	}
 	return r
 }
 
-func (s *Service) reconcileAll(ctx context.Context) {
-	mods, err := s.Enabled(ctx)
-	if err != nil {
-		return
-	}
-	for _, in := range mods {
-		r, err := s.row(ctx, in.ID)
-		if err != nil {
-			continue
-		}
-		s.reconcile(ctx, r)
-	}
-}
-
-func (s *Service) confirmRunning(ctx context.Context, r *modRow) error {
+func (s *Service) confirmRunning(ctx context.Context, r *modRow) {
 	ctx, cancel := finishContext(ctx)
 	defer cancel()
 	h, ok, err := s.healthOf(ctx, r.ID)
-	if !ok {
+	if !ok || errors.Is(err, ErrSupervisorTooOld) {
 		r.StartupState, r.StartupError = StartupRunning, ""
-		return nil
+		return
 	}
 	if err != nil {
-		if errors.Is(err, ErrSupervisorTooOld) {
-			r.StartupState, r.StartupError = StartupRunning, ""
-			return nil
-		}
-		msg := moduleStartError(r.ID, err.Error())
-		r.StartupState, r.StartupError = StartupFailed, msg
-		return errors.New(msg)
+		r.StartupState, r.StartupError = StartupFailed, moduleStartError(r.ID, err.Error())
+		return
 	}
 	if healthRunning(h) && versionMatches(h, *r) {
 		r.StartupState, r.StartupError = StartupRunning, ""
-		return nil
+		return
 	}
 	if healthStarting(h) && versionMatches(h, *r) {
 		r.StartupState, r.StartupError = StartupStarting, ""
-		return nil
+		return
 	}
 	detail := h.Error
 	if detail == "" {
@@ -344,38 +335,18 @@ func (s *Service) confirmRunning(ctx context.Context, r *modRow) error {
 			detail = "container is " + h.State
 		}
 	}
-	msg := moduleStartError(r.ID, detail)
-	r.StartupState, r.StartupError = StartupFailed, msg
-	return fmt.Errorf("%s", msg)
+	r.StartupState, r.StartupError = StartupFailed, moduleStartError(r.ID, detail)
 }
 
 func (s *Service) alreadyHealthy(ctx context.Context, r modRow) bool {
-	// A failed resume after a backup leaves the container running at the expected
-	// version while the module still holds writes. Reconnect must redeploy and
-	// resume that module; the idempotent shortcut would return without doing either.
-	if s.backupPause(r.ID) != nil {
-		return false
-	}
-	r = s.reconcile(ctx, r)
 	if !r.Enabled || r.Status != StatusInstalled {
-		return false
-	}
-	state := startupOf(r)
-	if state != StartupRunning && state != StartupStarting {
-		return false
-	}
-	if r.StartupError != "" {
 		return false
 	}
 	h, ok, err := s.healthOf(ctx, r.ID)
 	if !ok {
-		return true
+		return r.StartupError == "" && (startupOf(r) == StartupRunning || startupOf(r) == StartupStarting)
 	}
-	if err != nil {
-		return false
-	}
-	if !(healthRunning(h) || healthStarting(h)) {
-		return false
-	}
-	return versionMatches(h, r)
+	// The caller refreshes the returned view. A starting container can still
+	// have a previous alert until healthy, but should not be replaced again.
+	return err == nil && (healthRunning(h) || healthStarting(h)) && versionMatches(h, r)
 }

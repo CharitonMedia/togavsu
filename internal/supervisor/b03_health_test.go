@@ -80,6 +80,20 @@ func moduleHealthInspect(t *testing.T, status, health string) ModuleHealth {
 	return h
 }
 
+func TestModuleHealthRemovalDuringInspect(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"Id":"old","Names":["/togavsu-mod-phone"],"Labels":{"togavsu.module":"phone"},"NetworkSettings":{"Networks":{"togavsu_modules":{}}}}]`))
+	})
+	srv := httptest.NewServer(mux) // The listed container is gone by inspect.
+	defer srv.Close()
+	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
+	h, err := rt.ModuleHealth(t.Context(), "phone")
+	if err != nil || h.State != "missing" || h.Module != "phone" {
+		t.Fatalf("removal during inspect: %+v %v", h, err)
+	}
+}
+
 func TestModuleHealthCreatedContainerIsFailed(t *testing.T) {
 	h := moduleHealthInspect(t, "created", "")
 	if h.State != "failed" {
