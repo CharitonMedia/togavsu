@@ -167,8 +167,10 @@ func (s *Service) runFile(ctx context.Context, j Job) error {
 					return err
 				}
 				catU = byName["categorize"]
-				if err := s.autoResolve(ctx, j.FileID, "category_failed", skipWhy); err != nil {
-					return err
+				if fileHasCategory(w) {
+					if err := s.autoResolve(ctx, j.FileID, "category_failed", skipWhy); err != nil {
+						return err
+					}
 				}
 			}
 			if err := s.publish(ctx, w, c, kept, catU); err != nil {
@@ -204,8 +206,10 @@ func (s *Service) runFile(ctx context.Context, j Job) error {
 		if err := s.markCategorizeSkipped(ctx, j, byName, skipWhy, len(specs)+one); err != nil {
 			return err
 		}
-		if err := s.autoResolve(ctx, j.FileID, "category_failed", skipWhy); err != nil {
-			return err
+		if fileHasCategory(w) {
+			if err := s.autoResolve(ctx, j.FileID, "category_failed", skipWhy); err != nil {
+				return err
+			}
 		}
 	}
 	j.Stage = stageLabel
@@ -620,6 +624,12 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 		return err
 	}
 	return s.autoResolve(ctx, j.FileID, "provider_down", "the file was published")
+}
+
+// fileHasCategory reports that the file already carries a category a person or an
+// earlier pass set. A skipped categorize stage may close category_failed only then.
+func fileHasCategory(w *work) bool {
+	return w.file.CategoryID != nil && *w.file.CategoryID != ""
 }
 
 // skipCategorize reports a category stage Doc Tender will not run: a person locked

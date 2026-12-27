@@ -15,8 +15,8 @@ func conversionLimitNote(original, extracted string) string {
 	if strings.Contains(original, "Office") && !strings.Contains(extracted, "Office") {
 		notes = append(notes, "extracted text split Office")
 	}
-	for _, amount := range []string{"$230", "$45"} {
-		if strings.Contains(original, amount) && !strings.Contains(extracted, amount) {
+	for _, amount := range currencyDisplayAmounts(original) {
+		if !strings.Contains(extracted, amount) {
 			notes = append(notes, "currency formatting for "+amount+" was not kept")
 		}
 	}
@@ -101,18 +101,60 @@ func readXLSXFormats(zr *zip.Reader) xlsxFormats {
 }
 
 func (f xlsxFormats) code(style string) string {
-	if style == "" {
+	id, ok := f.formatID(style)
+	if !ok {
 		return ""
 	}
-	n, err := strconv.Atoi(style)
-	if err != nil || n < zero || n >= len(f.xf) {
-		return ""
-	}
-	id := f.xf[n]
-	if code, ok := f.custom[id]; ok {
+	if code, found := f.custom[id]; found {
 		return code
 	}
 	return builtinNumFmt(id)
+}
+
+func (f xlsxFormats) formatID(style string) (int, bool) {
+	if style == "" {
+		return zero, false
+	}
+	n, err := strconv.Atoi(style)
+	if err != nil || n < zero || n >= len(f.xf) {
+		return zero, false
+	}
+	return f.xf[n], true
+}
+
+// sheetNumberFormatUnresolved reports a numeric cell whose display format cannot
+// be kept: General or unstyled cells, missing or malformed styles.xml, and an
+// unknown style index.
+func sheetNumberFormatUnresolved(formats xlsxFormats, style string) bool {
+	id, ok := formats.formatID(style)
+	return !ok || id == zero
+}
+
+func sheetNumericValue(raw string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return false
+	}
+	_, err := strconv.ParseFloat(raw, floatBits)
+	return err == nil
+}
+
+func currencyDisplayAmounts(s string) []string {
+	var out []string
+	for i := zero; i < len(s); i++ {
+		if s[i] != '$' {
+			continue
+		}
+		j := i + one
+		if j >= len(s) || s[j] < '0' || s[j] > '9' {
+			continue
+		}
+		for j < len(s) && ((s[j] >= '0' && s[j] <= '9') || s[j] == ',' || s[j] == '.') {
+			j++
+		}
+		out = append(out, s[i:j])
+		i = j - one
+	}
+	return out
 }
 
 // builtinNumFmt is the OOXML built-in currency and number formats this reader applies.
@@ -201,7 +243,3 @@ func sheetOriginalText(rows [][]string) string {
 }
 
 const storedNumberLimit = "conversion limit: spreadsheet amounts are the stored numbers; currency symbols are kept only when the workbook stores a currency format"
-
-func currencyFixtureAmount(raw string) bool {
-	return raw == "230" || raw == "45"
-}

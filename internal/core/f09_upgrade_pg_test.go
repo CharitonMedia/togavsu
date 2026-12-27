@@ -25,14 +25,17 @@ func TestF09UpgradeFromOriginMainAppliesSkippedStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	later := db.Migration{Version: 2601, Name: "2601_later_noop.sql", SQL: "-- +goose Up\nSELECT 1;\n"}
+	ms = append(ms, later)
 	var skipped db.Migration
 	var before []db.Migration
 	for _, m := range ms {
 		if strings.Contains(m.Name, "unit_status_skipped") {
 			skipped = m
-			continue
 		}
-		before = append(before, m)
+		if m.Version <= 2590 {
+			before = append(before, m)
+		}
 	}
 	if skipped.Version == 0 {
 		t.Fatal("this release has no skipped-status migration")
@@ -75,13 +78,23 @@ func TestF09UpgradeFromOriginMainAppliesSkippedStatus(t *testing.T) {
 		t.Fatal("upgrade from origin/main applied zero migrations")
 	}
 	found := false
+	foundLater := false
 	for _, v := range applied {
 		if v == skipped.Version {
 			found = true
 		}
+		if v == later.Version {
+			foundLater = true
+		}
+		if v <= 2590 {
+			t.Fatalf("upgrade reapplied origin/main version %d in %v", v, applied)
+		}
 	}
 	if !found {
 		t.Fatalf("upgrade applied %v, want skipped-status version %d", applied, skipped.Version)
+	}
+	if !foundLater {
+		t.Fatalf("upgrade applied %v, want later migration %d", applied, later.Version)
 	}
 	var def string
 	if err := pool.QueryRowContext(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'doc_tender_units_status_check'`).Scan(&def); err != nil {

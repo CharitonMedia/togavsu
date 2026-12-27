@@ -458,9 +458,9 @@ func readXLSX(data []byte) ([]sheet, error) {
 						formatted := formatSheetNumber(c.V, code)
 						if formatted != c.V {
 							v = formatted
-						} else if currencyFixtureAmount(c.V) && !sheetFormatHasCurrency(code) {
+						} else if sheetNumericValue(c.V) && sheetNumberFormatUnresolved(formats, c.Style) {
 							cur.CurrencyLimit = storedNumberLimit
-						} else if currencyFixtureAmount(c.V) && sheetFormatHasCurrency(code) && formatted == c.V {
+						} else if sheetNumericValue(c.V) && sheetFormatHasCurrency(code) && formatted == c.V {
 							cur.CurrencyLimit = "conversion limit: currency formatting was stored with the workbook but not applied"
 						}
 					}

@@ -309,6 +309,54 @@ func TestF09RetryAfterStaffCategoryRecordsSkippedAndClosesException(t *testing.T
 	}
 }
 
+func TestF09SmallEditKeepsOpenCategoryFailedWhenCategoryUnset(t *testing.T) {
+	e := newEnv(t)
+	e.ai.set(func(f *fakeAI) { f.category["UNCLEAR"] = map[string]string{"*": "nonsense"} })
+	body := "UNCLEAR ONE\n"
+	f := e.upload(e.staff, e.open, "a.txt", "text/plain", []byte(body))
+	e.drain()
+	for _, wait := range []int{1, 10, 60} {
+		e.clock.advance(time.Duration(wait)*minuteUnit + secondUnit)
+		e.drain()
+	}
+	ex := e.openExceptions(f.ID)
+	if len(ex) != 1 || ex[0].Kind != "category_failed" {
+		t.Fatalf("setup items %+v", ex)
+	}
+	if got := e.get(e.attorney, f.ID); got.CategoryID != nil {
+		t.Fatalf("setup category %v, want unset", got.CategoryID)
+	}
+	before := e.ai.callCount("categorizing")
+	small := body + " "
+	if _, err := e.files.SaveVersion(e.ctx, e.staff, f.ID, strings.NewReader(small), int64(len(small)), files.SaveOptions{How: "editor"}); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.advance(2*minuteUnit + secondUnit)
+	e.drain()
+	if j := e.jobFor(f.ID); j.Reason != reasonEdit {
+		t.Fatalf("edit job %s/%s (%s)", j.Status, j.Reason, j.LastError)
+	}
+	var catUnit Unit
+	for _, u := range e.unitsFor(e.jobFor(f.ID).ID) {
+		if u.Name == "categorize" {
+			catUnit = u
+		}
+	}
+	if catUnit.Status != unitSkipped {
+		t.Fatalf("small edit categorize status %q, want skipped", catUnit.Status)
+	}
+	if n := e.ai.callCount("categorizing"); n != before {
+		t.Fatalf("small edit without a category called categorizing %d times", n-before)
+	}
+	if got := e.get(e.attorney, f.ID); got.CategoryID != nil {
+		t.Fatalf("small edit set category %v", got.CategoryID)
+	}
+	left := e.openExceptions(f.ID)
+	if len(left) != 1 || left[0].Kind != "category_failed" {
+		t.Fatalf("small edit closed category_failed while category is still unset: %+v", left)
+	}
+}
+
 func TestF09SmallEditRecordsSkippedCategoryStage(t *testing.T) {
 	e := newEnv(t)
 	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
@@ -451,6 +499,115 @@ func TestF09RealWordcraftKeepsOriginalAndWritesMarkdown(t *testing.T) {
 	if !strings.Contains(md, "Office") || strings.Contains(md, "Off ice") {
 		t.Fatalf("application markdown from real Wordcraft:\n%s", md)
 	}
+}
+
+func TestF09XLSXStoredNumberLimitCoversAnyUnformattedAmount(t *testing.T) {
+	for _, amounts := range [][2]string{{"230", "45"}, {"231", "46"}, {"1250.50", "9.75"}} {
+		plain := currencyXLSXAmounts(t, amounts[0], amounts[1], false)
+		sheets, err := readXLSX(plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sheets[0].CurrencyLimit != storedNumberLimit {
+			t.Fatalf("unstyled amounts %s/%s: %q", amounts[0], amounts[1], sheets[0].CurrencyLimit)
+		}
+		got := sheetOriginalText(sheets[0].Rows)
+		if strings.Contains(got, "$"+amounts[0]) || strings.Contains(got, "$"+amounts[1]) {
+			t.Fatalf("unstyled amounts invented currency: %q", got)
+		}
+		if !strings.Contains(got, amounts[0]) || !strings.Contains(got, amounts[1]) {
+			t.Fatalf("unstyled amounts lost stored numbers: %q", got)
+		}
+
+		styled := currencyXLSXAmounts(t, amounts[0], amounts[1], true)
+		sheets, err = readXLSX(styled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sheets[0].CurrencyLimit != "" {
+			t.Fatalf("styled amounts %s/%s reported a false conversion limit: %q", amounts[0], amounts[1], sheets[0].CurrencyLimit)
+		}
+		got = sheetOriginalText(sheets[0].Rows)
+		if !strings.Contains(got, "$"+trimAmountZeros(amounts[0])) && !strings.Contains(got, "$"+amounts[0]) {
+			t.Fatalf("styled amounts lost currency for %s: %q", amounts[0], got)
+		}
+	}
+
+	missing := currencyXLSXAmounts(t, "231", "46", false)
+	sheets, err := readXLSX(missing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sheets[0].CurrencyLimit != storedNumberLimit {
+		t.Fatalf("missing styles.xml: %q", sheets[0].CurrencyLimit)
+	}
+
+	unknown := currencyXLSXWithStylesAmounts(t, "1250.50", "46", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="1"><xf numFmtId="0"/></cellXfs></styleSheet>`, ` s="9"`)
+	sheets, err = readXLSX(unknown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sheets[0].CurrencyLimit != storedNumberLimit {
+		t.Fatalf("unknown style index: %q", sheets[0].CurrencyLimit)
+	}
+
+	locale := currencyXLSXWithStylesAmounts(t, "231", "46", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="[$-409]0"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`, ` s="1"`)
+	sheets, err = readXLSX(locale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sheetOriginalText(sheets[0].Rows)
+	if strings.Contains(got, "$231") || strings.Contains(got, "$46") {
+		t.Fatalf("locale-only format invented currency: %q", got)
+	}
+	if !strings.Contains(got, "231") || !strings.Contains(got, "46") {
+		t.Fatalf("locale-only format lost stored numbers: %q", got)
+	}
+	if sheets[0].CurrencyLimit != "" {
+		t.Fatalf("locale-only explicit format reported a false conversion limit: %q", sheets[0].CurrencyLimit)
+	}
+}
+
+func trimAmountZeros(amount string) string {
+	if strings.Contains(amount, ".") {
+		return strings.TrimRight(strings.TrimRight(amount, "0"), ".")
+	}
+	return amount
+}
+
+func currencyXLSXAmounts(t *testing.T, a, b string, styled bool) []byte {
+	t.Helper()
+	style := ""
+	styles := ""
+	if styled {
+		style = ` s="1"`
+		styles = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`
+	}
+	return currencyXLSXWithStylesAmounts(t, a, b, styles, style)
+}
+
+func currencyXLSXWithStylesAmounts(t *testing.T, a, b, styles, styleAttr string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	add := func(name, body string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(body))
+	}
+	add("xl/workbook.xml", `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Fees" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+	add("xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`)
+	add("xl/sharedStrings.xml", `<sst><si><t>Item</t></si><si><t>Amount</t></si><si><r><t>Off</t></r><r><t>ice</t></r></si><si><t>Filing</t></si></sst>`)
+	if styles != "" {
+		add("xl/styles.xml", styles)
+	}
+	add("xl/worksheets/sheet1.xml", `<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"`+styleAttr+`><v>`+a+`</v></c></row><row r="3"><c r="A3" t="s"><v>3</v></c><c r="B3"`+styleAttr+`><v>`+b+`</v></c></row></sheetData></worksheet>`)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 func TestF09XLSXGeneralMalformedAndLocaleFormats(t *testing.T) {
