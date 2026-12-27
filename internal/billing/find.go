@@ -228,17 +228,21 @@ func (m *Memory) Find(_ context.Context, kind string, w Where) ([][]byte, []stri
 	return out, cursors, nil
 }
 
-// legacyApplyTrustIdemSQL joins each invoice id to the idempotency primary key
-// hashed from prefix+invoiceID+suffix. Prefix and suffix bind as bytea so the
-// hash matches Go's original bytes, including 0x00 and 0xff. Postgres sha256
-// needs no extension, and the join reads at most one idempotency body.
+// The inner LIMIT keeps the lateral lookup correlated even before ANALYZE,
+// so each invoice probes one (kind, id) key. The uncorrelated EXISTS skips
+// invoices entirely when there are no claims. Bind both hash parts as bytea
+// to preserve Go's original bytes, including 0x00 and 0xff.
 const legacyApplyTrustIdemSQL = `SELECT idem.id, idem.body
 FROM billing_records inv
-JOIN billing_records idem
-  ON idem.kind = $1
- AND idem.id = encode(sha256($2::bytea || convert_to(inv.id, 'UTF8') || $3::bytea), 'hex')
+CROSS JOIN LATERAL (
+  SELECT id, body FROM billing_records
+  WHERE kind = $1
+    AND id = encode(sha256($2::bytea || convert_to(inv.id, 'UTF8') || $3::bytea), 'hex')
+  LIMIT 1
+) idem
 WHERE inv.kind = $4
   AND inv.id <> $5
+  AND EXISTS (SELECT 1 FROM billing_records WHERE kind = $1)
 LIMIT 1`
 
 // FindHashedIdem looks up a legacy apply-trust idempotency claim by hashing each

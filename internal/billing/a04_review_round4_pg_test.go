@@ -404,15 +404,85 @@ func storeLegacyAPIClaim(t *testing.T, r *realTrust, inv Invoice, body map[strin
 	}
 }
 
+func checkLegacyLookupPlan(t *testing.T, r *realTrust, prefix, suffix, skip string, wantProbes int) {
+	t.Helper()
+	var raw string
+	err := r.pool.QueryRow(`EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) `+legacyApplyTrustIdemSQL,
+		kindIdem, []byte(prefix), []byte(suffix), kindInvoice, skip).Scan(&raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type node struct {
+		Alias string
+		Index string  `json:"Index Name"`
+		Cond  string  `json:"Index Cond"`
+		Loops int     `json:"Actual Loops"`
+		Rows  float64 `json:"Actual Rows"`
+		Plans []node
+	}
+	var plans []struct{ Plan node }
+	if err := json.Unmarshal([]byte(raw), &plans); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(raw, `"Join Filter"`) || strings.Contains(raw, `"Rows Removed by Join Filter"`) {
+		t.Fatalf("legacy lookup compared invoice/claim pairs:\n%s", raw)
+	}
+
+	// Count only probes with both predicates on the same index scan. A kind-only
+	// scan can still compare every claim with every candidate invoice.
+	var probes int
+	var invoices float64
+	var indexedGuard bool
+	var visit func(node)
+	visit = func(n node) {
+		if n.Alias == "inv" {
+			if wantProbes == 0 && n.Loops != 0 {
+				t.Fatalf("scanned invoices with no claims:\n%s", raw)
+			}
+			invoices += n.Rows * float64(n.Loops)
+		}
+		if n.Index == "billing_records_pkey" && strings.Contains(n.Cond, "kind = ") &&
+			strings.Contains(n.Cond, "id = encode(sha256(") && strings.Contains(n.Cond, "convert_to(inv.id,") {
+			probes += n.Loops
+		} else if n.Loops > 1 && (n.Alias != "" || n.Index != "") {
+			t.Fatalf("repeated scan without a full claim key:\n%s", raw)
+		} else if n.Loops == 1 && strings.Contains(n.Cond, "kind = '"+kindIdem+"'") {
+			indexedGuard = true
+		}
+		for _, child := range n.Plans {
+			visit(child)
+		}
+	}
+	visit(plans[0].Plan)
+	if wantProbes == 0 && !indexedGuard {
+		t.Fatalf("expected one index lookup for the empty claim set:\n%s", raw)
+	}
+	if plans[0].Plan.Rows != 0 || probes != wantProbes || invoices != float64(wantProbes) {
+		t.Fatalf("want no matches and %d invoices/probes, got %v invoices and %d probes:\n%s", wantProbes, invoices, probes, raw)
+	}
+}
+
 func TestPGApplyTrustFreshKeyLookupTransfersNoInvoiceOrIdempotencyBodies(t *testing.T) {
 	r := realTrustFx(t)
+	// Keep autoanalyze from racing the first plan checks in this disposable database.
+	if _, err := r.pool.Exec("ALTER TABLE billing_records SET (autovacuum_enabled = false)"); err != nil {
+		t.Fatal(err)
+	}
 	a := newAPI(t, r.fx)
 	m, client := r.matter("Narrow legacy lookup", "hourly", 0, 0)
 	r.logTime(r.attorney, m.ID, "2026-06-01", 20, nil)
 	inv := r.sent(m.ID)
 	r.depositOn(m.ID, client, r.account, 200_00)
-	seedDummyInvoices(t, r, 1205)
-	seedDummyIdempotency(t, r, 1205)
+	const candidates = 1205
+	seedDummyInvoices(t, r, candidates)
+	prefix, suffix := applyTrustAPILegacyHashParts(r.attorney, "a04-fresh-narrow")
+	checkLegacyLookupPlan(t, r, prefix, suffix, string(inv.ID), 0)
+	seedDummyIdempotency(t, r, candidates)
+	checkLegacyLookupPlan(t, r, prefix, suffix, string(inv.ID), candidates)
+	if _, err := r.pool.Exec("ANALYZE billing_records"); err != nil {
+		t.Fatal(err)
+	}
+	checkLegacyLookupPlan(t, r, prefix, suffix, string(inv.ID), candidates)
 
 	who := string(r.attorney.TokenID)
 	if r.attorney.ModuleID != "" {
@@ -430,29 +500,6 @@ func TestPGApplyTrustFreshKeyLookupTransfersNoInvoiceOrIdempotencyBodies(t *test
 		if got != want {
 			t.Fatalf("SQL hash %s != Go hash %s for %q", got, want, in)
 		}
-	}
-	prefix, suffix := applyTrustAPILegacyHashParts(r.attorney, "a04-fresh-narrow")
-	explain, err := r.pool.Query(`EXPLAIN `+legacyApplyTrustIdemSQL, kindIdem, prefix, suffix, kindInvoice, string(inv.ID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var plan strings.Builder
-	for explain.Next() {
-		var line string
-		if err := explain.Scan(&line); err != nil {
-			explain.Close()
-			t.Fatal(err)
-		}
-		plan.WriteString(line)
-		plan.WriteByte('\n')
-	}
-	explain.Close()
-	if err := explain.Err(); err != nil {
-		t.Fatal(err)
-	}
-	planText := plan.String()
-	if !strings.Contains(planText, "billing_records_pkey") && !strings.Contains(strings.ToLower(planText), "index") {
-		t.Fatalf("legacy lookup plan did not use an index/primary key:\n%s", planText)
 	}
 	id, payload, found, err := r.svc.d.Store.FindHashedIdem(r.ctx, prefix, suffix, string(inv.ID))
 	if err != nil {
