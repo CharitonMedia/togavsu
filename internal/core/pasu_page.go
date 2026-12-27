@@ -333,8 +333,14 @@ func pasuBoardOptions() []pasuOption {
 }
 
 func pasuError(w http.ResponseWriter, r *http.Request, err error) {
+	body := `<p><a href="/pasu">Return to Pasu</a></p>`
+	if r != nil {
+		if safe := pasuSafeReturnPath(r.URL.Query().Get("return")); safe != "" {
+			body = `<p class="pasu-return"><a href="` + template.HTMLEscapeString(safe) + `">Return to conversation</a></p>`
+		}
+	}
 	frame.Write(w, r, frame.Page{Title: "Pasu", Area: "pasu", Status: status(err), Error: message(err),
-		Body: template.HTML(`<p><a href="/pasu">Return to Pasu</a></p>`)})
+		Body: template.HTML(body)})
 }
 
 func (u *UI) pasuPrincipal(w http.ResponseWriter, r *http.Request) (domain.Principal, bool) {
@@ -451,6 +457,7 @@ func (u *UI) writePasuWorkspace(w http.ResponseWriter, r *http.Request, p domain
 			pasuError(w, r, err)
 			return
 		}
+		revealPasuOpenCardPanel(&v)
 	}
 	for _, tab := range page.Tabs {
 		link := pasuSelection{Tab: tab.ID}
@@ -1371,6 +1378,39 @@ func (u *UI) resolvePasuOpenCard(r *http.Request, p domain.Principal, v *pasuWor
 	return nil
 }
 
+func revealPasuOpenCardPanel(v *pasuWorkspace) {
+	if v == nil || v.OpenCard == "" {
+		return
+	}
+	want := pasuFirmPanel
+	if v.Selection.Tab == pasuMy {
+		want = pasuMyPanel
+	}
+	for _, cell := range v.Main {
+		if cell.Panel.ID == want {
+			return
+		}
+	}
+	for _, cell := range v.Side {
+		if cell.Panel.ID == want {
+			return
+		}
+	}
+	for _, panel := range v.Layout.Panels {
+		if panel.ID != want {
+			continue
+		}
+		panel.Hidden = false
+		col := make([]pagelayout.Placed, 0, len(v.Main)+1)
+		for _, cell := range v.Main {
+			col = append(col, cell.Panel)
+		}
+		col = append(col, panel)
+		v.Main = append(v.Main, v.Cell(panel, len(v.Main), col))
+		return
+	}
+}
+
 func pasuSafeReturnPath(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.ContainsAny(raw, "\\\x00") || strings.HasPrefix(raw, "//") || strings.Contains(raw, "://") {
@@ -1381,6 +1421,14 @@ func pasuSafeReturnPath(raw string) string {
 		return ""
 	}
 	if u.Path != pasuPath || strings.Contains(u.Path, "..") {
+		return ""
+	}
+	query := u.Query()
+	conversation := strings.TrimSpace(query.Get("conversation"))
+	if conversation == "" {
+		return ""
+	}
+	if view := query.Get("view"); view != "" && view != pasuChat {
 		return ""
 	}
 	out := u.Path

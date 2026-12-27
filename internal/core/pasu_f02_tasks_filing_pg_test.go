@@ -268,10 +268,15 @@ func TestPasuF02SafeReturnPath(t *testing.T) {
 	for _, raw := range []string{
 		"", "https://evil.example/", "//evil.example", "/\\evil", "javascript:alert(1)",
 		"/login", "/pasu/../../admin", "pasu?view=chat",
+		"/pasu?view=firm", "/pasu?view=chat", "/pasu", "/pasu?conversation=",
+		"/pasu?view=firm&conversation=01900000-0000-7000-8000-00000000f002",
 	} {
 		if got := pasuSafeReturnPath(raw); got != "" {
 			t.Fatalf("unsafe return %q accepted as %q", raw, got)
 		}
+	}
+	if got := pasuSafeReturnPath("/pasu?conversation=01900000-0000-7000-8000-00000000f002"); got == "" {
+		t.Fatal("conversation-only Pasu return path was rejected")
 	}
 }
 
@@ -327,5 +332,138 @@ func TestPasuF02ChatScriptPickerAndFiling(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("Pasu F02 chat script: %v\n%s", err, out)
+	}
+}
+
+func TestPGPasuF02HiddenFirmPanelStillShowsDeepLinkedCard(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	task := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "F02 hidden firm panel card", "assignee_id": d.staffID,
+	}).json, "id")
+	created := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json
+	id := str(t, created, "id")
+	returnTo := "/pasu?view=chat&conversation=" + id
+	d.staff.must(http.StatusOK, "POST", "/api/v1/me/layout/panels/firm-board/hide?page=pasu", nil)
+
+	boardPath := "/pasu?view=firm&card=" + url.QueryEscape(task) + "&return=" + url.QueryEscape(returnTo)
+	code, ctype, body := f02HTML(t, d.staff, boardPath)
+	if code != http.StatusOK {
+		t.Fatalf("hidden-panel board card page status %d: %s", code, body)
+	}
+	if !strings.Contains(ctype, "text/html") {
+		t.Fatalf("hidden-panel board navigation returned %s", ctype)
+	}
+	if !strings.Contains(body, `data-task-id="`+task+`"`) || !strings.Contains(body, "F02 hidden firm panel card") {
+		t.Fatal("saved layout hiding Firm tasks omitted the resolved deep-linked card")
+	}
+	if !strings.Contains(body, `href="`+returnTo+`"`) && !strings.Contains(body, `href="`+strings.ReplaceAll(returnTo, "&", "&amp;")+`"`) {
+		t.Fatal("hidden-panel board page omitted the conversation return path")
+	}
+}
+
+func TestPGPasuF02TaskCandidatesCursorReachesDuplicateTitles(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	first := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "F02 duplicate picker title", "assignee_id": d.staffID,
+	}).json, "id")
+	second := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "F02 duplicate picker title", "assignee_id": d.staffID,
+	}).json, "id")
+	created := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json
+	candidates := "/api/v1/pasu/chat/conversations/" + str(t, created, "id") + "/task-candidates"
+
+	page1 := d.staff.must(http.StatusOK, "GET", candidates+"?q="+url.QueryEscape("F02 duplicate picker title")+"&limit=1", nil)
+	cards1 := f02Cards(t, page1)
+	if len(cards1) != 1 {
+		t.Fatalf("limit=1 page size: %v", cards1)
+	}
+	next, _ := page1.json["next_cursor"].(string)
+	if next == "" {
+		t.Fatal("limit=1 duplicate-title search omitted next_cursor")
+	}
+	page2 := d.staff.must(http.StatusOK, "GET", candidates+"?q="+url.QueryEscape("F02 duplicate picker title")+"&limit=1&cursor="+url.QueryEscape(next), nil)
+	cards2 := f02Cards(t, page2)
+	if len(cards2) != 1 {
+		t.Fatalf("cursor page size: %v", cards2)
+	}
+	got := map[string]bool{str(t, cards1[0], "id"): true, str(t, cards2[0], "id"): true}
+	if !got[first] || !got[second] || cards1[0]["id"] == cards2[0]["id"] {
+		t.Fatalf("cursor pagination did not reach both identical-title cards: %v then %v", cards1, cards2)
+	}
+}
+
+func TestPGPasuF02DeletedCardKeepsConversationReturn(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	task := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "F02 deleted board card", "assignee_id": d.staffID,
+	}).json, "id")
+	created := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json
+	id := str(t, created, "id")
+	returnTo := "/pasu?view=chat&conversation=" + id
+	if _, err := d.superuser().Exec(`DELETE FROM pasu_tasks WHERE id=$1`, task); err != nil {
+		t.Fatal(err)
+	}
+
+	code, ctype, body := f02HTML(t, d.staff, "/pasu?view=firm&card="+url.QueryEscape(task)+"&return="+url.QueryEscape(returnTo))
+	if code != http.StatusNotFound {
+		t.Fatalf("deleted card status %d: %s", code, body)
+	}
+	if !strings.Contains(ctype, "text/html") {
+		t.Fatalf("deleted card returned %s", ctype)
+	}
+	if !strings.Contains(body, `href="`+returnTo+`"`) && !strings.Contains(body, `href="`+strings.ReplaceAll(returnTo, "&", "&amp;")+`"`) {
+		t.Fatalf("deleted-card 404 omitted the validated conversation return link: %s", body)
+	}
+
+	_, _, loose := f02HTML(t, d.staff, "/pasu?view=firm&card="+url.QueryEscape(task)+"&return="+url.QueryEscape("/pasu?view=firm"))
+	if strings.Contains(loose, `href="/pasu?view=firm"`) {
+		t.Fatal("deleted-card 404 accepted /pasu?view=firm as a return target")
+	}
+	_, _, chatOnly := f02HTML(t, d.staff, "/pasu?view=firm&card="+url.QueryEscape(task)+"&return="+url.QueryEscape("/pasu?view=chat"))
+	if strings.Contains(chatOnly, `href="/pasu?view=chat"`) {
+		t.Fatal("deleted-card 404 accepted a chat URL without conversation=")
+	}
+}
+
+func TestPGPasuF02ClosedAndArchivedMattersRejectFiling(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const convs = "/api/v1/pasu/chat/conversations"
+
+	closed, _ := d.matter("Synthetic F02 closed filing matter", "", nil)
+	closedFolders := items(t, d.staff.must(http.StatusOK, "GET", "/api/v1/folders?matter_id="+closed, nil))
+	if len(closedFolders) == 0 {
+		t.Fatal("expected folders on the soon-to-be-closed matter")
+	}
+	closedFolder := str(t, closedFolders[0], "id")
+	closedConv := d.staff.must(http.StatusCreated, "POST", convs, map[string]any{"matter_id": closed}).json
+	closedThread := convs + "/" + str(t, closedConv, "id")
+	d.staff.must(http.StatusOK, "POST", "/api/v1/matters/"+closed+"/close", map[string]any{
+		"reason": "Synthetic F02 close", "acknowledge": true,
+	})
+	closedFiling := d.staff.do("POST", closedThread+"/filing", map[string]any{
+		"destination": "matter", "matter_id": closed, "folder_id": closedFolder,
+	})
+	if closedFiling.code != http.StatusBadRequest && closedFiling.code != http.StatusConflict {
+		t.Fatalf("closed matter filing status %d: %s", closedFiling.code, closedFiling.body)
+	}
+	office := d.staff.must(http.StatusOK, "POST", closedThread+"/filing", map[string]any{"destination": "office"}).json
+	if office["created"] != true {
+		t.Fatalf("office filing on a closed-matter conversation failed: %v", office)
+	}
+
+	archived, _ := d.matter("Synthetic F02 archived filing matter", "", nil)
+	archivedFolders := items(t, d.staff.must(http.StatusOK, "GET", "/api/v1/folders?matter_id="+archived, nil))
+	if len(archivedFolders) == 0 {
+		t.Fatal("expected folders on the soon-to-be-archived matter")
+	}
+	archivedFolder := str(t, archivedFolders[0], "id")
+	archivedConv := d.staff.must(http.StatusCreated, "POST", convs, map[string]any{"matter_id": archived}).json
+	archivedThread := convs + "/" + str(t, archivedConv, "id")
+	d.staff.must(http.StatusOK, "POST", "/api/v1/matters/"+archived+"/archive", nil)
+	archivedFiling := d.staff.do("POST", archivedThread+"/filing", map[string]any{
+		"destination": "matter", "matter_id": archived, "folder_id": archivedFolder,
+	})
+	if archivedFiling.code != http.StatusBadRequest && archivedFiling.code != http.StatusConflict {
+		t.Fatalf("archived matter filing status %d: %s", archivedFiling.code, archivedFiling.body)
 	}
 }

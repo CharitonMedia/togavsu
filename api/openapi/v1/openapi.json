@@ -91896,7 +91896,7 @@
       "post": {
         "operationId": "filePasuChatTranscript",
         "summary": "File the conversation transcript",
-        "description": "Owner only, and an API token also needs pasu_chat:read to export conversation content and files:write to file it. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access.",
+        "description": "Owner only, and an API token also needs pasu_chat:read to export conversation content and files:write to file it. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access. A matter filing requires a non-null folder_id and is refused with 400 when the matter is closed or archived. An office filing takes no folder_id.",
         "tags": [
           "Pasu"
         ],
@@ -92067,43 +92067,61 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "destination": {
-                    "type": "string",
-                    "enum": [
-                      "matter",
-                      "office"
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "destination": {
+                        "type": "string",
+                        "enum": [
+                          "office"
+                        ]
+                      },
+                      "matter_id": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "destination"
                     ]
                   },
-                  "matter_id": {
-                    "anyOf": [
-                      {
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "destination": {
+                        "type": "string",
+                        "enum": [
+                          "matter"
+                        ]
+                      },
+                      "matter_id": {
                         "type": "string",
                         "format": "uuid",
                         "description": "UUIDv7."
                       },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "folder_id": {
-                    "anyOf": [
-                      {
+                      "folder_id": {
                         "type": "string",
                         "format": "uuid",
                         "description": "UUIDv7."
-                      },
-                      {
-                        "type": "null"
                       }
+                    },
+                    "required": [
+                      "destination",
+                      "matter_id",
+                      "folder_id"
                     ]
                   }
-                },
-                "required": [
-                  "destination"
                 ]
               }
             }
@@ -92150,6 +92168,15 @@
               "default": 50
             },
             "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Keyset cursor: the last card id of the previous page. Pages are ordered by id DESC so identical titles remain reachable."
           }
         ],
         "responses": {
@@ -92204,10 +92231,21 @@
                           "matter_name"
                         ]
                       }
+                    },
+                    "next_cursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
-                    "cards"
+                    "cards",
+                    "next_cursor"
                   ]
                 }
               }

@@ -227,6 +227,7 @@
               </select>
             </label>
             <p class="muted" data-chat-filing-matter-missing hidden>This office conversation has no matter context. File the transcript to the office library.</p>
+            <p class="muted" data-chat-filing-matter-ineligible hidden>This matter is closed or archived. File the transcript to the office library.</p>
             <label data-chat-folder-field hidden>Matter folder
               <select data-chat-filing-folder></select>
             </label>
@@ -240,9 +241,10 @@
                 <input data-chat-task-search type="search" maxlength="250" placeholder="Search by title or owner" autocomplete="off">
               </label>
               <input type="hidden" data-chat-task-id>
-              <button type="submit">Link card</button>
+              <button type="submit" data-chat-task-submit disabled>Link card</button>
             </form>
             <ul class="pasu-chat-task-results" data-chat-task-results role="listbox" aria-label="Authorized board cards"></ul>
+            <button type="button" data-chat-task-more hidden>Load more cards</button>
             <ul class="pasu-chat-tasklinks" data-chat-tasklinks role="list" aria-label="Linked tasks"></ul>
           </details>
         </section>

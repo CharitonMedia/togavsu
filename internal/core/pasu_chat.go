@@ -20,6 +20,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // Pasu native chat (PASU-06). Conversations are private by default; an owner
@@ -907,6 +908,17 @@ func pasuChatDestinationID(actual *domain.ID, requested domain.ID) bool {
 	return *actual == requested
 }
 
+func (a *App) pasuChatRequireOpenMatter(ctx context.Context, p domain.Principal, matterID domain.ID) error {
+	view, err := a.Practice.GetMatter(ctx, p, matterID)
+	if err != nil {
+		return domain.NotFound("matter")
+	}
+	if view.Matter.Archived || view.Matter.Status != practice.StatusOpen {
+		return domain.Invalid("matter_id", "this matter is closed or archived and cannot receive a transcript filing")
+	}
+	return nil
+}
+
 func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 	p, err := a.principal(r)
 	if err != nil {
@@ -966,6 +978,10 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, domain.NotFound("matter"))
 			return
 		}
+		if err := a.pasuChatRequireOpenMatter(r.Context(), p, matterID); err != nil {
+			writeErr(w, err)
+			return
+		}
 	}
 	id := pasuID(r, "conversation_id")
 	pasuChatFilingMu.Lock()
@@ -991,6 +1007,11 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 		}
 		if matterID != "" && rec.MatterID != string(matterID) {
 			return domain.Invalid("matter_id", "choose a folder in the conversation's matter")
+		}
+		if matterID != "" {
+			if err := a.pasuChatRequireOpenMatter(ctx, p, matterID); err != nil {
+				return err
+			}
 		}
 		transcript := pasuChatTranscript(rec, a.pasuChatVisibleMessages(ctx, p, rec.Messages))
 		result, err = a.pasuChatSaveFiling(r.WithContext(ctx), p, rec, in.Destination, matterID, in.FolderID, transcript, pasuChatSHA256(transcript))
@@ -1183,7 +1204,7 @@ func (a *App) pasuChatTaskCandidates(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	tasks, err := a.PasuTasks.SearchCards(r.Context(), p, r.URL.Query().Get("q"), limit)
+	tasks, next, err := a.PasuTasks.SearchCards(r.Context(), p, r.URL.Query().Get("q"), limit, domain.ID(r.URL.Query().Get("cursor")))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1217,7 +1238,11 @@ func (a *App) pasuChatTaskCandidates(w http.ResponseWriter, r *http.Request) {
 		cards = append(cards, card)
 	}
 	_ = rec
-	writeJSON(w, http.StatusOK, map[string]any{"cards": cards})
+	var nextCursor any
+	if next != "" {
+		nextCursor = string(next)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cards": cards, "next_cursor": nextCursor})
 }
 
 func (a *App) pasuChatTaskLink(w http.ResponseWriter, r *http.Request) {
