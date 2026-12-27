@@ -536,7 +536,11 @@ func TestF09RealWordcraftKeepsOriginalAndWritesMarkdown(t *testing.T) {
 }
 
 func TestF09XLSXStoredNumberLimitCoversAnyUnformattedAmount(t *testing.T) {
-	for _, amounts := range [][2]string{{"230", "45"}, {"231", "46"}, {"1250.50", "9.75"}} {
+	for _, amounts := range [][3]string{
+		{"230", "45", "$230.00"},
+		{"231", "46", "$231.00"},
+		{"1250.50", "9.75", "$1,250.50"},
+	} {
 		plain := currencyXLSXAmounts(t, amounts[0], amounts[1], false)
 		sheets, err := readXLSX(plain)
 		if err != nil {
@@ -562,8 +566,8 @@ func TestF09XLSXStoredNumberLimitCoversAnyUnformattedAmount(t *testing.T) {
 			t.Fatalf("styled amounts %s/%s reported a false conversion limit: %q", amounts[0], amounts[1], sheets[0].CurrencyLimit)
 		}
 		got = sheetOriginalText(sheets[0].Rows)
-		if !strings.Contains(got, "$"+trimAmountZeros(amounts[0])) && !strings.Contains(got, "$"+amounts[0]) {
-			t.Fatalf("styled amounts lost currency for %s: %q", amounts[0], got)
+		if sheets[0].Rows[1][1] != amounts[2] {
+			t.Fatalf("styled amount %s: want %q in %q", amounts[0], amounts[2], got)
 		}
 	}
 
@@ -600,13 +604,6 @@ func TestF09XLSXStoredNumberLimitCoversAnyUnformattedAmount(t *testing.T) {
 	if sheets[0].CurrencyLimit != "" {
 		t.Fatalf("locale-only explicit format reported a false conversion limit: %q", sheets[0].CurrencyLimit)
 	}
-}
-
-func trimAmountZeros(amount string) string {
-	if strings.Contains(amount, ".") {
-		return strings.TrimRight(strings.TrimRight(amount, "0"), ".")
-	}
-	return amount
 }
 
 func currencyXLSXAmounts(t *testing.T, a, b string, styled bool) []byte {
@@ -1319,6 +1316,25 @@ func TestF09XLSXUnrenderedCurrencyLiteralsKeepStoredNumberAndLimit(t *testing.T)
 		`"NZ$"#,##0.00" ea"`,
 		`"$"#,##0,`,
 		`"$"#,##0.00%`,
+		`+"NZ$"#,##0.00`,
+		`"NZ$" #,##0.00`,
+		`"NZ$"#,##0.00 `,
+		`"NZ$"#,##0.00*x`,
+		`*€"NZ$"#,##0.00`,
+		`"NZ$"#,##0.00_)`,
+		`"NZ$"0000.00`,
+		`"NZ$"???.00`,
+		`"$"#,###.00`,
+		`"$"#,##0.##`,
+		`"$"#,##0.0?`,
+		`"$"#,##0.`,
+		`"$"0.00E+00`,
+		`"$"0.00[h]`,
+		`"$"0.00" "`,
+		`"CAD  "0.00`,
+		`[$NZ$-1409-extra]#,##0.00`,
+		`";";0;"NZ$"0.00`,
+		`0\;;0;"NZ$"0.00`,
 	} {
 		t.Run(format, func(t *testing.T) {
 			if got := formatSheetNumber("230", format); got != "230" {
@@ -1351,6 +1367,11 @@ func TestF09XLSXUnrenderedCurrencyLiteralsKeepStoredNumberAndLimit(t *testing.T)
 
 func currencyXLSXOneCell(t *testing.T, value, styles, styleAttr string) []byte {
 	t.Helper()
+	return currencyXLSXRow(t, styles, `<c r="A1"`+styleAttr+`><v>`+value+`</v></c>`)
+}
+
+func currencyXLSXRow(t *testing.T, styles, cells string) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	add := func(name, body string) {
@@ -1365,9 +1386,75 @@ func currencyXLSXOneCell(t *testing.T, value, styles, styleAttr string) []byte {
 	if styles != "" {
 		add("xl/styles.xml", styles)
 	}
-	add("xl/worksheets/sheet1.xml", `<worksheet><sheetData><row r="1"><c r="A1"`+styleAttr+`><v>`+value+`</v></c></row></sheetData></worksheet>`)
+	add("xl/worksheets/sheet1.xml", `<worksheet><sheetData><row r="1">`+cells+`</row></sheetData></worksheet>`)
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func TestF09XLSXCurrencyDisplay(t *testing.T) {
+	for _, tc := range []struct{ raw, format, want string }{
+		{"1234", `"$"#,##0.00`, "$1,234.00"},
+		{"1234567", `"$"#,##0`, "$1,234,567"},
+		{"-230", `"$"#,##0.00`, "-$230.00"},
+		{"-1.2345678E+6", `"NZ$"#,##0.00`, "-NZ$1,234,567.80"},
+		{"1234", `"CAD "0.00`, "CAD 1234.00"},
+		{"0", `[$€-407]#,##0.00`, "€0.00"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			if got := formatSheetNumber(tc.raw, tc.format); got != tc.want {
+				t.Fatalf("formatSheetNumber(%q, %q) = %q, want %q", tc.raw, tc.format, got, tc.want)
+			}
+			data := currencyXLSXOneCell(t, tc.raw, currencyFormatStylesXML(tc.format), ` s="1"`)
+			sheets, err := readXLSX(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := sheets[0].Rows[0][0]; got != tc.want || sheets[0].CurrencyLimit != "" {
+				t.Fatalf("extracted %q, limit %q, want %q without a limit", got, sheets[0].CurrencyLimit, tc.want)
+			}
+		})
+	}
+}
+
+func TestF09XLSXExcessCurrencyPrecisionReportsLimit(t *testing.T) {
+	const format = `"$"#,##0.00`
+	for _, tc := range []struct{ raw, want string }{
+		{"230.456", "230.456"},
+		{"5E-3", "0.005"},
+	} {
+		data := currencyXLSXOneCell(t, tc.raw, currencyFormatStylesXML(format), ` s="1"`)
+		sheets, err := readXLSX(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sheets[0].Rows[0][0]; got != tc.want || sheets[0].CurrencyLimit != "conversion limit: currency formatting was stored with the workbook but not applied" {
+			t.Fatalf("extracted %q, limit %q, want %q with the currency warning", got, sheets[0].CurrencyLimit, tc.want)
+		}
+	}
+}
+
+func TestF09XLSXSheetKeepsBothNumberLimits(t *testing.T) {
+	const currency = `<c s="1"><v> -230 </v></c>`
+	const general = `<c s="0"><v> 2.30E+2 </v></c>`
+	const want = "conversion limit: currency formatting was stored with the workbook but not applied; " + storedNumberLimit
+	styles := currencyFormatStylesXML(`0.00;[Red]("NZ$"#,##0.00)`)
+	for _, cells := range []string{currency + general, general + currency, currency + general + currency + general} {
+		w := &work{file: files.FileView{Name: "fees.xlsx"}, data: currencyXLSXRow(t, styles, cells)}
+		units, pre, err := new(Service).sheetUnits(w)
+		if err != nil || pre != nil || len(units) != 1 {
+			t.Fatalf("sheetUnits: %d units, precheck %v, error %v", len(units), pre, err)
+		}
+		u, err := units[0].Run(t.Context(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, notes, ok := strings.Cut(u.CheckResult, "; "); !ok || notes != want {
+			t.Errorf("cells %s: CheckResult %q, want notes %q", cells, u.CheckResult, want)
+		}
+		if !strings.Contains(u.Text, "| -230 |") || !strings.Contains(u.Text, "| 2.30E+2 |") {
+			t.Errorf("lost stored numbers in %q", u.Text)
+		}
+	}
 }

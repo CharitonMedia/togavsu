@@ -205,7 +205,7 @@ type sheet struct {
 	Rows [][]string
 	// DeclaredRows and DeclaredCols are the file's own counts, read independently.
 	DeclaredRows, DeclaredCols int
-	// CurrencyLimit names a currency display the reader could not keep.
+	// CurrencyLimit lists distinct number display limits in a stable order.
 	CurrencyLimit string
 }
 
@@ -407,6 +407,7 @@ func readXLSX(data []byte) ([]sheet, error) {
 			return nil, err
 		}
 		cur := sheet{Name: sh.Name}
+		var unappliedCurrency, storedNumbers bool
 		if cur.DeclaredRows, cur.DeclaredCols, err = sheetExtent(raw, ws.Dim.Ref); err != nil {
 			return nil, err
 		}
@@ -453,15 +454,14 @@ func readXLSX(data []byte) ([]sheet, error) {
 				case "inlineStr":
 					v = c.Inline
 				default:
-					if c.Type == "" || c.Type == "n" {
+					if (c.Type == "" || c.Type == "n") && sheetNumericValue(c.V) {
 						code := formats.code(c.Style)
-						formatted := formatSheetNumber(c.V, code)
-						if formatted != c.V {
-							v = formatted
-						} else if sheetNumericValue(c.V) && sheetNumberFormatUnresolved(formats, c.Style) {
-							cur.CurrencyLimit = storedNumberLimit
-						} else if sheetNumericValue(c.V) && sheetFormatHasCurrency(code) && formatted == c.V {
-							cur.CurrencyLimit = "conversion limit: currency formatting was stored with the workbook but not applied"
+						v = formatSheetNumber(c.V, code)
+						if sheetNumberFormatUnresolved(formats, c.Style) {
+							storedNumbers = true
+						} else if sheetNumericValue(v) && sheetFormatHasCurrency(code) {
+							// An expanded exponent can still be a bare number.
+							unappliedCurrency = true
 						}
 					}
 				}
@@ -481,6 +481,14 @@ func readXLSX(data []byte) ([]sheet, error) {
 		if grid(len(cur.Rows), widest) > budget {
 			return nil, fmt.Errorf("%w: sheet %q is %d rows by %d columns", errDecodeLimit, sh.Name, len(cur.Rows), widest)
 		}
+		var limits []string
+		if unappliedCurrency {
+			limits = append(limits, "conversion limit: currency formatting was stored with the workbook but not applied")
+		}
+		if storedNumbers {
+			limits = append(limits, storedNumberLimit)
+		}
+		cur.CurrencyLimit = strings.Join(limits, "; ")
 		out = append(out, cur)
 	}
 	return out, nil

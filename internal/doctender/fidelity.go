@@ -218,41 +218,72 @@ const (
 	maxExpandedDecimalLen = maxDecimalExponent + maxDecimalExponent
 )
 
+// formatSheetNumber applies only a complete prefix currency format. Rejecting
+// everything outside this grammar keeps layout, scaling and optional digits
+// from silently disappearing when a workbook is converted to Markdown.
 func formatSheetNumber(raw, format string) string {
 	if raw == "" || format == "" {
 		return raw
 	}
-	trimmed := strings.TrimSpace(raw)
-	if _, err := strconv.ParseFloat(trimmed, floatBits); err != nil {
+	id, pattern := sheetCurrencyToken(format)
+	if format[zero] == '[' {
+		var locale string
+		var tagged bool
+		id, locale, tagged = strings.Cut(id, "-")
+		if tagged {
+			if _, err := strconv.ParseUint(locale, 16, 32); err != nil {
+				return raw
+			}
+		}
+	}
+	// A single space inside the token (as in "CAD ") survives cellText.
+	// Reject padding, repeated spaces and mixed layout instructions.
+	prefix := strings.TrimSuffix(id, " ")
+	if prefix == "" || strings.ContainsFunc(prefix, func(r rune) bool {
+		return !unicode.IsLetter(r) && !isCurrencySymbol(r)
+	}) {
 		return raw
 	}
-	plain, ok := expandSheetDecimal(trimmed)
+	integer, fraction, dot := strings.Cut(pattern, ".")
+	if integer != "0" && integer != "#,##0" {
+		return raw
+	}
+	if dot && (fraction == "" || len(fraction) > maxExpandedDecimalLen || strings.Trim(fraction, "0") != "") {
+		return raw
+	}
+
+	plain, ok := expandSheetDecimal(raw)
 	if !ok {
 		return raw
 	}
-	sections := formatSections(format)
-	if len(sections) == zero || formatSectionsHaveCondition(sections) {
-		return raw
-	}
-	section, ok := selectFormatSection(sections, plain)
-	if !ok {
-		return raw
-	}
-	cur := parseSheetCurrencySection(section)
-	if !cur.supported {
-		return raw
-	}
-	if !sheetCurrencySectionRenderable(section) {
-		return raw
-	}
-	decimals := currencyFormatDecimals(section)
-	if storedFractionalDigits(plain) > decimals {
-		if strings.HasPrefix(strings.TrimSpace(plain), cur.id) {
+	unsigned, negative := strings.CutPrefix(plain, "-")
+	whole, digits, _ := strings.Cut(unsigned, ".")
+	if len(digits) > len(fraction) {
+		// Never round away stored precision. Preserve the exact decimal
+		// expansion for scientific input, without claiming a currency display.
+		if strings.ContainsAny(raw, "eE") {
 			return plain
 		}
-		return cur.id + plain
+		return raw
 	}
-	return cur.id + formatStoredCurrency(plain, decimals)
+
+	var out strings.Builder
+	if negative {
+		out.WriteByte('-')
+	}
+	out.WriteString(id)
+	for i := zero; i < len(whole); i++ {
+		if integer == "#,##0" && i > zero && (len(whole)-i)%three == zero {
+			out.WriteByte(',')
+		}
+		out.WriteByte(whole[i])
+	}
+	if dot {
+		out.WriteByte('.')
+		out.WriteString(digits)
+		out.WriteString(fraction[len(digits):])
+	}
+	return out.String()
 }
 
 // expandSheetDecimal rewrites a stored XLSX number, including scientific notation
@@ -346,517 +377,56 @@ func trimExpandedDecimal(plain string) string {
 	return intPart + "." + frac
 }
 
-// currencyFormatDecimals counts 0, # and ? placeholders after the decimal point in
-// one number-format section. "$"#,##0.000 is three decimals, not two.
-func currencyFormatDecimals(section string) int {
-	decimals := zero
-	seenDot := false
-	inQuote := false
-	for i := zero; i < len(section); {
-		c := section[i]
-		if c == '"' {
-			inQuote = !inQuote
-			i++
-			continue
-		}
-		if inQuote {
-			i++
-			continue
-		}
-		if next, skipped := skipFormatMarkup(section, i); skipped {
-			i = next
-			continue
-		}
-		if c == '.' {
-			seenDot = true
-			decimals = zero
-			i++
-			continue
-		}
-		if !seenDot {
-			i++
-			continue
-		}
-		if c == '0' || c == '#' || c == '?' {
-			decimals++
-			i++
-			continue
-		}
-		if decimals > zero {
-			break
-		}
-		i++
-	}
-	if !seenDot {
-		return zero
-	}
-	return decimals
-}
-
-func formatSections(format string) []string {
-	var sections []string
-	start := zero
-	inQuote := false
-	for i := zero; i < len(format); {
-		c := format[i]
-		if c == '"' {
-			inQuote = !inQuote
-			i++
-			continue
-		}
-		if inQuote {
-			i++
-			continue
-		}
-		if next, skipped := skipFormatMarkup(format, i); skipped {
-			i = next
-			continue
-		}
-		if c == ';' {
-			sections = append(sections, format[start:i])
-			start = i + one
-		}
-		i++
-	}
-	return append(sections, format[start:])
-}
-
-func skipFormatMarkup(format string, i int) (int, bool) {
-	if i >= len(format) {
-		return i, false
-	}
-	switch format[i] {
-	case '\\', '_', '*':
-		if i+one >= len(format) {
-			return i + one, true
-		}
-		return skipFormatRune(format, i+one), true
-	case '[':
-		if end := strings.IndexByte(format[i:], ']'); end >= zero {
-			return i + end + one, true
-		}
-	}
-	return i, false
-}
-
-func skipFormatRune(format string, i int) int {
-	if i >= len(format) {
-		return i
-	}
-	_, size := utf8.DecodeRuneInString(format[i:])
-	if size < one {
-		return i + one
-	}
-	return i + size
-}
-
-func formatSectionsHaveCondition(sections []string) bool {
-	for _, section := range sections {
-		if formatSectionHasCondition(section) {
-			return true
-		}
-	}
-	return false
-}
-
-func formatSectionHasCondition(section string) bool {
-	inQuote := false
-	for i := zero; i < len(section); {
-		c := section[i]
-		if c == '"' {
-			inQuote = !inQuote
-			i++
-			continue
-		}
-		if inQuote {
-			i++
-			continue
-		}
-		if c == '\\' || c == '_' || c == '*' {
-			if next, skipped := skipFormatMarkup(section, i); skipped {
-				i = next
-				continue
-			}
-		}
-		if c == '[' {
-			end := strings.IndexByte(section[i:], ']')
-			if end < zero {
-				i++
-				continue
-			}
-			inner := strings.TrimSpace(section[i+one : i+end])
-			if inner != "" && (inner[zero] == '<' || inner[zero] == '>' || inner[zero] == '=') {
-				return true
-			}
-			i += end + one
-			continue
-		}
-		i++
-	}
-	return false
-}
-
-func selectFormatSection(sections []string, plain string) (string, bool) {
-	if len(sections) == zero {
-		return "", false
-	}
-	switch {
-	case plain == "0":
-		if len(sections) >= three {
-			if !formatSectionHasPlaceholder(sections[two]) {
-				return "", false
-			}
-			return sections[two], true
-		}
-		return sections[zero], true
-	case strings.HasPrefix(plain, "-"):
-		if len(sections) >= two {
-			return "", false
-		}
-		return sections[zero], true
-	default:
-		return sections[zero], true
-	}
-}
-
-func formatSectionHasPlaceholder(section string) bool {
-	inQuote := false
-	for i := zero; i < len(section); {
-		c := section[i]
-		if c == '"' {
-			inQuote = !inQuote
-			i++
-			continue
-		}
-		if inQuote {
-			i++
-			continue
-		}
-		if next, skipped := skipFormatMarkup(section, i); skipped {
-			i = next
-			continue
-		}
-		if c == '0' || c == '#' || c == '?' {
-			return true
-		}
-		i++
-	}
-	return false
-}
-
-func storedFractionalDigits(raw string) int {
-	raw = strings.TrimSpace(raw)
-	if i := strings.IndexAny(raw, "eE"); i >= zero {
-		raw = raw[:i]
-	}
-	dot := strings.IndexByte(raw, '.')
-	if dot < zero {
-		return zero
-	}
-	return len(strings.TrimRight(raw[dot+one:], "0"))
-}
-
-func formatStoredCurrency(raw string, decimals int) string {
-	if expanded, ok := expandSheetDecimal(raw); ok {
-		raw = expanded
-	}
-	neg := strings.HasPrefix(raw, "-")
-	if neg {
-		raw = raw[one:]
-	}
-	intPart, frac := raw, ""
-	if i := strings.IndexByte(raw, '.'); i >= zero {
-		intPart, frac = raw[:i], raw[i+one:]
-	}
-	if i := strings.IndexAny(frac, "eE"); i >= zero {
-		frac = frac[:i]
-	}
-	if intPart == "" {
-		intPart = "0"
-	}
-	if decimals == zero {
-		if neg {
-			return "-" + intPart
-		}
-		return intPart
-	}
-	for len(frac) < decimals {
-		frac += "0"
-	}
-	if len(frac) > decimals {
-		frac = frac[:decimals]
-	}
-	out := intPart + "." + frac
-	if neg {
-		return "-" + out
-	}
-	return out
-}
-
-// sheetFormatHasCurrency reports a stored currency format. Locale-only tags such as
-// [$-409] are not currency. Unsupported currency layouts still count so the reader
-// can keep the stored number and record a conversion limit.
+// sheetFormatHasCurrency scans the three numeric sections, including layouts
+// we cannot render. The fourth section applies only to text. Consume whole
+// tokens so a quoted or escaped semicolon cannot start another section.
 func sheetFormatHasCurrency(format string) bool {
-	sections := formatSections(format)
-	if len(sections) > three {
-		sections = sections[:three]
-	}
-	for _, section := range sections {
-		if parseSheetCurrencySection(section).present {
+	section := one
+	for format != "" {
+		if format[zero] == ';' {
+			section++
+			if section > three {
+				break
+			}
+		}
+		id, rest := sheetCurrencyToken(format)
+		if id != "" {
 			return true
 		}
+		format = rest
 	}
 	return false
 }
 
-// sheetCurrencySectionRenderable reports whether a currency format section can be
-// applied without dropping literals. Only a single prefix currency token, optional
-// spaces, non-conditional non-currency brackets, Excel padding/fill, and a plain
-// digit-placeholder run may appear.
-func sheetCurrencySectionRenderable(section string) bool {
-	seenPlaceholder := false
-	endedNumber := false
-	seenDot := false
-	currencyTokens := zero
-	lastNumber := byte(0)
-	prevWasComma := false
-
-	endNumber := func() bool {
-		if lastNumber == ',' {
-			return false
+// sheetCurrencyToken consumes one format token and returns its currency
+// identifier (including any locale tag). Padding and fill consume a full
+// rune, even for _€. A locale alone, as in [$-409], has no identifier.
+func sheetCurrencyToken(format string) (id, rest string) {
+	switch format[zero] {
+	case '"':
+		lit, rest, closed := strings.Cut(format[one:], `"`)
+		if closed && (strings.ContainsFunc(lit, isCurrencySymbol) || isCurrencyCodeLiteral(lit)) {
+			return lit, rest
 		}
-		endedNumber = true
-		return true
-	}
-
-	for i := zero; i < len(section); {
-		c := section[i]
-		switch {
-		case (c == '_' || c == '*') && i+one < len(section):
-			if seenPlaceholder && !endedNumber && !endNumber() {
-				return false
-			}
-			i = skipFormatRune(section, i+one)
-		case c == '"':
-			lit, next, ok := readQuotedLiteral(section, i)
-			if !ok || seenPlaceholder {
-				return false
-			}
-			if _, currency := currencyLiteralID(lit); !currency {
-				return false
-			}
-			currencyTokens++
-			if currencyTokens > one {
-				return false
-			}
-			i = next
-		case c == '[':
-			end := strings.IndexByte(section[i:], ']')
-			if end < zero {
-				return false
-			}
-			inner := section[i+one : i+end]
-			trimmed := strings.TrimSpace(inner)
-			if trimmed != "" && (trimmed[zero] == '<' || trimmed[zero] == '>' || trimmed[zero] == '=') {
-				return false
-			}
-			if _, currency := bracketCurrencyID(inner); currency {
-				if seenPlaceholder {
-					return false
-				}
-				currencyTokens++
-				if currencyTokens > one {
-					return false
-				}
-			} else if seenPlaceholder && !endedNumber && !endNumber() {
-				return false
-			}
-			i += end + one
-		case c == '\\' && i+one < len(section):
-			r, size := utf8.DecodeRuneInString(section[i+one:])
-			if seenPlaceholder || !isCurrencySymbol(r) {
-				return false
-			}
-			currencyTokens++
-			if currencyTokens > one {
-				return false
-			}
-			i += one + size
-		default:
-			r, size := utf8.DecodeRuneInString(section[i:])
-			switch {
-			case r == '0' || r == '#' || r == '?':
-				if endedNumber {
-					return false
-				}
-				seenPlaceholder = true
-				lastNumber = byte(r)
-				prevWasComma = false
-				i += size
-			case r == '.' || r == ',':
-				if !seenPlaceholder || endedNumber {
-					return false
-				}
-				if r == '.' {
-					if seenDot || prevWasComma {
-						return false
-					}
-					seenDot = true
-					prevWasComma = false
-				} else {
-					if seenDot || prevWasComma {
-						return false
-					}
-					prevWasComma = true
-				}
-				lastNumber = byte(r)
-				i += size
-			case r == ' ':
-				if seenPlaceholder && !endedNumber && !endNumber() {
-					return false
-				}
-				i += size
-			case isCurrencySymbol(r):
-				if seenPlaceholder {
-					return false
-				}
-				currencyTokens++
-				if currencyTokens > one {
-					return false
-				}
-				i += size
-			default:
-				return false
-			}
+		return "", rest
+	case '[':
+		inner, rest, closed := strings.Cut(format[one:], "]")
+		id, currency := strings.CutPrefix(inner, "$")
+		if closed && currency && !strings.HasPrefix(id, "-") {
+			return id, rest
 		}
+		return "", rest
+	case '_', '*':
+		_, size := utf8.DecodeRuneInString(format[one:])
+		return "", format[one+size:]
+	case '\\':
+		format = format[one:]
 	}
-	if !seenPlaceholder || lastNumber == ',' || currencyTokens != one {
-		return false
+	r, size := utf8.DecodeRuneInString(format)
+	if isCurrencySymbol(r) {
+		id = string(r)
 	}
-	return true
-}
-
-type sheetCurrency struct {
-	id        string
-	supported bool
-	present   bool
-}
-
-// parseSheetCurrencySection reads one OOXML format section and names the currency
-// identifier when it can be applied as a prefix. Suffix currency, mixed prefix text
-// and more than one currency token stay unsupported.
-func parseSheetCurrencySection(section string) sheetCurrency {
-	var ids []string
-	seenPlaceholder := false
-	extraPrefix := false
-	for i := zero; i < len(section); {
-		c := section[i]
-		switch {
-		case c == '"':
-			lit, next, ok := readQuotedLiteral(section, i)
-			if !ok {
-				return sheetCurrency{}
-			}
-			if id, currency := currencyLiteralID(lit); currency {
-				ids = append(ids, id)
-				if seenPlaceholder {
-					return sheetCurrency{present: true}
-				}
-			} else if !seenPlaceholder && strings.TrimSpace(lit) != "" {
-				extraPrefix = true
-			}
-			i = next
-		case c == '[':
-			end := strings.IndexByte(section[i:], ']')
-			if end < zero {
-				i++
-				continue
-			}
-			inner := section[i+one : i+end]
-			if id, currency := bracketCurrencyID(inner); currency {
-				ids = append(ids, id)
-				if seenPlaceholder {
-					return sheetCurrency{present: true}
-				}
-			}
-			i += end + one
-		case c == '\\' && i+one < len(section):
-			r, size := utf8.DecodeRuneInString(section[i+one:])
-			if isCurrencySymbol(r) {
-				ids = append(ids, string(r))
-				if seenPlaceholder {
-					return sheetCurrency{present: true}
-				}
-			} else if !seenPlaceholder && !unicode.IsSpace(r) {
-				extraPrefix = true
-			}
-			i += one + size
-		case (c == '_' || c == '*') && i+one < len(section):
-			i = skipFormatRune(section, i+one)
-		default:
-			r, size := utf8.DecodeRuneInString(section[i:])
-			if r == '0' || r == '#' || r == '?' {
-				seenPlaceholder = true
-				i += size
-				continue
-			}
-			if isCurrencySymbol(r) {
-				ids = append(ids, string(r))
-				if seenPlaceholder {
-					return sheetCurrency{present: true}
-				}
-				i += size
-				continue
-			}
-			if !seenPlaceholder && r != '.' && r != ',' && r != '_' && r != '*' && r != ' ' && r != '(' && r != ')' && r != '+' && r != '-' {
-				extraPrefix = true
-			}
-			i += size
-		}
-	}
-	if len(ids) == zero {
-		return sheetCurrency{}
-	}
-	if extraPrefix || len(ids) != one || !seenPlaceholder {
-		return sheetCurrency{present: true}
-	}
-	return sheetCurrency{id: ids[zero], supported: true, present: true}
-}
-
-func readQuotedLiteral(section string, start int) (string, int, bool) {
-	if start >= len(section) || section[start] != '"' {
-		return "", start, false
-	}
-	i := start + one
-	var b strings.Builder
-	for i < len(section) {
-		if section[i] == '"' {
-			if i+one < len(section) && section[i+one] == '"' {
-				b.WriteByte('"')
-				i += two
-				continue
-			}
-			return b.String(), i + one, true
-		}
-		b.WriteByte(section[i])
-		i++
-	}
-	return "", start, false
-}
-
-func currencyLiteralID(lit string) (string, bool) {
-	if lit == "" {
-		return "", false
-	}
-	for _, r := range lit {
-		if isCurrencySymbol(r) {
-			return lit, true
-		}
-	}
-	if isCurrencyCodeLiteral(lit) {
-		return lit, true
-	}
-	return "", false
+	return id, format[size:]
 }
 
 func isCurrencyCodeLiteral(lit string) bool {
@@ -892,21 +462,6 @@ var isoCurrencyCodes = map[string]struct{}{
 	"TJS": {}, "TMT": {}, "TND": {}, "TOP": {}, "TRY": {}, "TTD": {}, "TWD": {}, "TZS": {}, "UAH": {}, "UGX": {},
 	"USD": {}, "UYU": {}, "UZS": {}, "VES": {}, "VND": {}, "VUV": {}, "WST": {}, "XAF": {}, "XCD": {}, "XOF": {},
 	"XPF": {}, "YER": {}, "ZAR": {}, "ZMW": {}, "ZWL": {},
-}
-
-func bracketCurrencyID(inner string) (string, bool) {
-	if !strings.HasPrefix(inner, "$") {
-		return "", false
-	}
-	rest := inner[one:]
-	symbol := rest
-	if i := strings.IndexByte(rest, '-'); i >= zero {
-		symbol = rest[:i]
-	}
-	if symbol == "" {
-		return "", false
-	}
-	return symbol, true
 }
 
 func isCurrencySymbol(r rune) bool {
