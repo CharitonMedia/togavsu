@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"math/big"
 	"regexp"
 	"sort"
 
@@ -150,8 +151,8 @@ func (s *Service) Balances(ctx context.Context, who domain.Principal, f EntryFil
 	if err != nil {
 		return nil, err
 	}
-	client := map[domain.ID]int64{}
-	account := map[domain.ID]int64{}
+	client := map[domain.ID]*big.Int{}
+	account := map[domain.ID]*big.Int{}
 	var rows []BalanceRow
 	for _, g := range sums {
 		ok, err := rd.ok(ctx, g.matter)
@@ -162,22 +163,28 @@ func (s *Service) Balances(ctx context.Context, who domain.Principal, f EntryFil
 			continue
 		}
 		rows = append(rows, BalanceRow{Scope: ScopeMatter, TrustAccountID: g.account, ClientID: g.client, MatterID: g.matter, BalanceCents: g.cents})
-		nextClient, err := addCents(client[g.client], g.cents)
-		if err != nil {
-			return nil, err
+		if client[g.client] == nil {
+			client[g.client] = new(big.Int)
 		}
-		client[g.client] = nextClient
-		nextAccount, err := addCents(account[g.account], g.cents)
-		if err != nil {
-			return nil, err
+		client[g.client].Add(client[g.client], big.NewInt(g.cents))
+		if account[g.account] == nil {
+			account[g.account] = new(big.Int)
 		}
-		account[g.account] = nextAccount
+		account[g.account].Add(account[g.account], big.NewInt(g.cents))
 	}
 	for k, v := range client {
-		rows = append(rows, BalanceRow{Scope: ScopeClient, ClientID: k, BalanceCents: v})
+		cents, err := ledgerBigInt64(v)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, BalanceRow{Scope: ScopeClient, ClientID: k, BalanceCents: cents})
 	}
 	for k, v := range account {
-		rows = append(rows, BalanceRow{Scope: ScopeAccount, TrustAccountID: k, BalanceCents: v})
+		cents, err := ledgerBigInt64(v)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, BalanceRow{Scope: ScopeAccount, TrustAccountID: k, BalanceCents: cents})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := &rows[i], &rows[j]
@@ -387,12 +394,8 @@ func (s *Service) flagRebuilt(ctx context.Context) {
 			if n, err := res.RowsAffected(); err != nil || n == 0 {
 				return err
 			}
-			bal, err := s.balances(ctx, o.a, o.c, o.m)
+			bal, err := s.flagSnapshot(ctx, o.a, o.c, o.m)
 			if err != nil {
-				// A restored aggregate above MaxInt64 is not below zero, so it raises no flag.
-				if balanceOutOfRange(err) {
-					return nil
-				}
 				return err
 			}
 			open, err := s.openFlagScopes(ctx, o.a, o.c, o.m)

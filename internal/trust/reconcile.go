@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -106,7 +107,7 @@ func (s *Service) reconcileOne(ctx context.Context, who domain.Principal, in Rec
 	if err != nil {
 		return Reconciliation{}, err
 	}
-	var clients int64
+	clients := new(big.Int)
 	for rows.Next() {
 		var id string
 		var raw sql.NullString
@@ -114,19 +115,18 @@ func (s *Service) reconcileOne(ctx context.Context, who domain.Principal, in Rec
 			rows.Close()
 			return Reconciliation{}, err
 		}
-		v, err := ledgerSumInt64(raw)
+		v, err := parseLedgerSum(raw)
 		if err != nil {
 			rows.Close()
 			return Reconciliation{}, err
 		}
-		next, err := addCents(clients, v)
-		if err != nil {
-			rows.Close()
-			return Reconciliation{}, err
-		}
-		clients = next
+		clients.Add(clients, v)
 	}
 	if err := rows.Close(); err != nil {
+		return Reconciliation{}, err
+	}
+	clientTotal, err := ledgerBigInt64(clients)
+	if err != nil {
 		return Reconciliation{}, err
 	}
 	id, err := s.newID()
@@ -136,8 +136,8 @@ func (s *Service) reconcileOne(ctx context.Context, who domain.Principal, in Rec
 	now := s.now()
 	r := Reconciliation{
 		ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: actorID(who), TrustAccountID: in.TrustAccountID, StatementOn: in.StatementOn,
-		StatementBalanceCents: *in.StatementBalanceCents, LedgerTotalCents: ledger, ClientBalancesSumCents: clients,
-		StatementDifferenceCents: *in.StatementBalanceCents - ledger, ClientSumDifferenceCents: ledger - clients,
+		StatementBalanceCents: *in.StatementBalanceCents, LedgerTotalCents: ledger, ClientBalancesSumCents: clientTotal,
+		StatementDifferenceCents: *in.StatementBalanceCents - ledger, ClientSumDifferenceCents: ledger - clientTotal,
 	}
 	if _, err := s.q(ctx).ExecContext(ctx, `INSERT INTO trust_reconciliations (id, created_at, updated_at, created_by, trust_account_id, statement_on, statement_balance_cents, ledger_total_cents, client_balance_cents, difference_cents)
 		VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,$9)`,
@@ -145,7 +145,7 @@ func (s *Service) reconcileOne(ctx context.Context, who domain.Principal, in Rec
 		return Reconciliation{}, err
 	}
 	return r, s.record(ctx, who, "trust_reconciliation", r.ID, "difference_cents", "", domain.Cents(r.StatementDifferenceCents).String(),
-		fmt.Sprintf("statement %s on %s; ledger %s; clients %s", domain.Cents(r.StatementBalanceCents), r.StatementOn, domain.Cents(ledger), domain.Cents(clients)))
+		fmt.Sprintf("statement %s on %s; ledger %s; clients %s", domain.Cents(r.StatementBalanceCents), r.StatementOn, domain.Cents(ledger), domain.Cents(clientTotal)))
 }
 
 // readRecons lists the stored reconciliations who may read, oldest first.

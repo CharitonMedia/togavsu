@@ -417,7 +417,8 @@ func ledgerSumInt64(raw sql.NullString) (int64, error) {
 }
 
 // errBalanceRange is a ledger aggregate that does not fit in int64 cents. It is a
-// conflict so a live post is refused; a rebuild treats it as not below zero.
+// conflict so a live post is refused. A rebuild still flags any scope whose exact
+// sum is below zero.
 var errBalanceRange = domain.Conflict("This trust balance does not fit in signed 64-bit cents.")
 
 func ledgerBigInt64(n *big.Int) (int64, error) {
@@ -434,16 +435,6 @@ func balanceOutOfRange(err error) bool {
 	return err == errBalanceRange
 }
 
-// addCents adds two int64 balances or reports overflow. Client and account totals are
-// the sum of per-matter parts, and that addition must not wrap.
-func addCents(a, b int64) (int64, error) {
-	sum, err := domain.Cents(a).Add(domain.Cents(b))
-	if err != nil {
-		return 0, errBalanceRange
-	}
-	return int64(sum), nil
-}
-
 // scopeParts is the ledger sum per matter for one scope: every row for the client, or
 // every row in the account. The client or account balance is the sum of the parts; a
 // client or account flag stores its parts beside it (trust_flag_parts).
@@ -454,15 +445,64 @@ func (s *Service) parts(ctx context.Context, where string, args ...any) (scopePa
 }
 
 func (p scopeParts) total() (int64, error) {
-	var t int64
+	t := new(big.Int)
 	for _, v := range p {
-		next, err := addCents(t, v)
-		if err != nil {
-			return 0, err
-		}
-		t = next
+		t.Add(t, big.NewInt(v))
 	}
-	return t, nil
+	return ledgerBigInt64(t)
+}
+
+// flagCents is the int64 a rebuild flag check uses for one exact sum. A total
+// that fits stays itself. A positive overflow is MaxInt64, which is not below
+// zero. A negative overflow is MinInt64, which is below zero.
+func flagCents(n *big.Int) int64 {
+	if n == nil {
+		return int64(0)
+	}
+	if n.IsInt64() {
+		return n.Int64()
+	}
+	if negative(int64(n.Sign())) {
+		return math.MinInt64
+	}
+	return math.MaxInt64
+}
+
+// flagSnapshot reads each rebuild scope as an exact big.Int sum. A client or
+// account total above MaxInt64 is not below zero and does not hide a matter
+// that is below zero.
+func (s *Service) flagSnapshot(ctx context.Context, account, client, matter domain.ID) (snapshot, error) {
+	var b snapshot
+	matterSum, err := s.sumBig(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`, string(account), string(client), string(matter))
+	if err != nil {
+		return b, err
+	}
+	clientSum, err := s.sumBig(ctx, `client_id = $1`, string(client))
+	if err != nil {
+		return b, err
+	}
+	accountSum, err := s.sumBig(ctx, `trust_account_id = $1`, string(account))
+	if err != nil {
+		return b, err
+	}
+	b.MatterCents, b.ClientCents, b.AccountCents = flagCents(matterSum), flagCents(clientSum), flagCents(accountSum)
+	if negative(int64(clientSum.Sign())) {
+		if b.client, err = s.parts(ctx, `client_id = $1`, string(client)); err != nil {
+			if !balanceOutOfRange(err) {
+				return b, err
+			}
+			b.client = scopeParts{}
+		}
+	}
+	if negative(int64(accountSum.Sign())) {
+		if b.account, err = s.parts(ctx, `trust_account_id = $1`, string(account)); err != nil {
+			if !balanceOutOfRange(err) {
+				return b, err
+			}
+			b.account = scopeParts{}
+		}
+	}
+	return b, nil
 }
 
 // snapshot is the overall balances after a posting, with the per-matter parts behind the

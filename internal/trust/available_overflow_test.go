@@ -45,6 +45,23 @@ func TestScopePartsTotalOverflow(t *testing.T) {
 	}
 }
 
+func TestScopePartsTotalOrderIndependent(t *testing.T) {
+	parts := scopeParts{"m1": math.MaxInt64, "m2": 2, "m3": -2}
+	for i := 0; i < 64; i++ {
+		got, err := parts.total()
+		if err != nil || got != math.MaxInt64 {
+			t.Fatalf("run %d: {MaxInt64,+2,-2} total %d %v, want MaxInt64", i, got, err)
+		}
+	}
+	restored := scopeParts{"m1": math.MaxInt64, "m2": 2, "m3": -1}
+	for i := 0; i < 64; i++ {
+		got, err := restored.total()
+		if err == nil {
+			t.Fatalf("run %d: {MaxInt64,+2,-1} fitted in int64 as %d", i, got)
+		}
+	}
+}
+
 func TestRefuseAggregateOverflow(t *testing.T) {
 	max := new(big.Int).SetInt64(math.MaxInt64)
 	if err := refuseAggregateOverflow("client", max, 2); err == nil {
