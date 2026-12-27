@@ -408,6 +408,9 @@ func TestSupervisorFromBeforeLeases(t *testing.T) {
 			t.Fatalf("%d: lease from an older supervisor: %v", status, err)
 		}
 		release()
+		if _, err := s.Health(ctx, "matter-clock"); !errors.Is(err, modules.ErrSupervisorTooOld) {
+			t.Fatalf("%d: health on an older supervisor: %v", status, err)
+		}
 		if err := s.RemoveData(ctx, "matter-clock", "b1"); !errors.Is(err, modules.ErrSupervisorTooOld) {
 			t.Fatalf("%d: data delete on an older supervisor: %v", status, err)
 		}
@@ -425,6 +428,9 @@ func TestSupervisorFromBeforeLeases(t *testing.T) {
 	s := &modules.Supervisor{URL: srv.URL, Secret: "local-secret"}
 	if _, _, err := s.Lease(context.Background()); err == nil {
 		t.Fatal("a supervisor's own not-found answer granted a lease")
+	}
+	if _, err := s.Health(context.Background(), "matter-clock"); err == nil || errors.Is(err, modules.ErrSupervisorTooOld) {
+		t.Fatalf("a supervisor's own not-found answer reported legacy health: %v", err)
 	}
 	if err := s.RemoveData(context.Background(), "matter-clock", "b1"); err == nil || errors.Is(err, modules.ErrSupervisorTooOld) {
 		t.Fatalf("a supervisor's own not-found answer read as an older supervisor: %v", err)

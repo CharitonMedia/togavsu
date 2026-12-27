@@ -121,7 +121,7 @@ def _trust_check_details(*, read: bool) -> dict:
         "effective_on": {
             "type": "string",
             "format": "date",
-            "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone.",
+            "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries.",
         },
     }
 
@@ -1247,7 +1247,7 @@ SCHEMAS = _register(
         "TrustReversalRequest": _obj(
             {
                 "reason": {"type": "string", "minLength": 1},
-                "effective_on": _date("Optional historical effective date (YYYY-MM-DD) on or after the original entry's effective_on. Defaults to today in the firm's time zone."),
+                "effective_on": _date("Optional effective date (YYYY-MM-DD) on or after the original entry's effective_on. Omitting it defaults to today in the firm's time zone, or inherits the original entry's future effective date when reversing a leftover future-dated entry. A date after today is refused when the original is not future-dated. A date later than a leftover future original's effective_on is refused."),
             },
             ["reason"],
             "Reversal reason and optional historical effective date.",
@@ -1264,7 +1264,7 @@ SCHEMAS = _register(
                 },
             },
             ["client_id", "trust_account_id", "amount_cents"],
-            "Moves trust money from the named account to operating, posts one ledger entry, and applies the payment to the invoice.",
+            "Moves trust money from the named account to operating and applies it to the invoice. A flat-fee invoice with other lines can post a fee transfer and payment plus a second transfer and payment for the rest.",
         ),
         "WriteOff": _obj({"amount_cents": _cents(), "reason": {"type": "string", "minLength": 1}}, ["amount_cents", "reason"]),
         "Payment": _meta(
@@ -1277,7 +1277,8 @@ SCHEMAS = _register(
                 "reference_number": {"type": "string"},
                 "status": _PAY_STATUS,
                 "invoice_id": _null(_uuid()),
-                "trust_account_id": _null(_uuid("Set when destination is trust. Null when destination is operating.")),
+                "trust_account_id": _null(_uuid("Set when destination is trust, and on an apply-trust internal_transfer that drew from the named trust account. Null on an operating payment that did not draw from trust.")),
+                "trust_account_label": {"type": "string", "description": "Human-readable name of trust_account_id, including a deactivated historical account. Empty when the payment did not draw from trust."},
                 "trust_entry_id": _null(_uuid()),
                 "fee_type": {"type":"string"},
                 "is_pro_bono": {"type":"boolean"},
@@ -1941,6 +1942,8 @@ SCHEMAS = _register(
                 "description": {"type": "string"},
                 "check_number": {"type": "string"},
                 "amount_cents": _cents("Positive, also for money out."),
+                "entry_type": {"type": "string", "description": "reversal when this row undoes an earlier entry, including a legacy reversal that kept the original type in storage."},
+                "reverses_entry_id": _uuid("The original ledger entry this reversal undoes."),
             },
             ["entry_id", "book_on", "matter_id", "matter_label", "client_name", "description", "amount_cents"],
         ),
@@ -4131,6 +4134,8 @@ SCHEMAS = _register(
                 "permissions": _arr(_obj({"scope": {"type": "string"}, "reason": {"type": "string", "description": "Declared reason from the signed manifest being approved."}, "required": {"type": "boolean"}, "approved": {"type": "boolean"}, "network": _ref("ManifestNetworkEntry")}, ["scope", "reason", "required", "approved"])),
                 "replaces": _null(_enum(["time", "trust", "calendar"])),
                 "status": _enum(["awaiting_approval", "installed", "disabled", "uninstalling"]),
+                "startup": {**_enum(["pending_approval", "installed", "starting", "running", "failed"]), "description": "Actual bring-up beside status: pending_approval while permissions wait, installed after approval, starting while the container comes up, running when the supervisor reports it healthy, failed when start or health failed."},
+                "last_error": {"type": "string", "description": "The last module-specific start or health error, or empty."},
                 "price": {
                     "description": "Manifest price. The older string form fills price_display only; the structured form uses amount_cents, currency, interval, and note. The core never charges it.",
                     "oneOf": [
@@ -4150,7 +4155,7 @@ SCHEMAS = _register(
                     "description": "Price text shown on the install screen.",
                 },
             },
-            ["id", "name", "version", "enabled", "permissions", "status"],
+            ["id", "name", "version", "enabled", "permissions", "status", "startup", "last_error"],
             "An installed module. permissions includes network approvals named network:{host}:{port} or network-setting:{key}:{port}; * uses port 0. Network approvals never become API token scopes.",
         ),
         "ModuleContractLink": _obj(
@@ -5073,6 +5078,43 @@ SCHEMAS = _register(
         ),
         "ScopeCatalogEntry": _obj({"scope": {"type": "string"}, "description": {"type": "string"}}, ["scope", "description"]),
     }
+)
+
+_apply_trust_result = copy.deepcopy(SCHEMAS["Payment"])
+_apply_trust_result["properties"]["payments"] = {
+    "type": "array",
+    "description": "Every payment this apply-trust wrote. A flat-fee invoice with costs writes the fee payment and a second payment for the rest.",
+    "items": _ref("Payment"),
+}
+_apply_trust_result["properties"]["applied_cents"] = _cents("Total cents applied across every payment this call wrote.")
+_apply_trust_result["required"] = list(_apply_trust_result.get("required", [])) + ["payments", "applied_cents"]
+_apply_trust_result["description"] = (
+    "Apply-trust result. Payment fields describe the primary payment, which is the fee payment when a flat fee was settled. "
+    "payments lists every payment written, and applied_cents is their total."
+)
+SCHEMAS["ApplyTrustResult"] = _apply_trust_result
+SCHEMAS["InvoiceApplyTrustOption"] = _obj(
+    {
+        "trust_account_id": _uuid(),
+        "label": {"type": "string", "description": "Distinct visible label for this eligible account."},
+        "matter_id": _uuid(),
+        "matter_label": {"type": "string"},
+        "available_cents": _cents("Funds available on this account for the invoice matter now."),
+        "client_id": _uuid(),
+        "client_name": {"type": "string"},
+    },
+    ["trust_account_id", "label", "matter_id", "matter_label", "available_cents", "client_id"],
+    "One active trust account that can fund the invoice.",
+)
+SCHEMAS["InvoiceApplyTrust"] = _obj(
+    {
+        "invoice_id": _uuid(),
+        "need_choice": {"type": "boolean", "description": "True when more than one eligible account can fund the invoice."},
+        "suggested_cents": _cents("Amount the apply-trust form prefills."),
+        "options": {"type": "array", "items": _ref("InvoiceApplyTrustOption")},
+    },
+    ["invoice_id", "need_choice", "suggested_cents", "options"],
+    "Eligible trust funding sources for an invoice. Inactive accounts are omitted.",
 )
 
 # Included is an open object. additionalProperties false with no properties rejects extensions.

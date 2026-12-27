@@ -134,13 +134,17 @@ type App struct {
 	Trust    *trust.Service
 	Billing  *billing.Service
 	// Calendar, Files, Editor and DocTender are the phase 4 services (documents.go).
-	Calendar          *calendar.Service
-	PasuTasks         *pasutasks.Service
-	PasuAssistant     *pasuassist.Service
-	pasuBots          *pasuBotRuntime
-	pasuModelCatalog  inference.Catalog
-	pasuTLSRoots      *x509.CertPool
-	pasuCatalogChecks sync.Map
+	Calendar      *calendar.Service
+	PasuTasks     *pasutasks.Service
+	PasuAssistant *pasuassist.Service
+	pasuBots      *pasuBotRuntime
+	// activeProjectRuns tracks in-process POST /runs handlers. A stored
+	// running row whose id is absent here is stranded and can be settled.
+	activeProjectRunsMu sync.Mutex
+	activeProjectRuns   map[string]struct{}
+	pasuModelCatalog    inference.Catalog
+	pasuTLSRoots        *x509.CertPool
+	pasuCatalogChecks   sync.Map
 	// CalSync is two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6).
 	CalSync   *calsync.Engine
 	Files     *files.Service
@@ -463,6 +467,12 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	reg.OnChange = func(ctx context.Context, c settings.Change) {
 		if c.Key == settingTimeZone {
 			app.keepLogZone(ctx)
+			if app.Trust != nil {
+				if err := app.Trust.RefreshBalanceZone(ctx); err != nil {
+					// The setting has committed. The next live read retries.
+					log.Printf("core: refresh trust after time zone change: %v", err)
+				}
+			}
 		}
 		app.onSettingChanged(ctx, c.Key)
 	}
@@ -637,6 +647,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	app.openLawPay(cfg.LawPayGateway, cfg.Key)
 	app.openPlans()
+	app.Practice.SetTrustRefresh(app.Trust.RefreshBalances, app.Trust.RefreshMatterBalances)
 	app.Practice.SetEvergreenStore(app.Trust)
 	app.Practice.SetMatterTime(func(ctx context.Context, p domain.Principal, matter domain.ID) (string, int, error) {
 		minutes, entries, err := app.Billing.MatterTime(ctx, p, matter)

@@ -55,7 +55,28 @@ type Runtime struct {
 	// while no module call is running.
 	DeployBusy int
 	// DeployFail, when set, is Deploy's error, which then starts nothing.
+	// Tests that may overlap a Deploy call must use SetDeployFail.
 	DeployFail error
+	// DeployHold, when set, is closed by the test to let Deploy continue, so a
+	// delayed pull stays visible as starting. Tests that may overlap a Deploy
+	// call must use SetDeployHold.
+	DeployHold <-chan struct{}
+	// HealthFail, when set for a module, is the health state Health reports
+	// after Deploy (exited, unhealthy, missing, starting). Empty means running.
+	// Tests that may overlap a Health call must use SetHealthFail.
+	HealthFail map[string]string
+	// HealthHold, when set, is closed by the test to let Health return the
+	// snapshot it already read, so a stale GET can overlap a later deploy.
+	// Tests that may overlap a Health call must use SetHealthHold.
+	HealthHold <-chan struct{}
+	// HealthEntered, when set, is closed the first time Health has snapshotted
+	// a module and is waiting on HealthHold. Tests that may overlap a Health
+	// call must use SetHealthEntered.
+	HealthEntered chan struct{}
+	// HealthOmitVersion, when set for a module, makes Health report an empty
+	// version, as an unlabeled container does. Tests that may overlap a Health
+	// call must use SetHealthOmitVersion.
+	HealthOmitVersion map[string]bool
 	// LeaseBusy and StopBusy are how many coming Lease and Stop calls answer
 	// modules.ErrSupervisorBusy. Set them only while no module call is running.
 	LeaseBusy int
@@ -127,6 +148,55 @@ func (f *Runtime) CheckRegistryLoginCapability(context.Context) error {
 	return f.RegistryLoginFail
 }
 
+// SetDeployFail sets DeployFail under the runtime lock so a concurrent Deploy
+// cannot race with the test write.
+func (f *Runtime) SetDeployFail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.DeployFail = err
+}
+
+// SetDeployHold sets DeployHold under the runtime lock so a concurrent Deploy
+// cannot race with the test write.
+func (f *Runtime) SetDeployHold(hold <-chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.DeployHold = hold
+}
+
+// SetHealthFail sets HealthFail under the runtime lock so a concurrent Health
+// cannot race with the test write.
+func (f *Runtime) SetHealthFail(fail map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.HealthFail = fail
+}
+
+// SetHealthHold sets HealthHold under the runtime lock so a concurrent Health
+// cannot race with the test write. Health copies the channel under the same
+// lock and waits on it after unlocking.
+func (f *Runtime) SetHealthHold(hold <-chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.HealthHold = hold
+}
+
+// SetHealthEntered sets HealthEntered under the runtime lock so a concurrent
+// Health cannot race with the test write.
+func (f *Runtime) SetHealthEntered(entered chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.HealthEntered = entered
+}
+
+// SetHealthOmitVersion sets HealthOmitVersion under the runtime lock so a
+// concurrent Health cannot race with the test write.
+func (f *Runtime) SetHealthOmitVersion(omit map[string]bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.HealthOmitVersion = omit
+}
+
 // Deploy implements modules.Runtime.
 func (f *Runtime) Deploy(ctx context.Context, d modules.Deployment) error {
 	f.mu.Lock()
@@ -136,9 +206,20 @@ func (f *Runtime) Deploy(ctx context.Context, d modules.Deployment) error {
 		return modules.ErrSupervisorBusy
 	}
 	f.noteLease(ctx, "deploy", d.Module)
-	if f.DeployFail != nil {
+	hold := f.DeployHold
+	fail := f.DeployFail
+	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	if fail != nil {
 		f.mu.Unlock()
-		return f.DeployFail
+		return fail
 	}
 	build, ok := f.handlers[d.Module]
 	if !ok {
@@ -178,6 +259,50 @@ func (f *Runtime) Deploy(ctx context.Context, d modules.Deployment) error {
 // the existing stopped Docker container again.
 func (f *Runtime) RecoverPrepared(ctx context.Context, d modules.Deployment) error {
 	return f.Deploy(ctx, d)
+}
+
+// Health implements modules.HealthReporter from the in-process servers.
+func (f *Runtime) Health(ctx context.Context, module string) (modules.ModuleHealth, error) {
+	f.mu.Lock()
+	version := ""
+	for i := len(f.deployments) - 1; i >= 0; i-- {
+		if f.deployments[i].Module == module {
+			version = f.deployments[i].Version
+			break
+		}
+	}
+	if f.HealthOmitVersion[module] {
+		version = ""
+	}
+	var h modules.ModuleHealth
+	if state := f.HealthFail[module]; state != "" {
+		h = modules.ModuleHealth{Module: module, State: state, Error: "container is " + state, Version: version}
+	} else if f.servers[module] != nil {
+		h = modules.ModuleHealth{Module: module, State: "running", Version: version}
+	} else {
+		h = modules.ModuleHealth{Module: module, State: "missing", Error: "no container", Version: version}
+	}
+	hold := f.HealthHold
+	if hold != nil {
+		// Hold only the first Health call so a later deploy can still read health.
+		f.HealthHold = nil
+		if f.HealthEntered != nil {
+			select {
+			case <-f.HealthEntered:
+			default:
+				close(f.HealthEntered)
+			}
+		}
+	}
+	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return modules.ModuleHealth{}, ctx.Err()
+		}
+	}
+	return h, nil
 }
 
 // Lease implements modules.Leaser: one lease at a time, as the supervisor's lock.

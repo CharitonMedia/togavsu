@@ -122,6 +122,9 @@ func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.I
 	if err != nil {
 		return MatterView{}, missing(err, "matter")
 	}
+	if err := s.refreshTrust(ctx); err != nil {
+		return MatterView{}, err
+	}
 	view, err := s.matterView(ctx, p, row)
 	if err != nil {
 		return MatterView{}, err
@@ -159,6 +162,11 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 	ctx = withSettingsMemo(ctx)
 	if err := s.gateMatterList(ctx, p); err != nil {
 		return nil, false, err
+	}
+	if !q.Bare {
+		if err := s.refreshTrust(ctx); err != nil {
+			return nil, false, err
+		}
 	}
 	all := s.db.Matters()
 	idx := make([]int, 0, len(all))
@@ -277,7 +285,19 @@ func (s *Service) matterKeys() []MatterKey {
 	return keys
 }
 
-// PreviewClose returns warnings and writes nothing. It is a staff close screen, not a shared client item.
+// SetTrustRefresh connects the trust cache to reads of the practice copy.
+func (s *Service) SetTrustRefresh(read func(context.Context) error, closeMatter func(context.Context, domain.ID) error) {
+	s.trustRefresh, s.trustCloseRefresh = read, closeMatter
+}
+
+func (s *Service) refreshTrust(ctx context.Context) error {
+	if s.trustRefresh == nil || ctx.Value(unitKey{}) != nil {
+		return nil
+	}
+	return s.trustRefresh(ctx)
+}
+
+// PreviewClose returns warnings without closing the matter. It is a staff close screen, not a shared client item.
 func (s *Service) PreviewClose(ctx context.Context, p domain.Principal, id domain.ID) (domain.Matter, []Warning, error) {
 	if err := s.gateMatterShared(ctx, p, id, domain.ActionRead, false); err != nil {
 		return domain.Matter{}, nil, err
@@ -285,6 +305,9 @@ func (s *Service) PreviewClose(ctx context.Context, p domain.Principal, id domai
 	row, err := s.db.Matter(ctx, id)
 	if err != nil {
 		return domain.Matter{}, nil, missing(err, "matter")
+	}
+	if err := s.refreshTrust(ctx); err != nil {
+		return domain.Matter{}, nil, err
 	}
 	warnings, err := s.closeWarnings(ctx, row.ID)
 	if err != nil {
@@ -315,6 +338,12 @@ func (s *Service) CloseMatter(ctx context.Context, p domain.Principal, id domain
 	}
 	if prev.Status == StatusClosed {
 		return domain.Matter{}, CloseRecord{}, domain.Conflict("matter is already closed")
+	}
+	// A close may have waited across midnight for the practice write lock.
+	if s.trustCloseRefresh != nil {
+		if err := s.trustCloseRefresh(ctx, id); err != nil {
+			return domain.Matter{}, CloseRecord{}, err
+		}
 	}
 	warnings, err := s.closeWarnings(ctx, id)
 	if err != nil {

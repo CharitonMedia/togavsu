@@ -3,6 +3,8 @@ package billing
 import (
 	"context"
 	"sort"
+	"strings"
+	"sync"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -362,7 +364,7 @@ func (s *Service) applyFlatFee(t *txn, inv Invoice, client, account domain.ID, a
 	if err := s.lockInvoice(t, inv.ID); err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
-	meta, err := s.meta(t.p)
+	meta, err := t.stampedMeta()
 	if err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
@@ -444,16 +446,33 @@ func (s *Service) overdue(ctx context.Context, p domain.Principal, max int) ([]I
 		Keep: func(r Invoice) bool { return r.Open() && !s.zeroFee(r.MatterID) }})
 }
 
-// Collections is the panel on a sent invoice with a balance: funded clients for Apply trust,
-// with the default client when only one holds funds.
+// FundedSource is one eligible trust account for Apply trust: the client, the account
+// label, the matter, and the funds available in that account now.
+type FundedSource struct {
+	TrustBalance
+	ClientName   string
+	AccountLabel string
+	MatterLabel  string
+}
+
+// Collections is the panel on a sent invoice with a balance: funded accounts for Apply trust,
+// with the default client and account only when exactly one account holds funds.
 type Collections struct {
 	Show          bool
-	Funded        []TrustBalance
+	Funded        []FundedSource
 	DefaultClient domain.ID
 	DefaultAcct   domain.ID
 	Balance       domain.Cents
-	// Suggested prefills Apply trust: the balance due, or the default client's funds if less.
+	// Suggested prefills Apply trust: the balance due, or the default account's funds if less.
 	Suggested domain.Cents
+	// MatterLabel is the invoice matter, shown with each funding choice.
+	MatterLabel string
+}
+
+// NeedChoice reports whether Apply trust must wait for an explicit funding-account pick.
+func (c Collections) NeedChoice() bool {
+	n := len(c.Funded)
+	return !isZero(int64(n)) && !onlyOne(n)
 }
 
 // CollectionsFor builds the panel. Zero-fee matters drop out of collections.
@@ -466,20 +485,190 @@ func (s *Service) CollectionsFor(ctx context.Context, p domain.Principal, inv In
 		return Collections{}, err
 	}
 	out.Show = true
+	out.MatterLabel = matterLabel(inv)
 	bals, _, err := s.balances(ctx, inv.MatterID)
 	if err != nil {
 		return Collections{}, err
 	}
+	active, listed, err := s.activeTrustAccounts(ctx)
+	if err != nil {
+		return Collections{}, err
+	}
+	var eligible []TrustBalance
 	for _, b := range bals {
 		if positive(int64(b.BalanceCents)) && s.isClient(inv.MatterID, b.ClientID) {
-			out.Funded = append(out.Funded, b)
+			if listed && !active[b.AccountID] {
+				continue
+			}
+			eligible = append(eligible, b)
 		}
+	}
+	if len(eligible) == 0 {
+		return out, nil
+	}
+	labels, err := s.trustAccountLabels(ctx)
+	if err != nil {
+		return Collections{}, err
+	}
+	for _, b := range eligible {
+		label := labels[b.AccountID]
+		if label == "" {
+			label = string(b.AccountID)
+		}
+		out.Funded = append(out.Funded, FundedSource{
+			TrustBalance: b,
+			ClientName:   s.clientName(ctx, b.ClientID),
+			AccountLabel: label,
+			MatterLabel:  out.MatterLabel,
+		})
 	}
 	if onlyOne(len(out.Funded)) {
 		out.DefaultClient, out.DefaultAcct = out.Funded[0].ClientID, out.Funded[0].AccountID
 		out.Suggested = min(out.Balance, out.Funded[0].BalanceCents)
 	}
 	return out, nil
+}
+
+func matterLabel(inv Invoice) string {
+	switch {
+	case inv.MatterNum != "" && inv.MatterName != "":
+		return inv.MatterNum + " " + inv.MatterName
+	case inv.MatterName != "":
+		return inv.MatterName
+	default:
+		return inv.MatterNum
+	}
+}
+
+func trustAccountLabel(a TrustAccount) string {
+	var parts []string
+	if a.Bank != "" {
+		parts = append(parts, a.Bank)
+	}
+	switch {
+	case a.Name != "" && a.LastFour != "":
+		parts = append(parts, a.Name+" ****"+a.LastFour)
+	case a.Name != "":
+		parts = append(parts, a.Name)
+	case a.LastFour != "":
+		parts = append(parts, "****"+a.LastFour)
+	}
+	if len(parts) == 0 {
+		return string(a.ID)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func shortAccountID(id domain.ID) string {
+	s := string(id)
+	suffix := "12345678"
+	if len(s) > len(suffix) {
+		return s[len(s)-len(suffix):]
+	}
+	return s
+}
+
+// trustAccountRows lists every named account the seam can read, including deactivated ones.
+func (s *Service) trustAccountRows(ctx context.Context) ([]TrustAccount, error) {
+	if all, ok := s.d.Trust.(AllTrustAccounts); ok {
+		return all.AllAccounts(ctx, domain.SystemPrincipal())
+	}
+	if ta, ok := s.d.Trust.(TrustAccounts); ok {
+		return ta.Accounts(ctx, domain.SystemPrincipal())
+	}
+	return nil, nil
+}
+
+// activeTrustAccounts is the set of accounts that may fund an invoice. listed is false
+// when the trust seam cannot name accounts, in which case eligibility stays on balances.
+func (s *Service) activeTrustAccounts(ctx context.Context) (map[domain.ID]bool, bool, error) {
+	ta, ok := s.d.Trust.(TrustAccounts)
+	if !ok {
+		return nil, false, nil
+	}
+	rows, err := ta.Accounts(ctx, domain.SystemPrincipal())
+	if err != nil {
+		return nil, true, err
+	}
+	out := map[domain.ID]bool{}
+	for _, a := range rows {
+		out[a.ID] = true
+	}
+	return out, true, nil
+}
+
+// trustLabelCacheKey holds a request-scoped label map so a payment list loads
+// AllAccounts at most once.
+type trustLabelCacheKey struct{}
+
+type trustLabelCache struct {
+	once   sync.Once
+	labels map[domain.ID]string
+	err    error
+}
+
+func withTrustAccountLabelCache(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(trustLabelCacheKey{}).(*trustLabelCache); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, trustLabelCacheKey{}, &trustLabelCache{})
+}
+
+// trustAccountLabels names each trust account, including deactivated ones. The read runs as
+// the system, as Balances does, so a staff member who may see billing gets the same labels
+// as an attorney. Two accounts that would otherwise share a label get a short id suffix.
+// When ctx carries a request cache, AllAccounts runs at most once for that request.
+func (s *Service) trustAccountLabels(ctx context.Context) (map[domain.ID]string, error) {
+	if c, _ := ctx.Value(trustLabelCacheKey{}).(*trustLabelCache); c != nil {
+		c.once.Do(func() {
+			c.labels, c.err = s.loadTrustAccountLabels(ctx)
+		})
+		return c.labels, c.err
+	}
+	return s.loadTrustAccountLabels(ctx)
+}
+
+func (s *Service) loadTrustAccountLabels(ctx context.Context) (map[domain.ID]string, error) {
+	out := map[domain.ID]string{}
+	rows, err := s.trustAccountRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	counts := map[string]int{}
+	for _, a := range rows {
+		label := trustAccountLabel(a)
+		out[a.ID] = label
+		counts[label]++
+	}
+	for _, a := range rows {
+		if !onlyOne(counts[out[a.ID]]) {
+			out[a.ID] = out[a.ID] + " · " + shortAccountID(a.ID)
+		}
+	}
+	return out, nil
+}
+
+func trustPaymentLabel(labels map[domain.ID]string, err error, id domain.ID) string {
+	if id.IsZero() {
+		return ""
+	}
+	if err != nil {
+		return string(id)
+	}
+	if label := labels[id]; label != "" {
+		return label
+	}
+	return string(id)
+}
+
+// TrustAccountLabel is the display name of one trust account, or the id when the seam
+// cannot list accounts.
+func (s *Service) TrustAccountLabel(ctx context.Context, id domain.ID) string {
+	if id.IsZero() {
+		return ""
+	}
+	labels, err := s.trustAccountLabels(ctx)
+	return trustPaymentLabel(labels, err, id)
 }
 
 // Summary is a matter's billing numbers for At a Glance and the close screen.

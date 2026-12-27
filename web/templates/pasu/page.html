@@ -422,9 +422,37 @@
 <article class="pasu-card" data-plan-id="{{$plan.ID}}">
   <h3>{{$plan.Title}}</h3>
   <p>{{$plan.Objective}}</p>
-  <p class="muted">{{if $plan.MatterID}}<a href="/practice/matters/{{$plan.MatterID}}">{{$plan.MatterName}}</a>{{else}}{{$plan.MatterName}}{{end}} · {{if eq $plan.State "proposed"}}awaiting decision{{else}}{{$plan.State}}{{end}}{{if $plan.Run}} · run {{if eq $plan.Run.State "in_progress"}}in progress{{else if eq $plan.Run.State "paused"}}paused{{else}}{{$plan.Run.State}}{{end}}{{if $plan.Run.PauseReason}} ({{$plan.Run.PauseReason}}){{end}}{{end}}</p>
+  <p class="muted">{{if $plan.MatterID}}<a href="/practice/matters/{{$plan.MatterID}}">{{$plan.MatterName}}</a>{{else}}{{$plan.MatterName}}{{end}} · {{if eq $plan.State "proposed"}}awaiting decision{{else}}{{$plan.State}}{{end}}{{if $plan.Run}} · run {{if eq $plan.Run.State "in_progress"}}in progress{{else if eq $plan.Run.State "paused"}}paused{{else if eq $plan.Run.State "completed"}}completed{{else}}{{$plan.Run.State}}{{end}}{{if $plan.Run.PauseReason}} ({{$plan.Run.PauseReason}}){{end}}{{end}}</p>
   <ul class="pasu-stage-list">
-    {{range $plan.StageRows}}<li>{{.Title}} <span class="pasu-tag">{{.Kind}}</span> <span class="pasu-tag">{{.StateLabel}}</span>{{if .Run}}{{if gt .Run.Attempt 0}} attempt {{.Run.Attempt}}{{end}}{{if .Run.Artifact}} · <a href="/files/{{.Run.Artifact.FileID}}" data-file-id="{{.Run.Artifact.FileID}}">output</a>{{end}}{{end}}</li>{{end}}
+    {{range $plan.StageRows}}{{$stage := .}}<li>{{$stage.Title}} <span class="pasu-tag">{{$stage.Kind}}</span> <span class="pasu-tag">{{$stage.StateLabel}}</span>{{if $stage.Run}}{{if gt $stage.Run.Attempt 0}} attempt {{$stage.Run.Attempt}}{{end}}{{if $stage.Run.Checkpoint}} · checkpoint {{$stage.Run.Checkpoint.Outcome}}{{end}}{{if $stage.Run.Artifact}} · <a href="/files/{{$stage.Run.Artifact.FileID}}" data-file-id="{{$stage.Run.Artifact.FileID}}">output</a>{{end}}{{end}}
+      {{if $v.CanChange}}
+        {{if $stage.CanStart}}
+        <form class="pasu-card-action" method="post" action="/pasu/actions/execute" aria-label="Start {{$stage.Title}}">
+          {{template "pasu-form-base" $v}}<input type="hidden" name="stage_id" value="{{$stage.ID}}">
+          {{if $plan.Models}}<label>Model <select name="model" required>{{range $plan.Models}}<option value="{{.ConnectionID}}|{{.ConnectionRevision}}|{{.Model}}">{{.Model}}</option>{{end}}</select></label>
+          <button type="submit">Start stage</button>{{else}}<p class="muted">No approved model is available to start this stage.</p>{{end}}
+        </form>
+        {{else if $stage.CanRetry}}
+        <form class="pasu-card-action" method="post" action="/pasu/actions/retry" aria-label="Retry {{$stage.Title}}">
+          {{template "pasu-form-base" $v}}<input type="hidden" name="stage_id" value="{{$stage.ID}}">
+          {{if $plan.Models}}<label>Model <select name="model" required>{{range $plan.Models}}<option value="{{.ConnectionID}}|{{.ConnectionRevision}}|{{.Model}}">{{.Model}}</option>{{end}}</select></label>
+          <button type="submit">Retry stage</button>{{else}}<p class="muted">No approved model is available to retry this stage.</p>{{end}}
+        </form>
+        {{else if $stage.CanResume}}
+        <form class="pasu-card-action" method="post" action="/pasu/actions/resume" aria-label="Resume {{$stage.Title}}">
+          {{template "pasu-form-base" $v}}<input type="hidden" name="stage_id" value="{{$stage.ID}}">
+          {{if $plan.Models}}<label>Model <select name="model" required>{{range $plan.Models}}<option value="{{.ConnectionID}}|{{.ConnectionRevision}}|{{.Model}}">{{.Model}}</option>{{end}}</select></label>
+          <button type="submit">Resume from checkpoint</button>{{else}}<p class="muted">No approved model is available to resume this stage.</p>{{end}}
+        </form>
+        {{else if $stage.CanReview}}
+        <form class="pasu-card-action" method="post" action="/pasu/actions/review" aria-label="Review {{$stage.Title}}">
+          {{template "pasu-form-base" $v}}<input type="hidden" name="stage_id" value="{{$stage.ID}}">
+          <label>Decision <select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></label>
+          <button type="submit">Record review</button>
+        </form>
+        {{end}}
+      {{end}}
+    </li>{{end}}
   </ul>
   {{if $v.CanChange}}
     {{if eq $plan.State "proposed"}}

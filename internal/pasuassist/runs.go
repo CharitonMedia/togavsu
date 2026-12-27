@@ -43,21 +43,38 @@ func scanRun(row audit.RowScanner) (RunView, error) {
 }
 
 // stageState is the fencing row of one stage inside its run's single attempt
-// sequence. Lease freshness is judged from the attempt's started checkpoint.
+// sequence. Lease freshness is judged from the stage row's updated_at, which
+// records when the active lease was acquired.
 type stageState struct {
 	RunID         domain.ID
 	State         string
 	Attempt       int
 	LeaseRevision int
 	ArtifactID    *domain.ID
+	UpdatedAt     int64
 }
 
-const stageStateColumns = `run_id,state,attempt,lease_revision,artifact_file_id`
+const stageStateColumns = `run_id,state,attempt,lease_revision,artifact_file_id,updated_at`
 
 func scanStageState(row audit.RowScanner) (stageState, error) {
 	var ss stageState
-	err := row.Scan(&ss.RunID, &ss.State, &ss.Attempt, &ss.LeaseRevision, &ss.ArtifactID)
+	err := row.Scan(&ss.RunID, &ss.State, &ss.Attempt, &ss.LeaseRevision, &ss.ArtifactID, &ss.UpdatedAt)
 	return ss, err
+}
+
+// StageLeaseFreshMicros reports whether a stage lease updated at updatedAt is
+// still owned at now. Resume, retry, and page recovery share this predicate.
+func StageLeaseFreshMicros(updatedAt, now int64) bool {
+	return now-updatedAt <= int64(domain.PasuAssistantStageLease/time.Microsecond)
+}
+
+// StageLeaseFresh is StageLeaseFreshMicros for API timestamps.
+func StageLeaseFresh(updatedAt, now time.Time) bool {
+	return StageLeaseFreshMicros(updatedAt.UnixMicro(), now.UnixMicro())
+}
+
+func (s *Service) stageLeaseFresh(ss stageState) bool {
+	return StageLeaseFreshMicros(ss.UpdatedAt, s.Now().UnixMicro())
 }
 
 const checkpointColumns = `id,stage_id,attempt,actor,created_at,finished_at,outcome,connection_id,model,detail,checks,artifact_file_id,artifact_version_id`
@@ -223,7 +240,7 @@ func pasuErr(err error) error {
 	case errors.Is(err, inference.ErrConfig):
 		return domain.Invalid("connections", "invalid inference settings; check the approved route")
 	default:
-		return errors.New("inference provider or registry unavailable")
+		return domain.Conflict("the inference provider did not return a usable answer")
 	}
 }
 
@@ -336,6 +353,86 @@ func (s *Service) StartRun(ctx context.Context, p domain.Principal, rawPlan doma
 	}
 	out.Stages = stages
 	return out, nil
+}
+
+// RecoverInterrupted settles assistant stages a previous process left running
+// and reopens a completed run that still has a stage awaiting review or any
+// other non-terminal stage. The unfinished started checkpoint stays in place
+// so resume can continue that attempt; stages that never reached a checkpoint
+// stay pending for retry.
+func (s *Service) RecoverInterrupted(ctx context.Context) error {
+	rows, err := audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (domain.ID, error) {
+		var id domain.ID
+		err := r.Scan(&id)
+		return id, err
+	}, `SELECT stage_id FROM pasu_assistant_stage_states WHERE state='running'`)
+	if err != nil {
+		return err
+	}
+	now := s.Now().UnixMicro()
+	for _, stageID := range rows {
+		if err := audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+			ss, err := scanStageState(s.q(ctx).QueryRowContext(ctx, `SELECT `+stageStateColumns+` FROM pasu_assistant_stage_states WHERE stage_id=$1 FOR UPDATE`, stageID))
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if ss.State != "running" {
+				return nil
+			}
+			if _, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_stage_states
+				SET state='failed',lease_owner=NULL,updated_at=$1 WHERE stage_id=$2 AND state='running'`, now, stageID); err != nil {
+				return err
+			}
+			_, err = s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_runs
+				SET state='paused',pause_reason='interrupted',finished_at=NULL,updated_at=$1,version=version+1
+				WHERE id=$2 AND state IN ('in_progress','completed')`, now, ss.RunID)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	openRuns, err := audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (domain.ID, error) {
+		var id domain.ID
+		err := r.Scan(&id)
+		return id, err
+	}, `SELECT DISTINCT r.id FROM pasu_assistant_runs r
+		JOIN pasu_assistant_stage_states s ON s.run_id=r.id
+		WHERE r.state='completed' AND s.state <> 'completed'`)
+	if err != nil {
+		return err
+	}
+	now = s.Now().UnixMicro()
+	for _, runID := range openRuns {
+		if err := audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+			run, err := scanRun(s.q(ctx).QueryRowContext(ctx, `SELECT `+runColumns+` FROM pasu_assistant_runs WHERE id=$1 FOR UPDATE`, runID))
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if run.State != "completed" {
+				return nil
+			}
+			var open bool
+			if err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pasu_assistant_stage_states WHERE run_id=$1 AND state <> 'completed')`, runID).Scan(&open); err != nil {
+				return err
+			}
+			if !open {
+				return nil
+			}
+			_, err = s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_runs
+				SET state='in_progress',finished_at=NULL,pause_reason='',updated_at=$1,version=version+1
+				WHERE id=$2 AND state='completed'`, now, runID)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // GetRun reads one run's stage progress. Run access follows its plan's matter.
@@ -586,7 +683,7 @@ func (s *Service) completeTask(ctx context.Context, p domain.Principal, runID, s
 func (s *Service) closeOrResumeRun(ctx context.Context, p domain.Principal, runID domain.ID, current string) error {
 	var hasOpen, hasFailed bool
 	err := s.q(ctx).QueryRowContext(ctx, `SELECT
-		EXISTS(SELECT 1 FROM pasu_assistant_stage_states WHERE run_id=$1 AND state NOT IN ('completed','review')),
+		EXISTS(SELECT 1 FROM pasu_assistant_stage_states WHERE run_id=$1 AND state <> 'completed'),
 		EXISTS(SELECT 1 FROM pasu_assistant_stage_states WHERE run_id=$1 AND state='failed')`, runID).Scan(&hasOpen, &hasFailed)
 	if err != nil {
 		return err
@@ -615,10 +712,21 @@ func (s *Service) closeOrResumeRun(ctx context.Context, p domain.Principal, runI
 	return s.record(ctx, p, "pasu_assistant_run", runID, "state", current, "in_progress")
 }
 
+// ResumeStage continues an interrupted attempt from its unfinished checkpoint.
+// It never starts a new attempt and never offers recovery when no checkpoint
+// exists.
+func (s *Service) ResumeStage(ctx context.Context, p domain.Principal, rawStage domain.ID, in ExecuteInput) (StageRun, error) {
+	return s.runStage(ctx, p, rawStage, in, true)
+}
+
 // ExecuteStage performs exactly one fenced specialist attempt of one stage.
 // The attempt state, the checkpoint and the lease are committed before the
 // single approved model call; every outcome finalizes the same attempt.
 func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage domain.ID, in ExecuteInput) (StageRun, error) {
+	return s.runStage(ctx, p, rawStage, in, false)
+}
+
+func (s *Service) runStage(ctx context.Context, p domain.Principal, rawStage domain.ID, in ExecuteInput, resume bool) (StageRun, error) {
 	if err := authorize(p, planWrite); err != nil {
 		return StageRun{}, err
 	}
@@ -665,7 +773,7 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		if err != nil {
 			return err
 		}
-		if run.State != "in_progress" && run.State != "paused" {
+		if run.State != "in_progress" && run.State != "paused" && !(resume && run.State == "completed") {
 			return domain.Conflict("this run is " + run.State)
 		}
 		ss, err := scanStageState(s.q(ctx).QueryRowContext(ctx, `SELECT `+stageStateColumns+` FROM pasu_assistant_stage_states WHERE stage_id=$1 FOR UPDATE`, stageID))
@@ -677,14 +785,50 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		}
 		attempt = ss.Attempt
 		leaseRev = ss.LeaseRevision
-		if ss.State == "running" {
-			var started int64
-			err := s.q(ctx).QueryRowContext(ctx, `SELECT created_at FROM pasu_assistant_checkpoints WHERE stage_id=$1 AND attempt=$2`, stageID, ss.Attempt).Scan(&started)
-			if err == nil && s.Now().UnixMicro()-started <= int64(domain.PasuAssistantStageLease/time.Microsecond) {
-				return domain.Conflict("this stage is already running")
+		var checkpointCount int
+		if err := s.q(ctx).QueryRowContext(ctx, `SELECT count(*) FROM pasu_assistant_checkpoints WHERE stage_id=$1`, stageID).Scan(&checkpointCount); err != nil {
+			return err
+		}
+		var noCheckpoints int
+		if resume {
+			if checkpointCount == noCheckpoints {
+				return domain.Conflict("resume needs a real checkpoint; retry the stage instead")
 			}
-		} else if ss.State != "pending" && ss.State != "failed" {
-			return domain.Conflict("this stage is " + ss.State)
+			var outcome string
+			if err := s.q(ctx).QueryRowContext(ctx, `SELECT outcome FROM pasu_assistant_checkpoints WHERE stage_id=$1 AND attempt=$2`, stageID, ss.Attempt).Scan(&outcome); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return domain.Conflict("resume needs a real checkpoint; retry the stage instead")
+				}
+				return err
+			}
+			if outcome != "started" {
+				return domain.Conflict("this checkpoint is already finished; retry the stage instead")
+			}
+			if ss.State == "running" {
+				if s.stageLeaseFresh(ss) {
+					return domain.Conflict("this stage is already running")
+				}
+			} else if ss.State != "failed" {
+				return domain.Conflict("this stage is " + ss.State)
+			}
+		} else {
+			if checkpointCount > noCheckpoints {
+				var outcome string
+				err := s.q(ctx).QueryRowContext(ctx, `SELECT outcome FROM pasu_assistant_checkpoints WHERE stage_id=$1 AND attempt=$2`, stageID, ss.Attempt).Scan(&outcome)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if err == nil && outcome == "started" {
+					return domain.Conflict("this stage has an unfinished checkpoint; resume it instead")
+				}
+			}
+			if ss.State == "running" {
+				if s.stageLeaseFresh(ss) {
+					return domain.Conflict("this stage is already running")
+				}
+			} else if ss.State != "pending" && ss.State != "failed" {
+				return domain.Conflict("this stage is " + ss.State)
+			}
 		}
 		var deps []domain.ID
 		deps, err = audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (domain.ID, error) {
@@ -705,9 +849,37 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 				return domain.Conflict("a dependency stage is not finished")
 			}
 		}
+		now := s.Now().UnixMicro()
+		if resume {
+			leaseRev++
+			expiredBefore := now - int64(domain.PasuAssistantStageLease/time.Microsecond)
+			res, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_stage_states
+				SET state='running',lease_owner=$1,lease_revision=$4,last_actor=$1,updated_at=$2
+				WHERE stage_id=$3 AND (state='failed' OR (state='running' AND updated_at<=$5))`,
+				p.UserID, now, stageID, leaseRev, expiredBefore)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != int64(domain.PasuTaskInitialVersion) {
+				return domain.Conflict("this stage is already running")
+			}
+			if err := s.q(ctx).QueryRowContext(ctx, `SELECT id FROM pasu_assistant_checkpoints WHERE stage_id=$1 AND attempt=$2`, stageID, attempt).Scan(&cpID); err != nil {
+				return err
+			}
+			if run.State == "paused" || run.State == "completed" {
+				if _, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_runs
+					SET state='in_progress',finished_at=NULL,pause_reason='',updated_at=$1,version=version+1 WHERE id=$2`, now, run.ID); err != nil {
+					return err
+				}
+			}
+			return s.record(ctx, p, "pasu_assistant_stage", stageID, "state", ss.State, "running")
+		}
 		attempt++
 		leaseRev++
-		now := s.Now().UnixMicro()
 		if _, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_stage_states
 			SET state='running',attempt=$1,lease_owner=$2,lease_revision=$5,last_actor=$2,updated_at=$3 WHERE stage_id=$4`,
 			attempt, p.UserID, now, stageID, leaseRev); err != nil {
@@ -725,6 +897,12 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		if _, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_stage_states SET checkpoint_id=$1 WHERE stage_id=$2`, cpID, stageID); err != nil {
 			return err
 		}
+		if run.State == "paused" {
+			if _, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_runs
+				SET state='in_progress',finished_at=NULL,pause_reason='',updated_at=$1,version=version+1 WHERE id=$2`, now, run.ID); err != nil {
+				return err
+			}
+		}
 		return s.record(ctx, p, "pasu_assistant_stage", stageID, "state", ss.State, "running")
 	})
 	if err != nil {
@@ -735,7 +913,9 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 	// fenced against the active attempt and lease_revision so a superseded
 	// worker cannot clobber a newer attempt.
 	fail := func(checks []CheckResult, detail string) error {
-		return audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+		persistCtx, stopPersist := context.WithTimeout(context.WithoutCancel(ctx), domain.PasuInferenceAuditGrace)
+		defer stopPersist()
+		return audit.WithTx(persistCtx, s.Pool, func(ctx context.Context) error {
 			if _, err := scanRun(s.q(ctx).QueryRowContext(ctx, `SELECT `+runColumns+` FROM pasu_assistant_runs WHERE plan_id=$1 FOR UPDATE`, planID)); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return domain.NotFound("run")
@@ -867,7 +1047,10 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		if ferr := fail(checks, "dispatch_failed"); ferr != nil {
 			return StageRun{}, ferr
 		}
-		return StageRun{}, pasuErr(err)
+		_ = pasuErr(err)
+		persistCtx, stopPersist := context.WithTimeout(context.WithoutCancel(ctx), domain.PasuInferenceAuditGrace)
+		defer stopPersist()
+		return s.projectStageRun(persistCtx, stageID)
 	}
 	checks := []CheckResult{
 		{Name: "input_resolved", Passed: inputOK},

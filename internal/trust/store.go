@@ -49,6 +49,9 @@ func scanEntry(sc scanner) (Entry, error) {
 		e.ReversesEntryID = &id
 		e.EntryType = TypeReversal
 		e.Direction = direction(amount)
+	case e.StoredType == TypeReversal:
+		e.EntryType = TypeReversal
+		e.Direction = direction(amount)
 	case e.StoredType == TypeAdjustment:
 		e.AdjustmentDirection = direction(amount)
 	case negative(amount):
@@ -91,8 +94,14 @@ func entryWhere(f EntryFilter, loc *time.Location) ([]string, []any) {
 	if f.FromDate != "" {
 		add("created_at >=", dayStart(f.FromDate, loc))
 	}
-	if f.ToDate != "" {
+	if f.bookThrough != "" {
+		// The HTML ledger uses book dates, like the client and account reports.
+		args = append(args, f.bookThrough, dayEnd(f.bookThrough, loc))
+		where = append(where, bookOnOrBeforeSQL("trust_ledger", "$"+strconv.Itoa(len(args)-1), "$"+strconv.Itoa(len(args))))
+	} else if f.ToDate != "" {
 		add("created_at <", dayEnd(f.ToDate, loc))
+		args = append(args, f.ToDate)
+		where = append(where, asOfSQL("", "$"+strconv.Itoa(len(args))))
 	}
 	return where, args
 }
@@ -107,7 +116,17 @@ type balanceSum struct {
 // so a balance report reads one row per group instead of every entry. The ledger is still
 // the only source; each group's matter is checked by the caller.
 func (s *Service) balanceSums(ctx context.Context, f EntryFilter) ([]balanceSum, error) {
-	where, args := entryWhere(f, s.zone(ctx))
+	where, args := entryWhere(EntryFilter{MatterID: f.MatterID, ClientID: f.ClientID, TrustAccountID: f.TrustAccountID}, s.zone(ctx))
+	if f.ToDate == "" {
+		today := s.spendableToday(ctx)
+		args = append(args, today)
+		where = append(where, liveSpendableSQL("", "$"+strconv.Itoa(len(args))))
+	} else {
+		args = append(args, f.ToDate)
+		on := "$" + strconv.Itoa(len(args))
+		args = append(args, dayEnd(f.ToDate, s.zone(ctx)))
+		where = append(where, bookOnOrBeforeSQL("", on, "$"+strconv.Itoa(len(args))))
+	}
 	q := `SELECT trust_account_id, client_id, matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger`
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, " AND ")
@@ -277,19 +296,34 @@ func (s *Service) lookupInvoice(ctx context.Context, id domain.ID) (matterID dom
 	return "", "", err
 }
 
-// requireAvailable refuses a debit that would take this client's balance on this matter
-// in this account below zero, and refuses any posting whose matter, client or account
-// aggregate would not fit in int64 cents. The check reads the ledger inside the locked
-// posting transaction, so two concurrent payouts cannot both spend the same funds, and
-// one matter or client cannot draw on another.
+// requireAvailable refuses a debit that would take this client's spendable balance on
+// this matter in this account below zero, and refuses any posting whose matter, client
+// or account aggregate would not fit in int64 cents. Spendable funds leave out a
+// leftover receipt whose check or slip date is still after today in the firm's time
+// zone. The check reads the ledger inside the locked posting transaction, so two
+// concurrent payouts cannot both spend the same funds, and one matter or client cannot
+// draw on another.
 func (s *Service) requireAvailable(ctx context.Context, e Entry) error {
 	signed := int64(e.Signed)
-	matter, err := s.sumBig(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
-		string(e.TrustAccountID), string(e.ClientID), string(e.MatterID))
+	today := s.spendableToday(ctx)
+	var matter *big.Int
+	var err error
+	if e.EffectiveOn > today {
+		// A leftover future reversal is checked on its own date, so it can undo a
+		// receipt that is not yet spendable. Ordinary posts use today's funds.
+		matter, err = s.sumAsOfBig(ctx, e.EffectiveOn, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
+			string(e.TrustAccountID), string(e.ClientID), string(e.MatterID))
+	} else {
+		matter, err = s.sumSpendableBig(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
+			string(e.TrustAccountID), string(e.ClientID), string(e.MatterID))
+	}
 	if err != nil {
 		return err
 	}
 	if err := refuseMatterPost(matter, signed); err != nil {
+		return err
+	}
+	if err := s.requireBookBalanceThroughToday(ctx, e); err != nil {
 		return err
 	}
 	client, err := s.sumBig(ctx, `client_id = $1`, string(e.ClientID))
@@ -304,6 +338,143 @@ func (s *Service) requireAvailable(ctx context.Context, e Entry) error {
 		return err
 	}
 	return refuseAggregateOverflow("account", account, signed)
+}
+
+// requireBookBalanceThroughToday refuses a backdated debit, or a credit reversal,
+// that would take the owner's book-date running balance below zero on the entry's
+// book date or any later book date through today. Current spendable funds are
+// still checked separately so a leftover future debit cannot hide behind today's
+// book total.
+func (s *Service) requireBookBalanceThroughToday(ctx context.Context, e Entry) error {
+	if !isDebit(e.Signed) {
+		return nil
+	}
+	today := s.spendableToday(ctx)
+	from := e.EffectiveOn
+	if from == "" {
+		from = today
+	}
+	needWalk := from < today
+	if e.ReversesEntryID != nil {
+		orig, err := s.entry(ctx, *e.ReversesEntryID)
+		if err != nil {
+			return err
+		}
+		if positive(int64(orig.Signed)) {
+			needWalk = true
+		}
+	}
+	if !needWalk {
+		return nil
+	}
+	if from > today {
+		return nil
+	}
+	loc := s.zone(ctx)
+	rows, err := s.entries(ctx, EntryFilter{TrustAccountID: e.TrustAccountID, ClientID: e.ClientID, MatterID: e.MatterID})
+	if err != nil {
+		return err
+	}
+	for d := from; d <= today; d = nextDate(d) {
+		sum := new(big.Int)
+		for _, row := range rows {
+			if entryBookOn(row, loc) <= d {
+				sum.Add(sum, big.NewInt(int64(row.Signed)))
+			}
+		}
+		if err := refuseMatterPost(sum, int64(e.Signed)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func nextDate(d string) string {
+	t, err := time.Parse(time.DateOnly, d)
+	if err != nil {
+		return d
+	}
+	y, m, day := t.Date()
+	return time.Date(y, m, day+1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+}
+
+// refuseUnsupportedSchedule refuses a check or slip date after today in the firm's
+// time zone. Togavsu does not schedule trust entries. A reversal may keep a leftover
+// future original's date so the pair stays out of spendable funds together.
+func (s *Service) refuseUnsupportedSchedule(ctx context.Context, e Entry) error {
+	today := dateIn(s.now(), s.zone(ctx))
+	if e.ReversesEntryID != nil {
+		orig, err := s.entry(ctx, *e.ReversesEntryID)
+		if err != nil {
+			return err
+		}
+		origOn := orig.EffectiveOn
+		if origOn == "" {
+			origOn = dateIn(orig.CreatedAt, s.zone(ctx))
+		}
+		if e.EffectiveOn != "" && e.EffectiveOn < origOn {
+			return domain.Invalid("effective_on", "reversal effective_on cannot be before the original entry's effective_on")
+		}
+		if origOn > today {
+			// A leftover future original may be reversed on its own date or earlier,
+			// never later than that original date.
+			if e.EffectiveOn > origOn {
+				return domain.Invalid("effective_on", "reversal effective_on cannot be after the original entry's effective_on")
+			}
+			return nil
+		}
+		if e.EffectiveOn > today {
+			return domain.Invalid("effective_on", "The check or slip date cannot be after today in the firm's time zone. Togavsu does not schedule trust entries.")
+		}
+		return nil
+	}
+	if e.EffectiveOn == "" || e.EffectiveOn <= today {
+		return nil
+	}
+	return domain.Invalid("effective_on", "The check or slip date cannot be after today in the firm's time zone. Togavsu does not schedule trust entries.")
+}
+
+func ledgerCol(alias, col string) string {
+	if alias != "" {
+		return alias + "." + col
+	}
+	return "trust_ledger." + col
+}
+
+// asOfSQL is true for a ledger row whose check or slip date is asOf or earlier, or
+// that has no details row. today is the SQL placeholder, such as $1.
+func asOfSQL(alias, today string) string {
+	id := ledgerCol(alias, "id")
+	return `NOT EXISTS (SELECT 1 FROM trust_ledger_details d WHERE d.ledger_id = ` + id + ` AND d.effective_on > ` + today + `)`
+}
+
+// bookOnOrBeforeSQL is true when the row's book date is on or before the cutoff:
+// the stored check or slip date when a details row exists, otherwise the firm day
+// of created_at. on and createdBefore are SQL placeholders, such as $1 and $2.
+func bookOnOrBeforeSQL(alias, on, createdBefore string) string {
+	id := ledgerCol(alias, "id")
+	created := ledgerCol(alias, "created_at")
+	return `(EXISTS (SELECT 1 FROM trust_ledger_details d WHERE d.ledger_id = ` + id + ` AND d.effective_on <> '' AND d.effective_on <= ` + on + `) OR ((NOT EXISTS (SELECT 1 FROM trust_ledger_details d WHERE d.ledger_id = ` + id + `) OR EXISTS (SELECT 1 FROM trust_ledger_details d WHERE d.ledger_id = ` + id + ` AND d.effective_on = '')) AND ` + created + ` < ` + createdBefore + `))`
+}
+
+// liveSpendableSQL is true for a row that counts toward current spendable funds:
+// every row effective today or earlier, plus a future-dated debit, except a
+// reversal of a future credit that was already left out of spendable funds. That
+// exclusion applies even when a leftover origin/main reversal is dated today or
+// earlier. A compensating reversal of a debit that is already counted is included
+// immediately so the reversed pair nets to zero.
+func liveSpendableSQL(alias, today string) string {
+	id := ledgerCol(alias, "id")
+	amount := ledgerCol(alias, "amount_cents")
+	reverses := ledgerCol(alias, "reverses_id")
+	future := `EXISTS (SELECT 1 FROM trust_ledger_details fd WHERE fd.ledger_id = ` + id + ` AND fd.effective_on > ` + today + `)`
+	reversesFutureCredit := `(` + reverses + ` IS NOT NULL AND EXISTS (SELECT 1 FROM trust_ledger orig JOIN trust_ledger_details od ON od.ledger_id = orig.id WHERE orig.id = ` + reverses + ` AND orig.amount_cents > 0 AND od.effective_on > ` + today + `))`
+	countedDebitOriginal := `(` + reverses + ` IS NOT NULL AND EXISTS (SELECT 1 FROM trust_ledger orig WHERE orig.id = ` + reverses + ` AND orig.amount_cents < 0 AND (` + asOfSQL("orig", today) + ` OR (EXISTS (SELECT 1 FROM trust_ledger_details od WHERE od.ledger_id = orig.id AND od.effective_on > ` + today + `) AND NOT (orig.reverses_id IS NOT NULL AND EXISTS (SELECT 1 FROM trust_ledger o2 JOIN trust_ledger_details o2d ON o2d.ledger_id = o2.id WHERE o2.id = orig.reverses_id AND o2.amount_cents > 0 AND o2d.effective_on > ` + today + `))))))`
+	return `((` + asOfSQL(alias, today) + ` OR (` + amount + ` < 0 AND ` + future + ` AND NOT ` + reversesFutureCredit + `) OR ` + countedDebitOriginal + `) AND NOT ` + reversesFutureCredit + `)`
+}
+
+func (s *Service) spendableToday(ctx context.Context) string {
+	return dateIn(s.now(), s.zone(ctx))
 }
 
 // refuseMatterPost refuses a posting whose new matter balance would overflow int64 or
@@ -395,6 +566,50 @@ func (s *Service) sumBig(ctx context.Context, where string, args ...any) (*big.I
 	return parseLedgerSum(v)
 }
 
+func (s *Service) sumSpendable(ctx context.Context, where string, args ...any) (int64, error) {
+	n, err := s.sumSpendableBig(ctx, where, args...)
+	if err != nil {
+		return 0, err
+	}
+	return ledgerBigInt64(n)
+}
+
+// sumSpendableBig sums current spendable cents: rows effective today or earlier,
+// plus booked future-dated debits, plus compensating reversals of debits already
+// counted toward spendable funds. A reversal of an excluded future credit stays
+// out even when that reversal is dated today or earlier.
+func (s *Service) sumSpendableBig(ctx context.Context, where string, args ...any) (*big.Int, error) {
+	return s.sumSpendableAsOfBig(ctx, s.spendableToday(ctx), where, args...)
+}
+
+// sumSpendableAsOfBig sums spendable cents as of asOf, using the same live-spendable
+// rule as the cache: rows effective that day or earlier, plus booked future-dated
+// debits, plus compensating reversals of debits already counted toward spendable
+// funds. A reversal of an excluded future credit stays out even when that reversal
+// is dated asOf or earlier.
+func (s *Service) sumSpendableAsOfBig(ctx context.Context, asOf, where string, args ...any) (*big.Int, error) {
+	args = append(append([]any{}, args...), asOf)
+	var v sql.NullString
+	q := `SELECT CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE ` + where + ` AND ` + liveSpendableSQL("", "$"+strconv.Itoa(len(args)))
+	err := s.q(ctx).QueryRowContext(ctx, q, args...).Scan(&v)
+	if err != nil {
+		return nil, err
+	}
+	return parseLedgerSum(v)
+}
+
+// sumAsOfBig sums ledger rows whose check or slip date is on or before asOf.
+func (s *Service) sumAsOfBig(ctx context.Context, asOf, where string, args ...any) (*big.Int, error) {
+	args = append(append([]any{}, args...), asOf)
+	var v sql.NullString
+	q := `SELECT CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE ` + where + ` AND ` + asOfSQL("", "$"+strconv.Itoa(len(args)))
+	err := s.q(ctx).QueryRowContext(ctx, q, args...).Scan(&v)
+	if err != nil {
+		return nil, err
+	}
+	return parseLedgerSum(v)
+}
+
 // parseLedgerSum reads a CAST(SUM(...) AS TEXT) value. A missing sum is zero.
 func parseLedgerSum(raw sql.NullString) (*big.Int, error) {
 	if !raw.Valid || raw.String == "" {
@@ -441,7 +656,10 @@ func balanceOutOfRange(err error) bool {
 type scopeParts map[domain.ID]int64
 
 func (s *Service) parts(ctx context.Context, where string, args ...any) (scopeParts, error) {
-	return s.partsQuery(ctx, `SELECT matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE `+where+` GROUP BY matter_id`, args...)
+	today := s.spendableToday(ctx)
+	args = append(append([]any{}, args...), today)
+	q := `SELECT matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE ` + where + ` AND ` + liveSpendableSQL("", "$"+strconv.Itoa(len(args))) + ` GROUP BY matter_id`
+	return s.partsQuery(ctx, q, args...)
 }
 
 func (p scopeParts) total() (int64, error) {
@@ -473,15 +691,15 @@ func flagCents(n *big.Int) int64 {
 // that is below zero.
 func (s *Service) flagSnapshot(ctx context.Context, account, client, matter domain.ID) (snapshot, error) {
 	var b snapshot
-	matterSum, err := s.sumBig(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`, string(account), string(client), string(matter))
+	matterSum, err := s.sumSpendableBig(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`, string(account), string(client), string(matter))
 	if err != nil {
 		return b, err
 	}
-	clientSum, err := s.sumBig(ctx, `client_id = $1`, string(client))
+	clientSum, err := s.sumSpendableBig(ctx, `client_id = $1`, string(client))
 	if err != nil {
 		return b, err
 	}
-	accountSum, err := s.sumBig(ctx, `trust_account_id = $1`, string(account))
+	accountSum, err := s.sumSpendableBig(ctx, `trust_account_id = $1`, string(account))
 	if err != nil {
 		return b, err
 	}
@@ -509,13 +727,15 @@ func (s *Service) flagSnapshot(ctx context.Context, account, client, matter doma
 // client and account totals.
 type snapshot struct {
 	Balances
+	day             string
 	client, account scopeParts
 }
 
 func (s *Service) balances(ctx context.Context, account, client, matter domain.ID) (snapshot, error) {
 	var b snapshot
 	var err error
-	if b.MatterCents, err = s.sum(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`, string(account), string(client), string(matter)); err != nil {
+	b.day = s.spendableToday(ctx)
+	if b.MatterCents, err = s.ownerSpendableAsOf(ctx, account, client, matter, b.day); err != nil {
 		return b, err
 	}
 	if b.client, err = s.parts(ctx, `client_id = $1`, string(client)); err != nil {
@@ -535,7 +755,7 @@ func (s *Service) balances(ctx context.Context, account, client, matter domain.I
 
 // clientMatterCents is the client's balance on a matter across every account.
 func (s *Service) clientMatterCents(ctx context.Context, client, matter domain.ID) (int64, error) {
-	return s.sum(ctx, `client_id = $1 AND matter_id = $2`, string(client), string(matter))
+	return s.sumSpendable(ctx, `client_id = $1 AND matter_id = $2`, string(client), string(matter))
 }
 
 // PartyHolds names each trust account where client holds money on matter. It checks no
@@ -556,7 +776,7 @@ func (s *Service) PartyHolds(ctx context.Context, matter, client domain.ID) ([]s
 }
 
 // cache writes the per-matter balance row. Readers display it; the ledger stays the truth.
-func (s *Service) cache(ctx context.Context, who domain.Principal, account, client, matter domain.ID, cents int64) (domain.TrustBalance, error) {
+func (s *Service) cache(ctx context.Context, who domain.Principal, account, client, matter domain.ID, cents int64, day string) (domain.TrustBalance, error) {
 	now := s.now()
 	row := domain.TrustBalance{TrustAccountID: account, ClientID: client, MatterID: matter, BalanceCents: domain.Cents(cents)}
 	var id string
@@ -571,33 +791,33 @@ func (s *Service) cache(ctx context.Context, who domain.Principal, account, clie
 			return row, err
 		}
 		row.Meta = domain.Meta{ID: nid, CreatedAt: now, UpdatedAt: now, CreatedBy: actorID(who)}
-		_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO trust_balance_cache (id, created_at, updated_at, created_by, trust_account_id, client_id, matter_id, balance_cents) VALUES ($1,$2,$2,$3,$4,$5,$6,$7)`,
-			string(nid), micro(now), string(actorID(who)), string(account), string(client), string(matter), cents)
+		_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO trust_balance_cache (id, created_at, updated_at, created_by, trust_account_id, client_id, matter_id, balance_cents, balance_day) VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8)`,
+			string(nid), micro(now), string(actorID(who)), string(account), string(client), string(matter), cents, day)
 		return row, err
 	case err != nil:
 		return row, err
 	}
 	row.Meta = domain.Meta{ID: domain.ID(id), CreatedAt: fromMicro(created), UpdatedAt: now, CreatedBy: domain.ID(createdBy)}
-	_, err = s.q(ctx).ExecContext(ctx, `UPDATE trust_balance_cache SET balance_cents = $1, updated_at = $2 WHERE id = $3`, cents, micro(now), id)
+	_, err = s.q(ctx).ExecContext(ctx, `UPDATE trust_balance_cache SET balance_cents = $1, updated_at = $2, balance_day = $3 WHERE id = $4`, cents, micro(now), day, id)
 	return row, err
 }
 
 // cacheRow reads the current per-matter cache row. ok is false when there is none.
-func (s *Service) cacheRow(ctx context.Context, account, client, matter domain.ID) (domain.TrustBalance, bool, error) {
+func (s *Service) cacheRow(ctx context.Context, account, client, matter domain.ID) (domain.TrustBalance, string, bool, error) {
 	row := domain.TrustBalance{TrustAccountID: account, ClientID: client, MatterID: matter}
-	var id, createdBy string
+	var id, createdBy, day string
 	var created, updated, cents int64
-	err := s.q(ctx).QueryRowContext(ctx, `SELECT id, created_at, created_by, updated_at, balance_cents FROM trust_balance_cache WHERE trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
-		string(account), string(client), string(matter)).Scan(&id, &created, &createdBy, &updated, &cents)
+	err := s.q(ctx).QueryRowContext(ctx, `SELECT id, created_at, created_by, updated_at, balance_cents, balance_day FROM trust_balance_cache WHERE trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
+		string(account), string(client), string(matter)).Scan(&id, &created, &createdBy, &updated, &cents, &day)
 	if err == sql.ErrNoRows {
-		return row, false, nil
+		return row, "", false, nil
 	}
 	if err != nil {
-		return row, false, err
+		return row, "", false, err
 	}
 	row.Meta = domain.Meta{ID: domain.ID(id), CreatedAt: fromMicro(created), UpdatedAt: fromMicro(updated), CreatedBy: domain.ID(createdBy)}
 	row.BalanceCents = domain.Cents(cents)
-	return row, true, nil
+	return row, day, true, nil
 }
 
 // Account reads.

@@ -134,7 +134,7 @@ func TestPGRegistryLoginNeedsSupervisorSupport(t *testing.T) {
 func TestPGRefusedImageDownloadTellsTheAdmin(t *testing.T) {
 	e := newEnv(t)
 	e.installSample()
-	e.rt.DeployFail = &modules.ImageDownloadError{Host: "ghcr.io"}
+	e.rt.SetDeployFail(&modules.ImageDownloadError{Host: "ghcr.io"})
 	raw := e.build(func(f map[string][]byte) { withVersion(f, "1.1.0"); withImage(f, "ghcr.io/firm/clock") })
 	if r := e.do("POST", "/api/v1/modules/matter-clock/update", raw, e.as("admin")...); r.code != http.StatusAccepted {
 		t.Fatalf("update: %d %s", r.code, r.body)

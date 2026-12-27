@@ -2424,22 +2424,45 @@ def _billing(api: Contract) -> None:
         extra_access=MATTER,
     )
     api.add(
+        "get",
+        "/api/v1/invoices/{invoice_id}/apply-trust",
+        operation_id="getInvoiceApplyTrust",
+        summary="List eligible trust funding sources for an invoice",
+        description=(
+            "Returns the active trust accounts that can fund this invoice, each with trust_account_id, label, "
+            "matter_id, matter_label, and available_cents. Inactive accounts are omitted. need_choice is true "
+            "when more than one eligible account is listed."
+        ),
+        tag="Billing",
+        features=["collections", "trust-ledger"],
+        roles=BILLING,
+        scopes=["invoices:read"],
+        response="InvoiceApplyTrust",
+        writes=False,
+        replaceable="time",
+        extra_access=MATTER,
+    )
+    api.add(
         "post",
         "/api/v1/invoices/{invoice_id}/apply-trust",
         operation_id="applyTrustToInvoice",
         summary="Apply trust to an invoice",
         description=(
-            "Posts one trust transfer to operating and a matching payment. The amount is required in the body. "
+            "Posts trust transfers to operating and matching payments. The amount is required in the body. "
             "An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust "
-            "handler posts the one ledger row; a time module never posts a second. An amount above the "
-            "matter's available trust funds returns 409 conflict."
+            "handler posts the ledger rows; a time module never posts a second. On a flat-fee invoice with other lines, "
+            "the amount settles the unpaid fee first and any rest is a second transfer and payment, so applied_cents "
+            "and payments report the full amount. The named trust_account_id is the only account drawn; the server never "
+            "substitutes another. Available funds on that account are rechecked at commit. An amount above the named "
+            "account's available trust funds returns 409 conflict. A repeated Idempotency-Key with the same body returns "
+            "the original result and sets Idempotent-Replay."
         ),
         tag="Billing",
         features=["collections", "trust-ledger"],
         roles=STAFF,
         scopes=["trust:withdraw"],
         body="ApplyTrust",
-        response="Payment",
+        response="ApplyTrustResult",
         events=["payment.completed", "trust.entry_posted"],
         replaceable="time",
         domain_dispatch=TRUST_BILLING_DISPATCH,
@@ -2764,9 +2787,9 @@ def _billing(api: Contract) -> None:
         ("ar-aging", "reports", ["as_of"], []),
         ("payments-received", "reports", ["from_date", "to_date"], ["from_date", "to_date"]),
         ("write-offs", "reports", ["from_date", "to_date"], ["from_date", "to_date"]),
-        ("trust-balances", "reports", ["trust_account_id"], []),
-        ("trust-client-ledger", "reports", ["client_id", "matter_id"], ["client_id"]),
-        ("trust-account-ledger", "reports", ["trust_account_id", "from_date", "to_date"], ["trust_account_id"]),
+        ("trust-balances", "reports", ["trust_account_id", "to_date", "as_of"], []),
+        ("trust-client-ledger", "reports", ["client_id", "matter_id", "to_date", "as_of"], ["client_id"]),
+        ("trust-account-ledger", "reports", ["trust_account_id", "from_date", "to_date", "as_of"], ["trust_account_id"]),
         ("reconciliations", "reports", ["trust_account_id"], []),
         ("doc-tender-spend", "reports", ["from_date", "to_date", "matter_id"], ["from_date", "to_date"]),
     ):
@@ -2923,12 +2946,12 @@ def _trust(api: Contract) -> None:
         "/api/v1/trust/balances",
         operation_id="getTrustBalances",
         summary="Trust balances",
-        description="One row per balance. A matter row names client_id, matter_id, and trust_account_id, a client row names client_id, and an account row names trust_account_id. The three-amount snapshot on a posted entry is TrustBalances, a different shape.",
+        description="One row per balance. A matter row names client_id, matter_id, and trust_account_id, a client row names client_id, and an account row names trust_account_id. The three-amount snapshot on a posted entry is TrustBalances, a different shape. to_date or as_of, when supplied, is the inclusive book-date cutoff; omitted, balances are current spendable funds as of the firm's today. to_date and as_of must agree when both are supplied.",
         tag="Trust",
         features=["trust-ledger"],
         roles=BILLING,
         scopes=["trust:read"],
-        query=["matter_id", "client_id", "trust_account_id"],
+        query=["matter_id", "client_id", "trust_account_id", "to_date", "as_of"],
         response_schema=_page("TrustBalanceRow"),
         paginate=True,
         replaceable="trust",
@@ -7029,9 +7052,9 @@ def _report_description(report_id: str) -> str:
     notes = {
         "ar-aging": " AR aging omits zero-fee matters.",
         "unbilled-time": " Unbilled time and expenses.",
-        "trust-balances": " Trust balances by client.",
-        "trust-client-ledger": " One client's ledger.",
-        "trust-account-ledger": " One trust account's ledger.",
+        "trust-balances": " Trust balances by client. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
+        "trust-client-ledger": " One client's ledger. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
+        "trust-account-ledger": " One trust account's ledger. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
         "reconciliations": " Reconciliation history.",
         "doc-tender-spend": " Doc Tender spend by day, matter, and file type.",
     }
