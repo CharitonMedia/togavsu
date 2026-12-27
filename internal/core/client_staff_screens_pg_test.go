@@ -50,6 +50,7 @@ func TestA07ClientStaffScreenPolicy(t *testing.T) {
 	staffScreens := []string{
 		"/practice/matters",
 		"/practice/matters/" + matter,
+		"/practice/areas",
 		"/practice/contacts",
 		"/practice/contacts/new",
 		"/practice/notes",
@@ -160,6 +161,7 @@ func TestA07ClientStaffScreenPolicy(t *testing.T) {
 
 	for _, who := range []*client{x.admin, x.atty, x.staff} {
 		who.must(http.StatusOK, "GET", "/practice/matters", nil)
+		who.must(http.StatusOK, "GET", "/practice/areas", nil)
 		who.must(http.StatusOK, "GET", "/practice/contacts/new", nil)
 		who.must(http.StatusOK, "GET", "/billing/invoices", nil)
 		who.must(http.StatusOK, "GET", "/modules/matter-clock/tabs/unfiled", nil)

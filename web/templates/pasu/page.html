@@ -115,6 +115,7 @@
             <div class="pasu-bot-header-id">
               <h3 data-bot-name>Assistant</h3>
               <p class="muted" data-bot-meta></p>
+              <p class="muted" data-bot-effective></p>
             </div>
             <div class="pasu-bot-header-controls">
               <span data-bot-picker></span>
@@ -136,6 +137,11 @@
                 <select data-bot-run-action>
                   <option value="">None (read-only turn)</option>
                   <option value="icm_write">Write stage output to ICM</option>
+                </select>
+              </label>
+              <label>Target namespace
+                <select data-bot-run-namespace>
+                  <option value="">Choose an allowed namespace</option>
                 </select>
               </label>
               <label>Target path <input data-bot-run-action-path maxlength="180" placeholder="outputs/summary.md"></label>

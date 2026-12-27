@@ -6,6 +6,7 @@ func TestClientStaffScreenPath(t *testing.T) {
 	staff := []string{
 		"/practice/matters",
 		"/practice/matters/m1",
+		"/practice/areas",
 		"/practice/contacts/new",
 		"/practice/contacts",
 		"/billing",

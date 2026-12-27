@@ -39,7 +39,7 @@ func TestClientRefusedStaffPracticeScreens(t *testing.T) {
 		return res
 	}
 
-	for _, path := range []string{"/practice/matters", "/practice/contacts", "/practice/contacts/new", "/practice/notes"} {
+	for _, path := range []string{"/practice/matters", "/practice/areas", "/practice/contacts", "/practice/contacts/new", "/practice/notes"} {
 		res := get(client, path)
 		if res.Code != http.StatusNotFound {
 			t.Errorf("client GET %s: %d %s", path, res.Code, res.Body.String())
