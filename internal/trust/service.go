@@ -9,6 +9,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -21,8 +22,9 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the trust migrations (range 400-499, and 2390 in the carry-over
-// lane for the rebuild's balance checks). core.Migrate applies them
+// Migrations returns the trust migrations (range 400-499, 2390 in the carry-over
+// lane for the rebuild's balance checks, 2620 for entry_type reversal,
+// and 2621 for the spendable balance day). core.Migrate applies them
 // after db.Embedded() and billing's, with owner core. Bank import and matching (range
 // 2290-2299, PRD batch 3 section 7.9) and sign-off (2300-2309, sections 7.7 and 7.8)
 // ship in internal/db/migrations, because trust_matches and
@@ -70,17 +72,20 @@ type Deps struct {
 	Users    Users
 	Matters  domain.MatterReader
 	Events   Publisher
-	// BalanceSink, when set, gets each changed per-matter cache row after commit, so the
-	// practice close warning and At a Glance read the same balance. Each call holds the
-	// trust write lock and carries the row as re-read from the cache, so calls for one
-	// owner arrive in commit order. A failed call is logged; RebuildBalances repushes
-	// every row.
+	// BalanceSink runs under the trust write lock with the transaction in ctx.
+	// Rollover writes the cache and sink together so a failed owner can retry.
+	// Posts and rebuilds push in a fresh transaction after commit, re-reading
+	// the latest row under the lock. RebuildBalances repushes every row.
 	BalanceSink func(ctx context.Context, row domain.TrustBalance) error
 	Now         func() time.Time
 }
 
 // Service is the trust application service.
 type Service struct {
+	rolloverMu                sync.Mutex
+	checkedZone               string
+	checkedFrom, checkedUntil time.Time
+
 	db       *sql.DB
 	audit    *audit.Service
 	settings *settings.Registry

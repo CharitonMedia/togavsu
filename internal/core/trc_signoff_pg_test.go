@@ -112,7 +112,7 @@ func TestTRC09SignoffReportPDF(t *testing.T) {
 	}
 	// Each section as CSV, with the worksheet's totals.
 	csv := f.acct.must(http.StatusOK, "GET", "/api/v1/trust/reconciliations/"+rec+"/report?format=csv&section=outstanding_checks", nil).body
-	if !strings.Contains(csv, "Total,,,,"+money(num(t, ws, "outstanding_checks_cents"))) || !strings.Contains(csv, "1001") {
+	if !strings.Contains(csv, "Total,,,,,,"+money(num(t, ws, "outstanding_checks_cents"))) || !strings.Contains(csv, "1001") {
 		t.Fatalf("outstanding checks CSV %s", csv)
 	}
 	if r := f.acct.do("GET", "/api/v1/trust/reconciliations/"+rec+"/report?format=csv&section=nothing", nil); r.code != http.StatusBadRequest {

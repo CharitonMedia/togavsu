@@ -38,7 +38,9 @@ func TestPGTRC01CheckNumberRules(t *testing.T) {
 	if _, err := e.reg.Set(e.ctx, "firm.time_zone", "America/Chicago", e.admin); err != nil {
 		t.Fatal(err)
 	}
-	e.post(e.staff, e.in(TypeDeposit, 500_00))
+	funded := e.in(TypeDeposit, 500_00)
+	funded.EffectiveOn = "2026-11-28"
+	e.post(e.staff, funded)
 
 	for _, typ := range []string{TypeWithdrawal, TypeRefund} {
 		in := e.in(typ, 10_00)
@@ -242,7 +244,9 @@ func TestPGTRC01EntriesBeforeDetails(t *testing.T) {
 // fields; the ledger list, the entry read and both ledger exports show them.
 func TestPGTRC01API(t *testing.T) {
 	e := newEnv(t)
-	e.post(e.staff, e.in(TypeDeposit, 500_00))
+	funded := e.in(TypeDeposit, 500_00)
+	funded.EffectiveOn = "2026-12-01"
+	e.post(e.staff, funded)
 	srv := e.server(t)
 	attorney, accountant := e.as(t, srv, "attorney"), e.as(t, srv, "accountant")
 	body := map[string]any{"trust_account_id": e.account, "client_id": e.clientID, "matter_id": e.matter.ID, "entry_type": "withdrawal",
@@ -451,7 +455,9 @@ func TestPGTRC01Forms(t *testing.T) {
 	if _, err := e.reg.Set(e.ctx, "firm.time_zone", "America/Chicago", e.admin); err != nil {
 		t.Fatal(err)
 	}
-	e.post(e.staff, e.in(TypeDeposit, 500_00))
+	funded := e.in(TypeDeposit, 500_00)
+	funded.EffectiveOn = "2026-11-29"
+	e.post(e.staff, funded)
 	srv := e.server(t)
 	attorney := e.as(t, srv, "attorney")
 

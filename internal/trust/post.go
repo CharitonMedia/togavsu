@@ -201,7 +201,8 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionTrustWithdraw, orig.MatterID); err != nil {
 		return PostResult{}, err
 	}
-	if effective != "" && orig.EffectiveOn != "" && effective < orig.EffectiveOn {
+	origOn := entryBookOn(orig, s.zone(ctx))
+	if effective != "" && effective < origOn {
 		return PostResult{}, domain.Invalid("effective_on", "reversal effective_on cannot be before the original entry's effective_on")
 	}
 	matter, err := s.practice.Matter(ctx, orig.MatterID)
@@ -235,13 +236,18 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 				}
 			}
 			back := -orig.Signed
-			e, err := s.newEntry(who, orig.TrustAccountID, orig.ClientID, orig.MatterID, orig.StoredType, back, orig.Method, trimmed(in.Reason))
+			e, err := s.newEntry(who, orig.TrustAccountID, orig.ClientID, orig.MatterID, TypeReversal, back, orig.Method, trimmed(in.Reason))
 			if err != nil {
 				return PostResult{}, err
 			}
 			e.ReversesEntryID = &orig.ID
 			// A reversal undoes the same check and invoice link, so it carries both.
 			e.CheckNumber = orig.CheckNumber
+			if effective == "" && orig.EffectiveOn != "" && orig.EffectiveOn > dateIn(s.now(), s.zone(ctx)) {
+				// A leftover future original cannot be undone on today's date: that
+				// would debit spendable funds the original never entered.
+				effective = orig.EffectiveOn
+			}
 			e.EffectiveOn = effective
 			if orig.InvoiceID != nil {
 				invID := *orig.InvoiceID
@@ -443,6 +449,9 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 	if e.EffectiveOn == "" {
 		e.EffectiveOn = dateIn(e.CreatedAt, s.zone(ctx))
 	}
+	if err := s.refuseUnsupportedSchedule(ctx, e); err != nil {
+		return PostResult{}, err
+	}
 	if err := s.requireAvailable(ctx, e); err != nil {
 		return PostResult{}, err
 	}
@@ -453,7 +462,7 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 	if err != nil {
 		return PostResult{}, err
 	}
-	cached, err := s.cache(ctx, who, e.TrustAccountID, e.ClientID, e.MatterID, bal.MatterCents)
+	cached, err := s.cache(ctx, who, e.TrustAccountID, e.ClientID, e.MatterID, bal.MatterCents, bal.day)
 	if err != nil {
 		return PostResult{}, err
 	}
@@ -525,18 +534,12 @@ func (s *Service) syncBalances(ctx context.Context, rows []domain.TrustBalance) 
 			continue
 		}
 		seen[k] = true
-		// The sink gets the caller's context without the lock transaction: it writes the
-		// practice store, not trust tables.
-		outer := ctx
-		_, err := s.tx(ctx, func(ctx context.Context) error {
-			if err := s.lock(ctx); err != nil {
-				return err
-			}
-			cur, ok, err := s.cacheRow(ctx, k.account, k.client, k.matter)
+		err := s.balanceTx(ctx, func(ctx context.Context) error {
+			cur, _, ok, err := s.cacheRow(ctx, k.account, k.client, k.matter)
 			if err != nil || !ok {
 				return err
 			}
-			return s.sink(outer, cur)
+			return s.sink(ctx, cur)
 		})
 		if err != nil && firstErr == nil {
 			firstErr = err

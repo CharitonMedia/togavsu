@@ -326,7 +326,7 @@ func TestPGRolesAndMatterReach(t *testing.T) {
 	if p, err := e.svc.Entries(e.ctx, acc, EntryFilter{}); err != nil || len(p.Items) != 1 {
 		t.Fatalf("accountant entries %v %v", p, err)
 	}
-	if _, err := e.svc.BalancesReport(e.ctx, acc, ""); err != nil {
+	if _, err := e.svc.BalancesReport(e.ctx, acc, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.Reconciliations(e.ctx, acc, "", "", 0); err != nil {
@@ -682,13 +682,13 @@ func TestPGReports(t *testing.T) {
 	w := e.in(TypeWithdrawal, 2500)
 	w.Description = "=HYPERLINK(\"http://example.test\")"
 	e.post(e.attorney, w)
-	if _, err := e.svc.ClientLedger(e.ctx, e.client, e.clientID, e.matter.ID); code(err) != domain.CodeNotFound {
+	if _, err := e.svc.ClientLedger(e.ctx, e.client, e.clientID, e.matter.ID, ""); code(err) != domain.CodeNotFound {
 		t.Fatalf("portal client reached the firm client ledger: %v", err)
 	}
 	if _, err := e.svc.AccountLedger(e.ctx, e.client, e.account, "", ""); code(err) != domain.CodeNotFound {
 		t.Fatalf("portal client reached the firm account ledger: %v", err)
 	}
-	rep, err := e.svc.ClientLedger(e.ctx, e.accountant, e.clientID, "")
+	rep, err := e.svc.ClientLedger(e.ctx, e.accountant, e.clientID, "", "")
 	if err != nil || len(rep.Rows) != 2 || rep.Rows[1]["balance"] != "75.00" || rep.Rows[1]["amount"] != "-25.00" {
 		t.Fatalf("client ledger %+v %v", rep, err)
 	}
@@ -704,11 +704,11 @@ func TestPGReports(t *testing.T) {
 	if err != nil || len(acct.Rows) != 3 || acct.Rows[0]["entry_type"] != "opening_balance" || acct.Rows[2]["balance"] != "75.00" {
 		t.Fatalf("account ledger %+v %v", acct, err)
 	}
-	bal, err := e.svc.BalancesReport(e.ctx, e.accountant, e.account)
+	bal, err := e.svc.BalancesReport(e.ctx, e.accountant, e.account, "")
 	if err != nil || len(bal.Rows) != 1 || bal.Rows[0]["client"] != "Casey Client" || bal.Rows[0]["balance"] != "75.00" {
 		t.Fatalf("balances %+v %v", bal, err)
 	}
-	if _, err := e.svc.ClientLedger(e.ctx, e.accountant, "", ""); code(err) != domain.CodeValidation {
+	if _, err := e.svc.ClientLedger(e.ctx, e.accountant, "", "", ""); code(err) != domain.CodeValidation {
 		t.Fatalf("missing client: %v", err)
 	}
 }

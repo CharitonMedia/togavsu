@@ -127,6 +127,10 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	if err := checkStatementCutoff(r, rec.StatementOn); err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	a, err := h.Svc.account(ctx, rec.TrustAccountID)
 	if err != nil {
 		h.fail(w, r, err)
