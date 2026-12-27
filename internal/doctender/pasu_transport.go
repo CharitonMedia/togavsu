@@ -62,11 +62,14 @@ func (r *Router) localRouter(ctx context.Context, provider, base string) (*Route
 	if u.Scheme != "http" {
 		return r, nil
 	}
-	if provider != ProviderLocal {
+	if provider != ProviderLocal && provider != ProviderCompatible {
 		return nil, inference.ErrDenied
 	}
 	c := inference.Connection{Provider: inference.Local}
 	if !c.AllowsLocalHTTP(u) {
+		if provider != ProviderLocal {
+			return nil, inference.ErrDenied
+		}
 		allow, err := r.get(ctx, "ai.allow_private_http")
 		if err != nil {
 			return nil, err
