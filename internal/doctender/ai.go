@@ -647,6 +647,13 @@ func chatUnsupportedTokenParam(err error, param string) bool {
 	if chatValueValidationCode(code) || chatValueRejectionMessage(lowerText) {
 		return false
 	}
+	if errParam != "" && !strings.EqualFold(errParam, param) {
+		return false
+	}
+	if param == "max_completion_tokens" {
+		return strings.EqualFold(errParam, param) &&
+			chatUnsupportedParamCode(code)
+	}
 	if chatUnsupportedParamCode(code) {
 		return true
 	}
