@@ -390,6 +390,7 @@ type moduleInspect struct {
 		} `json:"Networks"`
 	} `json:"NetworkSettings"`
 	Mounts []struct {
+		Type        string `json:"Type"`
 		Name        string `json:"Name"`
 		Source      string `json:"Source"`
 		Destination string `json:"Destination"`

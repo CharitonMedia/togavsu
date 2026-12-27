@@ -617,8 +617,10 @@ func (d *DockerRuntime) refuseOwnedModuleVolumeMismatches(ctx context.Context) e
 // refuseModuleVolumeSwitch leaves an owned module container and its verified
 // data volume in place when this installation would otherwise mount a different
 // volume name. Inferring a project must not create an empty replacement volume.
-// The check inspects every named volume on the existing container, including a
-// mount at a previous data_dir, so a changed incoming path cannot hide it.
+// The check looks for the default installation's named module data volume on
+// the existing container, including a mount at a previous data_dir, so a
+// changed incoming path cannot hide it. Anonymous volumes, bind mounts, and
+// unrelated named volumes are not that legacy data volume.
 func (d *DockerRuntime) refuseModuleVolumeSwitch(ctx context.Context, module, dataDir string) error {
 	if err := safeModule(module); err != nil {
 		return err
@@ -651,38 +653,21 @@ func (d *DockerRuntime) refuseModuleVolumeSwitch(ctx context.Context, module, da
 	return nil
 }
 
-func (d *DockerRuntime) mismatchedModuleDataVolume(ctx context.Context, inspected moduleInspect, module, dataDir, want string) (string, error) {
-	dests := moduleDataDestinations(inspected, dataDir)
+func (d *DockerRuntime) mismatchedModuleDataVolume(_ context.Context, inspected moduleInspect, module, _ string, want string) (string, error) {
+	legacy := DefaultModuleVolumePrefix + module + "_data"
+	if legacy == want {
+		return "", nil
+	}
 	for _, m := range inspected.Mounts {
-		name := strings.TrimSpace(m.Name)
-		if name == "" {
-			name = strings.TrimSpace(m.Source)
-		}
-		if name == "" || name == want {
+		if strings.TrimSpace(m.Type) != "volume" {
 			continue
 		}
-		verified := false
-		if err := d.checkModuleVolume(ctx, name, module); err == nil {
-			verified = true
-		} else if !errors.Is(err, ErrNotFound) && !errors.Is(err, errForeignVolume) {
-			return "", err
+		if strings.TrimSpace(m.Name) != legacy {
+			continue
 		}
-		if dests[m.Destination] || verified {
-			return name, nil
-		}
+		return legacy, nil
 	}
 	return "", nil
-}
-
-func moduleDataDestinations(inspected moduleInspect, dataDir string) map[string]bool {
-	dests := map[string]bool{"/data": true}
-	if dest := strings.TrimSpace(dataDir); dest != "" {
-		dests[dest] = true
-	}
-	if dest := strings.TrimSpace(inspected.Labels["togavsu.module.data_dir"]); dest != "" {
-		dests[dest] = true
-	}
-	return dests
 }
 
 func moduleVolumeRecoveryError(module, current, want string) error {

@@ -75,6 +75,10 @@ type fakeContainer struct {
 	tty  bool
 	// badLogs sends one good frame and then bytes that aren't a frame.
 	badLogs bool
+	// inspectMounts, when set, is the Mounts array Docker inspect returns.
+	// Tests use it for anonymous volumes, bind mounts, and extra named volumes
+	// that HostConfig.Binds cannot represent.
+	inspectMounts []map[string]any
 }
 
 func newFakeEngine() *fakeEngine {
@@ -323,11 +327,17 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		case r.Method == http.MethodGet && action == "json":
 			mounts := []map[string]any{}
-			if hc, _ := c.body["HostConfig"].(map[string]any); hc != nil {
+			if c.inspectMounts != nil {
+				mounts = append(mounts, c.inspectMounts...)
+			} else if hc, _ := c.body["HostConfig"].(map[string]any); hc != nil {
 				if binds, _ := hc["Binds"].([]any); binds != nil {
 					for _, raw := range binds {
 						bind, _ := raw.(string)
 						name, dest, _ := strings.Cut(bind, ":")
+						if strings.HasPrefix(name, "/") {
+							mounts = append(mounts, map[string]any{"Type": "bind", "Name": "", "Source": name, "Destination": dest})
+							continue
+						}
 						mounts = append(mounts, map[string]any{"Type": "volume", "Name": name, "Source": name, "Destination": dest})
 					}
 				}

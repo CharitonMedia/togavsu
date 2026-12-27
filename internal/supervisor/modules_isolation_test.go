@@ -1047,3 +1047,132 @@ func TestProjectAndModulePairsNeverShareContainerNames(t *testing.T) {
 		t.Fatal("distinct pairs did not both deploy")
 	}
 }
+
+func inferredFirmARuntime(t *testing.T, engine *fakeEngine) *DockerRuntime {
+	t.Helper()
+	t.Setenv("TOGAVSU_PROJECT", "")
+	t.Setenv("COMPOSE_PROJECT_NAME", "")
+	t.Setenv("TOGAVSU_MODULE_VOLUME_PREFIX", "")
+	docker := httptest.NewServer(engine)
+	t.Cleanup(docker.Close)
+	a := &DockerRuntime{
+		Client:        docker.Client(),
+		BaseURL:       docker.URL,
+		Network:       "firm-a_default",
+		ModuleNetwork: "firm-a_modules",
+		HelperImage:   "helper:synthetic",
+	}
+	if a.project() != "firm-a" {
+		t.Fatalf("inferred project %q", a.project())
+	}
+	if got := a.ModuleVolumeName("client-portal"); got != "firm-a_mod_client-portal_data" {
+		t.Fatalf("inferred volume %q", got)
+	}
+	return a
+}
+
+func ownedClientPortalContainer(engine *fakeEngine, mounts []map[string]any, dataDir string) *fakeContainer {
+	c := emptyModuleContainer("legacy", "togavsu-mod-client-portal", "client-portal", "firm-a_modules", "running")
+	if dataDir != "" {
+		c.labels["togavsu.module.data_dir"] = dataDir
+	}
+	c.inspectMounts = mounts
+	engine.containers["legacy"] = c
+	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	return c
+}
+
+func assertUpgradeKeptGoing(t *testing.T, engine *fakeEngine, a *DockerRuntime, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("upgrade blocked: %v", err)
+	}
+	if engine.containers["legacy"] != nil {
+		t.Fatal("upgrade left the previous owned container in place")
+	}
+	if containerByName(engine, a.moduleRuntimeName("client-portal")) == nil {
+		t.Fatal("upgrade did not create the project-scoped container")
+	}
+}
+
+func TestAnonymousImageVolumeAtDataDoesNotBlockUpgradeOrListing(t *testing.T) {
+	anon := "7f3c1a9e2b4d6f80123456789abcdef07f3c1a9e2b4d6f80123456789abcdef0"
+	cases := []struct {
+		name    string
+		dataDir string
+		mount   map[string]any
+	}{
+		{
+			name: "hex anonymous volume without data_dir",
+			mount: map[string]any{
+				"Type": "volume", "Name": anon,
+				"Source": "/var/lib/docker/volumes/" + anon + "/_data", "Destination": "/data",
+			},
+		},
+		{
+			name:    "hex anonymous volume with data_dir",
+			dataDir: "/data",
+			mount: map[string]any{
+				"Type": "volume", "Name": anon,
+				"Source": "/var/lib/docker/volumes/" + anon + "/_data", "Destination": "/data",
+			},
+		},
+		{
+			name: "unnamed anonymous volume without data_dir",
+			mount: map[string]any{
+				"Type": "volume", "Name": "",
+				"Source": "/var/lib/docker/volumes/" + anon + "/_data", "Destination": "/data",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := newFakeEngine()
+			ownedClientPortalContainer(engine, []map[string]any{tc.mount}, tc.dataDir)
+			a := inferredFirmARuntime(t, engine)
+			ctx := context.Background()
+			if _, err := a.ListModuleVolumes(ctx); err != nil {
+				t.Fatalf("listing blocked by anonymous volume: %v", err)
+			}
+			dep := moduleDep("client-portal", "tok-a")
+			dep.DataDir = tc.dataDir
+			assertUpgradeKeptGoing(t, engine, a, a.DeployModule(ctx, dep))
+		})
+	}
+}
+
+func TestUnrelatedNamedCacheVolumeAtDataDirDoesNotBlockUpgrade(t *testing.T) {
+	engine := newFakeEngine()
+	engine.volumes = map[string]map[string]string{
+		"my-cache":            {"purpose": "cache"},
+		"client-portal_cache": {"purpose": "cache"},
+	}
+	ownedClientPortalContainer(engine, []map[string]any{{
+		"Type": "volume", "Name": "my-cache", "Source": "my-cache", "Destination": "/var/lib/client-portal",
+	}}, "/data")
+	a := inferredFirmARuntime(t, engine)
+	ctx := context.Background()
+	dep := moduleDep("client-portal", "tok-a")
+	dep.DataDir = "/var/lib/client-portal"
+	assertUpgradeKeptGoing(t, engine, a, a.DeployModule(ctx, dep))
+
+	engine = newFakeEngine()
+	engine.volumes = map[string]map[string]string{"client-portal_cache": {"purpose": "cache"}}
+	ownedClientPortalContainer(engine, []map[string]any{{
+		"Type": "volume", "Name": "client-portal_cache", "Source": "client-portal_cache", "Destination": "/var/lib/client-portal",
+	}}, "/data")
+	a = inferredFirmARuntime(t, engine)
+	assertUpgradeKeptGoing(t, engine, a, a.DeployModule(ctx, dep))
+}
+
+func TestHostBindMountAtDataDoesNotBlockUpgrade(t *testing.T) {
+	engine := newFakeEngine()
+	ownedClientPortalContainer(engine, []map[string]any{{
+		"Type": "bind", "Name": "", "Source": "/var/lib/togavsu-host/client-portal", "Destination": "/data",
+	}}, "/data")
+	a := inferredFirmARuntime(t, engine)
+	ctx := context.Background()
+	dep := moduleDep("client-portal", "tok-a")
+	dep.DataDir = "/data"
+	assertUpgradeKeptGoing(t, engine, a, a.DeployModule(ctx, dep))
+}
