@@ -1166,7 +1166,6 @@ func (a *App) pasuBotRuntimeGet(w http.ResponseWriter, r *http.Request) {
 	}
 	firmLive, visibleTotal := none, none
 	activeBots, disabledBots, archivedBots, publishedBots := none, none, none, none
-	visible := map[domain.ID]bool{}
 	for _, b := range bots {
 		if !b.Archived {
 			firmLive++
@@ -1174,7 +1173,6 @@ func (a *App) pasuBotRuntimeGet(w http.ResponseWriter, r *http.Request) {
 		if !pasuBotIndexVisible(p, b) {
 			continue
 		}
-		visible[b.ID] = true
 		visibleTotal++
 		if b.Archived {
 			archivedBots++
@@ -1191,9 +1189,6 @@ func (a *App) pasuBotRuntimeGet(w http.ResponseWriter, r *http.Request) {
 	}
 	activeRuns, queuedRuns, awaitingApproval := none, none, none
 	for _, run := range runs {
-		if !visible[run.BotID] {
-			continue
-		}
 		if !a.pasuBotRunVisible(r.Context(), p, pasuBotRunRecord{
 			ActorID: run.ActorID, BotKind: run.BotKind, MatterID: run.MatterID,
 		}) {

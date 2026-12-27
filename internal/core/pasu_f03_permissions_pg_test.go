@@ -310,6 +310,57 @@ func TestPGF03StaffRuntimeOmitsHiddenAdminAwaitingApproval(t *testing.T) {
 	}
 }
 
+func TestPGF03StaffRuntimeCountsOwnRunAfterWorkerUnpublish(t *testing.T) {
+	p := newD05Provider(t)
+	d := d05Setup(t, p)
+	_ = d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil)
+	created := d.admin.must(http.StatusCreated, "POST", "/api/v1/pasu/bots", map[string]any{
+		"kind": "firm", "name": "F03 Unpublished Worker", "published": true,
+		"allowed_tools": []string{"icm.read", "icm.write"}, "allowed_scopes": []string{"user", "matter"},
+		"default_connection_id": "d05-conn", "default_connection_revision": 1, "default_model": d05Model,
+	}).json["bot"].(map[string]any)
+	workerID := str(t, created, "id")
+	_ = d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil)
+
+	writeRun := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+workerID+"/runs", map[string]any{
+		"input": "Write staff output from the published worker", "connection_id": "d05-conn", "connection_revision": 1, "model": d05Model,
+		"requested_action": "icm_write", "action_namespace": "user", "action_path": "outputs/f03-staff-unpublish.md",
+	}).json
+	waiting := pasuBotWaitState(t, d.staff, str(t, writeRun, "id"), "awaiting_approval", "failed")
+	if str(t, waiting, "state") != "awaiting_approval" {
+		t.Fatalf("staff worker write skipped approval: %v", waiting)
+	}
+
+	staffRuns := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runs?bot_id="+workerID, nil).json["runs"].([]any)
+	if len(staffRuns) != 1 {
+		t.Fatalf("staff run list omitted the pending write before unpublish: %v", staffRuns)
+	}
+	if f03Int(t, f03Counts(t, d.staff), "awaiting_approval") != 1 {
+		t.Fatalf("staff runtime awaiting_approval before unpublish = %v", f03Counts(t, d.staff))
+	}
+
+	worker := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/bots/"+workerID, nil).json
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/pasu/bots/"+workerID, map[string]any{
+		"version": worker["version"], "published": false,
+	})
+	d.staff.must(http.StatusNotFound, "GET", "/api/v1/pasu/bots/"+workerID, nil)
+
+	staffRuns = d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runs?bot_id="+workerID, nil).json["runs"].([]any)
+	if len(staffRuns) != 1 {
+		t.Fatalf("staff run list omitted the pending write after unpublish: %v", staffRuns)
+	}
+	if str(t, staffRuns[0].(map[string]any), "id") != str(t, writeRun, "id") {
+		t.Fatalf("staff run list returned a different run after unpublish: %v", staffRuns)
+	}
+	if str(t, staffRuns[0].(map[string]any), "state") != "awaiting_approval" {
+		t.Fatalf("staff pending run left awaiting_approval after unpublish: %v", staffRuns)
+	}
+	staffCounts := f03Counts(t, d.staff)
+	if f03Int(t, staffCounts, "awaiting_approval") != 1 {
+		t.Fatalf("staff runtime awaiting_approval after unpublish = %v, want 1 to match the run list", staffCounts)
+	}
+}
+
 func TestPGF03LifecycleCountsMatchVisibleIdentitiesAfterReload(t *testing.T) {
 	p := newD05Provider(t)
 	d := d05Setup(t, p)
