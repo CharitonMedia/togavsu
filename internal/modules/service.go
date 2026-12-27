@@ -1398,13 +1398,13 @@ func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deploym
 }
 
 // bringDown removes the module from the screens and stops its container.
-func (s *Service) bringDown(ctx context.Context, module string, remove bool) []string {
+// Only a failed stop or removal leaves the container's writes unconfirmed.
+func (s *Service) bringDown(ctx context.Context, module string, remove bool) (errs []string, containerFailure bool) {
 	s.setInstalledID(module, !remove)
 	s.beginDeploy(module)
 	defer s.endDeploy(module) // runs after deployed, so a held call sees the new count
 	defer s.deployed(module)
 
-	var errs []string
 	if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM core.module_public_pages WHERE module_id = $1`, module); err != nil {
 		errs = append(errs, "public_pages: "+err.Error())
 	}
@@ -1437,15 +1437,17 @@ func (s *Service) bringDown(ctx context.Context, module string, remove bool) []s
 	}
 	if s.d.Runtime != nil {
 		if err := s.stopWhenFree(ctx, module); err != nil {
+			containerFailure = true
 			errs = append(errs, "container: "+err.Error())
 		}
 		if remove {
 			if err := whenFree(module, "remove", func() error { return s.d.Runtime.Remove(ctx, module) }); err != nil {
+				containerFailure = true
 				errs = append(errs, "container: "+err.Error())
 			}
 		}
 	}
-	return errs
+	return errs, containerFailure
 }
 
 // Enable turns an installed, disabled module back on with a fresh token.
@@ -1606,14 +1608,14 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 	// Try both fences even if one fails. Lock first so no new database
 	// sessions can outlive an ambiguous container stop.
 	lockErr := s.schemas.Lock(ctx, id)
-	errs := s.bringDown(ctx, id, false)
+	errs, containerFailure := s.bringDown(ctx, id, false)
 	if len(errs) > 0 {
 		log.Printf("modules: disable %s: %s", id, strings.Join(errs, "; "))
 	}
 	if lockErr != nil {
 		log.Printf("modules: disable %s: lock login: %v", id, lockErr)
 	}
-	if lockErr == nil && !containerFailed(errs) {
+	if lockErr == nil && !containerFailure {
 		if quiet {
 			r.DataQuietSince = s.now().UnixMicro()
 			if err := s.commit(ctx, func(ctx context.Context) error {
@@ -1628,7 +1630,7 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 			return View{}, err
 		}
 	}
-	if containerFailed(errs) {
+	if containerFailure {
 		// Disabled reports a stopped module; one whose container may still run and
 		// write its files isn't, so the admin hears it and can disable it again.
 		return View{}, domain.Conflict("module " + id + " is disabled, but its container couldn't be confirmed stopped, so it may still be running. Disable it again")
@@ -2010,16 +2012,6 @@ func (s *Service) keepsData(ctx context.Context, r modRow) bool {
 	return err != nil || pkg.Manifest.Container.DataDir != ""
 }
 
-// containerFailed reports a bringDown error from stopping or removing the container.
-func containerFailed(errs []string) bool {
-	for _, e := range errs {
-		if strings.HasPrefix(e, "container: ") {
-			return true
-		}
-	}
-	return false
-}
-
 // backupHasFiles reports why b can't stand in for a backup of a module that keeps a
 // data folder: the archive must hold a copy of the module's data volume.
 func (s *Service) backupHasFiles(ctx context.Context, r modRow, b Backup) error {
@@ -2352,11 +2344,11 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			return View{}, err
 		}
 	}
-	if errs := s.bringDown(ctx, id, true); len(errs) > 0 {
+	if errs, containerFailure := s.bringDown(ctx, id, true); len(errs) > 0 {
 		log.Printf("modules: uninstall %s: %s", id, strings.Join(errs, "; "))
 		// Data goes only once the container is gone: one that still runs can write
 		// files the backup doesn't hold, and holds the data volume open.
-		if in.Data == "delete" && containerFailed(errs) {
+		if in.Data == "delete" && containerFailure {
 			return View{}, domain.Conflict("the module's container couldn't be removed, so its data wasn't deleted. Try the uninstall again")
 		}
 	}

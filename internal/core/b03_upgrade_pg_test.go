@@ -101,10 +101,43 @@ func TestB03UpgradeFromOriginMainAddsStartupState(t *testing.T) {
 	}
 }
 
-// TestB03UpgradeFailedUpdateUnlabeledOldContainer stays failed after migration 2610.
-// Pre-B03 deploy errors lived in last_error with empty startup fields, so an unlabeled
-// 1.0.0 container must not make GET report 1.1.0 as running or let Retry skip deploy.
 func TestB03UpgradeFailedUpdateUnlabeledOldContainer(t *testing.T) {
+	testB03UpgradeUnlabeled(t, "1.0.0", "", "container: 1.1.0 image pull failed")
+}
+
+func TestB03UpgradeWarningsUnlabeledHealthyContainer(t *testing.T) {
+	for name, warning := range map[string]string{
+		"help":       "help: the sample page didn't start with a heading",
+		"widgets":    "widgets: invalid source; check the manifest",
+		"migrations": "migrations: could not create index",
+	} {
+		t.Run(name, func(t *testing.T) {
+			testB03UpgradeUnlabeled(t, "1.1.0", warning, "")
+		})
+	}
+}
+
+func TestB03UpgradeWarningsAndFailedDeploy(t *testing.T) {
+	const warnings = "help: invalid page; check headings; widgets: invalid source"
+	t.Run("container", func(t *testing.T) {
+		testB03UpgradeUnlabeled(t, "1.0.0", warnings, "container: image pull failed; check credentials")
+	})
+	t.Run("registry", func(t *testing.T) {
+		testB03UpgradeUnlabeled(t, "1.0.0", warnings, "Togavsu couldn't download this module's program from ghcr.io. Check the private registry settings on this tab.")
+	})
+}
+
+// Before 2610 bringUp appended a deploy failure after any registration warnings.
+// The supervisor cannot tell GET which version is running until Retry redeploys.
+func testB03UpgradeUnlabeled(t *testing.T, runningVersion, warning, failure string) {
+	t.Helper()
+	legacy := warning
+	if failure != "" {
+		if legacy != "" {
+			legacy += "; "
+		}
+		legacy += failure
+	}
 	ctx := context.Background()
 	adminDSN := testDSN(t)
 	plain, err := db.OpenPostgres(adminDSN, "")
@@ -160,7 +193,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, pkgID, now, now, "upgrade-admin", pkg.
 	}
 	if _, err := plain.ExecContext(ctx, `INSERT INTO core.modules (id, created_at, updated_at, created_by, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, data_quiet_since)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
-		pkg.Manifest.ID, now, now, "upgrade-admin", pkg.Manifest.Name, "1.1.0", "installed", 1, "local", pkgID, "", "", "", "", "", "", "none", "container: 1.1.0 image pull failed", 0); err != nil {
+		pkg.Manifest.ID, now, now, "upgrade-admin", pkg.Manifest.Name, "1.1.0", "installed", 1, "local", pkgID, "", "", "", "", "", "", "none", legacy, 0); err != nil {
 		t.Fatalf("seed module: %v", err)
 	}
 	for i, scope := range []string{"matters:read", "time:read", "events:read"} {
@@ -177,14 +210,18 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, "perm-b03-upgrade-"+scope, now, now, "
 	if err := plain.QueryRowContext(ctx, `SELECT startup_state, startup_error, last_error, version FROM core.modules WHERE id = $1`, pkg.Manifest.ID).Scan(&startup, &startupErr, &lastErr, &version); err != nil {
 		t.Fatal(err)
 	}
-	if startup != "" || startupErr != "" || lastErr == "" || version != "1.1.0" {
+	wantState := ""
+	if failure != "" {
+		wantState = modules.StartupFailed
+	}
+	if startup != wantState || startupErr != failure || lastErr != warning || version != "1.1.0" {
 		t.Fatalf("upgraded row startup=%q startup_error=%q last_error=%q version=%q", startup, startupErr, lastErr, version)
 	}
 
 	rt := testkit.NewRuntime(func() string { return "http://127.0.0.1:1" }, adminDSN)
 	t.Cleanup(rt.Close)
 	rt.HealthOmitVersion = map[string]bool{pkg.Manifest.ID: true}
-	if err := rt.Deploy(ctx, modules.Deployment{Module: pkg.Manifest.ID, Version: "1.0.0"}); err != nil {
+	if err := rt.Deploy(ctx, modules.Deployment{Module: pkg.Manifest.ID, Version: runningVersion}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -212,11 +249,14 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, "perm-b03-upgrade-"+scope, now, now, "
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Startup != modules.StartupFailed {
-		t.Fatalf("unlabeled old container masked the failed update: %+v", v)
+	if failure == "" {
+		if v.Startup != modules.StartupRunning || v.LastError != warning {
+			t.Fatalf("healthy unlabeled container with warning: %+v", v)
+		}
+		return
 	}
-	if v.LastError == "" || !strings.Contains(v.LastError, "1.1.0 image pull failed") {
-		t.Fatalf("upgrade lost the pre-2610 deploy error: %+v", v)
+	if v.Startup != modules.StartupFailed || v.LastError != legacy || v.Version != "1.1.0" {
+		t.Fatalf("unlabeled old container masked the failed update: %+v", v)
 	}
 	rt.HealthOmitVersion = nil
 	beforeDeploy := 0
@@ -229,7 +269,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, "perm-b03-upgrade-"+scope, now, now, "
 	if err != nil {
 		t.Fatal(err)
 	}
-	if enabled.Startup != modules.StartupRunning || enabled.Version != "1.1.0" {
+	if enabled.Startup != modules.StartupRunning || enabled.Version != "1.1.0" || strings.Contains(enabled.LastError, failure) {
 		t.Fatalf("retry: %+v", enabled)
 	}
 	afterDeploy := 0

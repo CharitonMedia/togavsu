@@ -39,11 +39,21 @@ func TestHealthRunningAndFailed(t *testing.T) {
 	}
 }
 
-func TestStartFailureRecognizesContainerErrors(t *testing.T) {
-	if !startFailure("phone didn't start: no container") || !startFailure("container: portal image pull failed") {
-		t.Fatal("start failures must be recognized")
-	}
-	if startFailure("help: validation: covers: a module page covers only the module's own widgets, tabs and screens") {
-		t.Fatal("a help bring-up error is not a container start failure")
+func TestStartupFailureDependsOnFieldNotMessage(t *testing.T) {
+	h := ModuleHealth{State: "running"}
+	for _, message := range []string{
+		"phone didn't start: no container",
+		"container: portal image pull failed",
+		"help: validation: covers: a module page covers only the module's own widgets, tabs and screens",
+		"unknown runtime error",
+	} {
+		r := modRow{Status: StatusInstalled, Enabled: true, Version: "1.1.0", LastError: message}
+		if startupOf(r) != StartupRunning || !versionMatches(h, r) || combinedLastError(r) != message {
+			t.Fatalf("last_error changed startup or lost the alert: %+v", r)
+		}
+		r.LastError, r.StartupError = "widgets: invalid source", message
+		if startupOf(r) != StartupFailed || versionMatches(h, r) || combinedLastError(r) != r.LastError+"; "+message {
+			t.Fatalf("startup_error did not keep the failure separate: %+v", r)
+		}
 	}
 }

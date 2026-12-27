@@ -88,28 +88,6 @@ func moduleStartError(id, detail string) string {
 	return id + " didn't start: " + detail
 }
 
-func runtimeAlertPart(part string) bool {
-	part = strings.TrimSpace(part)
-	if part == "" {
-		return false
-	}
-	switch {
-	case strings.HasPrefix(part, "container:"):
-		return true
-	case strings.Contains(part, "didn't start"):
-		return true
-	case strings.HasPrefix(part, "Togavsu couldn't download"):
-		return true
-	case strings.Contains(part, "container exited"), strings.Contains(part, "container is "):
-		return true
-	}
-	return false
-}
-
-func startFailure(err string) bool {
-	return runtimeAlertPart(err)
-}
-
 func joinAlerts(parts ...string) string {
 	var out []string
 	seen := map[string]bool{}
@@ -129,7 +107,7 @@ func combinedLastError(r modRow) string {
 }
 
 func recoveringStartup(r modRow) bool {
-	return r.StartupState == StartupFailed || r.StartupState == StartupStarting || r.StartupError != "" || r.LastError != ""
+	return r.StartupState == StartupFailed || r.StartupState == StartupStarting || r.StartupError != ""
 }
 
 func versionMatches(h ModuleHealth, r modRow) bool {
@@ -139,11 +117,8 @@ func versionMatches(h ModuleHealth, r modRow) bool {
 	return h.Version == "" || h.Version == r.Version
 }
 
-func unlabeledOrWrongVersion(h ModuleHealth, r modRow) string {
-	if h.Version == "" {
-		return moduleStartError(r.ID, "running container has no version label")
-	}
-	return moduleStartError(r.ID, "running container is version "+h.Version+", not "+r.Version)
+func wrongVersionDetail(h ModuleHealth, r modRow) string {
+	return "running container is version " + h.Version + ", not " + r.Version
 }
 
 func finishContext(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -214,12 +189,6 @@ func (s *Service) reconcile(ctx context.Context, r modRow) modRow {
 		// transport error.
 		return r
 	}
-	if healthRunning(h) && versionMatches(h, r) {
-		if r.StartupState != StartupRunning || r.StartupError != "" {
-			_ = s.markStartup(ctx, &r, StartupRunning, "")
-		}
-		return r
-	}
 	if h.State == "missing" {
 		detail := r.StartupError
 		if detail == "" {
@@ -230,24 +199,17 @@ func (s *Service) reconcile(ctx context.Context, r modRow) modRow {
 		}
 		return r
 	}
-	if recoveringStartup(r) && !versionMatches(h, r) {
-		if r.LastError != "" && r.StartupState != StartupStarting {
-			detail := r.StartupError
-			if detail == "" {
-				detail = unlabeledOrWrongVersion(h, r)
-			}
-			if r.StartupState != StartupFailed || r.StartupError != detail {
-				_ = s.markStartup(ctx, &r, StartupFailed, detail)
-			}
-		}
+	matches := versionMatches(h, r)
+	if !matches && recoveringStartup(r) {
+		// Health from a previous or unidentified container cannot settle this deploy.
 		return r
 	}
-	if healthRunning(h) && !versionMatches(h, r) {
-		detail := r.StartupError
-		if detail == "" {
-			detail = unlabeledOrWrongVersion(h, r)
+	if healthRunning(h) {
+		if !matches {
+			_ = s.markStartup(ctx, &r, StartupFailed, moduleStartError(r.ID, wrongVersionDetail(h, r)))
+		} else if r.StartupState != StartupRunning || r.StartupError != "" {
+			_ = s.markStartup(ctx, &r, StartupRunning, "")
 		}
-		_ = s.markStartup(ctx, &r, StartupFailed, detail)
 		return r
 	}
 	if healthStarting(h) {
@@ -308,7 +270,7 @@ func (s *Service) confirmRunning(ctx context.Context, r *modRow) error {
 	detail := h.Error
 	if detail == "" {
 		if h.Version != "" && h.Version != r.Version {
-			detail = "running container is version " + h.Version + ", not " + r.Version
+			detail = wrongVersionDetail(h, *r)
 		} else {
 			detail = "container is " + h.State
 		}
