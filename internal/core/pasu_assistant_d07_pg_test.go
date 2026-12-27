@@ -113,6 +113,98 @@ func TestPGD07SmallTalkObjectivesRejected(t *testing.T) {
 	assertDraftProposal(t, draft, d07DraftObjective)
 }
 
+func TestPGD07CourtesyAndConciseOfficeRequests(t *testing.T) {
+	f := pasuAssistantSetup(t)
+	d := f.d
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
+
+	courtesy := []string{
+		"Nice to meet you",
+		"Good to see you",
+		"Hello, how are you?",
+		"What's up?",
+		"hello there",
+		"hello",
+	}
+	for _, objective := range courtesy {
+		api := d.admin.do("POST", "/api/v1/pasu/assistant/plans", map[string]any{"objective": objective})
+		if api.code != http.StatusBadRequest || api.json["message"] != "describe the work, pin an input file, or provide the stage list" {
+			t.Fatalf("API courtesy %q: %d %s", objective, api.code, api.body)
+		}
+
+		key, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		form := d.admin.do("POST", "/pasu/actions/propose", url.Values{
+			"view": {"bots"}, "csrf": {d.admin.csrf},
+			"idempotency_key": {string(key)},
+			"objective":       {objective},
+			"title":           {"Keep courtesy title"},
+		})
+		if form.code != http.StatusBadRequest {
+			t.Fatalf("form courtesy %q: %d %s", objective, form.code, form.body)
+		}
+		if !strings.Contains(form.body, html.EscapeString(objective)) || !strings.Contains(form.body, "Keep courtesy title") {
+			t.Fatalf("form courtesy %q lost the submitted input: %s", objective, form.body)
+		}
+		if !strings.Contains(form.body, "describe the work, pin an input file, or provide the stage list") {
+			t.Fatalf("form courtesy %q missing recoverable prompt: %s", objective, form.body)
+		}
+	}
+
+	listed := items(t, d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/plans", nil))
+	for _, row := range listed {
+		for _, objective := range courtesy {
+			if row["objective"] == objective {
+				t.Fatalf("courtesy objective persisted a plan: %v", row)
+			}
+		}
+	}
+
+	office := []string{
+		"Do payroll",
+		d07ListObjective,
+		d07DraftObjective,
+	}
+	for _, objective := range office {
+		api := d.admin.do("POST", "/api/v1/pasu/assistant/plans", map[string]any{"objective": objective})
+		if api.code != http.StatusCreated {
+			t.Fatalf("API office %q: %d %s", objective, api.code, api.body)
+		}
+		assertDraftProposal(t, api.json, objective)
+
+		key, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		boardForm(t, d.admin, "propose", "bots", url.Values{
+			"idempotency_key": {string(key)},
+			"objective":       {objective},
+			"title":           {"Office " + objective},
+		})
+	}
+
+	rows := items(t, d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/plans", nil))
+	for _, objective := range office {
+		foundAPI, foundForm := false, false
+		for _, row := range rows {
+			if row["objective"] != objective {
+				continue
+			}
+			assertDraftProposal(t, row, objective)
+			if str(t, row, "title") == "Office "+objective {
+				foundForm = true
+			} else {
+				foundAPI = true
+			}
+		}
+		if !foundAPI || !foundForm {
+			t.Fatalf("office objective %q missing API or form draft: %v", objective, rows)
+		}
+	}
+}
+
 func TestPGD07DraftAndDependentScheduling(t *testing.T) {
 	f := pasuAssistantSetup(t)
 	d := f.d

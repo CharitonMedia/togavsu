@@ -142,18 +142,15 @@ func planKinds(objective string) []StageKind {
 
 // ordinaryObjective reports whether an objective is a multi-word office
 // request. Greetings and conversational small talk such as "hello",
-// "hello there" or "how are you" stay unmatched so the caller can pin an
-// input or supply stages.
+// "hello there", "how are you" or "nice to meet you" stay unmatched so the
+// caller can pin an input or supply stages. Action verbs such as "do" stay
+// in the request, so concise work like "Do payroll" still counts.
 func ordinaryObjective(objective string) bool {
-	tokens := objectiveTokens(objective)
-	kept := make([]string, 0, len(tokens))
-	for _, tok := range tokens {
-		if conversationalFiller(tok) {
-			continue
-		}
-		kept = append(kept, tok)
+	tokens := peelGreetingTokens(objectiveTokens(objective))
+	if greetingOnlyTokens(tokens) {
+		return false
 	}
-	return len(kept) >= domain.PasuAssistantOrdinaryObjectiveMinWords
+	return len(tokens) >= domain.PasuAssistantOrdinaryObjectiveMinWords
 }
 
 func objectiveTokens(objective string) []string {
@@ -272,29 +269,178 @@ func contractionTokens(tok string) ([]string, bool) {
 	}
 }
 
-func conversationalFiller(tok string) bool {
+func greetingWrapper(tok string) bool {
 	switch tok {
-	case "hello", "hi", "hey", "howdy", "greetings", "hiya", "yo",
-		"thanks", "thank", "thankyou", "thx", "cheers",
-		"you", "there", "assistant", "please",
-		"good", "morning", "afternoon", "evening",
-		"ok", "okay", "welcome",
-		"how", "what", "why", "who", "whom", "whose", "when", "where", "which",
-		"up", "going", "hear", "doing", "saying", "say", "said",
-		"just", "so", "much", "well", "um", "uh",
-		"ping", "testing",
-		"i", "we", "they", "he", "she", "it", "me", "us", "them", "him", "her",
-		"my", "your", "our", "their", "mine", "yours",
-		"this", "that", "these", "those", "here",
-		"am", "is", "are", "was", "were", "be", "been", "being",
-		"do", "does", "did", "done",
-		"have", "has", "had", "having",
-		"can", "could", "will", "would", "shall", "should", "may", "might", "must",
-		"not", "let":
+	case "hello", "hi", "hey", "yo", "greetings", "please",
+		"assistant", "pasu", "there", "everyone", "team":
 		return true
 	default:
 		return false
 	}
+}
+
+func courtesyPhrases() [][]string {
+	return [][]string{
+		{"hello"},
+		{"hi"},
+		{"hey"},
+		{"yo"},
+		{"greetings"},
+		{"good", "morning"},
+		{"good", "afternoon"},
+		{"good", "evening"},
+		{"good", "night"},
+		{"thanks"},
+		{"thank", "you"},
+		{"thank", "you", "very", "much"},
+		{"thanks", "so", "much"},
+		{"how", "are", "you"},
+		{"how", "are", "you", "doing"},
+		{"how", "is", "it", "going"},
+		{"how", "do", "you", "do"},
+		{"what", "is", "up"},
+		{"nice", "to", "meet", "you"},
+		{"pleased", "to", "meet", "you"},
+		{"good", "to", "see", "you"},
+		{"great", "to", "see", "you"},
+		{"glad", "to", "meet", "you"},
+		{"lovely", "to", "meet", "you"},
+		{"happy", "to", "meet", "you"},
+		{"just", "saying", "hi"},
+		{"just", "saying", "hello"},
+		{"can", "you", "hear", "me"},
+		{"are", "you", "there"},
+		{"test"},
+		{"testing"},
+		{"ping"},
+	}
+}
+
+func peelGreetingTokens(tokens []string) []string {
+	for {
+		if courtesyMatch(tokens) {
+			return nil
+		}
+		before := len(tokens)
+		tokens = peelCourtesyEdges(tokens)
+		tokens = peelGreetingWrappers(tokens)
+		if len(tokens) == before || len(tokens) == 0 {
+			return tokens
+		}
+	}
+}
+
+func peelGreetingWrappers(tokens []string) []string {
+	for len(tokens) > 0 && greetingWrapper(tokens[0]) {
+		tokens = dropFirstToken(tokens)
+	}
+	for len(tokens) > 0 && greetingWrapper(tokens[len(tokens)-1]) {
+		tokens = dropLastToken(tokens)
+	}
+	return tokens
+}
+
+func peelCourtesyEdges(tokens []string) []string {
+	if prefix := longestCourtesyPrefix(tokens); len(prefix) > 0 && len(prefix) < len(tokens) {
+		tokens = tokens[len(prefix):]
+	}
+	if suffix := longestCourtesySuffix(tokens); len(suffix) > 0 && len(suffix) < len(tokens) {
+		tokens = tokens[:len(tokens)-len(suffix)]
+	}
+	return tokens
+}
+
+func greetingOnlyTokens(tokens []string) bool {
+	if len(tokens) == 0 {
+		return true
+	}
+	if courtesyMatch(tokens) {
+		return true
+	}
+	for _, left := range courtesyPhrases() {
+		if !hasTokenPrefix(tokens, left) || len(left) == len(tokens) {
+			continue
+		}
+		if courtesyMatch(tokens[len(left):]) {
+			return true
+		}
+	}
+	return false
+}
+
+func courtesyMatch(tokens []string) bool {
+	for _, phrase := range courtesyPhrases() {
+		if tokenEqual(tokens, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func longestCourtesyPrefix(tokens []string) []string {
+	var best []string
+	for _, phrase := range courtesyPhrases() {
+		if hasTokenPrefix(tokens, phrase) && len(phrase) > len(best) {
+			best = phrase
+		}
+	}
+	return best
+}
+
+func longestCourtesySuffix(tokens []string) []string {
+	var best []string
+	for _, phrase := range courtesyPhrases() {
+		if hasTokenSuffix(tokens, phrase) && len(phrase) > len(best) {
+			best = phrase
+		}
+	}
+	return best
+}
+
+func hasTokenPrefix(tokens, prefix []string) bool {
+	if len(tokens) < len(prefix) {
+		return false
+	}
+	return tokenEqual(tokens[:len(prefix)], prefix)
+}
+
+func hasTokenSuffix(tokens, suffix []string) bool {
+	if len(tokens) < len(suffix) {
+		return false
+	}
+	return tokenEqual(tokens[len(tokens)-len(suffix):], suffix)
+}
+
+func tokenEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i, tok := range a {
+		if tok != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func dropFirstToken(tokens []string) []string {
+	out := make([]string, 0, len(tokens))
+	skip := true
+	for _, tok := range tokens {
+		if skip {
+			skip = false
+			continue
+		}
+		out = append(out, tok)
+	}
+	return out
+}
+
+func dropLastToken(tokens []string) []string {
+	if len(tokens) == 0 {
+		return tokens
+	}
+	return tokens[:len(tokens)-1]
 }
 
 // derivedKinds maps one objective to the bounded specialist stages used when
