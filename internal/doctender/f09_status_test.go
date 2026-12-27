@@ -1026,3 +1026,188 @@ func currencyXLSXWithStyles(t *testing.T, styles, styleAttr string) []byte {
 	}
 	return buf.Bytes()
 }
+
+func TestF09XLSXQuotedLabelsAreNotCurrency(t *testing.T) {
+	limit := "conversion limit: currency formatting was stored with the workbook but not applied"
+	for _, format := range []string{`"SKU "#,##0`, `"QTY "#,##0`, `#,##0" PCS"`} {
+		t.Run(format, func(t *testing.T) {
+			if sheetFormatHasCurrency(format) {
+				t.Fatalf("sheetFormatHasCurrency(%q) = true, want false", format)
+			}
+			if got := formatSheetNumber("230", format); got != "230" {
+				t.Fatalf("formatSheetNumber(230, %q) = %q, want 230", format, got)
+			}
+			sheet := currencyXLSXWithStylesAmounts(t, "230", "45", currencyFormatStylesXML(format), ` s="1"`)
+			sheets, err := readXLSX(sheet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := sheetOriginalText(sheets[0].Rows)
+			if !strings.Contains(got, "230") || !strings.Contains(got, "45") {
+				t.Fatalf("quoted label format %q lost stored numbers: %q", format, got)
+			}
+			if strings.Contains(got, "SKU 230") || strings.Contains(got, "QTY 230") || strings.Contains(got, "230 PCS") {
+				t.Fatalf("quoted label format %q rewrote stored numbers: %q", format, got)
+			}
+			if sheets[0].CurrencyLimit == limit || strings.Contains(sheets[0].CurrencyLimit, "currency formatting was stored") {
+				t.Fatalf("quoted label format %q emitted a false currency conversion warning: %q", format, sheets[0].CurrencyLimit)
+			}
+		})
+	}
+}
+
+func TestF09XLSXCurrencyAllowlistAndLocaleIdentifiers(t *testing.T) {
+	cases := []struct {
+		format string
+		want   string
+		has    bool
+	}{
+		{format: `"CAD "#,##0.00`, want: "CAD 230.00", has: true},
+		{format: `"NZ$"#,##0.00`, want: "NZ$230.00", has: true},
+		{format: `"R$"#,##0.00`, want: "R$230.00", has: true},
+		{format: `[$NZ$-1409]#,##0.00`, want: "NZ$230.00", has: true},
+		{format: `[$€-407]#,##0.00`, want: "€230.00", has: true},
+		{format: `[$$-409]#,##0.00`, want: "$230.00", has: true},
+		{format: `[$-409]0`, want: "230", has: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.format, func(t *testing.T) {
+			if got := sheetFormatHasCurrency(tc.format); got != tc.has {
+				t.Fatalf("sheetFormatHasCurrency(%q) = %v, want %v", tc.format, got, tc.has)
+			}
+			if got := formatSheetNumber("230", tc.format); got != tc.want {
+				t.Fatalf("formatSheetNumber(230, %q) = %q, want %q", tc.format, got, tc.want)
+			}
+			sheet := currencyXLSXWithStylesAmounts(t, "230", "45", currencyFormatStylesXML(tc.format), ` s="1"`)
+			sheets, err := readXLSX(sheet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := sheetOriginalText(sheets[0].Rows)
+			if tc.has {
+				if !strings.Contains(got, tc.want) {
+					t.Fatalf("extracted %q lost %s: %q", tc.format, tc.want, got)
+				}
+				if sheets[0].CurrencyLimit != "" {
+					t.Fatalf("supported currency %q reported a conversion limit: %q", tc.format, sheets[0].CurrencyLimit)
+				}
+				return
+			}
+			if strings.Contains(got, "$230") || strings.Contains(got, "$45") {
+				t.Fatalf("locale-only format invented currency: %q", got)
+			}
+			if !strings.Contains(got, "230") || !strings.Contains(got, "45") {
+				t.Fatalf("locale-only format lost stored numbers: %q", got)
+			}
+			if sheets[0].CurrencyLimit != "" {
+				t.Fatalf("locale-only format reported a false conversion limit: %q", sheets[0].CurrencyLimit)
+			}
+		})
+	}
+}
+
+func TestF09XLSXMultiSectionCurrencyFormatsStayRawWithLimit(t *testing.T) {
+	limit := "conversion limit: currency formatting was stored with the workbook but not applied"
+	cases := []struct {
+		name   string
+		format string
+		raw    string
+		has    bool
+	}{
+		{name: "negative uses later currency section", format: `"NZ$"#,##0.00;[Red]("US$"#,##0.00)`, raw: "-230", has: true},
+		{name: "currency only in negative section", format: `0.00;[Red]("NZ$"#,##0.00)`, raw: "-230", has: true},
+		{name: "conditional currency section", format: `[>1000]"NZ$"#,##0.00;0.00`, raw: "230", has: true},
+		{name: "zero text section", format: `"NZ$"#,##0.00;-"NZ$"#,##0.00;"none"`, raw: "0", has: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sheetFormatHasCurrency(tc.format); got != tc.has {
+				t.Fatalf("sheetFormatHasCurrency(%q) = %v, want %v", tc.format, got, tc.has)
+			}
+			if got := formatSheetNumber(tc.raw, tc.format); got != tc.raw {
+				t.Fatalf("formatSheetNumber(%s, %q) = %q, want raw %s", tc.raw, tc.format, got, tc.raw)
+			}
+			if got := formatSheetNumber(tc.raw, tc.format); strings.Contains(got, "NZ$") || strings.Contains(got, "US$") {
+				t.Fatalf("multi-section format %q applied a currency identifier to %s: %q", tc.format, tc.raw, got)
+			}
+			sheet := currencyXLSXWithStylesAmounts(t, tc.raw, tc.raw, currencyFormatStylesXML(tc.format), ` s="1"`)
+			sheets, err := readXLSX(sheet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := sheetOriginalText(sheets[0].Rows)
+			if !strings.Contains(got, tc.raw) {
+				t.Fatalf("multi-section format %q lost stored %s: %q", tc.format, tc.raw, got)
+			}
+			if strings.Contains(got, "NZ$") || strings.Contains(got, "US$") {
+				t.Fatalf("multi-section format %q applied currency in extracted text: %q", tc.format, got)
+			}
+			if sheets[0].CurrencyLimit != limit {
+				t.Fatalf("multi-section format %q limit %q, want %q", tc.format, sheets[0].CurrencyLimit, limit)
+			}
+		})
+	}
+}
+
+func TestF09XLSXPaddingEuroIsNotCurrency(t *testing.T) {
+	format := `_€0.00`
+	if sheetFormatHasCurrency(format) {
+		t.Fatalf("sheetFormatHasCurrency(%q) = true, want false", format)
+	}
+	if got := formatSheetNumber("230", format); got != "230" {
+		t.Fatalf("formatSheetNumber(230, %q) = %q, want 230", format, got)
+	}
+	sheet := currencyXLSXWithStylesAmounts(t, "230", "45", currencyFormatStylesXML(format), ` s="1"`)
+	sheets, err := readXLSX(sheet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "230") || !strings.Contains(got, "45") {
+		t.Fatalf("padding format lost stored numbers: %q", got)
+	}
+	if strings.Contains(got, "€230") || strings.Contains(got, "€45") {
+		t.Fatalf("padding euro was treated as currency: %q", got)
+	}
+	if sheets[0].CurrencyLimit != "" {
+		t.Fatalf("padding euro emitted a conversion warning: %q", sheets[0].CurrencyLimit)
+	}
+}
+
+func TestF09XLSXOverflowScientificCurrencyKeepsLimit(t *testing.T) {
+	if !sheetNumericValue("1e1000000") {
+		t.Fatal(`sheetNumericValue("1e1000000") = false, want true for overflow scientific notation`)
+	}
+	if sheetNumericValue("Inf") || sheetNumericValue("NaN") || sheetNumericValue("+Inf") || sheetNumericValue("-Inf") {
+		t.Fatal("literal Inf/NaN words were treated as sheet numbers")
+	}
+	format := `"$"#,##0.00`
+	if got := formatSheetNumber("1e1000000", format); got != "1e1000000" {
+		t.Fatalf("overflow scientific currency formatted as %q, want raw 1e1000000", got)
+	}
+	styled := currencyXLSXWithStylesAmounts(t, "1e1000000", "1e1000000", currencyFormatStylesXML(format), ` s="1"`)
+	sheets, err := readXLSX(styled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "1e1000000") {
+		t.Fatalf("styled overflow scientific lost stored 1e1000000: %q", got)
+	}
+	if sheets[0].CurrencyLimit != "conversion limit: currency formatting was stored with the workbook but not applied" {
+		t.Fatalf("styled overflow scientific limit %q", sheets[0].CurrencyLimit)
+	}
+
+	plain := currencyXLSXWithStylesAmounts(t, "1e1000000", "1e1000000", "", "")
+	sheets, err = readXLSX(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "1e1000000") {
+		t.Fatalf("unstyled overflow scientific lost stored 1e1000000: %q", got)
+	}
+	if sheets[0].CurrencyLimit != storedNumberLimit {
+		t.Fatalf("unstyled overflow scientific limit %q, want %q", sheets[0].CurrencyLimit, storedNumberLimit)
+	}
+}
