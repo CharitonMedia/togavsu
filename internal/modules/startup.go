@@ -132,24 +132,19 @@ func (s *Service) deploying(id string) bool {
 	return g != nil && len(g.changing) > 0
 }
 
-// persistStartup writes startup_state and startup_error without rewriting the rest
-// of the module row. The write is a compare-and-swap on version and updated_at so
-// a stale health read cannot overwrite a newer deploy.
-func (s *Service) persistStartup(ctx context.Context, r modRow, startup, startupError string) (modRow, error) {
-	kept := r.LastError
-	if r.UpdatedAt == int64(zero) {
-		fresh, err := s.row(ctx, r.ID)
-		if err != nil {
-			return r, err
-		}
-		if fresh.Version == r.Version && fresh.PackageID == r.PackageID {
-			fresh.LastError = joinAlerts(kept, fresh.LastError)
-		}
-		r = fresh
+func laterStamp(now, prev int64) int64 {
+	if now <= prev {
+		return prev + 1
 	}
-	at := s.now().UnixMicro()
-	res, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = $1, startup_error = $2, updated_at = $3 WHERE id = $4 AND version = $5 AND updated_at = $6`,
-		startup, startupError, at, r.ID, r.Version, r.UpdatedAt)
+	return now
+}
+
+// persistReconcile writes startup_state and startup_error from a health read.
+// It leaves updated_at unchanged so Get and List cannot steal a bring-up epoch.
+func (s *Service) persistReconcile(ctx context.Context, r modRow, startup, startupError string) (modRow, error) {
+	kept := r.LastError
+	res, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = $1, startup_error = $2 WHERE id = $3 AND updated_at = $4 AND status = $5 AND enabled = 1`,
+		startup, startupError, r.ID, r.UpdatedAt, StatusInstalled)
 	if err != nil {
 		return r, err
 	}
@@ -167,76 +162,71 @@ func (s *Service) persistStartup(ctx context.Context, r modRow, startup, startup
 		}
 		return fresh, nil
 	}
-	r.StartupState, r.StartupError, r.UpdatedAt = startup, startupError, at
+	r.StartupState, r.StartupError = startup, startupError
 	return r, nil
 }
 
-func sameBringUp(fresh, started modRow) bool {
-	return fresh.Status == StatusInstalled && fresh.Enabled && fresh.Version == started.Version && fresh.PackageID == started.PackageID
-}
-
-// persistLastError writes last_error for the same installed module version.
-// It leaves startup_state and startup_error alone so a concurrent reconcile
-// stays visible, and it skips a row that was disabled, uninstalled, or updated.
-func (s *Service) persistLastError(ctx context.Context, started modRow, lastError string) error {
-	for attempt := zero; attempt < two; attempt++ {
-		fresh, err := s.row(ctx, started.ID)
-		if err != nil {
-			return err
-		}
-		if !sameBringUp(fresh, started) {
-			return nil
-		}
-		joined := joinAlerts(fresh.LastError, lastError)
-		if joined == fresh.LastError {
-			return nil
-		}
-		at := s.now().UnixMicro()
-		res, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET last_error = $1, updated_at = $2 WHERE id = $3 AND version = $4 AND package_id = $5 AND status = $6 AND enabled = 1 AND updated_at = $7`,
-			joined, at, fresh.ID, fresh.Version, fresh.PackageID, StatusInstalled, fresh.UpdatedAt)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n != int64(zero) {
-			return nil
-		}
+// markAttemptStart records that this bring-up owns the row and advances the
+// lifecycle epoch so a later retry of the same package gets a distinct updated_at.
+func (s *Service) markAttemptStart(ctx context.Context, r *modRow) (bool, error) {
+	at := laterStamp(s.now().UnixMicro(), r.UpdatedAt)
+	res, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = $1, startup_error = $2, updated_at = $3 WHERE id = $4 AND updated_at = $5 AND status = $6 AND enabled = 1`,
+		StartupStarting, "", at, r.ID, r.UpdatedAt, StatusInstalled)
+	if err != nil {
+		return false, err
 	}
-	return nil
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if n == int64(zero) {
+		fresh, rerr := s.row(ctx, r.ID)
+		if rerr != nil {
+			return false, rerr
+		}
+		*r = fresh
+		return false, nil
+	}
+	r.StartupState, r.StartupError, r.UpdatedAt = StartupStarting, "", at
+	return true, nil
 }
 
-// persistBringUp stores registration warnings after bring-up. When writeStartup
-// is set, it also records the startup result if this bring-up still owns the row.
-func (s *Service) persistBringUp(ctx context.Context, started modRow, warnings string, writeStartup bool, startup, startupError string) error {
+// HoldBringUpCommit, when set, runs after bring-up has read the module row and
+// before it writes the deploy outcome. Tests overlap Get or List with that write.
+// Production leaves it nil.
+var HoldBringUpCommit func()
+
+// persistBringUp stores the bring-up outcome and registration warnings in one
+// write. The compare-and-swap is the attempt epoch, so a concurrent Get or List
+// cannot drop the deploy error and an older Enable cannot touch a newer retry.
+func (s *Service) persistBringUp(ctx context.Context, started modRow, warnings, startup, startupError string) error {
 	return s.commit(ctx, func(ctx context.Context) error {
-		fresh, err := s.row(ctx, started.ID)
-		if err != nil {
-			return err
-		}
-		if !sameBringUp(fresh, started) {
-			return nil
-		}
-		if writeStartup {
-			next, err := s.persistStartup(ctx, fresh, startup, startupError)
-			if err != nil {
+		if HoldBringUpCommit != nil {
+			if _, err := s.row(ctx, started.ID); err != nil {
 				return err
 			}
-			if !sameBringUp(next, started) {
-				return nil
-			}
+			HoldBringUpCommit()
 		}
-		if warnings == "" {
+		fresh, err := s.row(ctx, started.ID)
+		if err != nil {
+			return err
+		}
+		if fresh.UpdatedAt != started.UpdatedAt || fresh.Status != StatusInstalled || !fresh.Enabled {
 			return nil
 		}
-		return s.persistLastError(ctx, started, warnings)
+		joined := joinAlerts(fresh.LastError, warnings)
+		res, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = $1, startup_error = $2, last_error = $3 WHERE id = $4 AND updated_at = $5 AND status = $6 AND enabled = 1`,
+			startup, startupError, joined, started.ID, started.UpdatedAt, StatusInstalled)
+		if err != nil {
+			return err
+		}
+		_, err = res.RowsAffected()
+		return err
 	})
 }
 
 func (s *Service) markStartup(ctx context.Context, r *modRow, startup, startupError string) error {
-	next, err := s.persistStartup(ctx, *r, startup, startupError)
+	next, err := s.persistReconcile(ctx, *r, startup, startupError)
 	*r = next
 	return err
 }
@@ -322,21 +312,25 @@ func (s *Service) confirmRunning(ctx context.Context, r *modRow) error {
 	defer cancel()
 	h, ok, err := s.healthOf(ctx, r.ID)
 	if !ok {
-		return s.markStartup(ctx, r, StartupRunning, "")
+		r.StartupState, r.StartupError = StartupRunning, ""
+		return nil
 	}
 	if err != nil {
 		if errors.Is(err, ErrSupervisorTooOld) {
-			return s.markStartup(ctx, r, StartupRunning, "")
+			r.StartupState, r.StartupError = StartupRunning, ""
+			return nil
 		}
 		msg := moduleStartError(r.ID, err.Error())
-		_ = s.markStartup(ctx, r, StartupFailed, msg)
+		r.StartupState, r.StartupError = StartupFailed, msg
 		return errors.New(msg)
 	}
 	if healthRunning(h) && versionMatches(h, *r) {
-		return s.markStartup(ctx, r, StartupRunning, "")
+		r.StartupState, r.StartupError = StartupRunning, ""
+		return nil
 	}
 	if healthStarting(h) && versionMatches(h, *r) {
-		return s.markStartup(ctx, r, StartupStarting, "")
+		r.StartupState, r.StartupError = StartupStarting, ""
+		return nil
 	}
 	detail := h.Error
 	if detail == "" {
@@ -347,7 +341,7 @@ func (s *Service) confirmRunning(ctx context.Context, r *modRow) error {
 		}
 	}
 	msg := moduleStartError(r.ID, detail)
-	_ = s.markStartup(ctx, r, StartupFailed, msg)
+	r.StartupState, r.StartupError = StartupFailed, msg
 	return fmt.Errorf("%s", msg)
 }
 

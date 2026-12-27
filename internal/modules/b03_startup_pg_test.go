@@ -927,6 +927,209 @@ func TestPGHelpRegistrarDidntStartTextStaysInLastError(t *testing.T) {
 	}
 }
 
+type namedFailHelp struct {
+	modules.Help
+	msg string
+}
+
+func (f namedFailHelp) ReplacePages(context.Context, domain.Principal, string, []help.PageInput) ([]help.Page, error) {
+	return nil, errors.New(f.msg)
+}
+
+func holdBringUpCommit(t *testing.T) (hold chan struct{}, entered chan struct{}) {
+	t.Helper()
+	hold = make(chan struct{})
+	entered = make(chan struct{})
+	var once sync.Once
+	modules.HoldBringUpCommit = func() {
+		once.Do(func() { close(entered) })
+		<-hold
+	}
+	t.Cleanup(func() { modules.HoldBringUpCommit = nil })
+	return hold, entered
+}
+
+func waitBringUpCommit(t *testing.T, hold, entered chan struct{}) {
+	t.Helper()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		close(hold)
+		t.Fatal("bring-up never reached the deploy-outcome write")
+	}
+}
+
+func storedStartup(t *testing.T, e *env, id string) (startup, startupErr, lastErr string) {
+	t.Helper()
+	if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT startup_state, startup_error, last_error FROM core.modules WHERE id = $1`, id).Scan(&startup, &startupErr, &lastErr); err != nil {
+		t.Fatal(err)
+	}
+	return startup, startupErr, lastErr
+}
+
+func TestPGConcurrentGetAndListKeepActualDeployFailure(t *testing.T) {
+	for _, read := range []string{"Get", "List"} {
+		t.Run(read, func(t *testing.T) {
+			e := newEnv(t)
+			raw := helpWarningPackage(e)
+			r := e.do("POST", "/api/v1/modules", raw, e.as("admin")...)
+			if r.code != http.StatusAccepted {
+				t.Fatalf("install: %d %s", r.code, r.body)
+			}
+			e.rt.DeployFail = errString("injected image-pull failed")
+			hold, entered := holdBringUpCommit(t)
+			done := make(chan resp, 1)
+			go func() {
+				done <- e.approveAllAllowFail("matter-clock")
+			}()
+			waitBringUpCommit(t, hold, entered)
+			if read == "Get" {
+				got, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+				if err != nil {
+					close(hold)
+					t.Fatal(err)
+				}
+				if got.Startup != modules.StartupFailed {
+					close(hold)
+					t.Fatalf("concurrent GET startup %s, want failed: %+v", got.Startup, got)
+				}
+			} else {
+				listed, err := e.svc.List(e.ctx, e.admin)
+				if err != nil {
+					close(hold)
+					t.Fatal(err)
+				}
+				found := false
+				for _, got := range listed {
+					if got.ID != "matter-clock" {
+						continue
+					}
+					found = true
+					if got.Startup != modules.StartupFailed {
+						close(hold)
+						t.Fatalf("concurrent LIST startup %s, want failed: %+v", got.Startup, got)
+					}
+				}
+				if !found {
+					close(hold)
+					t.Fatal("concurrent LIST omitted matter-clock")
+				}
+			}
+			close(hold)
+			select {
+			case approved := <-done:
+				if approved.code != http.StatusOK {
+					t.Fatalf("approve: %d %s", approved.code, approved.body)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("bring-up did not finish after concurrent read")
+			}
+			startup, startupErr, lastErr := storedStartup(t, e, "matter-clock")
+			if startup != modules.StartupFailed {
+				t.Fatalf("stored startup=%q, want failed", startup)
+			}
+			if !strings.Contains(startupErr, "injected image-pull failed") {
+				t.Fatalf("stored startup_error lost the actual deploy failure: %q", startupErr)
+			}
+			if strings.Contains(startupErr, "container is missing") {
+				t.Fatalf("stored startup_error was replaced by the missing-container reconcile: %q", startupErr)
+			}
+			if !strings.Contains(lastErr, "help:") {
+				t.Fatalf("stored last_error lost the registration warning: %q", lastErr)
+			}
+			v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Startup != modules.StartupFailed || !strings.Contains(v.LastError, "injected image-pull failed") || !strings.Contains(v.LastError, "help:") {
+				t.Fatalf("GET after concurrent %s: %+v", read, v)
+			}
+			if strings.Contains(v.LastError, "container is missing") {
+				t.Fatalf("GET after concurrent %s reported the missing container instead of the deploy failure: %+v", read, v)
+			}
+		})
+	}
+}
+
+func TestPGOlderEnableDoesNotWriteNewerRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		retryHelp string
+		wantLast  string
+	}{
+		{name: "retry records a new help warning", retryHelp: "new attempt", wantLast: "help: new attempt"},
+		{name: "retry succeeds with empty last_error", retryHelp: "", wantLast: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.installSample()
+			if _, err := e.svc.Disable(e.ctx, e.admin, "matter-clock"); err != nil {
+				t.Fatal(err)
+			}
+			oldSvc := e.service(t, nil, func(d *modules.Deps) {
+				d.Help = namedFailHelp{Help: e.help, msg: "old attempt"}
+			})
+			var retrySvc *modules.Service
+			if tc.retryHelp == "" {
+				retrySvc = e.service(t, nil)
+			} else {
+				retrySvc = e.service(t, nil, func(d *modules.Deps) {
+					d.Help = namedFailHelp{Help: e.help, msg: tc.retryHelp}
+				})
+			}
+			hold, entered := holdConfirmRunningHealth(t, e)
+			done := make(chan error, 1)
+			go func() {
+				_, err := oldSvc.Enable(e.ctx, e.admin, "matter-clock")
+				done <- err
+			}()
+			waitHealthEntered(t, hold, entered)
+			if err := e.rt.Stop(e.ctx, "matter-clock"); err != nil {
+				close(hold)
+				t.Fatal(err)
+			}
+			retried, err := retrySvc.Enable(e.ctx, e.admin, "matter-clock")
+			if err != nil {
+				close(hold)
+				t.Fatal(err)
+			}
+			if retried.Startup != modules.StartupRunning {
+				close(hold)
+				t.Fatalf("retry startup %s: %+v", retried.Startup, retried)
+			}
+			if retried.LastError != tc.wantLast {
+				close(hold)
+				t.Fatalf("retry last_error %q, want %q", retried.LastError, tc.wantLast)
+			}
+			_, _, before := storedStartup(t, e, "matter-clock")
+			if before != tc.wantLast {
+				close(hold)
+				t.Fatalf("stored retry last_error %q, want %q", before, tc.wantLast)
+			}
+			close(hold)
+			e.rt.HealthHold = nil
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("older Enable did not finish after the retry")
+			}
+			startup, _, lastErr := storedStartup(t, e, "matter-clock")
+			if lastErr != tc.wantLast {
+				t.Fatalf("older Enable changed last_error to %q, want %q", lastErr, tc.wantLast)
+			}
+			if strings.Contains(lastErr, "old attempt") {
+				t.Fatalf("older Enable appended stale warnings: %q", lastErr)
+			}
+			if startup != modules.StartupRunning {
+				t.Fatalf("older Enable changed startup to %s", startup)
+			}
+		})
+	}
+}
+
 func TestPGSuccessfulUpdateReturnsRunningStartup(t *testing.T) {
 	e := newEnv(t)
 	e.installSample()

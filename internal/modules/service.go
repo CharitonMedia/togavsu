@@ -405,7 +405,7 @@ source = EXCLUDED.source, package_id = EXCLUDED.package_id, pending_package_id =
 token_secret = EXCLUDED.token_secret, webhook_secret = EXCLUDED.webhook_secret, db_role = EXCLUDED.db_role, db_password = EXCLUDED.db_password,
 schema_state = EXCLUDED.schema_state, last_error = EXCLUDED.last_error, data_quiet_since = EXCLUDED.data_quiet_since,
 price_amount_cents = EXCLUDED.price_amount_cents, price_currency = EXCLUDED.price_currency, price_interval = EXCLUDED.price_interval,
-price_note = EXCLUDED.price_note, delete_backup_id = EXCLUDED.delete_backup_id, startup_state = EXCLUDED.startup_state, startup_error = EXCLUDED.startup_error, updated_at = EXCLUDED.updated_at`,
+price_note = EXCLUDED.price_note, delete_backup_id = EXCLUDED.delete_backup_id, startup_state = EXCLUDED.startup_state, startup_error = EXCLUDED.startup_error, updated_at = GREATEST(EXCLUDED.updated_at, core.modules.updated_at + 1)`,
 		r.ID, r.Name, r.Version, r.Status, b2i(r.Enabled), r.Source, r.PackageID, r.PendingPackageID, r.TokenID, r.TokenSecret,
 		r.WebhookSecret, r.DBRole, r.DBPassword, r.SchemaState, r.LastError, r.CreatedBy, r.CreatedAt, r.DataQuietSince,
 		price.AmountCents, price.Currency, price.Interval, price.Note, r.DeleteBackupID, r.StartupState, r.StartupError, at)
@@ -1238,7 +1238,13 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 	if fresh, err := s.row(ctx, r.ID); err == nil {
 		r = fresh
 	}
-	_ = s.markStartup(ctx, &r, StartupStarting, "")
+	owned, err := s.markAttemptStart(ctx, &r)
+	if err != nil {
+		return err
+	}
+	if !owned {
+		return nil
+	}
 	var other []string
 	runtime := ""
 	if err := s.SyncPublicPages(ctx, r.ID, m.PublicPages); err != nil {
@@ -1307,14 +1313,18 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 			if startupError == "" {
 				startup, startupError = StartupFailed, err.Error()
 			}
-			return s.persistBringUp(persistCtx, started, warnings, true, startup, startupError)
+			return s.persistBringUp(persistCtx, started, warnings, startup, startupError)
 		}
-		return s.persistBringUp(persistCtx, started, warnings, false, "", "")
+		startup, startupError := r.StartupState, r.StartupError
+		if startup == "" {
+			startup = StartupRunning
+		}
+		return s.persistBringUp(persistCtx, started, warnings, startup, startupError)
 	}
 	if runtime == "" && s.d.Runtime == nil {
-		return s.persistBringUp(persistCtx, started, warnings, true, StartupRunning, "")
+		return s.persistBringUp(persistCtx, started, warnings, StartupRunning, "")
 	}
-	return s.persistBringUp(persistCtx, started, warnings, true, StartupFailed, runtime)
+	return s.persistBringUp(persistCtx, started, warnings, StartupFailed, runtime)
 }
 
 // deployWhenFree starts the module's container, waiting while a backup or restore
