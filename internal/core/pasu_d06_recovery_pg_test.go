@@ -1835,6 +1835,259 @@ func TestPGD06IdempotentDraftReplayHidesLaterVersionsWithoutRead(t *testing.T) {
 	)
 }
 
+func d06OfficeDraftProject(t *testing.T, contents ...string) (*docs, string) {
+	t.Helper()
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"d06-office"}]}`))
+			return
+		}
+		n := int(calls.Add(1))
+		content := "STAFF-DRAFT-CONTENT"
+		if n >= 1 && n <= len(contents) {
+			content = contents[n-1]
+		}
+		fmt.Fprintf(w, `{"model":"d06-office","choices":[{"message":{"role":"assistant","content":%q}}]}`, content)
+	}))
+	t.Cleanup(server.Close)
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d06EnableBots(t, d)
+	pasuProjectSetupRoutes(t, d, server, "d06-office-conn", 1, "d06-office")
+	office := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/projects", map[string]any{
+		"scope_kind": "office", "title": "D06 write-only metadata project", "instructions": "Draft the synthetic office note.",
+	}).json
+	return d, "/api/v1/pasu/projects/" + str(t, office, "id")
+}
+
+func d06OfficeRunBody() map[string]any {
+	return map[string]any{
+		"title": "Office note", "prompt": "Write the synthetic office note.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	}
+}
+
+func d06OfficeResume(t *testing.T, c *client, officePath, draftID, prompt string) resp {
+	t.Helper()
+	return c.do("POST", officePath+"/drafts/"+draftID+"/resume", map[string]any{
+		"prompt": prompt, "connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	})
+}
+
+func d06PromoteDraft(t *testing.T, d *docs, c *client, officePath, draftID string, draftVersion int64) resp {
+	t.Helper()
+	curVer := num(t, d.staff.must(http.StatusOK, "GET", officePath, nil).json, "version")
+	return c.do("POST", officePath+"/drafts/"+draftID+"/promote", map[string]any{
+		"version": curVer, "draft_version": draftVersion,
+	})
+}
+
+func d06AssertPromotionPresent(t *testing.T, draft map[string]any, label string) {
+	t.Helper()
+	if str(t, draft, "state") != "promoted" {
+		t.Fatalf("%s state: %v", label, draft)
+	}
+	for _, key := range []string{"promoted_file_id", "promoted_version_id", "promoted_by", "promoted_at"} {
+		if str(t, draft, key) == "" {
+			t.Fatalf("%s missing %s: %v", label, key, draft)
+		}
+	}
+}
+
+func d06AssertPromotionAbsent(t *testing.T, draft map[string]any, body, label string) {
+	t.Helper()
+	if str(t, draft, "state") != "draft" {
+		t.Fatalf("%s leaked promoted state: %v", label, draft)
+	}
+	for _, key := range []string{"promoted_file_id", "promoted_version_id", "promoted_by", "promoted_at"} {
+		if _, ok := draft[key]; ok && fmt.Sprint(draft[key]) != "" && fmt.Sprint(draft[key]) != "<nil>" {
+			t.Fatalf("%s leaked %s: %v", label, key, draft)
+		}
+	}
+	d06AssertBodyOmits(t, body, label, `"state":"promoted"`, `"promoted_file_id"`, `"promoted_version_id"`, `"promoted_by"`, `"promoted_at"`)
+}
+
+func TestPGD06WriteOnlyPromotionKeepsSchemaCurrentVersion(t *testing.T) {
+	d, officePath := d06OfficeDraftProject(t,
+		"VERSION-ONE-AUTHORIZED-CONTENT",
+		"VERSION-TWO-LATER-SECRET-CONTENT",
+		"VERSION-THREE-LATER-SECRET-CONTENT",
+		"VERSION-FOUR-LATER-SECRET-CONTENT",
+	)
+	writeOnly := d.token(map[string]any{"name": "d06-promote-write-only", "scopes": []string{"pasu_projects:write", "pasu_bots:write", "files:read"}})
+	promoteOnly := d.token(map[string]any{"name": "d06-promote-files-write", "scopes": []string{"pasu_projects:write", "files:write"}})
+	first := writeOnly.do("POST", officePath+"/runs", d06OfficeRunBody(), "Idempotency-Key", "d06-write-only-promote")
+	if first.code != http.StatusCreated {
+		t.Fatalf("write-only create: %d %s", first.code, first.body)
+	}
+	draftID := str(t, first.json, "id")
+	for _, prompt := range []string{"Continue to version 2.", "Continue to version 3.", "Continue to version 4."} {
+		resumed := d06OfficeResume(t, d.staff, officePath, draftID, prompt)
+		if resumed.code != http.StatusOK {
+			t.Fatalf("staff resume: %d %s", resumed.code, resumed.body)
+		}
+	}
+	staffDraft := d06FindDraft(t, d.staff.must(http.StatusOK, "GET", officePath+"/drafts", nil).json, draftID)
+	if int64(num(t, staffDraft, "current_version")) != 4 || len(d06DraftVersions(t, staffDraft)) != 4 {
+		t.Fatalf("staff four-version draft: %v", staffDraft)
+	}
+
+	promoted := d06PromoteDraft(t, d, promoteOnly, officePath, draftID, 3)
+	if promoted.code != http.StatusOK {
+		t.Fatalf("write-only promotion: %d %s", promoted.code, promoted.body)
+	}
+	draft, _ := promoted.json["draft"].(map[string]any)
+	if draft == nil {
+		t.Fatalf("write-only promotion missing draft: %s", promoted.body)
+	}
+	if got := int64(num(t, draft, "current_version")); got != 4 || got < 1 {
+		t.Fatalf("write-only promotion current_version: %v", draft)
+	}
+	d06AssertPromotionPresent(t, draft, "write-only promotion")
+	if str(t, promoted.json, "promoted_file_id") == "" || str(t, promoted.json, "promoted_version_id") == "" {
+		t.Fatalf("write-only promotion omitted top-level file ids: %s", promoted.body)
+	}
+	d06AssertBodyOmits(t, promoted.body, "write-only promotion",
+		"VERSION-ONE-AUTHORIZED-CONTENT",
+		"VERSION-TWO-LATER-SECRET-CONTENT",
+		"VERSION-THREE-LATER-SECRET-CONTENT",
+		"VERSION-FOUR-LATER-SECRET-CONTENT",
+	)
+
+	reader := d.token(map[string]any{"name": "d06-promote-reader", "scopes": []string{"pasu_projects:read"}})
+	readerDraft := d06FindDraft(t, reader.must(http.StatusOK, "GET", officePath+"/drafts", nil).json, draftID)
+	if int64(num(t, readerDraft, "current_version")) != 4 || len(d06DraftVersions(t, readerDraft)) != 4 {
+		t.Fatalf("reader hid versions after promotion: %v", readerDraft)
+	}
+	d06AssertPromotionPresent(t, readerDraft, "reader after promotion")
+	staffAfter := d06FindDraft(t, d.staff.must(http.StatusOK, "GET", officePath+"/drafts", nil).json, draftID)
+	d06AssertPromotionPresent(t, staffAfter, "staff after promotion")
+	if d06DraftVersionContents(t, staffAfter)[3] != "VERSION-THREE-LATER-SECRET-CONTENT" {
+		t.Fatalf("staff lost promoted version content: %v", staffAfter)
+	}
+}
+
+func TestPGD06WriteOnlyResumeAfterPromotionHidesPromotionMetadata(t *testing.T) {
+	d, officePath := d06OfficeDraftProject(t,
+		"VERSION-ONE-AUTHORIZED-CONTENT",
+		"VERSION-TWO-LATER-SECRET-CONTENT",
+		"VERSION-THREE-LATER-SECRET-CONTENT",
+		"VERSION-FOUR-LATER-SECRET-CONTENT",
+		"VERSION-FIVE-WRITE-ONLY-RESUME-CONTENT",
+	)
+	writeOnly := d.token(map[string]any{"name": "d06-resume-write-only", "scopes": []string{"pasu_projects:write", "pasu_bots:write", "files:read"}})
+	first := writeOnly.do("POST", officePath+"/runs", d06OfficeRunBody(), "Idempotency-Key", "d06-write-only-resume-promote")
+	if first.code != http.StatusCreated {
+		t.Fatalf("write-only create: %d %s", first.code, first.body)
+	}
+	draftID := str(t, first.json, "id")
+	for _, prompt := range []string{"Continue to version 2.", "Continue to version 3.", "Continue to version 4."} {
+		resumed := d06OfficeResume(t, d.staff, officePath, draftID, prompt)
+		if resumed.code != http.StatusOK {
+			t.Fatalf("staff resume: %d %s", resumed.code, resumed.body)
+		}
+	}
+	promoted := d06PromoteDraft(t, d, d.staff, officePath, draftID, 3)
+	if promoted.code != http.StatusOK {
+		t.Fatalf("staff promotion: %d %s", promoted.code, promoted.body)
+	}
+	staffPromoted, _ := promoted.json["draft"].(map[string]any)
+	d06AssertPromotionPresent(t, staffPromoted, "staff promotion")
+
+	resumed := d06OfficeResume(t, writeOnly, officePath, draftID, "Resume without project read scope after promotion.")
+	if resumed.code != http.StatusOK {
+		t.Fatalf("write-only resume after promotion: %d %s", resumed.code, resumed.body)
+	}
+	if int64(num(t, resumed.json, "current_version")) != 5 {
+		t.Fatalf("write-only resume current_version: %v", resumed.json)
+	}
+	versions := d06DraftVersions(t, resumed.json)
+	if len(versions) != 1 || int64(num(t, versions[0], "version")) != 5 {
+		t.Fatalf("write-only resume versions: %v", resumed.json)
+	}
+	if d06DraftVersionContents(t, resumed.json)[5] != "VERSION-FIVE-WRITE-ONLY-RESUME-CONTENT" {
+		t.Fatalf("write-only resume hid the version generated by this request: %v", resumed.json)
+	}
+	d06AssertPromotionAbsent(t, resumed.json, resumed.body, "write-only resume after promotion")
+	d06AssertBodyOmits(t, resumed.body, "write-only resume after promotion",
+		"VERSION-ONE-AUTHORIZED-CONTENT",
+		"VERSION-TWO-LATER-SECRET-CONTENT",
+		"VERSION-THREE-LATER-SECRET-CONTENT",
+		"VERSION-FOUR-LATER-SECRET-CONTENT",
+	)
+
+	staffAfter := d06FindDraft(t, d.staff.must(http.StatusOK, "GET", officePath+"/drafts", nil).json, draftID)
+	if int64(num(t, staffAfter, "current_version")) != 5 || len(d06DraftVersions(t, staffAfter)) != 5 {
+		t.Fatalf("staff lost versions after write-only resume: %v", staffAfter)
+	}
+	d06AssertPromotionPresent(t, staffAfter, "staff after write-only resume")
+	reader := d.token(map[string]any{"name": "d06-resume-reader", "scopes": []string{"pasu_projects:read"}})
+	readerDraft := d06FindDraft(t, reader.must(http.StatusOK, "GET", officePath+"/drafts", nil).json, draftID)
+	d06AssertPromotionPresent(t, readerDraft, "reader after write-only resume")
+}
+
+func TestPGD06WriteOnlyReplayAfterPromotionKeepsOriginalSnapshot(t *testing.T) {
+	d, officePath := d06OfficeDraftProject(t,
+		"VERSION-ONE-AUTHORIZED-CONTENT",
+		"VERSION-TWO-LATER-SECRET-CONTENT",
+		"VERSION-THREE-LATER-SECRET-CONTENT",
+	)
+	writeOnly := d.token(map[string]any{"name": "d06-replay-write-only", "scopes": []string{"pasu_projects:write", "pasu_bots:write", "files:read"}})
+	body := d06OfficeRunBody()
+	first := writeOnly.do("POST", officePath+"/runs", body, "Idempotency-Key", "d06-write-only-replay-promote")
+	if first.code != http.StatusCreated {
+		t.Fatalf("write-only create: %d %s", first.code, first.body)
+	}
+	draftID := str(t, first.json, "id")
+	v1Updated := str(t, first.json, "updated_at")
+	firstVersions := d06DraftVersions(t, first.json)
+	if len(firstVersions) != 1 {
+		t.Fatalf("write-only create versions: %v", first.json)
+	}
+	for _, prompt := range []string{"Continue to version 2.", "Continue to version 3."} {
+		resumed := d06OfficeResume(t, d.staff, officePath, draftID, prompt)
+		if resumed.code != http.StatusOK {
+			t.Fatalf("staff resume: %d %s", resumed.code, resumed.body)
+		}
+	}
+	promoted := d06PromoteDraft(t, d, d.staff, officePath, draftID, 3)
+	if promoted.code != http.StatusOK {
+		t.Fatalf("staff promotion: %d %s", promoted.code, promoted.body)
+	}
+	staffPromoted, _ := promoted.json["draft"].(map[string]any)
+	d06AssertPromotionPresent(t, staffPromoted, "staff promotion")
+
+	replay := writeOnly.do("POST", officePath+"/runs", body, "Idempotency-Key", "d06-write-only-replay-promote")
+	if replay.code != http.StatusCreated || str(t, replay.json, "id") != draftID {
+		t.Fatalf("write-only replay after promotion: %d %s", replay.code, replay.body)
+	}
+	if int64(num(t, replay.json, "current_version")) != 1 {
+		t.Fatalf("write-only replay current_version: %v", replay.json)
+	}
+	replayedVersions := d06DraftVersions(t, replay.json)
+	if len(replayedVersions) != 1 || int64(num(t, replayedVersions[0], "version")) != 1 {
+		t.Fatalf("write-only replay versions: %v", replay.json)
+	}
+	if d06DraftVersionContents(t, replay.json)[1] != "VERSION-ONE-AUTHORIZED-CONTENT" {
+		t.Fatalf("write-only replay lost authorized version 1 content: %v", replay.json)
+	}
+	if str(t, replay.json, "updated_at") != v1Updated || str(t, replay.json, "created_at") != str(t, first.json, "created_at") ||
+		str(t, replay.json, "title") != str(t, first.json, "title") {
+		t.Fatalf("write-only replay drifted from the version 1 snapshot: first=%v replay=%v", first.json, replay.json)
+	}
+	d06AssertPromotionAbsent(t, replay.json, replay.body, "write-only replay after promotion")
+	d06AssertBodyOmits(t, replay.body, "write-only replay after promotion",
+		"VERSION-TWO-LATER-SECRET-CONTENT",
+		"VERSION-THREE-LATER-SECRET-CONTENT",
+	)
+
+	staffAfter := d06FindDraft(t, d.staff.must(http.StatusOK, "GET", officePath+"/drafts", nil).json, draftID)
+	if int64(num(t, staffAfter, "current_version")) != 3 || len(d06DraftVersions(t, staffAfter)) != 3 {
+		t.Fatalf("staff hid later versions after replay: %v", staffAfter)
+	}
+	d06AssertPromotionPresent(t, staffAfter, "staff after write-only replay")
+}
+
 func TestPGD06DisconnectedStageDispatchSettlesOrOffersResume(t *testing.T) {
 	f, entered, _, _ := d06HoldAssistant(t)
 	d := f.d

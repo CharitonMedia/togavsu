@@ -191,10 +191,14 @@ func (a *App) pasuProjectDraftViewForCaller(ctx context.Context, p domain.Princi
 func (a *App) pasuProjectDraftViewWithContent(ctx context.Context, p domain.Principal, rec *pasuProjectRecord, dr pasuProjectDraftRecord, visibleVersion int64, includeAll bool) pasuProjectDraftView {
 	vers := make([]pasuProjectDraftVersionView, none, len(dr.Versions))
 	var snapshot *pasuProjectDraftVersion
+	// Narrow to one version only when the caller named a version. Write-only
+	// promotion passes visibleVersion 0 and must keep the stored current_version
+	// (>= 1) and every version record, with unauthorized content blanked.
+	narrow := !includeAll && visibleVersion > int64(none)
 	for i := range dr.Versions {
 		v := dr.Versions[i]
 		show := includeAll || (visibleVersion > int64(none) && v.Version == visibleVersion)
-		if !includeAll && !show {
+		if narrow && !show {
 			continue
 		}
 		content := ""
@@ -209,7 +213,7 @@ func (a *App) pasuProjectDraftViewWithContent(ctx context.Context, p domain.Prin
 		if show {
 			content = v.Content
 			manifest = a.pasuProjectAuthorizeManifest(ctx, p, rec, v.Manifest)
-			if !includeAll {
+			if narrow {
 				snapshot = &dr.Versions[i]
 			}
 		}
@@ -246,21 +250,20 @@ func (a *App) pasuProjectDraftViewWithContent(ctx context.Context, p domain.Prin
 		CreatedAt:         pasuProjectFormatTime(dr.CreatedAt),
 		UpdatedAt:         pasuProjectFormatTime(dr.UpdatedAt),
 	}
-	if includeAll {
+	if !narrow {
 		return view
 	}
 	view.CurrentVersion = visibleVersion
-	if snapshot == nil {
-		return view
+	if snapshot != nil {
+		view.UpdatedAt = pasuProjectFormatTime(snapshot.CreatedAt)
 	}
-	view.UpdatedAt = pasuProjectFormatTime(snapshot.CreatedAt)
-	if snapshot.Version != dr.CurrentVersion || snapshot.CreatedAt != dr.UpdatedAt {
-		view.State = "draft"
-		view.PromotedFileID = ""
-		view.PromotedVersionID = ""
-		view.PromotedBy = ""
-		view.PromotedAt = ""
-	}
+	// Write-only create, replay, and resume never promote. Always hide later
+	// promotion metadata, even when this version's timestamp matches UpdatedAt.
+	view.State = "draft"
+	view.PromotedFileID = ""
+	view.PromotedVersionID = ""
+	view.PromotedBy = ""
+	view.PromotedAt = ""
 	return view
 }
 
