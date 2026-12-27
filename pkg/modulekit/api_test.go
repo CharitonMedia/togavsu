@@ -210,3 +210,46 @@ func TestModuleAPIRejectsEquivalentDiscoveryPath(t *testing.T) {
 		})
 	}
 }
+
+func TestModuleAPIDiscoveryPathDoesNotDoubleDecodeIDs(t *testing.T) {
+	api := modulekit.NewAPI("notes")
+	api.Handle("GET", "/api/{id}", "getByID", "Read by id", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"` + r.PathValue("id") + `"}`))
+	})
+	h := api.Handler()
+
+	plain := httptest.NewRecorder()
+	h.ServeHTTP(plain, httptest.NewRequest(http.MethodGet, "/api/openapi.json", nil))
+	if plain.Code != http.StatusOK || !strings.Contains(plain.Body.String(), `"openapi"`) {
+		t.Fatalf("GET /api/openapi.json: %d %s", plain.Code, plain.Body.String())
+	}
+
+	wrong := httptest.NewRecorder()
+	h.ServeHTTP(wrong, httptest.NewRequest(http.MethodDelete, "/api/openapi.json", nil))
+	if wrong.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("DELETE /api/openapi.json: %d %s", wrong.Code, wrong.Body.String())
+	}
+	allow := wrong.Header().Get("Allow")
+	if !strings.Contains(allow, "GET") || !strings.Contains(allow, "HEAD") {
+		t.Fatalf("DELETE /api/openapi.json dropped Allow: %q body %s", allow, wrong.Body.String())
+	}
+
+	encoded := httptest.NewRecorder()
+	h.ServeHTTP(encoded, httptest.NewRequest(http.MethodGet, "/api/%6fpenapi.json", nil))
+	if encoded.Code != http.StatusOK || !strings.Contains(encoded.Body.String(), `"openapi"`) {
+		t.Fatalf("GET /api/%%6fpenapi.json: %d %s", encoded.Code, encoded.Body.String())
+	}
+
+	doubleEncoded := httptest.NewRecorder()
+	h.ServeHTTP(doubleEncoded, httptest.NewRequest(http.MethodGet, "/api/%256fpenapi.json", nil))
+	if doubleEncoded.Code != http.StatusOK || !strings.Contains(doubleEncoded.Body.String(), `"id":"%6fpenapi.json"`) {
+		t.Fatalf("GET /api/%%256fpenapi.json: %d %s", doubleEncoded.Code, doubleEncoded.Body.String())
+	}
+
+	encodedSlash := httptest.NewRecorder()
+	h.ServeHTTP(encodedSlash, httptest.NewRequest(http.MethodGet, "/api/draft%2F..%2Fopenapi.json", nil))
+	if encodedSlash.Code != http.StatusOK || !strings.Contains(encodedSlash.Body.String(), `"id":"draft/../openapi.json"`) {
+		t.Fatalf("GET /api/draft%%2F..%%2Fopenapi.json: %d %s", encodedSlash.Code, encodedSlash.Body.String())
+	}
+}

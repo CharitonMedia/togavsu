@@ -109,7 +109,11 @@ func (a *API) Handler() http.Handler {
 		a.mux = http.NewServeMux()
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if reservedDiscoveryPath(r.URL.Path) {
+		// net/http already decoded r.URL.Path once. Match the reserved
+		// discovery path on that decoded value so a second unescape or
+		// path.Clean cannot intercept encoded {id} values such as
+		// "%6fpenapi.json" or "draft/../openapi.json".
+		if r.URL.Path == openAPIDiscoveryPath {
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write(a.openAPI())
