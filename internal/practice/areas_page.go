@@ -38,19 +38,6 @@ func (h *Handler) createAreaPost(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
 	stages := splitStages(r.FormValue("stages"))
-	if name != "" && h.Svc.CanManageAreas(r.Context(), p) {
-		areas, err := h.Svc.ListAreas(r.Context(), p)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		for _, area := range areas {
-			if strings.EqualFold(strings.TrimSpace(area.Name), name) {
-				http.Redirect(w, r, "/practice/areas", http.StatusSeeOther)
-				return
-			}
-		}
-	}
 	if _, err := h.Svc.CreateArea(r.Context(), p, name, "", stages); err != nil {
 		if forbidden(err) {
 			h.notAllowed(w, r, "Only an admin can add a practice area.", "/practice/areas", "Practice areas")

@@ -416,7 +416,7 @@ func (h *Handler) ledgerPost(w http.ResponseWriter, r *http.Request) {
 		ret = "/trust/bank/" + string(in.TrustAccountID)
 	}
 	if r.FormValue("return") == "matter" {
-		h.clearMatterDraft(p, in.MatterID)
+		h.clearMatterDraft(p, in.MatterID, r.FormValue("idempotency_key"))
 	}
 	back(w, r, ret, nil, notice)
 }
@@ -454,9 +454,13 @@ func (h *Handler) matterDraft(p domain.Principal, matter domain.ID) (entryPrefil
 	return draft, ok
 }
 
-func (h *Handler) clearMatterDraft(p domain.Principal, matter domain.ID) {
+func (h *Handler) clearMatterDraft(p domain.Principal, matter domain.ID, key string) {
 	h.draftsMu.Lock()
 	defer h.draftsMu.Unlock()
+	stored, ok := h.pendingDrafts[matterDraftKey(p, matter)]
+	if !ok || stored.IdempotencyKey != key {
+		return
+	}
 	delete(h.pendingDrafts, matterDraftKey(p, matter))
 }
 

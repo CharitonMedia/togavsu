@@ -299,6 +299,100 @@ func TestPGB04DebitAdjustmentKeepsDirection(t *testing.T) {
 	}
 }
 
+// TestPGB04ReplayKeepsNewerRefusedDraft: replaying an earlier succeeded Matter Trust
+// deposit leaves one ledger row and does not erase a newer refused draft that used a
+// different idempotency key.
+func TestPGB04ReplayKeepsNewerRefusedDraft(t *testing.T) {
+	e := newEnv(t)
+	srv := e.server(t)
+	staff := e.as(t, srv, "staff")
+
+	code, page, _ := staff.do("GET", "/trust/matters/"+string(e.matter.ID), nil)
+	if code != http.StatusOK {
+		t.Fatalf("matter trust page %d %s", code, page)
+	}
+	forms := pageForms(t, page)["/trust/ledger"]
+	if len(forms) != 1 {
+		t.Fatalf("matter trust entry forms: %d", len(forms))
+	}
+	first := fill(t, forms[0], map[string]string{
+		"trust_account_id": string(e.account),
+		"entry_type":       "deposit",
+		"amount":           "1000.25",
+		"method":           "ach",
+		"description":      "First successful ACH",
+		"effective_on":     e.svc.now().Format("2006-01-02"),
+	})
+	firstKey := first.Get("idempotency_key")
+	if firstKey == "" {
+		t.Fatal("first Matter Trust form has no idempotency key")
+	}
+
+	before := e.count("trust_ledger")
+	code, body, h := staff.do("POST", "/trust/ledger", first)
+	if code != http.StatusSeeOther || strings.Contains(h.Get("Location"), "error=") {
+		t.Fatalf("first ACH post %d %s %v", code, body, h)
+	}
+	if e.count("trust_ledger") != before+1 {
+		t.Fatalf("first ACH posted %d rows", e.count("trust_ledger")-before)
+	}
+
+	code, page, _ = staff.do("GET", "/trust/matters/"+string(e.matter.ID), nil)
+	if code != http.StatusOK {
+		t.Fatalf("matter trust after first post %d %s", code, page)
+	}
+	forms = pageForms(t, page)["/trust/ledger"]
+	if len(forms) != 1 {
+		t.Fatalf("matter trust entry forms after first post: %d", len(forms))
+	}
+	newer := fill(t, forms[0], map[string]string{
+		"trust_account_id": string(e.account),
+		"entry_type":       "deposit",
+		"amount":           "not-an-amount",
+		"method":           "ach",
+		"description":      "Newer refused ACH",
+		"effective_on":     e.svc.now().Format("2006-01-02"),
+		"idempotency_key":  "b04-newer-refused-draft",
+	})
+	code, refused, _ := staff.do("POST", "/trust/ledger", newer)
+	if code == http.StatusSeeOther {
+		t.Fatalf("invalid newer deposit redirected instead of keeping the draft: %d", code)
+	}
+	if e.count("trust_ledger") != before+1 {
+		t.Fatalf("refused newer deposit wrote %d ledger rows", e.count("trust_ledger")-before-1)
+	}
+	if !strings.Contains(string(refused), "Newer refused ACH") {
+		t.Fatalf("refused post discarded the newer draft:\n%s", refused)
+	}
+
+	code, body, h = staff.do("POST", "/trust/ledger", first)
+	if code != http.StatusSeeOther {
+		t.Fatalf("replay first ACH post %d %s %v", code, body, h)
+	}
+	if e.count("trust_ledger") != before+1 {
+		t.Fatalf("replay posted a second ledger row")
+	}
+
+	code, restored, _ := staff.do("GET", "/trust/matters/"+string(e.matter.ID), nil)
+	if code != http.StatusOK {
+		t.Fatalf("reopened matter trust %d %s", code, restored)
+	}
+	forms = pageForms(t, restored)["/trust/ledger"]
+	if len(forms) != 1 {
+		t.Fatalf("reopened matter trust entry forms: %d", len(forms))
+	}
+	vals := formValues(forms[0])
+	if vals.Get("description") != "Newer refused ACH" || vals.Get("amount") != "not-an-amount" || vals.Get("method") != "ach" {
+		t.Fatalf("replaying the earlier deposit erased the newer refused draft: amount=%q method=%q description=%q\n%s", vals.Get("amount"), vals.Get("method"), vals.Get("description"), restored)
+	}
+	if vals.Get("idempotency_key") != "b04-newer-refused-draft" {
+		t.Fatalf("reopened Matter Trust idempotency key %q, want newer refused draft key", vals.Get("idempotency_key"))
+	}
+	if vals.Get("idempotency_key") == firstKey {
+		t.Fatal("reopened Matter Trust restored the earlier succeeded deposit key")
+	}
+}
+
 func (e *env) matterWithoutClient(number, name string) domain.Matter {
 	e.t.Helper()
 	now := time.Now().UTC()

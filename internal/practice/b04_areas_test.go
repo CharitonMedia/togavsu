@@ -1,9 +1,13 @@
 package practice
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -91,5 +95,78 @@ func TestB04PracticeAreaReplayKeepsOneRow(t *testing.T) {
 	}
 	if family != 1 {
 		t.Fatalf("Family rows after replay: %d areas=%+v", family, db.Areas())
+	}
+}
+
+// TestPGB04ConcurrentPracticeAreaKeepsOneRow: submitting Family and " family "
+// at the same time stores exactly one practice-area row in PostgreSQL.
+func TestPGB04ConcurrentPracticeAreaKeepsOneRow(t *testing.T) {
+	pool := requirePG(t)
+	store, err := OpenDurable(context.Background(), pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(1), domain.RoleAdmin)
+	putUser(t, store.Memory, admin, "Ann Admin")
+
+	token, cookie := csrf(t, svc, admin, "/practice/areas")
+	h := testHandler(t, svc)
+	names := []string{"Family", " family "}
+	codes := make([]int, len(names))
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	wg.Add(len(names))
+	for i, name := range names {
+		go func(i int, name string) {
+			defer wg.Done()
+			<-start
+			form := url.Values{"csrf": {token}, "name": {name}, "stages": {"Intake"}}
+			req := authReq(http.MethodPost, "/practice/areas", strings.NewReader(form.Encode()), admin)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.AddCookie(&http.Cookie{Name: csrfCookie, Value: cookie})
+			res := httptest.NewRecorder()
+			h.Routes().ServeHTTP(res, req)
+			codes[i] = res.Code
+		}(i, name)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, code := range codes {
+		if code != http.StatusSeeOther {
+			t.Fatalf("concurrent practice area %q: HTTP %d", names[i], code)
+		}
+	}
+
+	rows, err := pool.QueryContext(context.Background(), `SELECT body FROM practice_records WHERE kind = $1`, "area")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var family int
+	var stored []string
+	for rows.Next() {
+		var body string
+		if err := rows.Scan(&body); err != nil {
+			t.Fatal(err)
+		}
+		var area domain.PracticeArea
+		if err := json.Unmarshal([]byte(body), &area); err != nil {
+			t.Fatal(err)
+		}
+		stored = append(stored, area.Name)
+		if strings.EqualFold(strings.TrimSpace(area.Name), "Family") {
+			family++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if family != 1 {
+		t.Fatalf("PostgreSQL Family rows after concurrent create: %d names=%v", family, stored)
 	}
 }

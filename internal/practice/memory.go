@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -595,6 +596,26 @@ func (m *Memory) InsertArea(ctx context.Context, row domain.PracticeArea) error 
 	defer m.mu.Unlock()
 	m.areas[row.ID] = row
 	return nil
+}
+
+func areaNameKey(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
+}
+
+func (m *Memory) InsertAreaIfAbsent(ctx context.Context, row domain.PracticeArea) (domain.PracticeArea, bool, error) {
+	if err := ready(ctx); err != nil {
+		return domain.PracticeArea{}, false, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	want := areaNameKey(row.Name)
+	for _, existing := range m.areas {
+		if areaNameKey(existing.Name) == want {
+			return existing, false, nil
+		}
+	}
+	m.areas[row.ID] = row
+	return row, true, nil
 }
 
 func (m *Memory) UpdateArea(ctx context.Context, row domain.PracticeArea) error {

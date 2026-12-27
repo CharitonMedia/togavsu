@@ -279,16 +279,20 @@ func (s *Service) CreateArea(ctx context.Context, p domain.Principal, name, matt
 		return domain.PracticeArea{}, err
 	}
 	row := domain.PracticeArea{Meta: meta, Name: name, MatterTypes: matterTypes, Stages: raw, Active: true}
-	if err := s.db.InsertArea(ctx, row); err != nil {
+	stored, created, err := s.db.InsertAreaIfAbsent(ctx, row)
+	if err != nil {
 		return domain.PracticeArea{}, err
 	}
+	if !created {
+		return stored, nil
+	}
 	if err := s.record(ctx, p, []change{{
-		Entity: "practice_area", EntityID: row.ID, Field: "name", New: row.Name, Kind: "create",
-		Action: "practice_area.created", Summary: "Added practice area " + row.Name,
+		Entity: "practice_area", EntityID: stored.ID, Field: "name", New: stored.Name, Kind: "create",
+		Action: "practice_area.created", Summary: "Added practice area " + stored.Name,
 	}}); err != nil {
 		return domain.PracticeArea{}, err
 	}
-	return row, nil
+	return stored, nil
 }
 
 // CreateCounty stores a county.
