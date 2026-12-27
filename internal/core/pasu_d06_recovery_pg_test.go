@@ -1234,14 +1234,15 @@ func TestPGD06PausedBotRunOffersResumeFromCheckpoint(t *testing.T) {
 	if live == nil || len(live["checkpoints"].([]any)) == 0 {
 		t.Fatalf("running bot never wrote a started checkpoint: %v", live)
 	}
-	d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/runs/"+runID+"/cancel", nil)
+	// A restart preserves the started checkpoint. Cancelling would finish it.
+	d.restart()
 	d06MutateBotRunState(t, d, runID, "paused")
 	paused := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runs/"+runID, nil).json
 	if str(t, paused, "state") != "paused" {
 		t.Fatalf("paused fixture: %v", paused)
 	}
 	cps := paused["checkpoints"].([]any)
-	if len(cps) == 0 || cps[0].(map[string]any)["status"] == "complete" {
+	if len(cps) == 0 || cps[0].(map[string]any)["status"] != "started" {
 		t.Fatalf("paused run lost its unfinished checkpoint: %v", paused)
 	}
 
@@ -1338,6 +1339,119 @@ func TestPGD06PausedBotRunWithoutCheckpointOffersRetry(t *testing.T) {
 	done := pasuBotWaitState(t, d.staff, runID, "complete")
 	if str(t, done, "output") != "paused retry" {
 		t.Fatalf("paused retry output: %v", done)
+	}
+}
+
+func TestPGD06BotRecoveryMatrix(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"d06-bot"}]}`)
+		case "/v1/chat/completions":
+			calls.Add(1)
+			_, _ = io.WriteString(w, `{"model":"d06-bot","choices":[{"message":{"content":"saved output"}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d06EnableBots(t, d)
+	pasuBotSetupModels(t, d, server, "d06-bot-conn", 1, "d06-bot")
+	d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/models", nil)
+	bot := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil).json["bots"].([]any)[0].(map[string]any)
+	botPath := "/api/v1/pasu/bots/" + str(t, bot, "id")
+	detail := d.staff.must(http.StatusOK, "GET", botPath, nil).json
+	run := d.staff.must(http.StatusCreated, "POST", botPath+"/runs", map[string]any{
+		"input": "Save this synthetic turn.", "connection_id": "d06-bot-conn", "connection_revision": 1, "model": "d06-bot",
+	}).json
+	id := str(t, run, "id")
+	path := "/api/v1/pasu/bots/runs/" + id
+	pasuBotWaitState(t, d.staff, id, "complete")
+	rows, err := d.app.pasuBotRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, found, err := rows.getRun(t.Context(), domain.ID(id))
+	if err != nil || !found || len(saved.Checkpoints) != 1 || saved.Checkpoints[0].Status != "complete" {
+		t.Fatalf("expected one completed inference checkpoint: %+v, %v", saved.Checkpoints, err)
+	}
+
+	for _, tc := range []struct {
+		state, started, finished string
+	}{
+		{"running", "", ""},
+		{"complete", "", ""},
+		{"cancelled", "retry", "retry"},
+		{"paused", "resume", "retry"},
+		{"failed", "resume", "retry"},
+	} {
+		for _, status := range []string{"complete", "cancelled", "none", "started"} {
+			t.Run(tc.state+"/"+status, func(t *testing.T) {
+				// Restore the same persisted run before each independent recovery decision.
+				_, err := rows.mutateRun(t.Context(), domain.ID(d.staffID), saved.ID, func(cur *pasuBotRunRecord) error {
+					*cur = saved
+					cur.State = tc.state
+					if status != "complete" {
+						cur.Output = ""
+						cp := saved.Checkpoints[0]
+						cp.Status, cp.Output = status, ""
+						cur.Checkpoints = []pasuBotCheckpointRecord{cp}
+						if status == "none" {
+							cur.Checkpoints = nil
+						}
+					}
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				view := d.staff.must(http.StatusOK, "GET", path, nil).json
+				action := tc.finished
+				if status == "started" {
+					action = tc.started
+				}
+				expect := map[string]any{"id": id}
+				if action != "" {
+					expect["button"] = map[string]string{"retry": "Retry run", "resume": "Resume from checkpoint"}[action]
+					expect["click"], expect["path"] = true, "/"+action
+				}
+				d06RenderBotRunCards(t, detail, []map[string]any{view}, []map[string]any{expect})
+				before := calls.Load()
+				for _, endpoint := range []string{"resume", "retry"} {
+					if endpoint == action {
+						continue
+					}
+					res := d.staff.do("POST", path+"/"+endpoint, map[string]any{})
+					if res.code != http.StatusConflict || (action != "" && !strings.Contains(strings.ToLower(res.body), action)) {
+						t.Fatalf("%s should conflict and direct to %q: %d %s", endpoint, action, res.code, res.body)
+					}
+				}
+				if action == "" {
+					return
+				}
+				if res := d.staff.do("POST", path+"/"+action, map[string]any{}); res.code != http.StatusOK {
+					t.Fatalf("%s: %d %s", action, res.code, res.body)
+				}
+				done := pasuBotWaitState(t, d.staff, id, "complete")
+				cps := done["checkpoints"].([]any)
+				if len(cps) != 1 || cps[0].(map[string]any)["status"] != "complete" || done["output"] != "saved output" {
+					t.Fatalf("recovery did not finish cleanly: %v", done)
+				}
+				reused := cps[0].(map[string]any)["id"] == string(saved.Checkpoints[0].ID)
+				if reused != (status == "complete" || action == "resume") {
+					t.Fatalf("unexpected checkpoint reuse: %v", cps)
+				}
+				wantCalls := int32(1)
+				if status == "complete" {
+					wantCalls = 0
+				}
+				if got := calls.Load() - before; got != wantCalls {
+					t.Fatalf("provider calls = %d, want %d", got, wantCalls)
+				}
+			})
+		}
 	}
 }
 

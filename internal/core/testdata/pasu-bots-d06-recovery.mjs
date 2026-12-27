@@ -241,6 +241,9 @@ for (const expect of fixture.expect) {
   };
   visit(card);
   const labels = buttons.map((b) => b.textContent);
+  const recovery = labels.filter((label) => label === "Retry run" || label === "Resume from checkpoint");
+  assert.deepEqual(recovery, expect.button ? [expect.button] : [],
+    run.state + " with checkpoints " + run.checkpoints.map((cp) => cp.status).join(","));
   if (expect.button) {
     assert.ok(labels.includes(expect.button), expect.id + " missing " + expect.button + ": " + labels.join(","));
   } else {
@@ -254,6 +257,7 @@ for (const expect of fixture.expect) {
   }
   if (expect.click && expect.path) {
     const btn = buttons.find((b) => b.textContent === expect.button);
+    assert.equal(btn.disabled, false, expect.id + " recovery must be actionable");
     posts.length = 0;
     await btn.dispatch("click");
     await new Promise((resolve) => setTimeout(resolve, 10));

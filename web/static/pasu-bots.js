@@ -362,10 +362,10 @@
     }
     var approvalDenied = r.pending_approval && r.pending_approval.status === "denied";
     var unfinishedCheckpoint = (r.checkpoints || []).some(function (cp) {
-      return cp && cp.status !== "complete";
+      return cp && cp.status === "started";
     });
     var cancelledRun = r.state === "cancelled";
-    var recoverable = r.state === "failed" || r.state === "paused" || (cancelledRun && !approvalDenied);
+    var recoverable = !approvalDenied && (r.state === "failed" || r.state === "paused" || cancelledRun);
     if (recoverable) {
       var recoverBtn = document.createElement("button");
       recoverBtn.type = "button";

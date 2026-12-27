@@ -920,9 +920,8 @@ func (a *App) requireCommittedPasuBots(ctx context.Context) error {
 	return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, tx), a.Settings, pasu.Bots)
 }
 
-// pasuBotRunRetry restarts a failed or paused run that never wrote a checkpoint,
-// or a cancelled run. Resume is reserved for failed or paused runs that already
-// have a real unfinished checkpoint.
+// pasuBotRunRetry retries a cancelled run or a failed or paused run without
+// a started checkpoint. Completed stage effects are preserved.
 func (a *App) pasuBotRunRetry(w http.ResponseWriter, r *http.Request) {
 	a.pasuBotRunRecover(w, r, false)
 }
@@ -933,6 +932,30 @@ func (a *App) pasuBotRunRetry(w http.ResponseWriter, r *http.Request) {
 // route authorization and never duplicating completed stage effects.
 func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 	a.pasuBotRunRecover(w, r, true)
+}
+
+// Check both the initial snapshot and the locked record before changing state.
+func pasuBotCheckRecovery(run *pasuBotRunRecord, resume bool) error {
+	if run.PendingApproval != nil && run.PendingApproval.Status == "denied" {
+		return domain.Conflict("this run's pending action was denied or cancelled and cannot be resumed")
+	}
+	switch run.State {
+	case "cancelled":
+		if resume {
+			return domain.Conflict("this run was cancelled; retry it instead of resuming")
+		}
+	case "failed", "paused":
+		unfinished := pasuBotHasUnfinishedCheckpoint(run.Checkpoints)
+		if resume && !unfinished {
+			return domain.Conflict("no unfinished checkpoint to resume. Retry the run instead")
+		}
+		if !resume && unfinished {
+			return domain.Conflict("this run has an unfinished checkpoint. Resume it instead of retrying")
+		}
+	default:
+		return domain.Conflict("this run is " + run.State + " and cannot be resumed or retried")
+	}
+	return nil
 }
 
 func (a *App) pasuBotRunRecover(w http.ResponseWriter, r *http.Request, resume bool) {
@@ -965,44 +988,8 @@ func (a *App) pasuBotRunRecover(w http.ResponseWriter, r *http.Request, resume b
 		writeErr(w, domain.Forbidden("only the run actor can resume this run"))
 		return
 	}
-	if rec.State == "cancelled" {
-		if resume {
-			writeErr(w, domain.Conflict("this run was cancelled; retry it instead of resuming"))
-			return
-		}
-	}
-	if !resume && rec.State != "failed" && rec.State != "paused" && rec.State != "cancelled" {
-		writeErr(w, domain.Conflict("this run is "+rec.State+" and cannot be retried"))
-		return
-	}
-	if resume && len(rec.Checkpoints) == none {
-		writeErr(w, domain.Conflict("resume needs a real checkpoint; retry the run instead"))
-		return
-	}
-	if !resume && rec.State != "cancelled" && len(rec.Checkpoints) > none {
-		writeErr(w, domain.Conflict("this run has a checkpoint; resume it instead of retrying"))
-		return
-	}
-	if resume {
-		if rec.State != "failed" && rec.State != "paused" {
-			writeErr(w, domain.Conflict("this run is "+rec.State+" and cannot be resumed"))
-			return
-		}
-		if !pasuBotHasUnfinishedCheckpoint(rec.Checkpoints) {
-			writeErr(w, domain.Conflict("resume needs an unfinished checkpoint; this run is already finished"))
-			return
-		}
-	}
-	if rec.State == "complete" {
-		writeErr(w, domain.Conflict("this run is complete and cannot be resumed"))
-		return
-	}
-	if rec.State == "awaiting_approval" {
-		writeErr(w, domain.Conflict("this run is awaiting human approval; approve or deny it instead of resuming"))
-		return
-	}
-	if rec.PendingApproval != nil && rec.PendingApproval.Status == "denied" {
-		writeErr(w, domain.Conflict("this run's pending action was denied or cancelled and cannot be resumed"))
+	if err := pasuBotCheckRecovery(&rec, resume); err != nil {
+		writeErr(w, err)
 		return
 	}
 	if a.pasuBots != nil && a.pasuBots.isActive(runID) {
@@ -1076,32 +1063,11 @@ func (a *App) pasuBotRunRecover(w http.ResponseWriter, r *http.Request, resume b
 		a.pasuBots.dispatchMu.Lock()
 	}
 	updated, err := rows.mutateRun(r.Context(), p.UserID, runID, func(cur *pasuBotRunRecord) error {
-		if resume && cur.State == "cancelled" {
-			return domain.Conflict("this run was cancelled; retry it instead of resuming")
+		if err := pasuBotCheckRecovery(cur, resume); err != nil {
+			return err
 		}
-		if resume && cur.State != "failed" && cur.State != "paused" {
-			return domain.Conflict("this run is " + cur.State + " and cannot be resumed")
-		}
-		if !resume && cur.State != "failed" && cur.State != "paused" && cur.State != "cancelled" {
-			return domain.Conflict("this run is " + cur.State + " and cannot be retried")
-		}
-		if !resume && cur.State == "cancelled" {
-			cur.Checkpoints = pasuBotDropUnfinishedCheckpoints(cur.Checkpoints)
-		}
-		if resume && !pasuBotHasUnfinishedCheckpoint(cur.Checkpoints) {
-			return domain.Conflict("resume needs an unfinished checkpoint; this run is already finished")
-		}
-		if cur.State == "complete" {
-			return domain.Conflict("this run is complete and cannot be resumed")
-		}
-		if cur.State == "running" && a.pasuBots != nil && a.pasuBots.isActive(runID) {
-			return domain.Conflict("this run is already executing")
-		}
-		if cur.State == "awaiting_approval" {
-			return domain.Conflict("this run is awaiting human approval")
-		}
-		if cur.PendingApproval != nil && cur.PendingApproval.Status == "denied" {
-			return domain.Conflict("this run's pending action was denied or cancelled and cannot be resumed")
+		if !resume {
+			cur.Checkpoints = pasuBotCompletedCheckpoints(cur.Checkpoints)
 		}
 		if class == inference.Protected {
 			cur.DataClass = string(inference.Protected)
@@ -1172,7 +1138,7 @@ func pasuBotHasCompletedStage(cps []pasuBotCheckpointRecord, stageName string) b
 
 func pasuBotHasUnfinishedCheckpoint(cps []pasuBotCheckpointRecord) bool {
 	for _, cp := range cps {
-		if cp.Status != "complete" {
+		if cp.Status == "started" {
 			return true
 		}
 	}
@@ -1181,14 +1147,14 @@ func pasuBotHasUnfinishedCheckpoint(cps []pasuBotCheckpointRecord) bool {
 
 func pasuBotStartedCheckpoint(cps []pasuBotCheckpointRecord, stageName string) (pasuBotCheckpointRecord, bool) {
 	for i := len(cps) - 1; i >= 0; i-- {
-		if cps[i].StageName == stageName && cps[i].Status != "complete" {
+		if cps[i].StageName == stageName && cps[i].Status == "started" {
 			return cps[i], true
 		}
 	}
 	return pasuBotCheckpointRecord{}, false
 }
 
-func pasuBotDropUnfinishedCheckpoints(cps []pasuBotCheckpointRecord) []pasuBotCheckpointRecord {
+func pasuBotCompletedCheckpoints(cps []pasuBotCheckpointRecord) []pasuBotCheckpointRecord {
 	out := make([]pasuBotCheckpointRecord, 0, len(cps))
 	for _, cp := range cps {
 		if cp.Status == "complete" {
@@ -1643,7 +1609,7 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 				} else {
 					cur.State = "failed"
 					cur.Error = pasuInferencePublicError(runErr, run.Input)
-					cur.Checkpoints = pasuBotDropUnfinishedCheckpoints(cur.Checkpoints)
+					cur.Checkpoints = pasuBotCompletedCheckpoints(cur.Checkpoints)
 				}
 				cur.CompletedAt = at
 				if len(cur.Stages) > none {
