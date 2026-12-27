@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -19,6 +20,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/pasuassist"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -199,7 +201,8 @@ type pasuColumn struct {
 }
 type pasuStageRow struct {
 	pasuassist.PlanStage
-	Run *pasuassist.StageRun
+	Run     *pasuassist.StageRun
+	Blocked bool
 }
 
 // StateLabel is the plan card's plain-language stage progress.
@@ -210,10 +213,69 @@ func (s pasuStageRow) StateLabel() string {
 	switch s.Run.State {
 	case "pending":
 		return "not started"
+	case "running":
+		if s.expiredRunningLease() {
+			return "failed"
+		}
+		return "dispatching"
+	case "failed":
+		return "failed"
 	case "review":
 		return "awaiting review"
+	case "completed":
+		return "completed"
 	}
 	return s.Run.State
+}
+
+func (s pasuStageRow) unfinishedCheckpoint() bool {
+	return s.Run != nil && s.Run.Checkpoint != nil && s.Run.Checkpoint.Outcome == "started"
+}
+
+// stageLeaseFresh uses the same lease window as POST .../resume. An unreadable
+// timestamp stays treated as live so a running dispatch is not hijacked.
+func (s pasuStageRow) stageLeaseFresh() bool {
+	if s.Run == nil {
+		return false
+	}
+	at, err := domain.ParseUTC(s.Run.UpdatedAt)
+	if err != nil {
+		return true
+	}
+	return pasuassist.StageLeaseFresh(at, time.Now().UTC())
+}
+
+func (s pasuStageRow) expiredRunningLease() bool {
+	return s.Run != nil && s.Run.State == "running" && !s.stageLeaseFresh()
+}
+
+// CanStart is the first attempt of a pending stage with no checkpoint yet.
+func (s pasuStageRow) CanStart() bool {
+	return !s.Blocked && s.Run != nil && s.Run.State == "pending" && s.Run.Attempt == none
+}
+
+// CanRetry starts a new attempt after a finished failure. Resume is reserved
+// for an unfinished checkpoint.
+func (s pasuStageRow) CanRetry() bool {
+	if s.Run == nil || s.unfinishedCheckpoint() {
+		return false
+	}
+	return s.Run.State == "failed" || s.expiredRunningLease()
+}
+
+// CanResume continues an interrupted attempt that already wrote a checkpoint.
+// A live running dispatch is not resumable; the lease still owns that attempt.
+// An expired running lease is recoverable the same way POST .../resume allows.
+func (s pasuStageRow) CanResume() bool {
+	if s.Run == nil || !s.unfinishedCheckpoint() {
+		return false
+	}
+	return s.Run.State == "failed" || s.expiredRunningLease()
+}
+
+// CanReview is the human gate after a review-required attempt.
+func (s pasuStageRow) CanReview() bool {
+	return s.Run != nil && s.Run.State == "review"
 }
 
 type pasuPlanRow struct {
@@ -221,11 +283,22 @@ type pasuPlanRow struct {
 	MatterName string
 	ActionKey  string
 	StageRows  []pasuStageRow
+	Models     []pasuassist.ModelOption
 }
 type pasuCell struct {
 	Panel    pagelayout.Placed
 	Controls pagelayout.Controls
 }
+type pasuProposeStageRow struct {
+	Kind, Title, Instructions, DependsOn string
+}
+
+type pasuProposeDraft struct {
+	Open                            bool
+	Error, Matter, Objective, Title string
+	Stages                          []pasuProposeStageRow
+}
+
 type pasuWorkspace struct {
 	Selection                                              pasuSelection
 	Layout                                                 pagelayout.Arrangement
@@ -234,10 +307,12 @@ type pasuWorkspace struct {
 	Members                                                []pasuOption
 	Matters, CreateMatters                                 []pasuOption
 	Plans                                                  []pasuPlanRow
+	GeneralModels, ProtectedModels                         []pasuassist.ModelOption
 	Main, Side                                             []pasuCell
 	Columns                                                []pasuColumn
 	Receipts                                               []pasuReceipt
 	Options                                                []pasuOption
+	ProposeDraft                                           pasuProposeDraft
 	CSRF, Back, Next, MemberName, MatterName, CreateKey    string
 	Inspecting, Admin, CanChange, Focused, InboxOnlyMember bool
 }
@@ -296,6 +371,10 @@ func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	u.writePasuWorkspace(w, r, p, sel, pasuProposeDraft{})
+}
+
+func (u *UI) writePasuWorkspace(w http.ResponseWriter, r *http.Request, p domain.Principal, sel pasuSelection, draft pasuProposeDraft) {
 	sw := pasu.ReadSurfaces(r.Context(), u.App.Settings)
 	var page = pasuPageDefinition()
 	page.Tabs = slices.DeleteFunc(page.Tabs, func(t pagelayout.Tab) bool { return !pasuTabEnabled(sw, t.ID) })
@@ -311,8 +390,11 @@ func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 		pasuError(w, r, domain.Forbidden("Only a firm admin can inspect another person's workspace."))
 		return
 	}
+	if sel.Tab == pasuBots && len(draft.Stages) == 0 {
+		draft.Stages = emptyProposeStages()
+	}
 	v := pasuWorkspace{Selection: sel, CSRF: csrfOf(r), Back: sel.path(), Admin: p.HasRole(domain.RoleAdmin),
-		Inspecting: sel.Member != "" && sel.Member != string(p.UserID), Options: pasuBoardOptions()}
+		Inspecting: sel.Member != "" && sel.Member != string(p.UserID), Options: pasuBoardOptions(), ProposeDraft: draft}
 	v.CanChange = !v.Inspecting && (sel.Tab == pasuBots && sw.Bots || sel.Tab != pasuBots && sw.Boards)
 	v.CreateKey = pageKey()
 	v.Focused = sel.Task != "" || sel.Receipt != ""
@@ -371,7 +453,11 @@ func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	frame.Write(w, r, frame.Page{Title: "Pasu", Area: "pasu", Body: template.HTML(buf.String())})
+	out := frame.Page{Title: "Pasu", Area: "pasu", Body: template.HTML(buf.String())}
+	if draft.Error != "" {
+		out.Status = http.StatusBadRequest
+	}
+	frame.Write(w, r, out)
 }
 
 func validatePasuPreferences(panel string, prefs pagelayout.PanelPreferences) error {
@@ -570,12 +656,19 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 		for _, m := range pickers.Pickable.Choices {
 			v.Matters = append(v.Matters, pasuOption{string(m.ID), m.Label})
 		}
+		u.keepPasuProposeMatter(ctx, p, v)
+		if models, err := u.App.PasuAssistant.ApprovedModels(ctx, p, inference.General); err == nil {
+			v.GeneralModels = models
+		}
+		if models, err := u.App.PasuAssistant.ApprovedModels(ctx, p, inference.Protected); err == nil {
+			v.ProtectedModels = models
+		}
 		plans, err := u.App.PasuAssistant.List(ctx, p, domain.ID(v.Selection.Cursor), size)
 		if err != nil {
 			return err
 		}
 		for _, plan := range plans.Data {
-			row := pasuPlanRow{Plan: plan, MatterName: "General office", ActionKey: pageKey()}
+			row := pasuPlanRow{Plan: plan, MatterName: "General office", ActionKey: pageKey(), Models: v.GeneralModels}
 			if plan.MatterID != nil {
 				id := *plan.MatterID
 				if _, ok := matterNames[id]; !ok {
@@ -585,6 +678,7 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 					}
 				}
 				row.MatterName = matterNames[id]
+				row.Models = v.ProtectedModels
 			}
 			runs := map[domain.ID]pasuassist.StageRun{}
 			if plan.Run != nil {
@@ -596,6 +690,20 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 				item := pasuStageRow{PlanStage: st}
 				if sr, ok := runs[st.ID]; ok {
 					item.Run = &sr
+				}
+				for _, dep := range st.DependsOn {
+					ready := false
+					for _, other := range plan.Stages {
+						if other.Position != dep {
+							continue
+						}
+						if sr, ok := runs[other.ID]; ok && sr.State == "completed" {
+							ready = true
+						}
+					}
+					if !ready {
+						item.Blocked = true
+					}
 				}
 				row.StageRows = append(row.StageRows, item)
 			}
@@ -726,8 +834,8 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 	}
 	action := r.PathValue("action")
 	// The Bots tab owns the assistant plan actions; every other action stays
-	// on the board surfaces. Stage execute and review stay REST-only.
-	botAction := action == "propose" || action == "decide" || action == "start"
+	// on the board surfaces.
+	botAction := action == "propose" || action == "decide" || action == "start" || action == "execute" || action == "retry" || action == "resume" || action == "review"
 	blocked := !sw.Boards || sel.Tab == pasuBots || sel.Tab == pasuChat
 	if botAction {
 		blocked = sel.Tab != pasuBots || !sw.Bots
@@ -749,6 +857,12 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 		notice, err = u.decidePasuPlanForm(r, p)
 	case "start":
 		notice, err = u.startPasuPlanForm(r, p)
+	case "execute", "retry":
+		notice, err = u.executePasuStageForm(r, p, action)
+	case "resume":
+		notice, err = u.resumePasuStageForm(r, p)
+	case "review":
+		notice, err = u.reviewPasuStageForm(r, p)
 	default:
 		err = audit.WithTx(r.Context(), u.App.Pool, func(ctx context.Context) error {
 			ctx = db.SettingsReadInTx(ctx, u.App.Pool, audit.Tx(ctx, u.App.Pool))
@@ -763,6 +877,10 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if err != nil {
+		if action == "propose" {
+			u.writePasuWorkspace(w, r, p, sel, proposeDraftFromForm(r.PostForm, message(err)))
+			return
+		}
 		pasuError(w, r, err)
 		return
 	}
@@ -867,7 +985,11 @@ func (u *UI) proposePasuPlanForm(r *http.Request, p domain.Principal) (string, e
 		}
 		matter = &id
 	}
-	in := pasuassist.ProposeInput{MatterID: matter, Objective: f.Get("objective"), Title: f.Get("title")}
+	stages, err := parsePasuPlanStages(f)
+	if err != nil {
+		return "", err
+	}
+	in := pasuassist.ProposeInput{MatterID: matter, Objective: f.Get("objective"), Title: f.Get("title"), Stages: stages}
 	body, err := json.Marshal(in)
 	if err != nil {
 		return "", err
@@ -885,6 +1007,105 @@ func (u *UI) proposePasuPlanForm(r *http.Request, p domain.Principal) (string, e
 		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: plan.ID}}, nil
 	})
 	return "Plan proposed. Review its stages, then record its one decision.", err
+}
+
+func emptyProposeStages() []pasuProposeStageRow {
+	return make([]pasuProposeStageRow, domain.PasuAssistantFormStageRows)
+}
+
+// keepPasuProposeMatter puts a submitted pickable matter back on the Bots
+// form when the initial picker cap left it out. Invisible, closed and unknown
+// matters stay off the rebuilt list.
+func (u *UI) keepPasuProposeMatter(ctx context.Context, p domain.Principal, v *pasuWorkspace) {
+	selected := v.ProposeDraft.Matter
+	if selected == "" {
+		return
+	}
+	id, err := domain.ParseID(selected)
+	if err != nil {
+		return
+	}
+	for _, option := range v.Matters {
+		if option.ID == selected {
+			return
+		}
+	}
+	view, err := u.App.Practice.GetMatter(ctx, p, id)
+	if err != nil || !practice.PickableMatter(view.Matter) {
+		return
+	}
+	v.Matters = appendPasuOption(v.Matters, pasuOption{selected, practice.MatterLabel(view.Matter)})
+}
+
+func proposeDraftFromForm(f url.Values, errMsg string) pasuProposeDraft {
+	draft := pasuProposeDraft{
+		Open: true, Error: errMsg, Matter: f.Get("matter_id"),
+		Objective: f.Get("objective"), Title: f.Get("title"),
+	}
+	kinds, titles := f["stage_kind"], f["stage_title"]
+	instructions, deps := f["stage_instructions"], f["stage_depends_on"]
+	for i := range kinds {
+		row := pasuProposeStageRow{Kind: kinds[i]}
+		if i < len(titles) {
+			row.Title = titles[i]
+		}
+		if i < len(instructions) {
+			row.Instructions = instructions[i]
+		}
+		if i < len(deps) {
+			row.DependsOn = deps[i]
+		}
+		draft.Stages = append(draft.Stages, row)
+	}
+	for len(draft.Stages) < domain.PasuAssistantFormStageRows {
+		draft.Stages = append(draft.Stages, pasuProposeStageRow{})
+	}
+	return draft
+}
+
+func parsePasuPlanStages(f url.Values) ([]pasuassist.StageDraft, error) {
+	kinds := f["stage_kind"]
+	titles, instructions, deps := f["stage_title"], f["stage_instructions"], f["stage_depends_on"]
+	out := make([]pasuassist.StageDraft, 0, len(kinds))
+	for i, rawKind := range kinds {
+		kind := strings.TrimSpace(rawKind)
+		if kind == "" {
+			continue
+		}
+		draft := pasuassist.StageDraft{Kind: pasuassist.StageKind(kind)}
+		if i < len(titles) {
+			draft.Title = titles[i]
+		}
+		if i < len(instructions) {
+			draft.Instructions = instructions[i]
+		}
+		if i < len(deps) {
+			depends, err := parseStageDepends(deps[i])
+			if err != nil {
+				return nil, err
+			}
+			draft.DependsOn = depends
+		}
+		out = append(out, draft)
+	}
+	return out, nil
+}
+
+func parseStageDepends(raw string) ([]int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]int, 0, len(parts))
+	for _, part := range parts {
+		n, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil {
+			return nil, domain.Invalid("stages", "a dependency names an earlier stage position only, without duplicates")
+		}
+		out = append(out, n)
+	}
+	return out, nil
 }
 
 // decidePasuPlanForm records a plan's single accept/reject decision. The
@@ -953,6 +1174,67 @@ func (u *UI) startPasuPlanForm(r *http.Request, p domain.Principal) (string, err
 		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: run.ID}}, nil
 	})
 	return "Run started. Workers advance one fenced stage at a time.", err
+}
+
+func pasuStageExecuteInput(f url.Values) (pasuassist.ExecuteInput, error) {
+	conn, revRaw, model := f.Get("connection_id"), f.Get("connection_revision"), f.Get("model")
+	if left, rest, ok := strings.Cut(model, "|"); ok {
+		if rev, name, cut := strings.Cut(rest, "|"); cut && !strings.Contains(name, "|") {
+			conn, revRaw, model = left, rev, name
+		}
+	}
+	rev, err := strconv.ParseUint(revRaw, 10, 64)
+	if err != nil || rev < domain.PasuTaskInitialVersion || strings.TrimSpace(conn) == "" || strings.TrimSpace(model) == "" {
+		return pasuassist.ExecuteInput{}, domain.Invalid("model", "Choose an approved model before starting or retrying a stage.")
+	}
+	return pasuassist.ExecuteInput{
+		ConnectionID: conn, ConnectionRevision: rev, Model: model,
+	}, nil
+}
+
+func (u *UI) executePasuStageForm(r *http.Request, p domain.Principal, action string) (string, error) {
+	in, err := pasuStageExecuteInput(r.PostForm)
+	if err != nil {
+		return "", err
+	}
+	stage, err := u.App.PasuAssistant.ExecuteStage(r.Context(), p, domain.ID(r.PostForm.Get("stage_id")), in)
+	if err != nil {
+		return "", err
+	}
+	if stage.State == "failed" {
+		return "Stage failed. Retry it with an approved model.", nil
+	}
+	if action == "retry" {
+		return "Stage retried.", nil
+	}
+	return "Stage started.", nil
+}
+
+func (u *UI) resumePasuStageForm(r *http.Request, p domain.Principal) (string, error) {
+	in, err := pasuStageExecuteInput(r.PostForm)
+	if err != nil {
+		return "", err
+	}
+	stage, err := u.App.PasuAssistant.ResumeStage(r.Context(), p, domain.ID(r.PostForm.Get("stage_id")), in)
+	if err != nil {
+		return "", err
+	}
+	if stage.State == "failed" {
+		return "Resume failed. Retry only after this checkpoint finishes.", nil
+	}
+	return "Stage resumed from its checkpoint.", nil
+}
+
+func (u *UI) reviewPasuStageForm(r *http.Request, p domain.Principal) (string, error) {
+	decision := r.PostForm.Get("decision")
+	stage, err := u.App.PasuAssistant.ReviewStage(r.Context(), p, domain.ID(r.PostForm.Get("stage_id")), pasuassist.ReviewInput{Decision: decision})
+	if err != nil {
+		return "", err
+	}
+	if stage.State == "completed" {
+		return "Stage approved.", nil
+	}
+	return "Stage rejected. Retry it with a corrected attempt.", nil
 }
 
 func (u *UI) applyPasuForm(r *http.Request, p domain.Principal, sel pasuSelection, action string) (string, error) {

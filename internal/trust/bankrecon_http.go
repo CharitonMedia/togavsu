@@ -92,8 +92,13 @@ func (h *Handler) listBankLines(w http.ResponseWriter, r *http.Request, p domain
 		return
 	}
 	q := r.URL.Query()
+	cutoff, err := cutoffFromQuery(q)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	page, err := h.Svc.BankLines(r.Context(), p, pathID(r, "trust_account_id"), BankLineFilter{Status: q.Get("status"), FromDate: q.Get("from_date"),
-		ToDate: q.Get("to_date"), Cursor: q.Get("cursor"), Limit: limit})
+		ToDate: cutoff, Cursor: q.Get("cursor"), Limit: limit})
 	writePage(w, page, err)
 }
 
@@ -121,6 +126,10 @@ func typedBalance(r *http.Request) (*int64, error) {
 }
 
 func (h *Handler) worksheet(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	if _, err := dateCutoff(r.URL.Query(), "end", "to_date", "as_of"); err != nil {
+		writeErr(w, err)
+		return
+	}
 	bal, err := typedBalance(r)
 	if err != nil {
 		writeErr(w, err)
@@ -198,6 +207,10 @@ func (h *Handler) writeSignoffReport(w http.ResponseWriter, r *http.Request, p d
 			fail(w, err)
 			return
 		}
+		if err := checkStatementCutoff(r, so.StatementOn); err != nil {
+			fail(w, err)
+			return
+		}
 		w.Header().Set("Content-Type", "application/pdf")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="trust-reconciliation-%s-v%d.pdf"`, so.StatementOn, so.Version))
 		w.Header().Set("Cache-Control", "no-store")
@@ -209,6 +222,10 @@ func (h *Handler) writeSignoffReport(w http.ResponseWriter, r *http.Request, p d
 		}
 		body, so, err := h.Svc.ReportCSV(r.Context(), p, id, section)
 		if err != nil {
+			fail(w, err)
+			return
+		}
+		if err := checkStatementCutoff(r, so.StatementOn); err != nil {
 			fail(w, err)
 			return
 		}

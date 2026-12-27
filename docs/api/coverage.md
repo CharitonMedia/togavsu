@@ -221,6 +221,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | invoices | `POST` | `/api/v1/invoices/{invoice_id}/send` | `sendInvoice` | required:sendInvoice | admin, attorney, staff | invoices:send |
 | invoices | `GET` | `/api/v1/invoices/{invoice_id}/pdf` | `getInvoicePdf` | required:getInvoicePdf | admin, attorney, staff, accountant, client | invoices:read |
 | invoices | `POST` | `/api/v1/invoices/{invoice_id}/void` | `voidInvoice` | required:voidInvoice | admin, attorney, staff | invoices:write |
+| collections, trust-ledger | `GET` | `/api/v1/invoices/{invoice_id}/apply-trust` | `getInvoiceApplyTrust` | required:getInvoiceApplyTrust | admin, attorney, staff, accountant | invoices:read |
 | collections, trust-ledger | `POST` | `/api/v1/invoices/{invoice_id}/apply-trust` | `applyTrustToInvoice` | required:applyTrustToInvoice | admin, attorney, staff | trust:withdraw |
 | invoices, collections | `POST` | `/api/v1/invoices/{invoice_id}/write-off` | `writeOffInvoice` | required:writeOffInvoice | admin, attorney, staff | invoices:write |
 | collections, trust-replenishment | `POST` | `/api/v1/invoices/{invoice_id}/replenishment-requests` | `requestInvoiceReplenishment` | required:requestInvoiceReplenishment | admin, attorney, staff | trust:write |
@@ -340,6 +341,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-assistant | `GET` | `/api/v1/pasu/assistant/runs/{run_id}` | `getPasuAssistantRun` | required:getPasuAssistantRun | admin, attorney, staff | pasu_assistant:read |
 | pasu-assistant | `GET` | `/api/v1/pasu/assistant/runs/{run_id}/stages/{stage_id}/orientation` | `getPasuAssistantOrientation` | required:getPasuAssistantOrientation | admin, attorney, staff | pasu_assistant:read |
 | pasu-assistant | `POST` | `/api/v1/pasu/assistant/stages/{stage_id}/execute` | `executePasuAssistantStage` | required:executePasuAssistantStage | admin, attorney, staff | pasu_assistant:write, pasu_assistant:read, pasu_tasks:read, pasu_tasks:write, files:read, files:write |
+| pasu-assistant | `POST` | `/api/v1/pasu/assistant/stages/{stage_id}/resume` | `resumePasuAssistantStage` | required:resumePasuAssistantStage | admin, attorney, staff | pasu_assistant:write, pasu_assistant:read, pasu_tasks:read, pasu_tasks:write, files:read, files:write |
 | pasu-assistant | `POST` | `/api/v1/pasu/assistant/stages/{stage_id}/review` | `reviewPasuAssistantStage` | required:reviewPasuAssistantStage | admin, attorney, staff | pasu_assistant:write, pasu_tasks:read, pasu_tasks:write |
 | files | `GET` | `/api/v1/files` | `listFile` | required:listFile | admin, attorney, staff, accountant, client | files:read |
 | files, file-uploads | `POST` | `/api/v1/files` | `publishFile` | required:publishFile | admin, attorney, staff, client | files:write |
@@ -629,6 +631,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-bots | `POST` | `/api/v1/pasu/bots/runs/{run_id}/cancel` | `cancelPasuBotRun` | required:cancelPasuBotRun | admin, attorney, staff | pasu_bots:write |
 | pasu-bots | `POST` | `/api/v1/pasu/bots/runs/{run_id}/approve` | `decidePasuBotApproval` | required:decidePasuBotApproval | admin, attorney, staff | pasu_bots:write |
 | pasu-bots | `POST` | `/api/v1/pasu/bots/runs/{run_id}/resume` | `resumePasuBotRun` | required:resumePasuBotRun | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `POST` | `/api/v1/pasu/bots/runs/{run_id}/retry` | `retryPasuBotRun` | required:retryPasuBotRun | admin, attorney, staff | pasu_bots:write |
 | pasu-bots | `GET` | `/api/v1/pasu/bots/icm` | `listPasuBotICM` | required:listPasuBotICM | admin, attorney, staff | pasu_bots:read |
 | pasu-bots | `PUT` | `/api/v1/pasu/bots/icm` | `putPasuBotICM` | required:putPasuBotICM | admin, attorney, staff | pasu_bots:write |
 | pasu-projects | `GET` | `/api/v1/pasu/projects` | `listPasuProjects` | required:listPasuProjects | admin, attorney, staff | pasu_projects:read |
@@ -650,4 +653,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 644.
+Operations: 647.

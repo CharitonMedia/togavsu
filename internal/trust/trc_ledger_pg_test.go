@@ -38,7 +38,9 @@ func TestPGTRC01CheckNumberRules(t *testing.T) {
 	if _, err := e.reg.Set(e.ctx, "firm.time_zone", "America/Chicago", e.admin); err != nil {
 		t.Fatal(err)
 	}
-	e.post(e.staff, e.in(TypeDeposit, 500_00))
+	funded := e.in(TypeDeposit, 500_00)
+	funded.EffectiveOn = "2026-11-28"
+	e.post(e.staff, funded)
 
 	for _, typ := range []string{TypeWithdrawal, TypeRefund} {
 		in := e.in(typ, 10_00)
@@ -159,6 +161,7 @@ func TestPGTRC01DetailsSameTransaction(t *testing.T) {
 // unsealed database relies on InstallPrivileges.
 func TestPGTRC01DetailsAppendOnly(t *testing.T) {
 	e := newEnv(t)
+	e.post(e.staff, e.in(TypeDeposit, 1_00))
 	in := e.in(TypeWithdrawal, 1_00)
 	r := e.post(e.attorney, in)
 	for _, stmt := range []string{
@@ -241,7 +244,9 @@ func TestPGTRC01EntriesBeforeDetails(t *testing.T) {
 // fields; the ledger list, the entry read and both ledger exports show them.
 func TestPGTRC01API(t *testing.T) {
 	e := newEnv(t)
-	e.post(e.staff, e.in(TypeDeposit, 500_00))
+	funded := e.in(TypeDeposit, 500_00)
+	funded.EffectiveOn = "2026-12-01"
+	e.post(e.staff, funded)
 	srv := e.server(t)
 	attorney, accountant := e.as(t, srv, "attorney"), e.as(t, srv, "accountant")
 	body := map[string]any{"trust_account_id": e.account, "client_id": e.clientID, "matter_id": e.matter.ID, "entry_type": "withdrawal",
@@ -295,6 +300,7 @@ func TestPGTRC01NoNumbersLeak(t *testing.T) {
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(prev) })
 	e.sinkFail = true // a balance sink failure logs; the line must not carry the number
+	e.post(e.staff, e.in(TypeDeposit, 1_00))
 	in := e.in(TypeWithdrawal, 1_00)
 	in.CheckNumber = "CHK-551177"
 	e.post(e.attorney, in)
@@ -449,7 +455,9 @@ func TestPGTRC01Forms(t *testing.T) {
 	if _, err := e.reg.Set(e.ctx, "firm.time_zone", "America/Chicago", e.admin); err != nil {
 		t.Fatal(err)
 	}
-	e.post(e.staff, e.in(TypeDeposit, 500_00))
+	funded := e.in(TypeDeposit, 500_00)
+	funded.EffectiveOn = "2026-11-29"
+	e.post(e.staff, funded)
 	srv := e.server(t)
 	attorney := e.as(t, srv, "attorney")
 
@@ -476,9 +484,15 @@ func TestPGTRC01Forms(t *testing.T) {
 		if page == "/trust/ledger" {
 			set["matter_id"] = string(e.matter.ID)
 		}
-		code, _, h := attorney.do("POST", "/trust/ledger", fill(t, fields, set))
-		if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "error=Type+the+check+number") {
-			t.Fatalf("%s without a number: %d %v", page, code, h)
+		code, body, h := attorney.do("POST", "/trust/ledger", fill(t, fields, set))
+		if code != http.StatusOK {
+			t.Fatalf("%s without a number: %d %s %v", page, code, body, h)
+		}
+		if !strings.Contains(string(body), "Type the check number") {
+			t.Fatalf("%s without a number: %d %s %v", page, code, body, h)
+		}
+		if !strings.Contains(string(body), "12.50") || !strings.Contains(string(body), "Recording fee") {
+			t.Fatalf("%s discarded the refused withdrawal draft: %s", page, body)
 		}
 		set["check_number"], set["effective_on"] = "4410", "2026-11-29"
 		code, _, h = attorney.do("POST", "/trust/ledger", fill(t, fields, set))

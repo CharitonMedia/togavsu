@@ -137,8 +137,8 @@ func TestDocumentPagesArrangeAndNamedSetups(t *testing.T) {
 }
 
 // A client-only user still opens their own matter's Files tab, with the layout store
-// wired: they get the page's standard arrangement and no setup controls, and cannot
-// change a document page's layout.
+// wired: they get the page's standard arrangement without the staff Upload panel
+// and no setup controls, and cannot change a document page's layout.
 func TestDocumentPagesClientGetsStandardArrangement(t *testing.T) {
 	e := newEnv(t)
 	id, _, clientID := e.matter("Estate of Ashby", nil)
@@ -147,8 +147,8 @@ func TestDocumentPagesClientGetsStandardArrangement(t *testing.T) {
 	path := "/practice/matters/" + id + "/files"
 	for _, p := range []string{path, path + "?edit=1"} {
 		page := cl.must(http.StatusOK, "GET", p, nil).body
-		has(t, page, `data-panel="upload"`, `data-panel="folders"`, `data-panel="files"`, `class="matter-grid one"`)
-		lacks(t, page, `id="page-setups"`, `class="panel-ops"`, `id="hidden-panels"`, `id="customize-hint"`)
+		has(t, page, `data-panel="folders"`, `data-panel="files"`, `class="matter-grid one"`)
+		lacks(t, page, `data-panel="upload"`, `id="pick"`, `id="upload"`, `id="page-setups"`, `class="panel-ops"`, `id="hidden-panels"`, `id="customize-hint"`)
 	}
 	if r := cl.do("POST", "/pages/matter-files/panels/upload/hide", url.Values{"csrf": {cl.csrf}, "back": {path}}); r.code != http.StatusNotFound {
 		t.Fatalf("client changed the files layout: %d", r.code)

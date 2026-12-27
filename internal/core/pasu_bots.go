@@ -43,6 +43,7 @@ func (a *App) pasuBotRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/pasu/bots/runs/{run_id}/cancel", a.pasuBotRunCancel)
 	m.HandleFunc("POST /api/v1/pasu/bots/runs/{run_id}/approve", a.pasuBotRunApprove)
 	m.HandleFunc("POST /api/v1/pasu/bots/runs/{run_id}/resume", a.pasuBotRunResume)
+	m.HandleFunc("POST /api/v1/pasu/bots/runs/{run_id}/retry", a.pasuBotRunRetry)
 	m.HandleFunc("GET /api/v1/pasu/bots/icm", a.pasuBotICMList)
 	m.HandleFunc("PUT /api/v1/pasu/bots/icm", a.pasuBotICMPut)
 	m.HandleFunc("GET /api/v1/pasu/bots/{bot_id}", a.pasuBotGet)
@@ -104,6 +105,10 @@ type pasuBotView struct {
 	DefaultEffort             string                `json:"default_effort,omitempty"`
 	AllowedTools              []string              `json:"allowed_tools"`
 	AllowedScopes             []string              `json:"allowed_scopes"`
+	EffectiveTools            []string              `json:"effective_tools"`
+	EffectiveScopes           []string              `json:"effective_scopes"`
+	EffectiveReadNamespaces   []string              `json:"effective_read_namespaces"`
+	EffectiveWriteNamespaces  []string              `json:"effective_write_namespaces"`
 	BackgroundGrant           bool                  `json:"background_grant"`
 	MaxTokens                 int                   `json:"max_tokens"`
 	MaxRunSeconds             int                   `json:"max_run_seconds"`
@@ -140,6 +145,10 @@ func (a *App) pasuBotViewOf(ctx context.Context, p domain.Principal, rows *pasuB
 		DefaultEffort:             rec.DefaultEffort,
 		AllowedTools:              tools,
 		AllowedScopes:             scopes,
+		EffectiveTools:            []string{},
+		EffectiveScopes:           []string{},
+		EffectiveReadNamespaces:   []string{},
+		EffectiveWriteNamespaces:  []string{},
 		BackgroundGrant:           rec.BackgroundGrant,
 		MaxTokens:                 rec.MaxTokens,
 		MaxRunSeconds:             rec.MaxRunSeconds,
@@ -148,6 +157,11 @@ func (a *App) pasuBotViewOf(ctx context.Context, p domain.Principal, rows *pasuB
 	}
 	if rec.ArchivedAt > int64(none) {
 		v.ArchivedAt = domain.FormatUTC(time.UnixMicro(rec.ArchivedAt))
+	}
+	if pol, pErr := rows.getPolicy(ctx); pErr == nil {
+		v.EffectiveReadNamespaces, v.EffectiveWriteNamespaces = a.pasuBotEffectiveNamespaces(ctx, p, rec, pol)
+		v.EffectiveTools = pasuBotCallerEffectiveTools(rec, pol, v.EffectiveReadNamespaces, v.EffectiveWriteNamespaces)
+		v.EffectiveScopes = pasuBotEffectiveScopes(rec, pol)
 	}
 	if includeSelection {
 		sel := pasuBotPickerSelection{
@@ -234,6 +248,10 @@ func (a *App) pasuBotSelectionBlocked(ctx context.Context, p domain.Principal, c
 }
 
 func (a *App) pasuBotVisible(p domain.Principal, rec pasuBotRecord) bool {
+	return pasuBotIndexVisible(p, pasuBotIndexEntry{Kind: rec.Kind, OwnerID: rec.OwnerID, Published: rec.Published})
+}
+
+func pasuBotIndexVisible(p domain.Principal, rec pasuBotIndexEntry) bool {
 	if rec.Kind == "personal" {
 		return rec.OwnerID == p.UserID
 	}
@@ -244,6 +262,78 @@ func (a *App) pasuBotVisible(p domain.Principal, rec pasuBotRecord) bool {
 		return rec.Published
 	}
 	return false
+}
+
+func pasuBotEffectiveTools(bot pasuBotRecord, pol pasuBotPolicy) []string {
+	out := pasuBotIntersect(bot.AllowedTools, pol.AllowedTools)
+	if out == nil {
+		return []string{}
+	}
+	return out
+}
+
+// pasuBotCallerEffectiveTools keeps grant/policy tools that this caller can
+// actually use. icm.write is omitted when the caller has no write namespace,
+// and icm.read is omitted when the caller has no read namespace.
+func pasuBotCallerEffectiveTools(bot pasuBotRecord, pol pasuBotPolicy, read, write []string) []string {
+	tools := pasuBotEffectiveTools(bot, pol)
+	out := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		if tool == "icm.write" && len(write) == 0 {
+			continue
+		}
+		if tool == "icm.read" && len(read) == 0 {
+			continue
+		}
+		out = append(out, tool)
+	}
+	return out
+}
+
+func pasuBotEffectiveScopes(bot pasuBotRecord, pol pasuBotPolicy) []string {
+	out := pasuBotIntersect(bot.AllowedScopes, pol.AllowedScopes)
+	if out == nil {
+		return []string{}
+	}
+	return out
+}
+
+// pasuBotEffectiveNamespaces reports the ICM namespaces this caller can read or
+// write through the bot after intersecting bot grants, firm policy, and live
+// caller permission. Write still requires a later human approval.
+func (a *App) pasuBotEffectiveNamespaces(ctx context.Context, p domain.Principal, bot pasuBotRecord, pol pasuBotPolicy) (read, write []string) {
+	read = []string{}
+	write = []string{}
+	effTools := pasuBotEffectiveTools(bot, pol)
+	effScopes := pasuBotEffectiveScopes(bot, pol)
+	if slices.Contains(effTools, "icm.read") {
+		firmRead := slices.Contains(effScopes, "firm") || (bot.Kind == "personal" && slices.Contains(pol.AllowedScopes, "firm"))
+		if firmRead {
+			read = append(read, "firm")
+		}
+		if slices.Contains(effScopes, "user") {
+			read = append(read, "user")
+		}
+		if slices.Contains(effScopes, "matter") {
+			read = append(read, "matter")
+		}
+		read = append(read, "run")
+	}
+	if slices.Contains(effTools, "icm.write") {
+		for _, ns := range []string{"user", "matter", "firm"} {
+			if !slices.Contains(effScopes, ns) {
+				continue
+			}
+			if ns == "matter" {
+				write = append(write, ns)
+				continue
+			}
+			if _, err := a.pasuBotICMScope(ctx, p, ns, "", true); err == nil {
+				write = append(write, ns)
+			}
+		}
+	}
+	return read, write
 }
 
 func (a *App) pasuBotCanEdit(p domain.Principal, rec pasuBotRecord) bool {
@@ -1061,6 +1151,10 @@ func (a *App) pasuBotRuntimeGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if _, err := rows.ensureDefaultPersonal(r.Context(), p.UserID, pol); err != nil {
+		writeErr(w, err)
+		return
+	}
 	bots, err := rows.getIndex(r.Context())
 	if err != nil {
 		writeErr(w, err)
@@ -1071,16 +1165,36 @@ func (a *App) pasuBotRuntimeGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	activeBots, archivedBots := none, none
+	firmLive, visibleTotal := none, none
+	activeBots, disabledBots, archivedBots, publishedBots := none, none, none, none
 	for _, b := range bots {
+		if !b.Archived {
+			firmLive++
+		}
+		if !pasuBotIndexVisible(p, b) {
+			continue
+		}
+		visibleTotal++
 		if b.Archived {
 			archivedBots++
+			continue
+		}
+		if !b.Enabled {
+			disabledBots++
 		} else {
 			activeBots++
+		}
+		if b.Kind == "firm" && b.Published {
+			publishedBots++
 		}
 	}
 	activeRuns, queuedRuns, awaitingApproval := none, none, none
 	for _, run := range runs {
+		if !a.pasuBotRunVisible(r.Context(), p, pasuBotRunRecord{
+			ActorID: run.ActorID, BotKind: run.BotKind, MatterID: run.MatterID,
+		}) {
+			continue
+		}
 		switch run.State {
 		case "running":
 			activeRuns++
@@ -1091,12 +1205,14 @@ func (a *App) pasuBotRuntimeGet(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	heapBytes, sysBytes, goroutines := a.pasuBotMemoryMetrics()
-	warnings := a.pasuBotWarnings(pol, activeBots)
+	warnings := a.pasuBotWarnings(pol, firmLive)
 	pasuResult(w, map[string]any{
 		"policy": pol,
 		"counts": map[string]any{
-			"total_bots":        len(bots),
+			"total_bots":        visibleTotal,
 			"active_bots":       activeBots,
+			"disabled_bots":     disabledBots,
+			"published_bots":    publishedBots,
 			"archived_bots":     archivedBots,
 			"active_runs":       activeRuns,
 			"queued_runs":       queuedRuns,

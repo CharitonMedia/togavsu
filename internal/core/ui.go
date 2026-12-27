@@ -194,9 +194,13 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 			}
 			return aiCallPanel(r, p, app.ext.Modules, app.Settings)
 		}
+		dh.EffectiveStages = func(r *http.Request, p domain.Principal) (any, error) {
+			return effectiveStagePanel(r, p, app.Settings)
+		}
 		// Banners are wired in WireStaffBanners after openModules (Modules is nil here).
 	}
 	dh.Audit = app.auditPanel
+	dh.AdminNotice = app.adminTabNotice
 	u.dashH = dh
 	u.dash = dh.Routes()
 	u.shell = dh.Frame
@@ -204,7 +208,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	if err := u.loadScopes(); err != nil {
 		return nil, err
 	}
-	u.inner = u.route(app.setupGate(app.passwordChangeGate(app.mux)))
+	u.inner = u.route(app.setupGate(app.passwordChangeGate(app.clientStaffScreenGate(app.mux))))
 	return u, nil
 }
 

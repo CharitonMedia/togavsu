@@ -36,7 +36,7 @@ if outside:
 if re.search(r'^\s*build:', text, re.M):
     refuse('compose.yaml still builds images; package the rendered release compose')
 paths = sorted({s[2:] for s in sources} | {'deploy/release/cosign.pub', 'deploy/release/module-key.pub'})
-optional = ['deploy/trust/trust-local-certificate.ps1', 'deploy/trust/trust-local-certificate.sh', 'deploy/upgrade/recompose-core.sh']
+optional = ['deploy/trust/trust-local-certificate.ps1', 'deploy/trust/trust-local-certificate.sh', 'deploy/upgrade/recompose-core.sh', 'deploy/install/preflight.py', 'deploy/install/preflight.sh', 'deploy/install/preflight.ps1']
 
 def git(*args):
     return subprocess.run(['git', *args], check=True, capture_output=True).stdout

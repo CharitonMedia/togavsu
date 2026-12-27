@@ -46,6 +46,11 @@ type Handler struct {
 	// by admin.html under .AICalls); the core's module runtime checks the admin role, as
 	// GET /api/v1/ai/calls does. Nil shows the tab's settings only.
 	AICalls func(r *http.Request, p domain.Principal) (any, error)
+	// AdminNotice is a read-only status line for an admin tab, such as MFA policy or
+	// password-reset mail. Nil hides the line.
+	AdminNotice func(ctx context.Context, tab string) string
+	// EffectiveStages returns Doc Tender's resolved stage models for the AI tab.
+	EffectiveStages func(r *http.Request, p domain.Principal) (any, error)
 	// Idem runs one write once per caller, operation and Idempotency-Key, replaying the
 	// stored JSON as json.RawMessage and refusing a reused key whose body changed.
 	// The core sets it to its stored-response table. Nil runs each write directly.

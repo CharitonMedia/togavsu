@@ -1,0 +1,19 @@
+{
+  "objective": "Review the synthetic inventory and propose the follow-up meeting.",
+  "title": "Draft then schedule",
+  "stages": [
+    {
+      "kind": "draft",
+      "title": "Draft",
+      "instructions": "Draft the requested office work from the supplied description.",
+      "output_name": "assistant-draft.md"
+    },
+    {
+      "kind": "scheduling_proposal",
+      "title": "Schedule",
+      "instructions": "Propose the follow-up schedule after the draft.",
+      "output_name": "assistant-schedule.md",
+      "depends_on": [1]
+    }
+  ]
+}

@@ -180,6 +180,10 @@ func (a accountsTrust) Accounts(context.Context, domain.Principal) ([]TrustAccou
 	return a.list, nil
 }
 
+func (a accountsTrust) AllAccounts(context.Context, domain.Principal) ([]TrustAccount, error) {
+	return a.list, nil
+}
+
 func TestApplyFlatFeeAccountPicker(t *testing.T) {
 	f := newFx(t)
 	spare := f.id()

@@ -160,16 +160,31 @@ func (s *Service) runFile(ctx context.Context, j Job) error {
 			return err
 		}
 		if kept != nil {
-			if err := s.publish(ctx, w, c, kept, nil); err != nil {
+			skipCat, skipWhy := s.skipCategorize(w)
+			var catU *Unit
+			if skipCat {
+				if err := s.markCategorizeSkipped(ctx, j, byName, skipWhy, len(specs)+one); err != nil {
+					return err
+				}
+				catU = byName["categorize"]
+				if fileHasCategory(w) {
+					if err := s.autoResolve(ctx, j.FileID, "category_failed", skipWhy); err != nil {
+						return err
+					}
+				}
+			}
+			if err := s.publish(ctx, w, c, kept, catU); err != nil {
 				return err
 			}
 			return s.deriveFresh(ctx, w)
 		}
 	}
-	// Steps 3 and 4.
-	stepUnits := []unitSpec{s.labelUnit(w, c), s.categorizeUnit(w, c)}
-	if w.edit {
-		stepUnits = stepUnits[:one]
+	// Steps 3 and 4. A category a person locked, or an edit that keeps the earlier
+	// category, skips categorizing. That stage is stored as skipped, never passed.
+	skipCat, skipWhy := s.skipCategorize(w)
+	stepUnits := []unitSpec{s.labelUnit(w, c)}
+	if !skipCat {
+		stepUnits = append(stepUnits, s.categorizeUnit(w, c))
 	}
 	for k, sp := range stepUnits {
 		if byName[sp.Name] == nil {
@@ -184,6 +199,16 @@ func (s *Service) runFile(ctx context.Context, j Job) error {
 				if all[x].Name == sp.Name {
 					byName[sp.Name] = &all[x]
 				}
+			}
+		}
+	}
+	if skipCat {
+		if err := s.markCategorizeSkipped(ctx, j, byName, skipWhy, len(specs)+one); err != nil {
+			return err
+		}
+		if fileHasCategory(w) {
+			if err := s.autoResolve(ctx, j.FileID, "category_failed", skipWhy); err != nil {
+				return err
 			}
 		}
 	}
@@ -395,7 +420,7 @@ func markdownCopy(name string, v files.VersionView, c *content, label, cat *Unit
 	}
 	for _, u := range []*Unit{label, cat} {
 		if u != nil {
-			fmt.Fprintf(&b, "  - %s: %s (%s)\n", u.Name, u.CheckResult, u.Status)
+			fmt.Fprintf(&b, "  - %s: %s (%s)\n", u.Name, u.CheckResult, stageStatusLabel(u.Status))
 		}
 	}
 	if len(c.Unresolved) > zero {
@@ -469,8 +494,12 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 	}
 	ext := extOf(w.file.Name)
 	proposed := ""
+	nameCategory := cat.Answer.Category
+	if nameCategory == "" && fileHasCategory(w) {
+		nameCategory = *w.file.CategoryID
+	}
 	if labelOK {
-		proposed, err = renderName(pattern, nameParts{Matter: w.matter, WhatItIs: l.WhatItIs, DocDate: l.DocDate, Received: received, Category: cat.Answer.Category, Ext: ext})
+		proposed, err = renderName(pattern, nameParts{Matter: w.matter, WhatItIs: l.WhatItIs, DocDate: l.DocDate, Received: received, Category: nameCategory, Ext: ext})
 		if err != nil {
 			return err
 		}
@@ -540,6 +569,8 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 			if contains(w.file.LockedFields, "category") {
 				how = "person"
 			}
+		} else if contains(w.file.LockedFields, "category") && w.file.CategoryID != nil {
+			resultCat, how = *w.file.CategoryID, "person"
 		}
 		var applied files.TenderResult
 		if upd != (files.TenderUpdate{}) {
@@ -597,6 +628,51 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 		return err
 	}
 	return s.autoResolve(ctx, j.FileID, "provider_down", "the file was published")
+}
+
+// fileHasCategory reports that the file already carries a category a person or an
+// earlier pass set. A skipped categorize stage may close category_failed only then.
+func fileHasCategory(w *work) bool {
+	return w.file.CategoryID != nil && *w.file.CategoryID != ""
+}
+
+// skipCategorize reports a category stage Doc Tender will not run: a person locked
+// the category, or an edit keeps the earlier category. The stage is skipped, not passed.
+func (s *Service) skipCategorize(w *work) (bool, string) {
+	if contains(w.file.LockedFields, "category") {
+		return true, "category was set by staff"
+	}
+	if w.edit {
+		return true, "an edit keeps the earlier category"
+	}
+	return false, ""
+}
+
+// markCategorizeSkipped stores the categorize stage as skipped, including on a retry
+// where a failed categorize unit is already on the job.
+func (s *Service) markCategorizeSkipped(ctx context.Context, j Job, byName map[string]*Unit, why string, ordinal int) error {
+	if u := byName["categorize"]; u != nil {
+		if u.Status == unitSkipped {
+			return nil
+		}
+		u.Status, u.Method, u.CheckMethod, u.CheckResult = unitSkipped, "skipped", "skipped", why
+		u.LastError, u.Attempts, u.FinishedAt = "", zero, s.now()
+		return s.saveUnit(ctx, *u)
+	}
+	preset := &Unit{Status: unitSkipped, Method: "skipped", CheckMethod: "skipped", CheckResult: why, FinishedAt: s.now()}
+	if err := s.insertUnit(ctx, j.ID, "categorize", ordinal, preset); err != nil {
+		return err
+	}
+	all, err := s.units(ctx, j.ID)
+	if err != nil {
+		return err
+	}
+	for x := range all {
+		if all[x].Name == "categorize" {
+			byName["categorize"] = &all[x]
+		}
+	}
+	return nil
 }
 
 // decidedBefore says whether an earlier result for the file already published its

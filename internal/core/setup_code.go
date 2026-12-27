@@ -308,7 +308,11 @@ func PrintSetupLink(ctx context.Context, dsn string, key []byte, domain string, 
 			return err
 		}
 	}
-	if net.ParseIP(domain) != nil && strings.Contains(domain, ":") {
+	if host, port, err := net.SplitHostPort(domain); err == nil {
+		if ip := net.ParseIP(host); ip != nil && strings.Contains(host, ":") {
+			domain = net.JoinHostPort(host, port)
+		}
+	} else if net.ParseIP(domain) != nil && strings.Contains(domain, ":") {
 		domain = "[" + domain + "]"
 	}
 	address := url.URL{Scheme: "https", Host: domain, Path: "/setup", RawQuery: url.Values{"code": {code}}.Encode()}

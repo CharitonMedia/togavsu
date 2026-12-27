@@ -891,37 +891,43 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		if rowsErr != nil {
 			return
 		}
-		_, _ = rows.mutate(fin, p.UserID, convID, func(c *pasuChatRecord) ([]domain.ID, error) {
-			for i := range c.Messages {
-				if c.Messages[i].ID == assistantID {
-					if c.Messages[i].State == "cancelled" {
-						// Cancel already settled the state; attach the attempted
-						// provider and privacy marker without altering cancelled state.
-						if provider == "" && marker == "" {
+		settle := func() error {
+			_, settleErr := rows.mutate(fin, p.UserID, convID, func(c *pasuChatRecord) ([]domain.ID, error) {
+				for i := range c.Messages {
+					if c.Messages[i].ID == assistantID {
+						if c.Messages[i].State == "cancelled" {
+							// Cancel already settled the state; attach the attempted
+							// provider and privacy marker without altering cancelled state.
+							if provider == "" && marker == "" {
+								return nil, errPasuChatSkip
+							}
+							if c.Messages[i].Provider == "" {
+								c.Messages[i].Provider = provider
+							}
+							if c.Messages[i].Marker == "" {
+								c.Messages[i].Marker = marker
+							}
+							return nil, nil
+						}
+						if c.Messages[i].State != "pending" {
 							return nil, errPasuChatSkip
 						}
-						if c.Messages[i].Provider == "" {
-							c.Messages[i].Provider = provider
-						}
-						if c.Messages[i].Marker == "" {
-							c.Messages[i].Marker = marker
-						}
+						c.Messages[i].State = state
+						c.Messages[i].Body = body
+						c.Messages[i].Provider = provider
+						c.Messages[i].Marker = marker
+						c.Messages[i].ProjectManifest = projectManifest
+						c.Messages[i].UpdatedAt = domain.UnixMicroUTC(a.now())
 						return nil, nil
 					}
-					if c.Messages[i].State != "pending" {
-						return nil, errPasuChatSkip
-					}
-					c.Messages[i].State = state
-					c.Messages[i].Body = body
-					c.Messages[i].Provider = provider
-					c.Messages[i].Marker = marker
-					c.Messages[i].ProjectManifest = projectManifest
-					c.Messages[i].UpdatedAt = domain.UnixMicroUTC(a.now())
-					return nil, nil
 				}
-			}
-			return nil, errPasuChatSkip
-		})
+				return nil, errPasuChatSkip
+			})
+			return settleErr
+		}
+		if settle() != nil {
+			_ = settle()
+		}
 	}()
 }
 

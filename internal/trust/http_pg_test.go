@@ -100,19 +100,24 @@ func TestPGHTTPContractRoutes(t *testing.T) {
 		t.Fatalf("accountant withdrawal %d %s", code, body)
 	}
 	code, body, _ = attorney.do("POST", "/api/v1/trust-ledger", e.in(TypeWithdrawal, 7500))
-	if code != http.StatusCreated {
+	if code != http.StatusConflict {
 		t.Fatalf("below zero %d %s", code, body)
+	}
+	code, body, _ = attorney.do("POST", "/api/v1/trust-ledger", e.in(TypeWithdrawal, 2500))
+	if code != http.StatusCreated {
+		t.Fatalf("available withdrawal %d %s", code, body)
 	}
 	var wd struct {
 		Entry    map[string]any `json:"entry"`
 		Balances Balances       `json:"balances"`
 		Flags    []map[string]any
 	}
-	if err := json.Unmarshal(body, &wd); err != nil || wd.Balances.MatterCents != -2500 || len(wd.Flags) != 3 || wd.Entry["amount_cents"].(float64) != 7500 {
-		t.Fatalf("below zero body %s", body)
+	if err := json.Unmarshal(body, &wd); err != nil || wd.Balances.MatterCents != 2500 || len(wd.Flags) != 0 || wd.Entry["amount_cents"].(float64) != 2500 {
+		t.Fatalf("withdrawal body %s", body)
 	}
-	if wd.Flags[0]["scope"] != "matter" || wd.Flags[0]["status"] != "open" || wd.Flags[0]["resolved_at"] != nil {
-		t.Fatalf("flag json %v", wd.Flags[0])
+	flags := e.restoreBelowZero(e.matter.ID, -5000)
+	if len(flags) != 3 || flags[0].Scope != ScopeMatter || flags[0].Status != "open" || flags[0].ResolvedAt != nil {
+		t.Fatalf("flag json %+v", flags)
 	}
 	// No route edits or deletes a ledger row.
 	id := wd.Entry["id"].(string)
@@ -121,7 +126,7 @@ func TestPGHTTPContractRoutes(t *testing.T) {
 			t.Fatalf("%s ledger row: %d", m, code)
 		}
 	}
-	if code, _, _ := attorney.do("DELETE", "/api/v1/trust-flags/"+wd.Flags[0]["id"].(string), nil); code != http.StatusMethodNotAllowed {
+	if code, _, _ := attorney.do("DELETE", "/api/v1/trust-flags/"+string(flags[0].ID), nil); code != http.StatusMethodNotAllowed {
 		t.Fatalf("delete flag: %d", code)
 	}
 	// Unknown fields are rejected, as the contract's additionalProperties false says.
@@ -148,7 +153,7 @@ func TestPGHTTPContractRoutes(t *testing.T) {
 		t.Fatalf("accountant list %d %s", code, body)
 	}
 	code, body, _ = accountant.do("GET", "/api/v1/trust-ledger?cursor="+*page.Page.NextCursor, nil)
-	if err := json.Unmarshal(body, &page); code != 200 || err != nil || len(page.Data) != 1 || page.Page.NextCursor != nil {
+	if err := json.Unmarshal(body, &page); code != 200 || err != nil || len(page.Data) != 2 || page.Page.NextCursor != nil {
 		t.Fatalf("second page %d %s", code, body)
 	}
 	if code, _, _ := accountant.do("GET", "/api/v1/trust-ledger?limit=201", nil); code != http.StatusBadRequest {
@@ -164,12 +169,12 @@ func TestPGHTTPContractRoutes(t *testing.T) {
 	}
 	bal := int64(0)
 	for path, in := range map[string]any{
-		"/api/v1/trust-ledger":                                           e.in(TypeDeposit, 1),
-		"/api/v1/trust-ledger:bulk":                                      map[string]any{"items": []PostInput{e.in(TypeDeposit, 1)}},
-		"/api/v1/trust-ledger/" + id + "/reversals":                      map[string]string{"reason": "x"},
-		"/api/v1/trust-reconciliations":                                  ReconcileInput{TrustAccountID: e.account, StatementOn: "2026-10-31", StatementBalanceCents: &bal},
-		"/api/v1/trust-accounts":                                         AccountInput{Bank: "B", Name: "N", LastFour: "1234"},
-		"/api/v1/trust-flags/" + wd.Flags[1]["id"].(string) + "/resolve": map[string]string{"note": "x"},
+		"/api/v1/trust-ledger":                                    e.in(TypeDeposit, 1),
+		"/api/v1/trust-ledger:bulk":                               map[string]any{"items": []PostInput{e.in(TypeDeposit, 1)}},
+		"/api/v1/trust-ledger/" + id + "/reversals":               map[string]string{"reason": "x"},
+		"/api/v1/trust-reconciliations":                           ReconcileInput{TrustAccountID: e.account, StatementOn: "2026-10-31", StatementBalanceCents: &bal},
+		"/api/v1/trust-accounts":                                  AccountInput{Bank: "B", Name: "N", LastFour: "1234"},
+		"/api/v1/trust-flags/" + string(flags[1].ID) + "/resolve": map[string]string{"note": "x"},
 	} {
 		if code, body, _ := accountant.do("POST", path, in); code != http.StatusForbidden {
 			t.Fatalf("accountant POST %s: %d %s", path, code, body)
@@ -229,14 +234,19 @@ func TestPGPagesAndForms(t *testing.T) {
 	if _, body, _ = attorney.do("GET", "/trust/matters/"+string(fee.ID), nil); !strings.Contains(string(body), ">Collected<") {
 		t.Fatalf("not collected: %s", body)
 	}
-	// Below zero from the form: posts with the warning.
+	// Below zero from the form: refused, the ledger stays put, and the draft stays on the page.
 	form.Set("entry_type", "withdrawal")
 	form.Set("amount", "10.00")
 	form.Set("check_number", "2001") // a withdrawal by check needs its number (TRC-01)
-	code, _, h = attorney.do("POST", "/trust/ledger", form)
-	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "below+zero") {
-		t.Fatalf("below zero form %d %v", code, h)
+	before := e.count("trust_ledger")
+	code, body, h = attorney.do("POST", "/trust/ledger", form)
+	if code != http.StatusOK || !strings.Contains(string(body), "available in trust") || !strings.Contains(string(body), "10.00") {
+		t.Fatalf("below zero form %d %s %v", code, body, h)
 	}
+	if e.count("trust_ledger") != before {
+		t.Fatalf("refused overdraft wrote %d ledger rows", e.count("trust_ledger")-before)
+	}
+	e.restoreBelowZero(fee.ID, -1000)
 	code, _, h = attorney.do("POST", "/trust/reconciliation", url.Values{"trust_account_id": {string(e.account)}, "statement_on": {e.svc.now().Format("2006-01-02")}, "statement_balance": {"0.00"}})
 	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "Difference") || !strings.Contains(h.Get("Location"), "10.00") {
 		t.Fatalf("reconcile form %d %v", code, h)

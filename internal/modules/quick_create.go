@@ -9,20 +9,26 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-func quickAllowed(p domain.Principal, link Link) bool {
+// staffLinkAllowed reports whether p may open a role-gated module entry (a
+// quick-create item or a widget): a signed-in staff-portal user, and one of the
+// entry's roles when it names any. The dashboard hides such entries from a role
+// they don't name; the page that opens them refuses the same way.
+func staffLinkAllowed(p domain.Principal, roles []domain.Role) bool {
 	if p.UserID.IsZero() || (!p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAccountant)) {
 		return false
 	}
-	if len(link.Roles) == 0 {
+	if len(roles) == 0 {
 		return true
 	}
-	for _, role := range link.Roles {
+	for _, role := range roles {
 		if p.HasRole(role) {
 			return true
 		}
 	}
 	return false
 }
+
+func quickAllowed(p domain.Principal, link Link) bool { return staffLinkAllowed(p, link.Roles) }
 
 // QuickCreates reads current module state so disable and permission changes take
 // effect on the next shell request.
@@ -46,9 +52,14 @@ func (s *Service) QuickCreates(ctx context.Context, p domain.Principal) []dashbo
 	return out
 }
 func (h *Handler) quickPage(w http.ResponseWriter, r *http.Request, c Caller) {
-	in, err := h.Svc.Installed(r.Context(), r.PathValue("module_id"))
+	if ClientOnly(c.Principal) {
+		writeErr(w, domain.NotFound("page"))
+		return
+	}
+	id := r.PathValue("module_id")
+	in, err := h.Svc.Installed(r.Context(), id)
 	if err != nil || !in.Enabled {
-		writeErr(w, domain.NotFound("module"))
+		writeScreenRefusal(w, r, c.Principal, screenModule, id, domain.NotFound("module"))
 		return
 	}
 	for _, link := range in.Manifest.QuickCreate {
@@ -56,16 +67,16 @@ func (h *Handler) quickPage(w http.ResponseWriter, r *http.Request, c Caller) {
 			continue
 		}
 		if !quickAllowed(c.Principal, link) {
-			writeErr(w, domain.Forbidden("this role cannot open this page"))
+			writeScreenRefusal(w, r, c.Principal, screenPermission, id, domain.Forbidden("this role cannot open this page"))
 			return
 		}
 		token, err := h.Svc.IssueContext(r.Context(), c.Principal, in.ID, "")
 		if err != nil {
-			writeErr(w, err)
+			writeScreenRefusal(w, r, c.Principal, screenErrKind(err), in.ID, err)
 			return
 		}
 		writeFrame(w, r, true, link.Title, FramePath(in.ID, link.Path, token.Token, url.Values{}), in.ID)
 		return
 	}
-	writeErr(w, domain.NotFound("quick create"))
+	writeScreenRefusal(w, r, c.Principal, screenNotFound, id, domain.NotFound("quick create"))
 }

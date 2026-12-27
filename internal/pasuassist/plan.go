@@ -140,6 +140,327 @@ func planKinds(objective string) []StageKind {
 	return kinds
 }
 
+// ordinaryObjective reports whether an objective is a multi-word office
+// request. Greetings and conversational small talk such as "hello",
+// "hello there", "how are you" or "nice to meet you" stay unmatched so the
+// caller can pin an input or supply stages. Action verbs such as "do" stay
+// in the request, so concise work like "Do payroll" still counts.
+func ordinaryObjective(objective string) bool {
+	tokens := peelGreetingTokens(objectiveTokens(objective))
+	if greetingOnlyTokens(tokens) {
+		return false
+	}
+	return len(tokens) >= domain.PasuAssistantOrdinaryObjectiveMinWords
+}
+
+func objectiveTokens(objective string) []string {
+	text := strings.Map(func(r rune) rune {
+		switch r {
+		case '\u2018', '\u2019', '`':
+			return '\''
+		default:
+			return r
+		}
+	}, strings.ToLower(objective))
+	fields := strings.Fields(text)
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		tok := strings.TrimFunc(field, func(r rune) bool {
+			return unicode.IsPunct(r) || unicode.IsSpace(r)
+		})
+		if tok == "" {
+			continue
+		}
+		if expanded, ok := contractionTokens(tok); ok {
+			out = append(out, expanded...)
+			continue
+		}
+		tok = strings.ReplaceAll(tok, "'", "")
+		if tok == "" {
+			continue
+		}
+		if expanded, ok := contractionTokens(tok); ok {
+			out = append(out, expanded...)
+			continue
+		}
+		out = append(out, tok)
+	}
+	return out
+}
+
+func contractionTokens(tok string) ([]string, bool) {
+	switch tok {
+	case "what's", "whats":
+		return []string{"what", "is"}, true
+	case "how's", "hows":
+		return []string{"how", "is"}, true
+	case "it's":
+		return []string{"it", "is"}, true
+	case "that's":
+		return []string{"that", "is"}, true
+	case "there's":
+		return []string{"there", "is"}, true
+	case "here's":
+		return []string{"here", "is"}, true
+	case "who's":
+		return []string{"who", "is"}, true
+	case "i'm":
+		return []string{"i", "am"}, true
+	case "you're":
+		return []string{"you", "are"}, true
+	case "we're":
+		return []string{"we", "are"}, true
+	case "they're":
+		return []string{"they", "are"}, true
+	case "i've":
+		return []string{"i", "have"}, true
+	case "you've":
+		return []string{"you", "have"}, true
+	case "we've":
+		return []string{"we", "have"}, true
+	case "they've":
+		return []string{"they", "have"}, true
+	case "i'll":
+		return []string{"i", "will"}, true
+	case "you'll":
+		return []string{"you", "will"}, true
+	case "we'll":
+		return []string{"we", "will"}, true
+	case "they'll":
+		return []string{"they", "will"}, true
+	case "i'd":
+		return []string{"i", "would"}, true
+	case "you'd":
+		return []string{"you", "would"}, true
+	case "don't":
+		return []string{"do", "not"}, true
+	case "can't", "cannot":
+		return []string{"can", "not"}, true
+	case "won't":
+		return []string{"will", "not"}, true
+	case "isn't":
+		return []string{"is", "not"}, true
+	case "aren't":
+		return []string{"are", "not"}, true
+	case "wasn't":
+		return []string{"was", "not"}, true
+	case "weren't":
+		return []string{"were", "not"}, true
+	case "hasn't":
+		return []string{"has", "not"}, true
+	case "haven't":
+		return []string{"have", "not"}, true
+	case "hadn't":
+		return []string{"had", "not"}, true
+	case "doesn't":
+		return []string{"does", "not"}, true
+	case "didn't":
+		return []string{"did", "not"}, true
+	case "couldn't":
+		return []string{"could", "not"}, true
+	case "shouldn't":
+		return []string{"should", "not"}, true
+	case "wouldn't":
+		return []string{"would", "not"}, true
+	case "let's":
+		return []string{"let", "us"}, true
+	default:
+		return nil, false
+	}
+}
+
+func greetingWrapper(tok string) bool {
+	switch tok {
+	case "hello", "hi", "hey", "yo", "greetings", "please",
+		"assistant", "pasu", "there":
+		return true
+	default:
+		return false
+	}
+}
+
+func courtesyPhrases() [][]string {
+	return [][]string{
+		{"hello"},
+		{"hi"},
+		{"hey"},
+		{"yo"},
+		{"greetings"},
+		{"good", "morning"},
+		{"good", "afternoon"},
+		{"good", "evening"},
+		{"good", "night"},
+		{"thanks"},
+		{"thank", "you"},
+		{"thank", "you", "very", "much"},
+		{"thanks", "so", "much"},
+		{"how", "are", "you"},
+		{"how", "are", "you", "doing"},
+		{"how", "is", "your", "day"},
+		{"how", "is", "it", "going"},
+		{"how", "do", "you", "do"},
+		{"what", "is", "up"},
+		{"nice", "to", "meet", "you"},
+		{"pleased", "to", "meet", "you"},
+		{"good", "to", "see", "you"},
+		{"great", "to", "see", "you"},
+		{"glad", "to", "meet", "you"},
+		{"lovely", "to", "meet", "you"},
+		{"happy", "to", "meet", "you"},
+		{"just", "saying", "hi"},
+		{"just", "saying", "hello"},
+		{"can", "you", "hear", "me"},
+		{"are", "you", "there"},
+		{"test"},
+		{"testing"},
+		{"ping"},
+	}
+}
+
+func peelGreetingTokens(tokens []string) []string {
+	for {
+		if courtesyMatch(tokens) {
+			return nil
+		}
+		before := len(tokens)
+		tokens = peelCourtesyEdges(tokens)
+		tokens = peelGreetingWrappers(tokens)
+		if len(tokens) == before || len(tokens) == 0 {
+			return tokens
+		}
+	}
+}
+
+func peelGreetingWrappers(tokens []string) []string {
+	for len(tokens) > 0 && greetingWrapper(tokens[0]) {
+		tokens = dropFirstToken(tokens)
+	}
+	for len(tokens) > 0 && greetingWrapper(tokens[len(tokens)-1]) {
+		tokens = dropLastToken(tokens)
+	}
+	return tokens
+}
+
+func peelCourtesyEdges(tokens []string) []string {
+	if prefix := longestCourtesyPrefix(tokens); len(prefix) > 0 && len(prefix) < len(tokens) {
+		tokens = tokens[len(prefix):]
+	}
+	if suffix := longestCourtesySuffix(tokens); len(suffix) > 0 && len(suffix) < len(tokens) {
+		tokens = tokens[:len(tokens)-len(suffix)]
+	}
+	return tokens
+}
+
+func greetingOnlyTokens(tokens []string) bool {
+	if len(tokens) == 0 {
+		return true
+	}
+	if courtesyMatch(tokens) {
+		return true
+	}
+	for _, left := range courtesyPhrases() {
+		if !hasTokenPrefix(tokens, left) || len(left) == len(tokens) {
+			continue
+		}
+		if courtesyMatch(tokens[len(left):]) {
+			return true
+		}
+	}
+	return false
+}
+
+func courtesyMatch(tokens []string) bool {
+	for _, phrase := range courtesyPhrases() {
+		if tokenEqual(tokens, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func longestCourtesyPrefix(tokens []string) []string {
+	var best []string
+	for _, phrase := range courtesyPhrases() {
+		if hasTokenPrefix(tokens, phrase) && len(phrase) > len(best) {
+			best = phrase
+		}
+	}
+	return best
+}
+
+func longestCourtesySuffix(tokens []string) []string {
+	var best []string
+	for _, phrase := range courtesyPhrases() {
+		if hasTokenSuffix(tokens, phrase) && len(phrase) > len(best) {
+			best = phrase
+		}
+	}
+	return best
+}
+
+func hasTokenPrefix(tokens, prefix []string) bool {
+	if len(tokens) < len(prefix) {
+		return false
+	}
+	return tokenEqual(tokens[:len(prefix)], prefix)
+}
+
+func hasTokenSuffix(tokens, suffix []string) bool {
+	if len(tokens) < len(suffix) {
+		return false
+	}
+	return tokenEqual(tokens[len(tokens)-len(suffix):], suffix)
+}
+
+func tokenEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i, tok := range a {
+		if tok != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func dropFirstToken(tokens []string) []string {
+	out := make([]string, 0, len(tokens))
+	skip := true
+	for _, tok := range tokens {
+		if skip {
+			skip = false
+			continue
+		}
+		out = append(out, tok)
+	}
+	return out
+}
+
+func dropLastToken(tokens []string) []string {
+	if len(tokens) == 0 {
+		return tokens
+	}
+	return tokens[:len(tokens)-1]
+}
+
+// derivedKinds maps one objective to the bounded specialist stages used when
+// a proposal has no explicit stage list. Keyword matches keep their existing
+// order. An ordinary multi-word office objective that matches none of those
+// keywords becomes a draft, so the same request always yields the same plan
+// shape. Greetings and conversational filler stay unmatched.
+func derivedKinds(objective string, pinned bool) []StageKind {
+	keyword := planKinds(objective)
+	kinds := slices.Clone(keyword)
+	if pinned && !slices.Contains(kinds, DocumentSummary) {
+		kinds = append([]StageKind{DocumentSummary}, kinds...)
+	}
+	if len(keyword) == 0 && ordinaryObjective(objective) && !slices.Contains(kinds, Draft) {
+		kinds = append(kinds, Draft)
+	}
+	return kinds
+}
+
 func defaultStage(kind StageKind) (title, output string) {
 	switch kind {
 	case DocumentSummary:
@@ -307,10 +628,7 @@ func (s *Service) Propose(ctx context.Context, p domain.Principal, in ProposeInp
 	drafts := in.Stages
 	pinned := in.InputFileID != nil || in.InputVersionID != nil
 	if len(drafts) == 0 {
-		kinds := planKinds(objective)
-		if pinned && !slices.Contains(kinds, DocumentSummary) {
-			kinds = append([]StageKind{DocumentSummary}, kinds...)
-		}
+		kinds := derivedKinds(objective, pinned)
 		if len(kinds) == 0 {
 			return Plan{}, domain.Invalid("objective", "describe the work, pin an input file, or provide the stage list")
 		}

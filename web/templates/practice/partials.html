@@ -297,6 +297,7 @@ activity and search. Each screen passes its Arranged value; each panel's body is
 {{else if eq $k "practice-activity/tabs"}}{{template "pp-practice-activity-tabs" .Pg}}
 {{else if eq $k "practice-activity/people"}}{{template "pp-practice-activity-people" .Pg}}
 {{else if eq $k "practice-activity/feed"}}{{template "pp-practice-activity-feed" .Pg}}
+{{else if eq $k "practice-search/form"}}{{template "pp-practice-search-form" .Pg}}
 {{else if eq $k "practice-search/matters"}}{{template "pp-practice-search-group" (.Pg.SearchGroup $id)}}
 {{else if eq $k "practice-search/people"}}{{template "pp-practice-search-group" (.Pg.SearchGroup $id)}}
 {{else if eq $k "practice-search/invoices"}}{{template "pp-practice-search-group" (.Pg.SearchGroup $id)}}

@@ -29,8 +29,24 @@ type signoffScreen struct {
 	// Balanced is today's worksheet result for an unsigned reconciliation, and
 	// UnbalancedAllowed is trust.recon_allow_unbalanced_signoff.
 	Balanced, UnbalancedAllowed bool
-	Sections                    []reportLink
-	Key                         string
+	// UnmatchedBankLines are imported lines in the period that are still unresolved.
+	UnmatchedBankLines []BankLine
+	Sections           []reportLink
+	Key                string
+	// CurrentChanged is set when this live signed version's frozen figures or
+	// matches no longer agree with the current worksheet.
+	CurrentChanged bool
+	// RawDifference is the statement balance less the ledger total. Signed and
+	// reopened versions take both figures from the frozen signed snapshot.
+	RawDifference int64
+	// AdjustedDifference is the adjusted bank balance less the trust ledger, from
+	// the frozen signed worksheet or the current draft worksheet.
+	AdjustedDifference *int64
+	// WorksheetHref is the worksheet for this date. Signed records use a date-only
+	// link so the worksheet resolves the current balance when it is opened. An
+	// unsigned reconciliation may still carry its saved typed balance when no
+	// imported statement for the date supplies one.
+	WorksheetHref string
 }
 
 type reportLink struct {
@@ -42,6 +58,8 @@ type worksheetSign struct {
 	Show, CanSign, UnbalancedAllowed bool
 	// Signed is the live sign-off for the end date, when there is one.
 	Signed *Signoff
+	// Changed is set when current figures or matching state differ from Signed.
+	Changed bool
 }
 
 func (h *Handler) signoffPageRoutes(mux *http.ServeMux) {
@@ -109,6 +127,10 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	if err := checkStatementCutoff(r, rec.StatementOn); err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	a, err := h.Svc.account(ctx, rec.TrustAccountID)
 	if err != nil {
 		h.fail(w, r, err)
@@ -138,11 +160,46 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if sv.Signoff != nil {
-		q := url.Values{"format": {"csv"}}
+		sv.Recon = signedDisplayRecon(rec, sv.Signoff.Worksheet)
+	}
+	sv.RawDifference = rawDifference(sv.Recon.StatementBalanceCents, sv.Recon.LedgerTotalCents)
+	q := url.Values{"end": {rec.StatementOn}}
+	if sv.Signoff == nil {
+		imported, err := h.Svc.importedStatementBalance(ctx, rec.TrustAccountID, rec.StatementOn)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		if imported == nil {
+			q.Set("statement_balance", domain.Cents(rec.StatementBalanceCents).String())
+		}
+	}
+	sv.WorksheetHref = "/trust/bank/" + string(rec.TrustAccountID) + "/worksheet?" + q.Encode()
+	if sv.Signoff != nil {
+		csvQ := url.Values{"format": {"csv"}}
 		for _, sec := range []struct{ key, label string }{{SectionSummary, "Summary"}, {SectionInTransit, "Deposits in transit"},
 			{SectionOutstanding, "Outstanding checks"}, {SectionClients, "Client balances"}, {SectionDifferences, "Differences"}, {SectionMatches, "Match groups"}} {
-			q.Set("section", sec.key)
-			sv.Sections = append(sv.Sections, reportLink{Label: sec.label, Href: reconPath(id) + "/report?" + q.Encode()})
+			csvQ.Set("section", sec.key)
+			sv.Sections = append(sv.Sections, reportLink{Label: sec.label, Href: reconPath(id) + "/report?" + csvQ.Encode()})
+		}
+		sv.AdjustedDifference = adjustedDifference(sv.Signoff.Worksheet)
+		if !sv.Signoff.Reopened {
+			b, err := h.Svc.loadBook(ctx, rec.TrustAccountID)
+			if err != nil {
+				h.fail(w, r, err)
+				return
+			}
+			typed, err := h.Svc.currentSignedWorksheetTyped(ctx, rec.TrustAccountID, rec.StatementOn)
+			if err != nil {
+				h.fail(w, r, err)
+				return
+			}
+			ws, err := h.Svc.buildWorksheet(ctx, b, rec.StatementOn, typed)
+			if err != nil {
+				h.fail(w, r, err)
+				return
+			}
+			sv.CurrentChanged = signedFiguresChanged(*sv.Signoff, ws, b.periodGroups(rec.StatementOn))
 		}
 	} else {
 		b, err := h.Svc.loadBook(ctx, rec.TrustAccountID)
@@ -157,6 +214,8 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sv.Balanced = ws.Balanced
+		sv.UnmatchedBankLines = ws.UnmatchedBankLines
+		sv.AdjustedDifference = adjustedDifference(ws)
 		sv.UnbalancedAllowed, err = h.Svc.unbalancedAllowed(ctx)
 		if err != nil {
 			h.fail(w, r, err)
@@ -232,17 +291,11 @@ func (h *Handler) worksheetSignCard(r *http.Request, p domain.Principal, account
 		if row.StatementOn == ws.EndOn {
 			if so, err := signoffView(row, rows); err == nil {
 				out.Signed = &so
+				if b, err := h.Svc.loadBook(ctx, account); err == nil {
+					out.Changed = signedFiguresChanged(so, ws, b.periodGroups(ws.EndOn))
+				}
 			}
 		}
-	}
-	return out
-}
-
-// signoffStates labels each listed reconciliation's sign-off for the history table.
-func (h *Handler) signoffStates(r *http.Request, recons []Reconciliation) map[domain.ID]string {
-	out, err := h.Svc.signoffLabels(r.Context(), recons)
-	if err != nil {
-		return map[domain.ID]string{}
 	}
 	return out
 }

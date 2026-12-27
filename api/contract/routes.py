@@ -51,7 +51,7 @@ TRUST_BILLING_DISPATCH = {
         "append_only": True,
         "exactly_once": True,
         "time_module_also_posts": False,
-        "below_zero": "posts",
+        "below_zero": "blocks",
     },
 }
 REVERSAL_DISPATCH = {**TRUST_BILLING_DISPATCH, "applies_when": "payment_has_trust_entry"}
@@ -211,7 +211,7 @@ TRUST_ENTRY_ROLES = {
     "entry_type_scopes": ENTRY_TYPE_SCOPES,
     "scope_combination": "per_entry_type",
     "scope_cases": TRUST_SCOPE_CASES,
-    "below_zero": "posts",
+    "below_zero": "blocks",
     "access_inherits": "matter",
 }
 
@@ -2424,22 +2424,45 @@ def _billing(api: Contract) -> None:
         extra_access=MATTER,
     )
     api.add(
+        "get",
+        "/api/v1/invoices/{invoice_id}/apply-trust",
+        operation_id="getInvoiceApplyTrust",
+        summary="List eligible trust funding sources for an invoice",
+        description=(
+            "Returns the active trust accounts that can fund this invoice, each with trust_account_id, label, "
+            "matter_id, matter_label, and available_cents. Inactive accounts are omitted. need_choice is true "
+            "when more than one eligible account is listed."
+        ),
+        tag="Billing",
+        features=["collections", "trust-ledger"],
+        roles=BILLING,
+        scopes=["invoices:read"],
+        response="InvoiceApplyTrust",
+        writes=False,
+        replaceable="time",
+        extra_access=MATTER,
+    )
+    api.add(
         "post",
         "/api/v1/invoices/{invoice_id}/apply-trust",
         operation_id="applyTrustToInvoice",
         summary="Apply trust to an invoice",
         description=(
-            "Posts one trust transfer to operating and a matching payment. The amount is required in the body. "
+            "Posts trust transfers to operating and matching payments. The amount is required in the body. "
             "An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust "
-            "handler posts the one ledger row; a time module never posts a second. A below-zero balance still "
-            "posts and flags."
+            "handler posts the ledger rows; a time module never posts a second. On a flat-fee invoice with other lines, "
+            "the amount settles the unpaid fee first and any rest is a second transfer and payment, so applied_cents "
+            "and payments report the full amount. The named trust_account_id is the only account drawn; the server never "
+            "substitutes another. Available funds on that account are rechecked at commit. An amount above the named "
+            "account's available trust funds returns 409 conflict. A repeated Idempotency-Key with the same body returns "
+            "the original result and sets Idempotent-Replay."
         ),
         tag="Billing",
         features=["collections", "trust-ledger"],
         roles=STAFF,
         scopes=["trust:withdraw"],
         body="ApplyTrust",
-        response="Payment",
+        response="ApplyTrustResult",
         events=["payment.completed", "trust.entry_posted"],
         replaceable="time",
         domain_dispatch=TRUST_BILLING_DISPATCH,
@@ -2611,8 +2634,8 @@ def _billing(api: Contract) -> None:
             "handler appends exactly one reversal, and a time module never posts another. When the trust entry was "
             "already reversed in the trust ledger, the payment takes that reversal and no second one posts. A payment "
             "made from trust to pay an invoice returns 409 conflict while a refund on it is completed or pending; a "
-            "failed refund doesn't count, and a trust deposit still reverses. A reversal that leaves "
-            "a negative balance still posts and raises trust.flag_raised. Rollback, denial, and replay emit "
+            "failed refund doesn't count, and a trust deposit still reverses. A reversal that would take "
+            "this client's matter balance below zero returns 409 conflict. Rollback, denial, and replay emit "
             "nothing."
         ),
         tag="Billing",
@@ -2744,7 +2767,8 @@ def _billing(api: Contract) -> None:
         description=(
             "Moves the confirmed amount from trust to operating, and the row can then show Collected. An "
             "attorney, staff member, or admin can post it. The trust handler posts the one ledger row; a time module that holds "
-            "the domain never posts a second. A below-zero balance still posts and flags."
+            "the domain never posts a second. An amount above the matter's available trust funds returns "
+            "409 conflict."
         ),
         tag="Billing",
         features=["billing-worklist", "trust-ledger"],
@@ -2763,9 +2787,9 @@ def _billing(api: Contract) -> None:
         ("ar-aging", "reports", ["as_of"], []),
         ("payments-received", "reports", ["from_date", "to_date"], ["from_date", "to_date"]),
         ("write-offs", "reports", ["from_date", "to_date"], ["from_date", "to_date"]),
-        ("trust-balances", "reports", ["trust_account_id"], []),
-        ("trust-client-ledger", "reports", ["client_id", "matter_id"], ["client_id"]),
-        ("trust-account-ledger", "reports", ["trust_account_id", "from_date", "to_date"], ["trust_account_id"]),
+        ("trust-balances", "reports", ["trust_account_id", "to_date", "as_of"], []),
+        ("trust-client-ledger", "reports", ["client_id", "matter_id", "to_date", "as_of"], ["client_id"]),
+        ("trust-account-ledger", "reports", ["trust_account_id", "from_date", "to_date", "as_of"], ["trust_account_id"]),
         ("reconciliations", "reports", ["trust_account_id"], []),
         ("doc-tender-spend", "reports", ["from_date", "to_date", "matter_id"], ["from_date", "to_date"]),
     ):
@@ -2846,10 +2870,10 @@ def _trust(api: Contract) -> None:
             "depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need "
             "trust:withdraw, so a token with only trust:write is scope_denied on them. Attorneys, staff, "
             "and admins can post all five; accountants and clients can't. An adjustment amount is signed, positive to credit the "
-            "client and negative to debit, with adjustment_direction set to match. An entry that leaves a client "
-            "balance below zero, on the matter or overall, still posts: the core raises the trust flag "
-            "trust.flag_raised once the row commits and emails the admins and the lead attorney. The flag "
-            "is a warning and never a reason to reject the post. Rollback, denial, and replay emit nothing."
+            "client and negative to debit, with adjustment_direction set to match. A debit that would take "
+            "this client's matter balance below zero returns 409 conflict and writes nothing. Exact available "
+            "funds post. A restored balance below zero still raises trust.flag_raised and emails the admins "
+            "and the lead attorney. Rollback, denial, and replay emit nothing."
         ),
         tag="Trust",
         features=["trust-ledger", "trust-below-zero"],
@@ -2870,11 +2894,10 @@ def _trust(api: Contract) -> None:
         summary="Post trust ledger entries in one batch",
         description=(
             "Posts the batch in one transaction; a failed item posts nothing. Items apply in order, and each one "
-            "sees the balance the item before it left. A below-zero result still posts and raises "
-            "trust.flag_raised for that item; the balance never rejects the batch. Rollback, denial, and replay "
-            "emit neither trust.entry_posted nor trust.flag_raised. Each item uses entry_type_scopes, so a "
-            "trust:write token is scope_denied for a withdrawal, transfer, refund, or adjustment in the batch, "
-            "and nothing posts. There's no bulk edit or bulk delete."
+            "sees the balance the item before it left. An item that would take a matter below zero rejects "
+            "the batch. Rollback, denial, and replay emit neither trust.entry_posted nor trust.flag_raised. "
+            "Each item uses entry_type_scopes, so a trust:write token is scope_denied for a withdrawal, "
+            "transfer, refund, or adjustment in the batch, and nothing posts. There's no bulk edit or bulk delete."
         ),
         tag="Trust",
         features=["trust-ledger", "trust-below-zero", "bulk"],
@@ -2900,8 +2923,8 @@ def _trust(api: Contract) -> None:
         summary="Reverse a trust ledger entry",
         description=(
             "Appends a reversal entry and keeps the original row; this ledger has no update or delete. Reversing "
-            "a deposit subtracts its amount and can leave a negative balance. The reversal still posts, and "
-            "raises trust.flag_raised when the committed balance is below zero. Rollback, denial, and replay emit "
+            "a deposit subtracts its amount. A reversal that would take this client's matter balance below "
+            "zero returns 409 conflict. Rollback, denial, and replay emit "
             "nothing. An entry that belongs to a completed payment or refund returns 409 conflict with "
             "details.payment_id, and nothing changes: reverse the payment with reversePayment instead. A flat fee "
             "application and a built-in LawPay deposit still reverse here, but a flat fee application returns 409 "
@@ -2916,19 +2939,19 @@ def _trust(api: Contract) -> None:
         success="201",
         events=["trust.entry_posted", "trust.flag_raised"],
         replaceable="trust",
-        extra_access={"below_zero": "posts", "access_inherits": "matter"},
+        extra_access={"below_zero": "blocks", "access_inherits": "matter"},
     )
     api.add(
         "get",
         "/api/v1/trust/balances",
         operation_id="getTrustBalances",
         summary="Trust balances",
-        description="One row per balance. A matter row names client_id, matter_id, and trust_account_id, a client row names client_id, and an account row names trust_account_id. The three-amount snapshot on a posted entry is TrustBalances, a different shape.",
+        description="One row per balance. A matter row names client_id, matter_id, and trust_account_id, a client row names client_id, and an account row names trust_account_id. The three-amount snapshot on a posted entry is TrustBalances, a different shape. to_date or as_of, when supplied, is the inclusive book-date cutoff; omitted, balances are current spendable funds as of the firm's today. to_date and as_of must agree when both are supplied.",
         tag="Trust",
         features=["trust-ledger"],
         roles=BILLING,
         scopes=["trust:read"],
-        query=["matter_id", "client_id", "trust_account_id"],
+        query=["matter_id", "client_id", "trust_account_id", "to_date", "as_of"],
         response_schema=_page("TrustBalanceRow"),
         paginate=True,
         replaceable="trust",
@@ -6698,7 +6721,7 @@ def _modules(api: Contract) -> None:
         summary="Switch a replaceable domain",
         description=(
             "Sends that domain's API calls to the module and keeps core data readable; an empty module id hands "
-            "the domain back to the core. A below-zero trust entry still posts and flags either way. Switching "
+            "the domain back to the core. A debit that would take a matter below zero is refused either way. Switching "
             "time doesn't let the time module post trust: a billing operation that moves trust posts exactly one "
             "append-only row through the trust handler, whether the core or a module holds trust."
         ),
@@ -7029,9 +7052,9 @@ def _report_description(report_id: str) -> str:
     notes = {
         "ar-aging": " AR aging omits zero-fee matters.",
         "unbilled-time": " Unbilled time and expenses.",
-        "trust-balances": " Trust balances by client.",
-        "trust-client-ledger": " One client's ledger.",
-        "trust-account-ledger": " One trust account's ledger.",
+        "trust-balances": " Trust balances by client. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
+        "trust-client-ledger": " One client's ledger. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
+        "trust-account-ledger": " One trust account's ledger. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
         "reconciliations": " Reconciliation history.",
         "doc-tender-spend": " Doc Tender spend by day, matter, and file type.",
     }

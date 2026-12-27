@@ -135,7 +135,7 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 	}
 	// Repair the practice copies a crash between a commit and its after-commit push left
 	// stale: trust balances first, then invoices and flat-fee credits.
-	if err := tr.RebuildBalances(ctx); err != nil {
+	if err := tr.SyncBalancesOnStartup(ctx); err != nil {
 		return nil, fmt.Errorf("core: trust balances: %w", err)
 	}
 	if err := bs.Resync(ctx); err != nil {

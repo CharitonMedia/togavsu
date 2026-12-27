@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -349,13 +350,7 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 				}
 				continue
 			}
-			body, err := json.Marshal(r.body)
-			if err != nil {
-				return err
-			}
-			d.seq++
-			if _, err := tx.ExecContext(ctx, `INSERT INTO practice_records (kind, id, seq, body) VALUES ($1, $2, $3, $4)
-				ON CONFLICT (kind, id) DO UPDATE SET body = EXCLUDED.body`, r.kind, r.id, d.seq, string(body)); err != nil {
+			if err := d.upsert(ctx, tx, r); err != nil {
 				return err
 			}
 		}
@@ -376,6 +371,18 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 		return err
 	}
 	return nil
+}
+
+// upsert writes one record while the caller holds wmu.
+func (d *Durable) upsert(ctx context.Context, tx *sql.Tx, r record) error {
+	body, err := json.Marshal(r.body)
+	if err != nil {
+		return err
+	}
+	d.seq++
+	_, err = tx.ExecContext(ctx, `INSERT INTO practice_records (kind, id, seq, body) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (kind, id) DO UPDATE SET body = EXCLUDED.body`, r.kind, r.id, d.seq, string(body))
+	return err
 }
 
 func simple(ctx context.Context, d *Durable, op func() error, recs ...record) error {
@@ -477,6 +484,22 @@ func (d *Durable) DeleteParty(ctx context.Context, id domain.ID) error {
 func (d *Durable) InsertArea(ctx context.Context, row domain.PracticeArea) error {
 	return simple(ctx, d, func() error { return d.Memory.InsertArea(ctx, row) }, put("area", row.ID, row))
 }
+
+func (d *Durable) InsertAreaIfAbsent(ctx context.Context, row domain.PracticeArea) (domain.PracticeArea, bool, error) {
+	var out domain.PracticeArea
+	var created bool
+	err := d.write(ctx, func() error {
+		var err error
+		out, created, err = d.Memory.InsertAreaIfAbsent(ctx, row)
+		return err
+	}, func() []record {
+		if !created {
+			return nil
+		}
+		return []record{put("area", out.ID, out)}
+	}, nil)
+	return out, created, err
+}
 func (d *Durable) UpdateArea(ctx context.Context, row domain.PracticeArea) error {
 	return simple(ctx, d, func() error { return d.Memory.UpdateArea(ctx, row) }, put("area", row.ID, row))
 }
@@ -538,7 +561,37 @@ func (d *Durable) InsertReview(ctx context.Context, row domain.ConflictReview) e
 func (d *Durable) PutInvoice(ctx context.Context, row domain.Invoice) error {
 	return simple(ctx, d, func() error { return d.Memory.PutInvoice(ctx, row) }, put("invoice", row.ID, row))
 }
+
+// ErrTrustSinkBusy asks rollover to release its transaction before retrying.
+// A practice unit holding wmu may itself be waiting for the last connection.
+var ErrTrustSinkBusy = errors.New("practice: trust balance sink busy")
+
 func (d *Durable) PutTrust(ctx context.Context, row domain.TrustBalance) error {
+	if tx := audit.Tx(ctx, d.db); tx != nil {
+		// Rollover owns one transaction per balance. Keep the copy in commit
+		// order without borrowing a second connection, including on rollback.
+		// A close already owns wmu until its unit finishes. Its balance
+		// transaction still publishes to Memory only after commit.
+		ownLock := d.unitOf(ctx) == nil
+		if ownLock && !d.wmu.TryLock() {
+			// Wait for the writer only once rollback has returned the connection.
+			audit.OnFinish(ctx, tx, func(context.Context) {
+				d.wmu.Lock()
+				d.wmu.Unlock()
+			})
+			return ErrTrustSinkBusy
+		}
+		audit.OnOutcome(ctx, tx, func(ctx context.Context, committed bool) {
+			if ownLock {
+				defer d.wmu.Unlock()
+			}
+			if committed {
+				_ = d.Memory.PutTrust(ctx, row)
+			}
+		})
+		return d.upsert(ctx, tx, put("trust", row.ID, row))
+	}
+
 	return simple(ctx, d, func() error { return d.Memory.PutTrust(ctx, row) }, put("trust", row.ID, row))
 }
 

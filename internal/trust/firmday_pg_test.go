@@ -19,10 +19,15 @@ func TestPGTrustDaysInFirmZone(t *testing.T) {
 	e.svc.now = func() time.Time { return at }
 	// The check or slip date (TRC-01) is a stored date, not a moment, so it doesn't move
 	// with the firm zone. These entries carry Mar 2 so it never reads as Mar 3 or Mar 4.
-	dep, wd := e.in(TypeDeposit, 10000), e.in(TypeWithdrawal, 15000)
+	dep, wd := e.in(TypeDeposit, 20000), e.in(TypeWithdrawal, 15000)
 	dep.EffectiveOn, wd.EffectiveOn = "2026-03-02", "2026-03-02"
 	e.post(e.staff, dep)
-	e.post(e.attorney, wd) // below zero: raises a notification
+	e.post(e.attorney, wd)
+	// Live overdrafts are refused, so a restored below-zero balance raises the
+	// notification whose firm-zone date this test checks. A second matter keeps the
+	// first matter's March ledger, CSV and reconciliation totals unchanged.
+	noteMatter := e.newMatter("2026-0002", "Firm Day Notice", "hourly", 0, e.clientID)
+	e.restoreBelowZero(noteMatter.ID, -5000)
 	srv := e.server(t)
 	admin, attorney := e.as(t, srv, "admin"), e.as(t, srv, "attorney")
 
@@ -96,11 +101,11 @@ func TestPGTrustDaysInFirmZone(t *testing.T) {
 	if entries(day("2026-03-04", "2026-03-04")) != 2 || entries(day("2026-03-03", "2026-03-03")) != 0 {
 		t.Fatal("no zone: the Mar 4 UTC range should hold both entries")
 	}
-	if accountRows("2026-03-04", "2026-03-04") != 2 || accountRows("2026-03-03", "2026-03-03") != 0 {
+	if accountRows("2026-03-02", "2026-03-02") != 2 || accountRows("2026-03-01", "2026-03-01") != 0 {
 		t.Fatal("no zone: account ledger range")
 	}
-	if reconcile("2026-03-03") != 0 || reconcile("2026-03-04") != -5000 {
-		t.Fatal("no zone: reconciliation should end at UTC midnight")
+	if reconcile("2026-03-01") != 0 || reconcile("2026-03-02") != 5000 || reconcile("2026-03-04") != 5000 {
+		t.Fatal("no zone: reconciliation should follow the check or slip date")
 	}
 	if body := get("/trust/reconciliation"); !strings.Contains(body, `value="2026-03-04"`) {
 		t.Fatalf("no zone: default statement date should be the UTC date: %s", body)
@@ -123,14 +128,25 @@ func TestPGTrustDaysInFirmZone(t *testing.T) {
 	if entries(day("2026-03-03", "2026-03-03")) != 2 || entries(day("2026-03-04", "2026-03-04")) != 0 || entries(day("2026-03-01", "2026-03-02")) != 0 {
 		t.Fatal("Chicago: only the Mar 3 range should hold the entries")
 	}
-	if accountRows("2026-03-03", "2026-03-03") != 2 || accountRows("2026-03-04", "2026-03-05") != 0 {
+	if accountRows("2026-03-02", "2026-03-02") != 2 || accountRows("2026-03-03", "2026-03-03") != 0 || accountRows("2026-03-04", "2026-03-05") != 0 {
 		t.Fatal("Chicago: account ledger range")
 	}
-	if got := reconcile("2026-03-03"); got != -5000 {
-		t.Fatalf("Chicago: Mar 3 reconciliation ledger total %d, want -5000", got)
+	chicagoOpen := url.Values{"trust_account_id": {string(e.account)}, "from_date": {"2026-03-03"}, "to_date": {"2026-03-03"}}
+	var chicagoLedger struct{ Rows []map[string]string }
+	if err := json.Unmarshal([]byte(get("/api/v1/reports/trust-account-ledger?"+chicagoOpen.Encode())), &chicagoLedger); err != nil {
+		t.Fatal(err)
 	}
-	if got := reconcile("2026-03-02"); got != 0 {
-		t.Fatalf("Chicago: Mar 2 reconciliation ledger total %d, want 0", got)
+	if len(chicagoLedger.Rows) == 0 || chicagoLedger.Rows[0]["entry_type"] != "opening_balance" || chicagoLedger.Rows[0]["balance"] != "50.00" {
+		t.Fatalf("Chicago: Mar 3 account ledger should open at the Mar 2 book-date total: %+v", chicagoLedger.Rows)
+	}
+	if got := reconcile("2026-03-03"); got != 5000 {
+		t.Fatalf("Chicago: Mar 3 reconciliation ledger total %d, want 5000", got)
+	}
+	if got := reconcile("2026-03-02"); got != 5000 {
+		t.Fatalf("Chicago: Mar 2 reconciliation ledger total %d, want 5000", got)
+	}
+	if got := reconcile("2026-03-01"); got != 0 {
+		t.Fatalf("Chicago: Mar 1 reconciliation ledger total %d, want 0", got)
 	}
 	// 21:30 Chicago is still Mar 3 there, though UTC has moved to Mar 4.
 	if body := get("/trust/reconciliation"); !strings.Contains(body, `value="2026-03-03"`) {

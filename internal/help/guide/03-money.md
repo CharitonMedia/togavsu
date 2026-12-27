@@ -22,7 +22,7 @@ While it's a draft, **Edit draft** lets you add unbilled work on the matter, add
 
 The Collections panel handles the balance with Apply trust, Apply late interest, and Write off.
 
-- Apply trust moves money from a client's trust funds to the invoice.
+- Apply trust moves money from a client's trust funds to the invoice. Each funding choice shows the client, trust account, matter, and available funds. When more than one account holds funds, pick the funding account; Togavsu never picks or switches accounts for you. The payment, receipt, and payment history keep the account you chose.
 - Record outside payment logs a check, cash, card, ACH, or other payment you got outside Togavsu.
 - Request replenishment asks a client to add money to trust.
 - Apply late interest charges the firm's late interest for days past the grace period. It shows only when the firm turns late interest on.
@@ -112,13 +112,13 @@ To arrange this screen, click **Customize** and use the buttons on each panel to
 
 ## Payments {#billing-payments}
 <!-- template: billing/payments.html | path: /billing/payments | where: Money > Payments | keywords: record payment, reverse, operating, trust -->
-Money > Payments lists payments you can see. Each row shows the date received, matter, destination (operating or trust), method, reference, status, amount, and invoice. Click a payment's date to open it. You can't record a payment on this page. Record an outside payment from the invoice's Collections panel.
+Money > Payments lists payments you can see. Each row shows the date received, matter, destination (operating or trust), funding account when the payment drew from trust, method, reference, status, amount, and invoice. Click a payment's date to open it. You can't record a payment on this page. Record an outside payment from the invoice's Collections panel.
 
 A notice at the top lists any payment whose trust entry was reversed in the trust ledger while billing still counts it as paid. Open each one and click **Reverse** to finish it. Togavsu uses the reversal already in the ledger and posts no second one.
 
 ## Payment {#billing-payment}
 <!-- template: billing/payment.html | path: /billing/payments/{payment_id} | where: Money > Payments > a payment | keywords: refund, reverse, pending payment, completed, failed, refund check number -->
-Open a payment from Money > Payments or from its invoice. The page shows the payer, matter, amount, refunds, invoice, and trust entry, and the date and reason if it was reversed. A button shows only when you can use it.
+Open a payment from Money > Payments or from its invoice. The page shows the payer, matter, amount, refunds, invoice, funding account when the payment drew from trust, and trust entry, and the date and reason if it was reversed. A button shows only when you can use it.
 
 **Reverse** undoes a payment and keeps its row, with the status changed to reversed. Type a reason. The part not already refunded goes back on the invoice. A payment with a trust entry also gets a reversal entry in the trust ledger, for the entry's full amount, and you can give that entry a date.
 
@@ -205,13 +205,13 @@ Set **Starting invoice number** on the Time and billing tab before you import. I
 
 ## Trust overview {#trust-ledger}
 <!-- template: trust/ledger.html | path: /trust, /trust/ledger | where: Money > Trust > Trust Ledger | keywords: deposit, withdrawal, transfer, refund, adjustment, reversal, customize, panels, page setups -->
-The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. Fix one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one. An entry that belongs to a payment or a refund shows **Open payment** in place of Reverse. Reverse the [payment](/help/topics/billing-payment) there, so billing and trust stay the same. A flat fee application still reverses here, and so does a LawPay deposit, such as one the bank returned.
+The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. Fix one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new reversal entry that cancels the old one. The reversal keeps its own type, amount, and link to the original. An entry that belongs to a payment or a refund shows **Open payment** in place of Reverse. Reverse the [payment](/help/topics/billing-payment) there, so billing and trust stay the same. A flat fee application still reverses here, and so does a LawPay deposit, such as one the bank returned.
 
 To post, open **New entry**. Pick the account, matter, and type. Type the amount and a description, and pick the method. Click **Post entry**. Attorneys, staff and admins post deposits, withdrawals, transfers to operating, refunds, and adjustments. An adjustment also needs a direction, credit or debit.
 
-A withdrawal or refund paid by check needs the check number. A check deposit can have one too, and other methods can't. **Check or slip date** is the date on the check or deposit slip. It starts at today. The ledger and its CSV show both. Entries posted before Togavsu kept check numbers show them blank.
+A withdrawal or refund paid by check needs the check number. A check deposit can have one too, and other methods can't. **Check or slip date** is the date on the check or deposit slip. It starts at today. A date after today is refused: Togavsu does not schedule trust entries, and a future receipt would otherwise sit in spendable funds before that date. Yesterday and today are allowed. The ledger and its CSV show both. Entries posted before Togavsu kept check numbers show them blank.
 
-An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the lead attorney.
+An entry that would take this matter's balance below zero is refused. A restored balance below zero still raises a trust flag and emails the admins and the lead attorney.
 
 The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, Bank statements, and Trust notifications.
 
@@ -223,7 +223,7 @@ Trust Balances lists each client's balance on each matter, worked out from the l
 
 ## Trust flags {#trust-flags}
 <!-- template: trust/flags.html | path: /trust/flags | where: Home > Trust alerts | keywords: below zero, resolve -->
-Togavsu raises a flag when an entry takes a balance below zero. The entry still posts. The flag emails the admins and the lead attorney and stays open until someone at the firm resolves it with a note.
+Togavsu raises a flag when a restored balance is below zero. A live entry that would take the matter below zero is refused. The flag emails the admins and the lead attorney and stays open until someone at the firm resolves it with a note.
 
 The links at the top show Open, Resolved, or All flags. Each row shows when it was raised, the matter, the scope, the balance, and the status. Click a flag to open it.
 

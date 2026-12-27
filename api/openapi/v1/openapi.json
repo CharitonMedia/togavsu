@@ -30508,10 +30508,120 @@
       }
     },
     "/api/v1/invoices/{invoice_id}/apply-trust": {
+      "get": {
+        "operationId": "getInvoiceApplyTrust",
+        "summary": "List eligible trust funding sources for an invoice",
+        "description": "Returns the active trust accounts that can fund this invoice, each with trust_account_id, label, matter_id, matter_label, and available_cents. Inactive accounts are omitted. need_choice is true when more than one eligible account is listed.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter invoice_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceApplyTrust"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "collections",
+          "trust-ledger"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "invoices:read"
+          ],
+          "public": false,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getInvoiceApplyTrust",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "time"
+      },
       "post": {
         "operationId": "applyTrustToInvoice",
         "summary": "Apply trust to an invoice",
-        "description": "Posts one trust transfer to operating and a matching payment. The amount is required in the body. An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust handler posts the one ledger row; a time module never posts a second. A below-zero balance still posts and flags.",
+        "description": "Posts trust transfers to operating and matching payments. The amount is required in the body. An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust handler posts the ledger rows; a time module never posts a second. On a flat-fee invoice with other lines, the amount settles the unpaid fee first and any rest is a second transfer and payment, so applied_cents and payments report the full amount. The named trust_account_id is the only account drawn; the server never substitutes another. Available funds on that account are rechecked at commit. An amount above the named account's available trust funds returns 409 conflict. A repeated Idempotency-Key with the same body returns the original result and sets Idempotent-Replay.",
         "tags": [
           "Billing"
         ],
@@ -30543,7 +30653,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Payment"
+                  "$ref": "#/components/schemas/ApplyTrustResult"
                 }
               }
             }
@@ -30682,7 +30792,7 @@
               "result": "allowed"
             }
           ],
-          "below_zero": "posts",
+          "below_zero": "blocks",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -30702,7 +30812,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -30776,7 +30886,7 @@
             "append_only": true,
             "exactly_once": true,
             "time_module_also_posts": false,
-            "below_zero": "posts"
+            "below_zero": "blocks"
           }
         },
         "requestBody": {
@@ -31412,8 +31522,8 @@
                 "append_only": true,
                 "exactly_once": true,
                 "time_module_also_posts": false,
-                "below_zero": "posts",
-                "below_zero_blocks": false,
+                "below_zero": "blocks",
+                "below_zero_blocks": true,
                 "original_edited": false,
                 "entry_type": "deposit"
               }
@@ -31433,7 +31543,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -31777,8 +31887,8 @@
                 "append_only": true,
                 "exactly_once": true,
                 "time_module_also_posts": false,
-                "below_zero": "posts",
-                "below_zero_blocks": false,
+                "below_zero": "blocks",
+                "below_zero_blocks": true,
                 "original_edited": false,
                 "entry_type": "deposit"
               }
@@ -31797,7 +31907,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -32150,8 +32260,8 @@
                 "append_only": true,
                 "exactly_once": true,
                 "time_module_also_posts": false,
-                "below_zero": "posts",
-                "below_zero_blocks": false,
+                "below_zero": "blocks",
+                "below_zero_blocks": true,
                 "original_edited": false,
                 "entry_type": "deposit"
               }
@@ -32185,7 +32295,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -32284,7 +32394,7 @@
       "post": {
         "operationId": "reversePayment",
         "summary": "Reverse a payment",
-        "description": "Posts a reversal and leaves the original payment and its trust row as they were. An operating payment, one with no trust entry, needs payments:write. A trust-linked payment also needs trust:withdraw, checked before the status changes and before any ledger write. Missing scopes, the wrong role, or a missing matter write nothing. When the scopes and the role allow it, the trust handler appends exactly one reversal, and a time module never posts another. When the trust entry was already reversed in the trust ledger, the payment takes that reversal and no second one posts. A payment made from trust to pay an invoice returns 409 conflict while a refund on it is completed or pending; a failed refund doesn't count, and a trust deposit still reverses. A reversal that leaves a negative balance still posts and raises trust.flag_raised. Rollback, denial, and replay emit nothing.",
+        "description": "Posts a reversal and leaves the original payment and its trust row as they were. An operating payment, one with no trust entry, needs payments:write. A trust-linked payment also needs trust:withdraw, checked before the status changes and before any ledger write. Missing scopes, the wrong role, or a missing matter write nothing. When the scopes and the role allow it, the trust handler appends exactly one reversal, and a time module never posts another. When the trust entry was already reversed in the trust ledger, the payment takes that reversal and no second one posts. A payment made from trust to pay an invoice returns 409 conflict while a refund on it is completed or pending; a failed refund doesn't count, and a trust deposit still reverses. A reversal that would take this client's matter balance below zero returns 409 conflict. Rollback, denial, and replay emit nothing.",
         "tags": [
           "Billing"
         ],
@@ -32387,8 +32497,8 @@
                 "append_only": true,
                 "exactly_once": true,
                 "time_module_also_posts": false,
-                "below_zero": "posts",
-                "below_zero_blocks": false,
+                "below_zero": "blocks",
+                "below_zero_blocks": true,
                 "original_edited": false,
                 "entry_type": "reversal",
                 "flag": "trust.flag_raised"
@@ -32403,7 +32513,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -32477,7 +32587,7 @@
             "append_only": true,
             "exactly_once": true,
             "time_module_also_posts": false,
-            "below_zero": "posts"
+            "below_zero": "blocks"
           },
           "applies_when": "payment_has_trust_entry"
         },
@@ -32809,7 +32919,7 @@
             "append_only": true,
             "exactly_once": true,
             "time_module_also_posts": false,
-            "below_zero": "posts"
+            "below_zero": "blocks"
           },
           "applies_when": "payment_has_trust_entry"
         },
@@ -32999,7 +33109,7 @@
             "append_only": true,
             "exactly_once": true,
             "time_module_also_posts": false,
-            "below_zero": "posts"
+            "below_zero": "blocks"
           },
           "applies_when": "payment_has_trust_entry"
         },
@@ -33124,7 +33234,7 @@
       "post": {
         "operationId": "applyFlatFee",
         "summary": "Apply a flat fee from trust",
-        "description": "Moves the confirmed amount from trust to operating, and the row can then show Collected. An attorney, staff member, or admin can post it. The trust handler posts the one ledger row; a time module that holds the domain never posts a second. A below-zero balance still posts and flags.",
+        "description": "Moves the confirmed amount from trust to operating, and the row can then show Collected. An attorney, staff member, or admin can post it. The trust handler posts the one ledger row; a time module that holds the domain never posts a second. An amount above the matter's available trust funds returns 409 conflict.",
         "tags": [
           "Billing"
         ],
@@ -33295,7 +33405,7 @@
               "result": "allowed"
             }
           ],
-          "below_zero": "posts",
+          "below_zero": "blocks",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -33315,7 +33425,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -33389,7 +33499,7 @@
             "append_only": true,
             "exactly_once": true,
             "time_module_also_posts": false,
-            "below_zero": "posts"
+            "below_zero": "blocks"
           }
         },
         "requestBody": {
@@ -34349,7 +34459,7 @@
       "get": {
         "operationId": "reportTrustBalances",
         "summary": "Trust balances report",
-        "description": "Report rows. format=csv returns text/csv with every matching row. Trust balances by client.",
+        "description": "Report rows. format=csv returns text/csv with every matching row. Trust balances by client. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
         "tags": [
           "Reports"
         ],
@@ -34362,6 +34472,28 @@
               "$ref": "#/components/schemas/Uuid"
             },
             "description": "Trust account filter."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Inclusive end date."
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Report as-of date."
           },
           {
             "name": "format",
@@ -34521,7 +34653,7 @@
       "get": {
         "operationId": "reportTrustClientLedger",
         "summary": "Trust client ledger report",
-        "description": "Report rows. format=csv returns text/csv with every matching row. One client's ledger.",
+        "description": "Report rows. format=csv returns text/csv with every matching row. One client's ledger. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
         "tags": [
           "Reports"
         ],
@@ -34543,6 +34675,28 @@
               "$ref": "#/components/schemas/Uuid"
             },
             "description": "Matter filter."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Inclusive end date."
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Report as-of date."
           },
           {
             "name": "format",
@@ -34702,7 +34856,7 @@
       "get": {
         "operationId": "reportTrustAccountLedger",
         "summary": "Trust account ledger report",
-        "description": "Report rows. format=csv returns text/csv with every matching row. One trust account's ledger.",
+        "description": "Report rows. format=csv returns text/csv with every matching row. One trust account's ledger. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
         "tags": [
           "Reports"
         ],
@@ -34737,6 +34891,17 @@
               "description": "Calendar date, YYYY-MM-DD."
             },
             "description": "Inclusive end date."
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Report as-of date."
           },
           {
             "name": "format",
@@ -36051,7 +36216,7 @@
       "post": {
         "operationId": "postTrustEntry",
         "summary": "Post a trust ledger entry",
-        "description": "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need trust:withdraw, so a token with only trust:write is scope_denied on them. Attorneys, staff, and admins can post all five; accountants and clients can't. An adjustment amount is signed, positive to credit the client and negative to debit, with adjustment_direction set to match. An entry that leaves a client balance below zero, on the matter or overall, still posts: the core raises the trust flag trust.flag_raised once the row commits and emails the admins and the lead attorney. The flag is a warning and never a reason to reject the post. Rollback, denial, and replay emit nothing.",
+        "description": "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need trust:withdraw, so a token with only trust:write is scope_denied on them. Attorneys, staff, and admins can post all five; accountants and clients can't. An adjustment amount is signed, positive to credit the client and negative to debit, with adjustment_direction set to match. A debit that would take this client's matter balance below zero returns 409 conflict and writes nothing. Exact available funds post. A restored balance below zero still raises trust.flag_raised and emails the admins and the lead attorney. Rollback, denial, and replay emit nothing.",
         "tags": [
           "Trust"
         ],
@@ -36214,7 +36379,7 @@
               "result": "allowed"
             }
           ],
-          "below_zero": "posts",
+          "below_zero": "blocks",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -36225,7 +36390,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -36446,7 +36611,7 @@
       "post": {
         "operationId": "bulkTrustEntry",
         "summary": "Post trust ledger entries in one batch",
-        "description": "Posts the batch in one transaction; a failed item posts nothing. Items apply in order, and each one sees the balance the item before it left. A below-zero result still posts and raises trust.flag_raised for that item; the balance never rejects the batch. Rollback, denial, and replay emit neither trust.entry_posted nor trust.flag_raised. Each item uses entry_type_scopes, so a trust:write token is scope_denied for a withdrawal, transfer, refund, or adjustment in the batch, and nothing posts. There's no bulk edit or bulk delete.",
+        "description": "Posts the batch in one transaction; a failed item posts nothing. Items apply in order, and each one sees the balance the item before it left. An item that would take a matter below zero rejects the batch. Rollback, denial, and replay emit neither trust.entry_posted nor trust.flag_raised. Each item uses entry_type_scopes, so a trust:write token is scope_denied for a withdrawal, transfer, refund, or adjustment in the batch, and nothing posts. There's no bulk edit or bulk delete.",
         "tags": [
           "Trust"
         ],
@@ -36622,7 +36787,7 @@
               "result": "allowed"
             }
           ],
-          "below_zero": "posts",
+          "below_zero": "blocks",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -36633,7 +36798,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -36732,7 +36897,7 @@
       "post": {
         "operationId": "reverseTrustEntry",
         "summary": "Reverse a trust ledger entry",
-        "description": "Appends a reversal entry and keeps the original row; this ledger has no update or delete. Reversing a deposit subtracts its amount and can leave a negative balance. The reversal still posts, and raises trust.flag_raised when the committed balance is below zero. Rollback, denial, and replay emit nothing. An entry that belongs to a completed payment or refund returns 409 conflict with details.payment_id, and nothing changes: reverse the payment with reversePayment instead. A flat fee application and a built-in LawPay deposit still reverse here, but a flat fee application returns 409 conflict while a refund on its payment is completed or pending.",
+        "description": "Appends a reversal entry and keeps the original row; this ledger has no update or delete. Reversing a deposit subtracts its amount. A reversal that would take this client's matter balance below zero returns 409 conflict. Rollback, denial, and replay emit nothing. An entry that belongs to a completed payment or refund returns 409 conflict with details.payment_id, and nothing changes: reverse the payment with reversePayment instead. A flat fee application and a built-in LawPay deposit still reverse here, but a flat fee application returns 409 conflict while a refund on its payment is completed or pending.",
         "tags": [
           "Trust"
         ],
@@ -36805,7 +36970,7 @@
           ],
           "public": false,
           "client": "deny",
-          "below_zero": "posts",
+          "below_zero": "blocks",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -36816,7 +36981,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -36898,7 +37063,7 @@
       "get": {
         "operationId": "getTrustBalances",
         "summary": "Trust balances",
-        "description": "One row per balance. A matter row names client_id, matter_id, and trust_account_id, a client row names client_id, and an account row names trust_account_id. The three-amount snapshot on a posted entry is TrustBalances, a different shape.",
+        "description": "One row per balance. A matter row names client_id, matter_id, and trust_account_id, a client row names client_id, and an account row names trust_account_id. The three-amount snapshot on a posted entry is TrustBalances, a different shape. to_date or as_of, when supplied, is the inclusive book-date cutoff; omitted, balances are current spendable funds as of the firm's today. to_date and as_of must agree when both are supplied.",
         "tags": [
           "Trust"
         ],
@@ -36950,6 +37115,28 @@
               "$ref": "#/components/schemas/Uuid"
             },
             "description": "Trust account filter."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Inclusive end date."
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Report as-of date."
           }
         ],
         "responses": {
@@ -47967,7 +48154,7 @@
       "post": {
         "operationId": "proposePasuAssistantPlan",
         "summary": "Propose an assistant plan",
-        "description": "Turns one bounded office objective into a reviewable scoped plan: staged inputs, actions, outputs, checks and dependencies, all inside the firm's already approved inference routes. With no stage list the plan is derived from the objective's keywords; pinning an input also proposes a document_summary stage. A personal API token also needs files:read when a stage pins an input file.",
+        "description": "Turns one bounded office objective into a reviewable scoped plan: staged inputs, actions, outputs, checks and dependencies, all inside the firm's already approved inference routes. With no stage list the plan is derived from the objective: summarize proposes document_summary; schedule, meeting, deadline or calendar proposes scheduling_proposal; draft, prepare or write proposes draft. An ordinary multi-word office objective that matches none of those becomes a draft. Pinning an input also proposes a document_summary stage. A recognized greeting or courtesy phrase is refused unless an input is pinned or a stage list is provided. A personal API token also needs files:read when a stage pins an input file.",
         "tags": [
           "Pasu"
         ],
@@ -48852,6 +49039,141 @@
         "x-togavsu-mcp": {
           "parity": "required",
           "tool": "executePasuAssistantStage",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasuAssistantExecute"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/assistant/stages/{stage_id}/resume": {
+      "post": {
+        "operationId": "resumePasuAssistantStage",
+        "summary": "Resume an interrupted stage from its unfinished checkpoint",
+        "description": "Continues the current attempt only when a started checkpoint already exists. Resume is refused when the stage has zero checkpoints; retry with execute instead. The unfinished checkpoint is reused, so a resume never creates a duplicate task, draft, or artifact. The stage state machine fences duplicates, so this operation refuses an Idempotency-Key.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "stage_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter stage_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasuAssistantStageRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-assistant"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_assistant:write",
+            "pasu_assistant:read",
+            "pasu_tasks:read",
+            "pasu_tasks:write",
+            "files:read",
+            "files:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "pasu_task.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "resumePasuAssistantStage",
           "transfer": {
             "shape": "path_query_body",
             "path": "Object of path parameters.",
@@ -80117,7 +80439,7 @@
       "put": {
         "operationId": "putDomainHandler",
         "summary": "Switch a replaceable domain",
-        "description": "Sends that domain's API calls to the module and keeps core data readable; an empty module id hands the domain back to the core. A below-zero trust entry still posts and flags either way. Switching time doesn't let the time module post trust: a billing operation that moves trust posts exactly one append-only row through the trust handler, whether the core or a module holds trust.",
+        "description": "Sends that domain's API calls to the module and keeps core data readable; an empty module id hands the domain back to the core. A debit that would take a matter below zero is refused either way. Switching time doesn't let the time module post trust: a billing operation that moves trust posts exactly one append-only row through the trust handler, whether the core or a module holds trust.",
         "tags": [
           "Modules"
         ],
@@ -92696,6 +93018,30 @@
                               "type": "string"
                             }
                           },
+                          "effective_tools": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "effective_scopes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "effective_read_namespaces": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "effective_write_namespaces": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
                           "background_grant": {
                             "type": "boolean"
                           },
@@ -92756,6 +93102,10 @@
                           "archived",
                           "allowed_tools",
                           "allowed_scopes",
+                          "effective_tools",
+                          "effective_scopes",
+                          "effective_read_namespaces",
+                          "effective_write_namespaces",
                           "background_grant",
                           "max_tokens",
                           "max_run_seconds",
@@ -92946,6 +93296,30 @@
                             "type": "string"
                           }
                         },
+                        "effective_tools": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "effective_scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "effective_read_namespaces": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "effective_write_namespaces": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "background_grant": {
                           "type": "boolean"
                         },
@@ -93006,6 +93380,10 @@
                         "archived",
                         "allowed_tools",
                         "allowed_scopes",
+                        "effective_tools",
+                        "effective_scopes",
+                        "effective_read_namespaces",
+                        "effective_write_namespaces",
                         "background_grant",
                         "max_tokens",
                         "max_run_seconds",
@@ -93185,7 +93563,7 @@
       "get": {
         "operationId": "getPasuBot",
         "summary": "Read one bot definition and caller selection",
-        "description": "Returns the bot identity and the caller's saved Model·Effort choice with its live blocked flag.",
+        "description": "Returns the bot identity, the caller's saved Model·Effort choice with its live blocked flag, and the effective tools and ICM namespaces after intersecting bot grants, firm policy, and live caller permission.",
         "tags": [
           "Pasu"
         ],
@@ -93294,6 +93672,30 @@
                         "type": "string"
                       }
                     },
+                    "effective_tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "effective_scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "effective_read_namespaces": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "effective_write_namespaces": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "background_grant": {
                       "type": "boolean"
                     },
@@ -93354,6 +93756,10 @@
                     "archived",
                     "allowed_tools",
                     "allowed_scopes",
+                    "effective_tools",
+                    "effective_scopes",
+                    "effective_read_namespaces",
+                    "effective_write_namespaces",
                     "background_grant",
                     "max_tokens",
                     "max_run_seconds",
@@ -93541,6 +93947,30 @@
                         "type": "string"
                       }
                     },
+                    "effective_tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "effective_scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "effective_read_namespaces": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "effective_write_namespaces": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "background_grant": {
                       "type": "boolean"
                     },
@@ -93601,6 +94031,10 @@
                     "archived",
                     "allowed_tools",
                     "allowed_scopes",
+                    "effective_tools",
+                    "effective_scopes",
+                    "effective_read_namespaces",
+                    "effective_write_namespaces",
                     "background_grant",
                     "max_tokens",
                     "max_run_seconds",
@@ -94255,7 +94689,7 @@
       "get": {
         "operationId": "getPasuBotRuntime",
         "summary": "Read bot runtime budgets, queue counts, and measured footprint",
-        "description": "Reports active/queued job counts, logical identity counts, measured memory and goroutine footprint, and memory pressure warnings.",
+        "description": "Reports active/queued job counts, caller-visible logical identity counts split into published, disabled, and archived, measured memory and goroutine footprint, and memory pressure warnings.",
         "tags": [
           "Pasu"
         ],
@@ -94369,6 +94803,14 @@
                           "type": "integer",
                           "minimum": 0
                         },
+                        "disabled_bots": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "published_bots": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
                         "archived_bots": {
                           "type": "integer",
                           "minimum": 0
@@ -94389,6 +94831,8 @@
                       "required": [
                         "total_bots",
                         "active_bots",
+                        "disabled_bots",
+                        "published_bots",
                         "archived_bots",
                         "active_runs",
                         "queued_runs",
@@ -97588,7 +98032,7 @@
       "post": {
         "operationId": "resumePasuBotRun",
         "summary": "Resume a bot run from its latest DB-authoritative checkpoint",
-        "description": "Resumes after a cold restart, failure, or approved model switch while rechecking live actor, bot, matter, and route authorization and never duplicating completed effects.",
+        "description": "Resumes after a cold restart, failure, or approved model switch while rechecking live actor, bot, matter, and route authorization and never duplicating completed effects. Resume is refused when the run has zero checkpoints; retry the run instead.",
         "tags": [
           "Pasu"
         ],
@@ -98021,6 +98465,500 @@
         "x-togavsu-mcp": {
           "parity": "required",
           "tool": "resumePasuBotRun",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "connection_id": {
+                    "type": "string"
+                  },
+                  "connection_revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "effort": {
+                    "type": "string",
+                    "description": "Provider-advertised effort option, or empty to omit the effort override."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/bots/runs/{run_id}/retry": {
+      "post": {
+        "operationId": "retryPasuBotRun",
+        "summary": "Retry a bot run that has no checkpoint",
+        "description": "Restarts a failed or cancelled run that never wrote a checkpoint. Retry is refused when a real checkpoint exists; resume that run instead. Rechecks live actor, bot, matter, and route authorization.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter run_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "bot_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "bot_kind": {
+                      "type": "string",
+                      "enum": [
+                        "personal",
+                        "firm"
+                      ]
+                    },
+                    "bot_name": {
+                      "type": "string"
+                    },
+                    "actor_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "initiator_source": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "background"
+                      ]
+                    },
+                    "matter_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "running",
+                        "awaiting_approval",
+                        "complete",
+                        "cancelled",
+                        "failed"
+                      ]
+                    },
+                    "input": {
+                      "type": "string",
+                      "maxLength": 16000
+                    },
+                    "connection_id": {
+                      "type": "string"
+                    },
+                    "connection_revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "effort": {
+                      "type": "string",
+                      "description": "Provider-advertised effort option, or empty to omit the effort override."
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "marker": {
+                      "type": "string"
+                    },
+                    "allowed_tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "allowed_scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "max_tokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "max_run_seconds": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "stages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "checkpoint_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "started_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "UTC timestamp."
+                          },
+                          "completed_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "UTC timestamp."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    "checkpoints": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "stage_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "stage_name": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "output": {
+                            "type": "string"
+                          },
+                          "effect_applied": {
+                            "type": "boolean"
+                          },
+                          "effect_key": {
+                            "type": "string"
+                          },
+                          "connection_id": {
+                            "type": "string"
+                          },
+                          "connection_revision": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "effort": {
+                            "type": "string",
+                            "description": "Provider-advertised effort option, or empty to omit the effort override."
+                          },
+                          "provider": {
+                            "type": "string"
+                          },
+                          "marker": {
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "UTC timestamp."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "seq",
+                          "stage_id",
+                          "stage_name",
+                          "status",
+                          "effect_applied",
+                          "created_at"
+                        ]
+                      }
+                    },
+                    "pending_approval": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "action": {
+                          "type": "string"
+                        },
+                        "summary": {
+                          "type": "string"
+                        },
+                        "target_namespace": {
+                          "type": "string"
+                        },
+                        "target_path": {
+                          "type": "string"
+                        },
+                        "payload": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "approved",
+                            "denied"
+                          ]
+                        },
+                        "decided_by": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "decided_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "UTC timestamp."
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "action",
+                        "summary",
+                        "status"
+                      ]
+                    },
+                    "output": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "metrics": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "heap_alloc_bytes": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "sys_bytes": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "active_at_admission": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "queued_at_admission": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "duration_ms": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "heap_alloc_bytes",
+                        "sys_bytes",
+                        "active_at_admission",
+                        "queued_at_admission"
+                      ]
+                    },
+                    "effect_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "started_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "completed_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "bot_id",
+                    "bot_kind",
+                    "bot_name",
+                    "actor_id",
+                    "initiator_source",
+                    "state",
+                    "input",
+                    "connection_id",
+                    "connection_revision",
+                    "model",
+                    "allowed_tools",
+                    "allowed_scopes",
+                    "max_tokens",
+                    "max_run_seconds",
+                    "stages",
+                    "checkpoints",
+                    "warnings",
+                    "metrics",
+                    "effect_count",
+                    "created_at",
+                    "updated_at"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "Retrying a bot run that has no checkpoint updates durable run state and audit log only.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "retryPasuBotRun",
           "transfer": {
             "shape": "path_query_body",
             "path": "Object of path parameters.",
@@ -113705,7 +114643,7 @@
           "effective_on": {
             "type": "string",
             "format": "date",
-            "description": "Optional historical effective date (YYYY-MM-DD) on or after the original entry's effective_on. Defaults to today in the firm's time zone."
+            "description": "Optional effective date (YYYY-MM-DD) on or after the original entry's effective_on. Omitting it defaults to today in the firm's time zone, or inherits the original entry's future effective date when reversing a leftover future-dated entry. A date after today is refused when the original is not future-dated. A date later than a leftover future original's effective_on is refused."
           }
         },
         "required": [
@@ -113747,7 +114685,7 @@
           "trust_account_id",
           "amount_cents"
         ],
-        "description": "Moves trust money from the named account to operating, posts one ledger entry, and applies the payment to the invoice."
+        "description": "Moves trust money from the named account to operating and applies it to the invoice. A flat-fee invoice with other lines can post a fee transfer and payment plus a second transfer and payment for the rest."
       },
       "WriteOff": {
         "type": "object",
@@ -113861,12 +114799,16 @@
               {
                 "type": "string",
                 "format": "uuid",
-                "description": "Set when destination is trust. Null when destination is operating."
+                "description": "Set when destination is trust, and on an apply-trust internal_transfer that drew from the named trust account. Null on an operating payment that did not draw from trust."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "trust_account_label": {
+            "type": "string",
+            "description": "Human-readable name of trust_account_id, including a deactivated historical account. Empty when the payment did not draw from trust."
           },
           "trust_entry_id": {
             "anyOf": [
@@ -115394,7 +116336,7 @@
               "effective_on": {
                 "type": "string",
                 "format": "date",
-                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries."
               },
               "entry_type": {
                 "type": "string",
@@ -115486,7 +116428,7 @@
               "effective_on": {
                 "type": "string",
                 "format": "date",
-                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries."
               },
               "entry_type": {
                 "const": "adjustment"
@@ -117232,6 +118174,15 @@
             "type": "integer",
             "minimum": 0,
             "description": "Positive, also for money out."
+          },
+          "entry_type": {
+            "type": "string",
+            "description": "reversal when this row undoes an earlier entry, including a legacy reversal that kept the original type in storage."
+          },
+          "reverses_entry_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The original ledger entry this reversal undoes."
           }
         },
         "required": [
@@ -130507,12 +131458,25 @@
           },
           "csrf_token": {
             "type": "string"
+          },
+          "must_change_password": {
+            "type": "boolean",
+            "description": "True when the signed-in user must change a temporary password before other work."
+          },
+          "next": {
+            "type": "string",
+            "enum": [
+              "totp",
+              "enroll",
+              "change_password",
+              "ready"
+            ]
           }
         },
         "required": [
           "status"
         ],
-        "description": "totp_required carries totp_token for a user who already enrolled. enrollment_required carries enrollment_token and no session; the secret is returned by startTotpEnrollment or by first-run setup, not here. authenticated sets the session cookie and returns csrf_token."
+        "description": "totp_required carries totp_token and next=totp. enrollment_required carries enrollment_token, next=enroll and no session; the secret is returned by startTotpEnrollment or by first-run setup, not here. authenticated sets the session cookie and returns csrf_token. next=change_password means the session is open but the temporary password must be changed before the account is ready. next=ready means sign-in is complete."
       },
       "EnrollmentChallenge": {
         "type": "object",
@@ -130644,6 +131608,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "must_change_password": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": "string",
+            "enum": [
+              "change_password",
+              "ready"
+            ]
           }
         },
         "required": [
@@ -130652,7 +131626,7 @@
           "csrf_token",
           "recovery_codes"
         ],
-        "description": "Session cookie plus the initial recovery codes, returned once."
+        "description": "Session cookie plus the initial recovery codes, returned once. next=ready unless a temporary password still must be changed."
       },
       "TotpRequest": {
         "type": "object",
@@ -132434,7 +133408,7 @@
               "effective_on": {
                 "type": "string",
                 "format": "date",
-                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries."
               },
               "entry_type": {
                 "type": "string",
@@ -132526,7 +133500,7 @@
               "effective_on": {
                 "type": "string",
                 "format": "date",
-                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries."
               },
               "entry_type": {
                 "const": "adjustment"
@@ -134177,6 +135151,362 @@
         },
         "description": "CustomFieldValuesWrite Patch: every field is optional."
       },
+      "ApplyTrustResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "User who created the row, or the nil id when the system created it."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "Null only for an approved contact-only processor receipt payment."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Integer cents, zero or greater."
+          },
+          "destination": {
+            "type": "string",
+            "enum": [
+              "operating",
+              "trust"
+            ]
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "check",
+              "card",
+              "ach",
+              "internal_transfer",
+              "other"
+            ]
+          },
+          "reference_number": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "completed",
+              "failed",
+              "reversed"
+            ]
+          },
+          "invoice_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trust_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "Set when destination is trust, and on an apply-trust internal_transfer that drew from the named trust account. Null on an operating payment that did not draw from trust."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trust_account_label": {
+            "type": "string",
+            "description": "Human-readable name of trust_account_id, including a deactivated historical account. Empty when the payment did not draw from trust."
+          },
+          "trust_entry_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fee_type": {
+            "type": "string"
+          },
+          "is_pro_bono": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string",
+            "description": "manual, api, lawpay, or a module id."
+          },
+          "received_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "description": "Calendar date the payment was received, YYYY-MM-DD. Null only when received_on_unknown is true."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "received_on_unknown": {
+            "type": "boolean",
+            "description": "True for an opening invoice import's amount-paid payment when the import gave no paid date."
+          },
+          "refunded_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Sum of pending and completed refunds. Read-only."
+          },
+          "refund_state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "partial",
+              "full"
+            ],
+            "description": "Read-only aggregate. Payment status stays completed."
+          },
+          "replenishment_request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "Optional active replenishment this trust payment satisfies."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "True for the amount-paid-to-date payment an opening invoice import posts: method other, and no money moved."
+          },
+          "included": {
+            "$ref": "#/components/schemas/Included"
+          },
+          "payment_plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payment plan this LawPay charge paid: its down payment, an installment, or a past due installment staff took."
+          },
+          "plan_applications": {
+            "type": "array",
+            "description": "An operating plan payment applied to the plan's invoices, oldest first.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "invoice_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "UUIDv7."
+                },
+                "amount_cents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Integer cents, zero or greater."
+                }
+              },
+              "required": [
+                "invoice_id",
+                "amount_cents"
+              ]
+            }
+          },
+          "unapplied_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "What an operating plan payment had left after paying the plan's invoices. Staff apply it by hand."
+          },
+          "reversed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the payment was reversed. Null when it isn't reversed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reverse_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Why the payment was reversed. Null when it isn't reversed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reversal_entry_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "The trust ledger entry that reversed the payment's trust entry. Null when the payment isn't reversed or had no trust entry."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payments": {
+            "type": "array",
+            "description": "Every payment this apply-trust wrote. A flat-fee invoice with costs writes the fee payment and a second payment for the rest.",
+            "items": {
+              "$ref": "#/components/schemas/Payment"
+            }
+          },
+          "applied_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total cents applied across every payment this call wrote."
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "created_by",
+          "updated_at",
+          "contact_id",
+          "matter_id",
+          "amount_cents",
+          "destination",
+          "method",
+          "status",
+          "source",
+          "received_on",
+          "trust_account_id",
+          "refunded_cents",
+          "refund_state",
+          "payments",
+          "applied_cents"
+        ],
+        "description": "Apply-trust result. Payment fields describe the primary payment, which is the fee payment when a flat fee was settled. payments lists every payment written, and applied_cents is their total."
+      },
+      "InvoiceApplyTrustOption": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trust_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "label": {
+            "type": "string",
+            "description": "Distinct visible label for this eligible account."
+          },
+          "matter_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_label": {
+            "type": "string"
+          },
+          "available_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Funds available on this account for the invoice matter now."
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "client_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "trust_account_id",
+          "label",
+          "matter_id",
+          "matter_label",
+          "available_cents",
+          "client_id"
+        ],
+        "description": "One active trust account that can fund the invoice."
+      },
+      "InvoiceApplyTrust": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "need_choice": {
+            "type": "boolean",
+            "description": "True when more than one eligible account can fund the invoice."
+          },
+          "suggested_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Amount the apply-trust form prefills."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceApplyTrustOption"
+            }
+          }
+        },
+        "required": [
+          "invoice_id",
+          "need_choice",
+          "suggested_cents",
+          "options"
+        ],
+        "description": "Eligible trust funding sources for an invoice. Inactive accounts are omitted."
+      },
       "PasuTask": {
         "type": "object",
         "additionalProperties": false,
@@ -135314,7 +136644,7 @@
             "items": {
               "$ref": "#/components/schemas/PasuAssistantStageDraft"
             },
-            "description": "Explicit stage list; omitted proposes from the objective."
+            "description": "Explicit stage list; omitted proposes from the objective using the documented keyword and ordinary-draft rules."
           }
         },
         "required": [

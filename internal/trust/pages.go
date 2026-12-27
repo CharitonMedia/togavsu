@@ -29,10 +29,11 @@ var trustTabs = []struct{ Path, Label string }{
 }
 
 var funcs = template.FuncMap{
-	"tabs":  func() []struct{ Path, Label string } { return trustTabs },
-	"on":    func(path, tab string) bool { return path == tab || strings.HasPrefix(path, tab+"/") },
-	"money": func(c int64) string { return domain.Cents(c).String() },
-	"date":  dateIn,
+	"tabs":    func() []struct{ Path, Label string } { return trustTabs },
+	"on":      func(path, tab string) bool { return path == tab || strings.HasPrefix(path, tab+"/") },
+	"money":   func(c int64) string { return domain.Cents(c).String() },
+	"rawdiff": func(a, b int64) int64 { return a - b },
+	"date":    dateIn,
 	"dateTime": func(t time.Time, loc *time.Location) string {
 		return t.In(zoneOr(loc)).Format("2006-01-02 15:04:05 MST")
 	},
@@ -81,7 +82,9 @@ type view struct {
 	Path                       string // the screen's path, for the area tabs
 	Unread                     int
 	CanWithdraw, CanDeposit    bool
+	CanManageAccounts          bool
 	Accounts                   []Account
+	PostKey                    string
 	// Matters feeds the posting form's matter picker. Lists that couldn't be read stay
 	// empty, and the picker is a matter id box.
 	Matters practice.MatterLists
@@ -117,6 +120,7 @@ type view struct {
 	Labels        map[string]string
 	ReportAccount domain.ID
 	ReportCSV     string
+	Cutoff        string
 	// Layout is the viewer's arrangement of the screen's panels and its setup bar.
 	Layout pagelayout.Arrangement
 	// Bank is the Bank statements screens' content; Prefill fills the ledger's new-entry
@@ -124,14 +128,19 @@ type view struct {
 	Bank    *bankView
 	Prefill entryPrefill
 	// Signoff is the reconciliation page; SignStates labels the history's sign-offs.
-	Signoff    *signoffScreen
-	SignStates map[domain.ID]string
+	// AdjustedDiffs is each history row's adjusted difference, labeled apart from the raw one.
+	Signoff       *signoffScreen
+	SignStates    map[domain.ID]string
+	AdjustedDiffs map[domain.ID]string
 }
 
-func reportCSV(name string, account domain.ID) string {
+func reportCSVCutoff(name string, account domain.ID, cutoff string) string {
 	query := url.Values{"format": {"csv"}}
 	if !account.IsZero() {
 		query.Set("trust_account_id", string(account))
+	}
+	if cutoff != "" {
+		query.Set("to_date", cutoff)
 	}
 	return "/api/v1/reports/" + name + "?" + query.Encode()
 }
@@ -164,6 +173,10 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 // base fills the shared page fields. A caller without trust read gets the error page.
 func (h *Handler) base(w http.ResponseWriter, r *http.Request, title string) (domain.Principal, *view, bool) {
 	p, err := h.Principal(r)
+	if err == nil && practice.ClientOnly(p) {
+		http.NotFound(w, r)
+		return p, nil, false
+	}
 	if err == nil {
 		err = h.Svc.allow(r.Context(), p, domain.ResTrust, domain.ActionRead, "")
 	}
@@ -179,6 +192,7 @@ func (h *Handler) base(w http.ResponseWriter, r *http.Request, title string) (do
 	v.Unread, _ = h.Svc.UnreadCount(r.Context(), p)
 	v.CanWithdraw = h.Svc.allow(r.Context(), p, domain.ResTrust, domain.ActionTrustWithdraw, "") == nil
 	v.CanDeposit = h.Svc.allow(r.Context(), p, domain.ResTrust, domain.ActionTrustDeposit, "") == nil
+	v.CanManageAccounts = h.Svc.allow(r.Context(), p, domain.ResSettings, domain.ActionWrite, "") == nil
 	return p, v, true
 }
 
@@ -267,7 +281,12 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 	if c, err := strconv.Atoi(r.URL.Query().Get("from")); err == nil && positive(int64(c)) {
 		from = c
 	}
-	entries, more, err := h.Svc.ledgerPage(ctx, p, EntryFilter{MatterID: matter}, from, n)
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	entries, more, err := h.Svc.ledgerPage(ctx, p, EntryFilter{MatterID: matter, bookThrough: cutoff}, from, n)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -277,6 +296,9 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 		older := url.Values{"from": {strconv.Itoa(from + n)}}
 		if !matter.IsZero() {
 			older.Set("matter_id", string(matter))
+		}
+		if cutoff != "" {
+			older.Set("to_date", cutoff)
 		}
 		v.OlderEntries = "/trust/ledger?" + older.Encode()
 	}
@@ -297,6 +319,10 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 	var refused string
 	if v.Prefill, refused = prefillFrom(r.URL.Query(), v.CanDeposit, v.CanWithdraw); refused != "" && v.Error == "" {
 		v.Error = refused
+	}
+	if err := h.ensurePostKey(v); err != nil {
+		h.fail(w, r, err)
+		return
 	}
 	if !h.arrange(w, r, p, v, pagelayout.TrustLedger(), dropUnless(v.CanDeposit, pagelayout.PanelTrustNewEntry)...) {
 		return
@@ -354,21 +380,39 @@ func (h *Handler) ledgerPost(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	if err := r.ParseForm(); err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	ret := "/trust/ledger"
 	if m := r.FormValue("return"); m == "matter" {
 		ret = "/trust/matters/" + r.FormValue("matter_id")
 	}
+	draft := draftFromForm(r)
 	amount, err := cents(r, "amount")
 	if err != nil {
-		back(w, r, ret, err, "")
+		h.refusePost(w, r, p, ret, draft, err)
 		return
 	}
 	in := PostInput{TrustAccountID: domain.ID(r.FormValue("trust_account_id")), MatterID: domain.ID(r.FormValue("matter_id")),
 		ClientID: domain.ID(r.FormValue("client_id")), EntryType: r.FormValue("entry_type"), AmountCents: amount,
 		Method: r.FormValue("method"), Description: r.FormValue("description"),
 		CheckNumber: r.FormValue("check_number"), EffectiveOn: r.FormValue("effective_on")}
-	if in.ClientID.IsZero() {
+	if r.FormValue("return") == "matter" && !in.MatterID.IsZero() {
+		primary := h.Svc.primaryClientForMatter(in.MatterID)
+		if in.ClientID.IsZero() {
+			in.ClientID = primary
+		}
+		if primary.IsZero() || in.ClientID != primary {
+			h.refusePost(w, r, p, ret, draft, domain.Invalid("client_id", "This matter needs a primary client before a trust deposit can post. Add the client as a primary party on the matter."))
+			return
+		}
+	} else if in.ClientID.IsZero() && !in.MatterID.IsZero() {
 		in.ClientID = h.Svc.primaryClient(in.MatterID)
+	}
+	if msg := missingPostPrerequisite(in); msg != "" {
+		h.refusePost(w, r, p, ret, draft, domain.Invalid("client_id", msg))
+		return
 	}
 	if in.EntryType == TypeAdjustment {
 		in.AdjustmentDirection = r.FormValue("adjustment_direction")
@@ -377,16 +421,168 @@ func (h *Handler) ledgerPost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	res, err := h.Svc.Post(r.Context(), p, in, r.FormValue("idempotency_key"))
+	if err != nil {
+		h.refusePost(w, r, p, ret, draft, err)
+		return
+	}
 	notice := "Posted."
 	if len(res.Flags) > 0 {
 		notice = "Posted. The balance is now below zero. Togavsu raised a trust flag and emailed the admins and the lead attorney."
 	}
 	// Create ledger entry on a bank line comes back here with the line to match.
-	if line := domain.ID(r.FormValue("bank_line_id")); err == nil && !line.IsZero() {
+	if line := domain.ID(r.FormValue("bank_line_id")); !line.IsZero() {
 		notice += h.matchBankLine(r.Context(), p, in.TrustAccountID, line, res.Entry.ID)
 		ret = "/trust/bank/" + string(in.TrustAccountID)
 	}
-	back(w, r, ret, err, notice)
+	if r.FormValue("return") == "matter" {
+		h.clearMatterDraft(p, in.MatterID, r.FormValue("idempotency_key"))
+	}
+	back(w, r, ret, nil, notice)
+}
+
+func draftFromForm(r *http.Request) entryPrefill {
+	return entryPrefill{
+		On: true, TrustAccountID: domain.ID(r.FormValue("trust_account_id")), MatterID: domain.ID(r.FormValue("matter_id")),
+		EntryType: r.FormValue("entry_type"), Amount: r.FormValue("amount"), Method: r.FormValue("method"),
+		Description: r.FormValue("description"), CheckNumber: r.FormValue("check_number"), EffectiveOn: r.FormValue("effective_on"),
+		BankLineID: r.FormValue("bank_line_id"), IdempotencyKey: r.FormValue("idempotency_key"),
+		AdjustmentDirection: r.FormValue("adjustment_direction"),
+	}
+}
+
+func matterDraftKey(p domain.Principal, matter domain.ID) string {
+	return string(p.UserID) + ":" + string(matter)
+}
+
+func (h *Handler) keepMatterDraft(p domain.Principal, draft entryPrefill) {
+	if draft.MatterID.IsZero() {
+		return
+	}
+	h.draftsMu.Lock()
+	defer h.draftsMu.Unlock()
+	if h.pendingDrafts == nil {
+		h.pendingDrafts = map[string]entryPrefill{}
+	}
+	h.pendingDrafts[matterDraftKey(p, draft.MatterID)] = draft
+}
+
+func (h *Handler) matterDraft(p domain.Principal, matter domain.ID) (entryPrefill, bool) {
+	h.draftsMu.Lock()
+	defer h.draftsMu.Unlock()
+	draft, ok := h.pendingDrafts[matterDraftKey(p, matter)]
+	return draft, ok
+}
+
+func (h *Handler) clearMatterDraft(p domain.Principal, matter domain.ID, key string) {
+	h.draftsMu.Lock()
+	defer h.draftsMu.Unlock()
+	stored, ok := h.pendingDrafts[matterDraftKey(p, matter)]
+	if !ok || stored.IdempotencyKey != key {
+		return
+	}
+	delete(h.pendingDrafts, matterDraftKey(p, matter))
+}
+
+func missingPostPrerequisite(in PostInput) string {
+	if in.TrustAccountID.IsZero() {
+		return "Add a trust account before posting a trust entry."
+	}
+	if _, err := domain.ParseID(string(in.TrustAccountID)); err != nil {
+		return "Choose a trust account before posting a trust entry."
+	}
+	if in.MatterID.IsZero() {
+		return "Choose a matter before posting a trust entry."
+	}
+	if _, err := domain.ParseID(string(in.MatterID)); err != nil {
+		return "Choose a matter before posting a trust entry."
+	}
+	if in.ClientID.IsZero() {
+		return "This matter needs a primary client before a trust deposit can post. Add the client as a primary party on the matter."
+	}
+	if _, err := domain.ParseID(string(in.ClientID)); err != nil {
+		return "This matter needs a primary client before a trust deposit can post. Add the client as a primary party on the matter."
+	}
+	return ""
+}
+
+func namedPostError(err error) string {
+	msg := "The change wasn't saved because of a server error. Try again; if it still fails, tell your admin."
+	if api, ok := err.(*domain.APIError); ok {
+		msg = api.Message
+	}
+	low := strings.ToLower(msg)
+	if strings.Contains(low, "uuid") {
+		return "This matter needs a primary client, a trust account, and a matter before a trust deposit can post."
+	}
+	return msg
+}
+
+func (h *Handler) refusePost(w http.ResponseWriter, r *http.Request, p domain.Principal, ret string, draft entryPrefill, err error) {
+	if strings.HasPrefix(ret, "/trust/matters/") {
+		h.keepMatterDraft(p, draft)
+		h.showMatterPost(w, r, p, namedPostError(err), draft)
+		return
+	}
+	h.showLedgerPost(w, r, p, namedPostError(err), draft)
+}
+
+func (h *Handler) ensurePostKey(v *view) error {
+	if v.Prefill.IdempotencyKey != "" {
+		v.PostKey = v.Prefill.IdempotencyKey
+		return nil
+	}
+	if v.PostKey != "" {
+		return nil
+	}
+	key, err := h.Svc.newID()
+	if err != nil {
+		return err
+	}
+	v.PostKey = string(key)
+	return nil
+}
+
+func (h *Handler) showLedgerPost(w http.ResponseWriter, r *http.Request, p domain.Principal, msg string, draft entryPrefill) {
+	_, v, ok := h.base(w, r, "Trust Ledger")
+	if !ok {
+		return
+	}
+	v.Error = msg
+	v.Prefill = draft
+	ctx := r.Context()
+	n, err := h.Svc.intSetting(ctx, "api.page_size")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	var from int
+	entries, _, err := h.Svc.ledgerPage(ctx, p, EntryFilter{}, from, n)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	v.Entries = entries
+	for _, e := range v.Entries {
+		h.labels(ctx, v, e.MatterID, e.ClientID)
+	}
+	if v.InvoiceNumbers, err = h.Svc.invoiceNumbers(ctx, p, v.Entries); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if err := h.owners(ctx, v); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	v.Accounts = h.activeAccounts(ctx)
+	h.pickers(ctx, p, v)
+	if err := h.ensurePostKey(v); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustLedger(), dropUnless(v.CanDeposit, pagelayout.PanelTrustNewEntry)...) {
+		return
+	}
+	h.render(w, r, "ledger.html", v)
 }
 
 func (h *Handler) reversePost(w http.ResponseWriter, r *http.Request) {
@@ -420,9 +616,15 @@ func (h *Handler) balancesPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.ReportAccount = qID(r, "trust_account_id")
-	v.ReportCSV = reportCSV("trust-balances", v.ReportAccount)
+	cutoff, err := cutoffFromQuery(r.URL.Query())
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	v.Cutoff = cutoff
+	v.ReportCSV = reportCSVCutoff("trust-balances", v.ReportAccount, cutoff)
 	v.Accounts, _ = h.Svc.accounts(r.Context())
-	rep, err := h.Svc.BalancesReport(r.Context(), p, v.ReportAccount)
+	rep, err := h.Svc.BalancesReport(r.Context(), p, v.ReportAccount, cutoff)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -439,6 +641,9 @@ func (h *Handler) balancesPage(w http.ResponseWriter, r *http.Request) {
 			more := url.Values{"from": {strconv.Itoa(from + n)}}
 			if a := qID(r, "trust_account_id"); !a.IsZero() {
 				more.Set("trust_account_id", string(a))
+			}
+			if cutoff != "" {
+				more.Set("to_date", cutoff)
 			}
 			v.Balances, v.MoreBalances = v.Balances[:n], "/trust/balances?"+more.Encode()
 		}
@@ -559,16 +764,31 @@ func (h *Handler) reconPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Accounts, _ = h.Svc.accounts(r.Context())
 	v.ReportAccount = qID(r, "trust_account_id")
-	v.ReportCSV = reportCSV("reconciliations", v.ReportAccount)
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	v.Cutoff = cutoff
+	v.ReportCSV = reportCSVCutoff("reconciliations", v.ReportAccount, cutoff)
 	recons, err := h.Svc.readRecons(r.Context(), p, v.ReportAccount)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	for i := range recons {
-		v.Recons = append(v.Recons, recons[len(recons)-1-i])
+	view, err := h.Svc.historySignoffView(r.Context(), recons)
+	if err != nil {
+		h.fail(w, r, err)
+		return
 	}
-	v.SignStates = h.signoffStates(r, recons)
+	for i := range view.Recons {
+		rec := view.Recons[len(view.Recons)-1-i]
+		if cutoff == "" || rec.StatementOn <= cutoff {
+			v.Recons = append(v.Recons, rec)
+		}
+	}
+	v.SignStates = view.States
+	v.AdjustedDiffs = view.Adjusted
 	for _, a := range v.Accounts {
 		v.Labels[string(a.ID)] = a.Name + " ****" + a.LastFour
 	}
@@ -596,6 +816,20 @@ func (h *Handler) reconPost(w http.ResponseWriter, r *http.Request) {
 	back(w, r, "/trust/reconciliation", err, "")
 }
 
+// matterTrustBalance is the existing trust funds Matter Trust displays. Posting still
+// uses the primary client on v.Matter.Client. When no primary is set, this falls back
+// to primaryClient so a funded non-primary party still shows its ledger balance.
+func (h *Handler) matterTrustBalance(ctx context.Context, matter, postingClient domain.ID, cutoff string) (int64, error) {
+	client := postingClient
+	if client.IsZero() {
+		client = h.Svc.primaryClient(matter)
+	}
+	if cutoff != "" {
+		return h.Svc.sum(ctx, `client_id = $1 AND matter_id = $2 AND `+bookOnOrBeforeSQL("", "$3", "$4"), client, matter, cutoff, dayEnd(cutoff, h.Svc.zone(ctx)))
+	}
+	return h.Svc.clientMatterCents(ctx, client, matter)
+}
+
 func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	p, v, ok := h.base(w, r, "Matter Trust")
 	if !ok {
@@ -612,13 +846,89 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, notFound(err, "matter"))
 		return
 	}
-	v.Matter = matterOption{ID: m.ID, Label: m.Number + " " + m.Name, Client: h.Svc.primaryClient(m.ID)}
+	v.Matter = matterOption{ID: m.ID, Label: m.Number + " " + m.Name, Client: h.Svc.primaryClientForMatter(m.ID)}
+	v.Title = "Trust: " + v.Matter.Label
+	if v.Cutoff, err = reportCutoff(r); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if v.Cutoff == "" {
+		if err := h.Svc.RefreshBalances(ctx); err != nil {
+			h.fail(w, r, err)
+			return
+		}
+	}
+	if v.MatterBalance, err = h.matterTrustBalance(ctx, id, v.Matter.Client, v.Cutoff); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if v.Fee, err = h.Svc.flatFeeAt(ctx, m, h.Svc.primaryClient(id), v.MatterBalance, v.Cutoff); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if minimum, has, err := h.Svc.evergreen(ctx, id); err == nil && has {
+		v.Evergreen = domain.Cents(minimum).String()
+	}
+	entries, err := h.Svc.visibleEntries(ctx, p, EntryFilter{MatterID: id, bookThrough: v.Cutoff})
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	v.Entries = newestFirst(entries)
+	if v.InvoiceNumbers, err = h.Svc.invoiceNumbers(ctx, p, v.Entries); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if err := h.owners(ctx, v); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	v.Accounts = h.activeAccounts(ctx)
+	h.labels(ctx, v, v.Matter.Client)
+	if draft, ok := h.matterDraft(p, id); ok {
+		v.Prefill = draft
+	}
+	if err := h.ensurePostKey(v); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	drop := dropUnless(v.Fee.Status == FeeReadyToApply && v.CanWithdraw, pagelayout.PanelTrustApplyFee)
+	drop = append(drop, dropUnless(v.CanDeposit, pagelayout.PanelTrustEvergreen, pagelayout.PanelTrustPost)...)
+	if !h.arrange(w, r, p, v, pagelayout.TrustMatter(), drop...) {
+		return
+	}
+	h.render(w, r, "matter.html", v)
+}
+
+func (h *Handler) showMatterPost(w http.ResponseWriter, r *http.Request, p domain.Principal, msg string, draft entryPrefill) {
+	id := draft.MatterID
+	if id.IsZero() {
+		id = domain.ID(r.FormValue("matter_id"))
+	}
+	_, v, ok := h.base(w, r, "Matter Trust")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	if err := h.Svc.allow(ctx, p, domain.ResTrust, domain.ActionRead, id); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	m, err := h.Svc.practice.Matter(ctx, id)
+	if err != nil {
+		h.fail(w, r, notFound(err, "matter"))
+		return
+	}
+	v.Error = msg
+	v.Prefill = draft
+	v.Path = "/trust/matters/" + string(id)
+	v.Matter = matterOption{ID: m.ID, Label: m.Number + " " + m.Name, Client: h.Svc.primaryClientForMatter(m.ID)}
 	v.Title = "Trust: " + v.Matter.Label
 	if v.Fee, err = h.Svc.FlatFeeStatus(ctx, p, id); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if v.MatterBalance, err = h.Svc.clientMatterCents(ctx, v.Matter.Client, id); err != nil {
+	if v.MatterBalance, err = h.matterTrustBalance(ctx, id, v.Matter.Client, v.Cutoff); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -641,6 +951,10 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Accounts = h.activeAccounts(ctx)
 	h.labels(ctx, v, v.Matter.Client)
+	if err := h.ensurePostKey(v); err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	drop := dropUnless(v.Fee.Status == FeeReadyToApply && v.CanWithdraw, pagelayout.PanelTrustApplyFee)
 	drop = append(drop, dropUnless(v.CanDeposit, pagelayout.PanelTrustEvergreen, pagelayout.PanelTrustPost)...)
 	if !h.arrange(w, r, p, v, pagelayout.TrustMatter(), drop...) {

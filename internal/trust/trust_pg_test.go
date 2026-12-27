@@ -70,32 +70,32 @@ func TestPGBelowZeroPostsFlagsNotifiesAndEmails(t *testing.T) {
 	if n, _ := e.svc.UnreadCount(e.ctx, e.attorney); n != 0 {
 		t.Fatalf("unread before %d", n)
 	}
-	r, err := e.svc.Post(e.ctx, e.attorney, e.in(TypeWithdrawal, 25000), "")
-	if err != nil {
-		t.Fatalf("a below-zero withdrawal must post: %v", err)
+	if _, err := e.svc.Post(e.ctx, e.attorney, e.in(TypeWithdrawal, 25000), ""); code(err) != domain.CodeConflict {
+		t.Fatalf("a below-zero withdrawal must be refused: %v", err)
 	}
-	if r.Balances.MatterCents != -15000 || r.Balances.ClientCents != -15000 || r.Balances.AccountCents != -15000 {
-		t.Fatalf("balances %+v", r.Balances)
+	if e.count("trust_ledger") != 1 {
+		t.Fatal("the refused withdrawal posted")
 	}
-	if len(r.Flags) != 3 || r.Flags[0].Scope != ScopeMatter || r.Flags[1].Scope != ScopeClient || r.Flags[2].Scope != ScopeAccount {
-		t.Fatalf("flags %+v", r.Flags)
+	flags := e.restoreBelowZero(e.matter.ID, -25000)
+	if len(flags) != 3 || flags[0].Scope != ScopeMatter || flags[1].Scope != ScopeClient || flags[2].Scope != ScopeAccount {
+		t.Fatalf("flags %+v", flags)
 	}
-	if e.count("trust_ledger") != 2 {
-		t.Fatal("the entry did not post")
+	if flags[0].BalanceCents != -15000 {
+		t.Fatalf("flag balance %d", flags[0].BalanceCents)
 	}
 	names := strings.Join(e.events.names(), ",")
-	if names != "trust.entry_posted,trust.flag_raised,trust.flag_raised,trust.flag_raised" {
+	if names != "trust.flag_raised,trust.flag_raised,trust.flag_raised" {
 		t.Fatalf("events %s", names)
 	}
 	// Email: the admin, the responsible attorney and the extra recipient, once each.
-	mail, err := e.svc.Outbox(e.ctx, r.Flags[0].ID)
+	mail, err := e.svc.Outbox(e.ctx, flags[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var to []string
 	for _, m := range mail {
 		to = append(to, strings.ToLower(m.To))
-		if !strings.Contains(m.Body, "2026-0001") || !strings.Contains(m.Body, "not blocked") {
+		if !strings.Contains(m.Body, "2026-0001") || !strings.Contains(m.Body, "blocked") {
 			t.Fatalf("body %q", m.Body)
 		}
 	}
@@ -110,7 +110,7 @@ func TestPGBelowZeroPostsFlagsNotifiesAndEmails(t *testing.T) {
 		}
 	}
 	page, err := e.svc.Notifications(e.ctx, e.attorney, nil, "", 0)
-	if err != nil || len(page.Items) != 1 || page.Items[0].Kind != NotifyTrustFlag || page.Items[0].Link != "/trust/flags/"+string(r.Flags[0].ID) {
+	if err != nil || len(page.Items) != 1 || page.Items[0].Kind != NotifyTrustFlag || page.Items[0].Link != "/trust/flags/"+string(flags[0].ID) {
 		t.Fatalf("notifications %+v %v", page.Items, err)
 	}
 	// Another user cannot mark it read.
@@ -132,24 +132,24 @@ func TestPGBelowZeroPostsFlagsNotifiesAndEmails(t *testing.T) {
 	if err != nil || len(w.Rows) != 3 || w.Target.Path != "/trust/flags" {
 		t.Fatalf("widget %+v %v", w, err)
 	}
-	if _, err := e.svc.ResolveFlag(e.ctx, e.module, r.Flags[0].ID, "fixed"); code(err) != domain.CodeForbidden {
+	if _, err := e.svc.ResolveFlag(e.ctx, e.module, flags[0].ID, "fixed"); code(err) != domain.CodeForbidden {
 		t.Fatalf("module resolve: %v", err)
 	}
-	if _, err := e.svc.ResolveFlag(e.ctx, e.attorney, r.Flags[0].ID, "  "); code(err) != domain.CodeValidation {
+	if _, err := e.svc.ResolveFlag(e.ctx, e.attorney, flags[0].ID, "  "); code(err) != domain.CodeValidation {
 		t.Fatalf("empty note: %v", err)
 	}
-	f, err := e.svc.ResolveFlag(e.ctx, e.attorney, r.Flags[0].ID, "Client check deposited on paper first")
+	f, err := e.svc.ResolveFlag(e.ctx, e.attorney, flags[0].ID, "Client check deposited on paper first")
 	if err != nil || f.Status != "resolved" || f.ResolvedBy == nil || *f.ResolvedBy != e.attorney.UserID {
 		t.Fatalf("resolve %+v %v", f, err)
 	}
-	if _, err := e.svc.ResolveFlag(e.ctx, e.admin, r.Flags[0].ID, "again"); code(err) != domain.CodeConflict {
+	if _, err := e.svc.ResolveFlag(e.ctx, e.admin, flags[0].ID, "again"); code(err) != domain.CodeConflict {
 		t.Fatalf("resolve twice: %v", err)
 	}
 	if w, _ = e.svc.TrustAlertsWidget(e.ctx, e.attorney, ""); len(w.Rows) != 2 {
 		t.Fatalf("resolved flag still on widget: %+v", w.Rows)
 	}
 	// Staff resolve a flag the same as an attorney.
-	if f, err := e.svc.ResolveFlag(e.ctx, e.staff, r.Flags[1].ID, "Checked with the bank"); err != nil || f.Status != "resolved" || f.ResolvedBy == nil || *f.ResolvedBy != e.staff.UserID {
+	if f, err := e.svc.ResolveFlag(e.ctx, e.staff, flags[1].ID, "Checked with the bank"); err != nil || f.Status != "resolved" || f.ResolvedBy == nil || *f.ResolvedBy != e.staff.UserID {
 		t.Fatalf("staff resolve %+v %v", f, err)
 	}
 	if w, _ = e.svc.TrustAlertsWidget(e.ctx, e.attorney, ""); len(w.Rows) != 1 {
@@ -159,7 +159,7 @@ func TestPGBelowZeroPostsFlagsNotifiesAndEmails(t *testing.T) {
 	if n, err := e.svc.DeliverMail(e.ctx, failSender{}); err != nil || n != 0 {
 		t.Fatalf("fail delivery %d %v", n, err)
 	}
-	mail, _ = e.svc.Outbox(e.ctx, r.Flags[0].ID)
+	mail, _ = e.svc.Outbox(e.ctx, flags[0].ID)
 	if mail[0].SentAt != nil || mail[0].Attempts != 1 || mail[0].Error == "" {
 		t.Fatalf("failed mail %+v", mail[0])
 	}
@@ -193,7 +193,7 @@ func TestPGNoFlagWithoutDebit(t *testing.T) {
 	if r := e.post(e.attorney, e.in(TypeRefund, 1000)); len(r.Flags) != 0 || r.Balances.MatterCents != 0 {
 		t.Fatalf("zero result flagged: %+v", r)
 	}
-	e.post(e.attorney, e.in(TypeWithdrawal, 500))
+	e.restoreBelowZero(e.matter.ID, -500)
 	if r := e.post(e.staff, e.in(TypeDeposit, 100)); len(r.Flags) != 0 {
 		t.Fatalf("a deposit raised flags: %+v", r.Flags)
 	}
@@ -251,19 +251,17 @@ func TestPGLedgerAppendOnlyAndReversals(t *testing.T) {
 	if orig.AmountCents != 20000 || orig.EntryType != TypeWithdrawal || orig.ReversesEntryID != nil {
 		t.Fatalf("original changed: %+v", orig)
 	}
-	// Reversing the deposit after money went out takes the balance below zero: it posts
-	// and flags.
+	// Reversing the deposit after money went out would take the balance below zero: refuse it.
 	e.post(e.attorney, e.in(TypeWithdrawal, 30000))
-	rd, err := e.svc.Reverse(e.ctx, e.admin, dep.ID, ReverseInput{Reason: "bounced check"}, "")
-	if err != nil || rd.Balances.MatterCents != -30000 || len(rd.Flags) != 3 || rd.Entry.Direction != Debit || rd.Entry.AmountCents != -50000 {
-		t.Fatalf("deposit reversal %+v %v", rd, err)
+	if _, err := e.svc.Reverse(e.ctx, e.admin, dep.ID, ReverseInput{Reason: "bounced check"}, ""); code(err) != domain.CodeConflict {
+		t.Fatalf("deposit reversal without funds: %v", err)
 	}
-	if n := e.count("trust_ledger"); n != 5 {
+	if n := e.count("trust_ledger"); n != 4 {
 		t.Fatalf("%d ledger rows", n)
 	}
 	// The audit row for each post is in the append-only audit log.
 	var n int
-	if err := e.db.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM audit_log WHERE entity = 'trust_entry'`).Scan(&n); err != nil || n != 5 {
+	if err := e.db.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM audit_log WHERE entity = 'trust_entry'`).Scan(&n); err != nil || n != 4 {
 		t.Fatalf("audit rows %d %v", n, err)
 	}
 	// Ceiling recorded in PONYTAIL-DEBT.md: a superuser is not stopped by privileges.
@@ -328,7 +326,7 @@ func TestPGRolesAndMatterReach(t *testing.T) {
 	if p, err := e.svc.Entries(e.ctx, acc, EntryFilter{}); err != nil || len(p.Items) != 1 {
 		t.Fatalf("accountant entries %v %v", p, err)
 	}
-	if _, err := e.svc.BalancesReport(e.ctx, acc, ""); err != nil {
+	if _, err := e.svc.BalancesReport(e.ctx, acc, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.Reconciliations(e.ctx, acc, "", "", 0); err != nil {
@@ -550,7 +548,7 @@ func TestPGFlatFeeReadyToApplyCollected(t *testing.T) {
 }
 
 // TestPGIdempotencyAndBulk: replays write nothing new; a bad bulk item posts nothing; a
-// good bulk applies in order and flags the item that went below zero.
+// good bulk applies in order; an overdrawing bulk posts nothing.
 func TestPGIdempotencyAndBulk(t *testing.T) {
 	e := newEnv(t)
 	in := e.in(TypeDeposit, 2500)
@@ -583,13 +581,20 @@ func TestPGIdempotencyAndBulk(t *testing.T) {
 	if e.count("trust_ledger") != 1 {
 		t.Fatal("a rejected batch posted")
 	}
-	out, err := e.svc.PostBulk(e.ctx, e.attorney, []PostInput{e.in(TypeWithdrawal, 2000), e.in(TypeWithdrawal, 1000), e.in(TypeDeposit, 500)}, "")
+	if _, err := e.svc.PostBulk(e.ctx, e.attorney, []PostInput{e.in(TypeWithdrawal, 2000), e.in(TypeWithdrawal, 1000), e.in(TypeDeposit, 500)}, ""); code(err) != domain.CodeBatchRejected {
+		t.Fatalf("overdrawing bulk: %v", err)
+	}
+	if e.count("trust_ledger") != 1 {
+		t.Fatal("an overdrawing batch posted")
+	}
+	out, err := e.svc.PostBulk(e.ctx, e.attorney, []PostInput{e.in(TypeWithdrawal, 2000), e.in(TypeWithdrawal, 500), e.in(TypeDeposit, 500)}, "")
 	if err != nil || len(out) != 3 {
 		t.Fatal(err)
 	}
-	if len(out[0].Flags) != 0 || len(out[1].Flags) != 3 || out[1].Balances.MatterCents != -500 || out[2].Balances.MatterCents != 0 {
+	if len(out[0].Flags) != 0 || len(out[1].Flags) != 0 || out[1].Balances.MatterCents != 0 || out[2].Balances.MatterCents != 500 {
 		t.Fatalf("bulk %+v", out)
 	}
+	e.post(e.attorney, e.in(TypeWithdrawal, 500))
 	// Validation rejects malformed bodies before anything is written.
 	cases := map[string]PostInput{
 		"amount_cents":         e.in(TypeDeposit, 0),
@@ -624,7 +629,7 @@ func TestPGIdempotencyAndBulk(t *testing.T) {
 }
 
 // TestPGConcurrentWithdrawalsSerialize: two withdrawals racing on one balance cannot
-// both read it before the other posts, so exactly one of them flags.
+// both read it before the other posts, so exactly one of them posts.
 func TestPGConcurrentWithdrawalsSerialize(t *testing.T) {
 	e := newEnv(t)
 	for round := 0; round < 5; round++ {
@@ -636,24 +641,33 @@ func TestPGConcurrentWithdrawalsSerialize(t *testing.T) {
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
-				results[i], errs[i] = e.svc.Post(e.ctx, e.attorney, e.in(TypeWithdrawal, 600), "")
+				in := e.in(TypeWithdrawal, 600)
+				in.Description = "concurrent withdrawal"
+				in.CheckNumber = "1001"
+				results[i], errs[i] = e.svc.Post(e.ctx, e.attorney, in, "")
 			}(i)
 		}
 		wg.Wait()
-		flagged := 0
+		posted, refused := 0, 0
 		for i := range results {
-			if errs[i] != nil {
+			if errs[i] == nil {
+				posted++
+				continue
+			}
+			if code(errs[i]) != domain.CodeConflict {
 				t.Fatal(errs[i])
 			}
-			if len(results[i].Flags) > 0 {
-				flagged++
-			}
+			refused++
 		}
-		if flagged != 1 {
-			t.Fatalf("round %d: %d flagged: %+v", round, flagged, results)
+		if posted != 1 || refused != 1 {
+			t.Fatalf("round %d: posted %d refused %d: %+v %v", round, posted, refused, results, errs)
+		}
+		bal, err := e.svc.balances(e.ctx, e.account, e.clientID, e.matter.ID)
+		if err != nil || bal.MatterCents != 400 {
+			t.Fatalf("round %d balance %+v %v", round, bal, err)
 		}
 		// Bring the balance back to zero for the next round.
-		e.post(e.staff, e.in(TypeDeposit, 200))
+		e.post(e.attorney, e.in(TypeWithdrawal, 400))
 	}
 	if err := e.svc.VerifyBalances(e.ctx); err != nil {
 		t.Fatal(err)
@@ -668,13 +682,13 @@ func TestPGReports(t *testing.T) {
 	w := e.in(TypeWithdrawal, 2500)
 	w.Description = "=HYPERLINK(\"http://example.test\")"
 	e.post(e.attorney, w)
-	if _, err := e.svc.ClientLedger(e.ctx, e.client, e.clientID, e.matter.ID); code(err) != domain.CodeNotFound {
+	if _, err := e.svc.ClientLedger(e.ctx, e.client, e.clientID, e.matter.ID, ""); code(err) != domain.CodeNotFound {
 		t.Fatalf("portal client reached the firm client ledger: %v", err)
 	}
 	if _, err := e.svc.AccountLedger(e.ctx, e.client, e.account, "", ""); code(err) != domain.CodeNotFound {
 		t.Fatalf("portal client reached the firm account ledger: %v", err)
 	}
-	rep, err := e.svc.ClientLedger(e.ctx, e.accountant, e.clientID, "")
+	rep, err := e.svc.ClientLedger(e.ctx, e.accountant, e.clientID, "", "")
 	if err != nil || len(rep.Rows) != 2 || rep.Rows[1]["balance"] != "75.00" || rep.Rows[1]["amount"] != "-25.00" {
 		t.Fatalf("client ledger %+v %v", rep, err)
 	}
@@ -690,11 +704,11 @@ func TestPGReports(t *testing.T) {
 	if err != nil || len(acct.Rows) != 3 || acct.Rows[0]["entry_type"] != "opening_balance" || acct.Rows[2]["balance"] != "75.00" {
 		t.Fatalf("account ledger %+v %v", acct, err)
 	}
-	bal, err := e.svc.BalancesReport(e.ctx, e.accountant, e.account)
+	bal, err := e.svc.BalancesReport(e.ctx, e.accountant, e.account, "")
 	if err != nil || len(bal.Rows) != 1 || bal.Rows[0]["client"] != "Casey Client" || bal.Rows[0]["balance"] != "75.00" {
 		t.Fatalf("balances %+v %v", bal, err)
 	}
-	if _, err := e.svc.ClientLedger(e.ctx, e.accountant, "", ""); code(err) != domain.CodeValidation {
+	if _, err := e.svc.ClientLedger(e.ctx, e.accountant, "", "", ""); code(err) != domain.CodeValidation {
 		t.Fatalf("missing client: %v", err)
 	}
 }

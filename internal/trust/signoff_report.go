@@ -32,6 +32,23 @@ func (s *Service) signedMatch(ctx context.Context, b *book, m Match) SignedMatch
 
 func money(v int64) string { return domain.Cents(v).String() }
 
+func worksheetType(e WorksheetEntry) string {
+	if e.EntryType != "" {
+		return e.EntryType
+	}
+	if e.ReversesEntryID != nil {
+		return TypeReversal
+	}
+	return ""
+}
+
+func worksheetReverses(e WorksheetEntry) string {
+	if e.ReversesEntryID == nil {
+		return ""
+	}
+	return string(*e.ReversesEntryID)
+}
+
 func clientMatter(client, matter string) string {
 	if client == "" {
 		return matter
@@ -66,6 +83,14 @@ func (s *Service) reportDoc(ctx context.Context, a Account, so Signoff) ReportDo
 		adjusted = money(*ws.AdjustedBankCents)
 	}
 	amount := []ReportColumn{{Name: "Item", Share: 0.7}, {Name: "Amount", Share: 0.3, Right: true}}
+	raw := ""
+	if ws.StatementBalanceCents != nil {
+		raw = money(rawDifference(*ws.StatementBalanceCents, ws.BookCents))
+	}
+	adjDiff := ""
+	if d := adjustedDifference(ws); d != nil {
+		adjDiff = money(*d)
+	}
 	doc.Sections = append(doc.Sections, ReportSection{key: SectionSummary, Heading: "Three-way reconciliation", Columns: amount, Rows: [][]string{
 		{"Statement balance", statement},
 		{"Plus deposits in transit", money(ws.DepositsInTransitCents)},
@@ -73,24 +98,26 @@ func (s *Service) reportDoc(ctx context.Context, a Account, so Signoff) ReportDo
 		{"Adjusted bank balance", adjusted},
 		{"Trust ledger balance", money(ws.BookCents)},
 		{"Sum of client balances", money(ws.ClientsCents)},
+		{"Raw difference", raw},
+		{"Adjusted difference", adjDiff},
 	}})
 	if !so.Balanced {
 		doc.Sections = append(doc.Sections, ReportSection{key: "explanation", Heading: "Why it doesn't balance", Text: []string{so.Explanation}})
 	}
-	dated := []ReportColumn{{Name: "Date", Share: 0.15}, {Name: "Client and matter", Share: 0.35}, {Name: "Description", Share: 0.33}, {Name: "Amount", Share: 0.17, Right: true}}
+	dated := []ReportColumn{{Name: "Date", Share: 0.12}, {Name: "Type", Share: 0.12}, {Name: "Reverses", Share: 0.16}, {Name: "Client and matter", Share: 0.25}, {Name: "Description", Share: 0.2}, {Name: "Amount", Share: 0.15, Right: true}}
 	var rows [][]string
 	for _, e := range ws.DepositsInTransit {
-		rows = append(rows, []string{e.BookOn, clientMatter(e.ClientName, e.MatterLabel), e.Description, money(e.AmountCents)})
+		rows = append(rows, []string{e.BookOn, worksheetType(e), worksheetReverses(e), clientMatter(e.ClientName, e.MatterLabel), e.Description, money(e.AmountCents)})
 	}
 	doc.Sections = append(doc.Sections, ReportSection{key: SectionInTransit, Heading: "Deposits in transit", Columns: dated, Rows: rows,
-		Total: []string{"Total", "", "", money(ws.DepositsInTransitCents)}, Empty: "None."})
-	checks := []ReportColumn{{Name: "Date", Share: 0.13}, {Name: "Check", Share: 0.1}, {Name: "Client and matter", Share: 0.32}, {Name: "Description", Share: 0.28}, {Name: "Amount", Share: 0.17, Right: true}}
+		Total: []string{"Total", "", "", "", "", money(ws.DepositsInTransitCents)}, Empty: "None."})
+	checks := []ReportColumn{{Name: "Date", Share: 0.1}, {Name: "Check", Share: 0.08}, {Name: "Type", Share: 0.1}, {Name: "Reverses", Share: 0.16}, {Name: "Client and matter", Share: 0.22}, {Name: "Description", Share: 0.2}, {Name: "Amount", Share: 0.14, Right: true}}
 	rows = nil
 	for _, e := range ws.OutstandingOut {
-		rows = append(rows, []string{e.BookOn, e.CheckNumber, clientMatter(e.ClientName, e.MatterLabel), e.Description, money(e.AmountCents)})
+		rows = append(rows, []string{e.BookOn, e.CheckNumber, worksheetType(e), worksheetReverses(e), clientMatter(e.ClientName, e.MatterLabel), e.Description, money(e.AmountCents)})
 	}
 	doc.Sections = append(doc.Sections, ReportSection{key: SectionOutstanding, Heading: "Outstanding checks and withdrawals", Columns: checks, Rows: rows,
-		Total: []string{"Total", "", "", "", money(ws.OutstandingOutCents)}, Empty: "None."})
+		Total: []string{"Total", "", "", "", "", "", money(ws.OutstandingOutCents)}, Empty: "None."})
 	clients := []ReportColumn{{Name: "Client", Share: 0.35}, {Name: "Matter", Share: 0.45}, {Name: "Balance", Share: 0.2, Right: true}}
 	rows = nil
 	for _, c := range ws.Clients {

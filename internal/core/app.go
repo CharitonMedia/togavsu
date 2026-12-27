@@ -134,13 +134,17 @@ type App struct {
 	Trust    *trust.Service
 	Billing  *billing.Service
 	// Calendar, Files, Editor and DocTender are the phase 4 services (documents.go).
-	Calendar          *calendar.Service
-	PasuTasks         *pasutasks.Service
-	PasuAssistant     *pasuassist.Service
-	pasuBots          *pasuBotRuntime
-	pasuModelCatalog  inference.Catalog
-	pasuTLSRoots      *x509.CertPool
-	pasuCatalogChecks sync.Map
+	Calendar      *calendar.Service
+	PasuTasks     *pasutasks.Service
+	PasuAssistant *pasuassist.Service
+	pasuBots      *pasuBotRuntime
+	// activeProjectRuns tracks in-process POST /runs handlers. A stored
+	// running row whose id is absent here is stranded and can be settled.
+	activeProjectRunsMu sync.Mutex
+	activeProjectRuns   map[string]struct{}
+	pasuModelCatalog    inference.Catalog
+	pasuTLSRoots        *x509.CertPool
+	pasuCatalogChecks   sync.Map
 	// CalSync is two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6).
 	CalSync   *calsync.Engine
 	Files     *files.Service
@@ -152,6 +156,14 @@ type App struct {
 	Modules *modules.Service
 	Market  *marketplace.Service
 	sysMail *systemMailer
+	// recoveryMail is the last password-reset mail outcome for administrators.
+	recoveryMail *recoveryMailStatus
+	// recoveryWG tracks password-reset work that continues after the public response.
+	recoveryWG sync.WaitGroup
+	// recoveryCtx is canceled at the start of Close so a stalled reset send cannot
+	// hold shutdown for the SMTP timeout.
+	recoveryCtx    context.Context
+	recoveryCancel context.CancelFunc
 	// supervisorMailOutbox is Config.SupervisorMailOutbox (resolved), drained by DeliverMail.
 	supervisorMailOutbox string
 
@@ -430,11 +442,12 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	sysMail := &systemMailer{Settings: reg, Now: now}
+	recoveryMail := &recoveryMailStatus{}
 	pg := identity.NewPG(pool)
 	ids, err := identity.New(identity.Deps{
 		Users: pg.Users(), Sessions: pg.Sessions(), Passwords: pg.Passwords(),
 		TOTP: pg.TOTP(), Recovery: pg.Recovery(), Tokens: pg.Tokens(),
-		Audit: aud, Settings: reg, Key: cfg.Key, Now: now, Mail: resetMailer{mail: sysMail},
+		Audit: aud, Settings: reg, Key: cfg.Key, Now: now, Mail: resetMailer{mail: sysMail, note: recoveryMail},
 	})
 	if err != nil {
 		return fail(err)
@@ -444,14 +457,22 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(fmt.Errorf("core: practice load: %w", err))
 	}
+	recoveryCtx, recoveryCancel := context.WithCancel(context.Background())
 	app := &App{setupKey: append([]byte(nil), cfg.Key...), installKey: installKey, now: now, domainName: cfg.Domain,
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users, pasuTLSRoots: cfg.PasuTLSRoots,
-		pasuBots: newPasuBotRuntime(),
+		pasuBots: newPasuBotRuntime(), recoveryMail: recoveryMail,
+		recoveryCtx: recoveryCtx, recoveryCancel: recoveryCancel,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store,
 	}
 	reg.OnChange = func(ctx context.Context, c settings.Change) {
 		if c.Key == settingTimeZone {
 			app.keepLogZone(ctx)
+			if app.Trust != nil {
+				if err := app.Trust.RefreshBalanceZone(ctx); err != nil {
+					// The setting has committed. The next live read retries.
+					log.Printf("core: refresh trust after time zone change: %v", err)
+				}
+			}
 		}
 		app.onSettingChanged(ctx, c.Key)
 	}
@@ -626,6 +647,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	app.openLawPay(cfg.LawPayGateway, cfg.Key)
 	app.openPlans()
+	app.Practice.SetTrustRefresh(app.Trust.RefreshBalances, app.Trust.RefreshMatterBalances)
 	app.Practice.SetEvergreenStore(app.Trust)
 	app.Practice.SetMatterTime(func(ctx context.Context, p domain.Principal, matter domain.ID) (string, int, error) {
 		minutes, entries, err := app.Billing.MatterTime(ctx, p, matter)
@@ -731,6 +753,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		inner.ServeHTTP(w, r.WithContext(practice.WithRequestMemo(r.Context())))
 	})))
 	app.handler = saveNavigation(app.answerOwner, app.demoSurface(app.handler))
+	app.recoverPasuInterruptedInference(ctx)
 	if err := ext.start(ctx); err != nil {
 		return fail(err)
 	}
@@ -811,6 +834,11 @@ func (a *App) WaitRestores(ctx context.Context) {
 }
 
 func (a *App) Close() error {
+	// Cancel in-flight password-reset work first so a relay that accepts TCP and
+	// never greets cannot hold Close for mail.smtp_timeout_seconds.
+	if a.recoveryCancel != nil {
+		a.recoveryCancel()
+	}
 	// A restore waiting on its countdown is dropped, not started: nothing resumes it.
 	if a.backups != nil {
 		a.backups.sched.close()
@@ -838,6 +866,8 @@ func (a *App) Close() error {
 	if a.pasuBots != nil {
 		a.pasuBots.close()
 	}
+	a.recoveryWG.Wait()
+	cancelPasuChatRuns()
 	return a.Pool.Close()
 }
 

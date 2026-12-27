@@ -195,6 +195,9 @@ func (s *Service) TrustBalancesReport(ctx context.Context, p domain.Principal) (
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResTrust, Action: domain.ActionRead}); err != nil {
 		return ReportTable{}, err
 	}
+	if err := s.refreshTrust(ctx); err != nil {
+		return ReportTable{}, err
+	}
 	table := ReportTable{Report: "trust-balances", Columns: []string{"matter_id", "client_id", "balance_cents"}}
 	for _, row := range s.db.TrustBalances() {
 		table.Rows = append(table.Rows, map[string]string{

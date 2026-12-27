@@ -67,7 +67,8 @@ func (l *TrustLink) posted(joined bool, res trust.PostResult) TrustPosted {
 	return TrustPosted{EntryID: res.Entry.ID, Result: res, Pending: joined, Effects: res}
 }
 
-// Post appends one ledger entry as the caller. A below-zero balance posts and flags.
+// Post appends one ledger entry as the caller. A debit that would take the matter below
+// zero is refused by the trust service.
 func (l *TrustLink) Post(ctx context.Context, p domain.Principal, in TrustPosting) (TrustPosted, error) {
 	desc := in.Description
 	if !in.InvoiceID.IsZero() {
@@ -242,11 +243,13 @@ func (l *TrustLink) Committed(ctx context.Context, posted ...TrustPosted) {
 	}
 }
 
-// TrustAccount is one trust account for the Apply flat fee picker.
+// TrustAccount is one trust account for the Apply flat fee picker and invoice labels.
 type TrustAccount struct {
 	ID       domain.ID
 	Name     string
 	LastFour string
+	Bank     string
+	Active   bool
 }
 
 // TrustAccounts lists the firm's active trust accounts. TrustLink has it; a Trust seam
@@ -255,21 +258,41 @@ type TrustAccounts interface {
 	Accounts(ctx context.Context, p domain.Principal) ([]TrustAccount, error)
 }
 
+// AllTrustAccounts lists every trust account, including deactivated ones, so historical
+// payment labels stay readable after an account is closed.
+type AllTrustAccounts interface {
+	AllAccounts(ctx context.Context, p domain.Principal) ([]TrustAccount, error)
+}
+
 var _ TrustAccounts = (*TrustLink)(nil)
+var _ AllTrustAccounts = (*TrustLink)(nil)
 
 // Accounts lists the active trust accounts p may read, every page of them.
 func (l *TrustLink) Accounts(ctx context.Context, p domain.Principal) ([]TrustAccount, error) {
-	active := true
+	return l.listAccounts(ctx, p, true)
+}
+
+// AllAccounts lists every trust account p may read, including deactivated ones.
+func (l *TrustLink) AllAccounts(ctx context.Context, p domain.Principal) ([]TrustAccount, error) {
+	return l.listAccounts(ctx, p, false)
+}
+
+func (l *TrustLink) listAccounts(ctx context.Context, p domain.Principal, activeOnly bool) ([]TrustAccount, error) {
+	var active *bool
+	if activeOnly {
+		on := true
+		active = &on
+	}
 	var out []TrustAccount
 	var limit int // no limit asks for the firm's page size setting
 	cursor := ""
 	for {
-		page, err := l.Svc.Accounts(ctx, p, &active, cursor, limit)
+		page, err := l.Svc.Accounts(ctx, p, active, cursor, limit)
 		if err != nil {
 			return nil, err
 		}
 		for _, a := range page.Items {
-			out = append(out, TrustAccount{ID: a.ID, Name: a.Name, LastFour: a.LastFour})
+			out = append(out, TrustAccount{ID: a.ID, Name: a.Name, LastFour: a.LastFour, Bank: a.Bank, Active: a.Active})
 		}
 		if page.NextCursor == "" || page.NextCursor == cursor {
 			return out, nil

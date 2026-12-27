@@ -45,10 +45,16 @@ type bankView struct {
 	UploadID domain.ID
 	Mapping  bankstatement.Mapping
 	// Worksheet page.
-	Worksheet   *Worksheet
-	End         string
+	Worksheet *Worksheet
+	End       string
+	// BalanceText is the explicit statement_balance override from the query string.
+	// It stays blank when the worksheet inferred a signed typed balance, so changing
+	// the end date does not submit the previous month's figure as an override.
 	BalanceText string
-	Sign        *worksheetSign
+	// SignBalanceText is the balance the Sign form posts: the explicit override when
+	// one was typed, otherwise the inferred signed typed balance.
+	SignBalanceText string
+	Sign            *worksheetSign
 }
 
 type bankAccountRow struct {
@@ -83,12 +89,15 @@ type suggestionRow struct {
 	Entries []ReconEntry
 }
 
-// entryPrefill fills the ledger's new-entry form from a bank line (Create ledger entry).
+// entryPrefill fills the ledger's new-entry form from a bank line (Create ledger entry)
+// or from a refused post so the typed draft stays on the page.
 type entryPrefill struct {
 	On                                     bool
 	TrustAccountID                         domain.ID
+	MatterID                               domain.ID
 	EntryType, Amount, Method, Description string
 	CheckNumber, EffectiveOn, BankLineID   string
+	IdempotencyKey, AdjustmentDirection    string
 }
 
 func (h *Handler) bankPageRoutes(mux *http.ServeMux) {
@@ -553,7 +562,13 @@ func (h *Handler) worksheetPage(w http.ResponseWriter, r *http.Request) {
 	}
 	bv := v.Bank
 	bv.Account, bv.AccountLabel = b.account, accountLabel(b.account)
-	bv.End, bv.BalanceText = r.URL.Query().Get("end"), strings.TrimSpace(r.URL.Query().Get("statement_balance"))
+	bv.End, err = dateCutoff(r.URL.Query(), "end", "to_date", "as_of")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	bv.BalanceText = strings.TrimSpace(r.URL.Query().Get("statement_balance"))
+	bv.SignBalanceText = bv.BalanceText
 	if bv.End == "" {
 		bv.End = h.Svc.latestStatementEnd(ctx, account)
 	}
@@ -570,6 +585,15 @@ func (h *Handler) worksheetPage(w http.ResponseWriter, r *http.Request) {
 		}
 		n := int64(c)
 		typed = &n
+	} else {
+		typed, err = h.Svc.currentSignedWorksheetTyped(ctx, account, bv.End)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		if typed != nil {
+			bv.SignBalanceText = domain.Cents(*typed).String()
+		}
 	}
 	ws, err := h.Svc.Worksheet(ctx, p, account, bv.End, typed)
 	if err != nil {

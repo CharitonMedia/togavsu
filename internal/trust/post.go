@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"strings"
 	"time"
 
@@ -25,7 +26,8 @@ type posting struct {
 }
 
 // Post appends one deposit, withdrawal, transfer to operating, refund or adjustment.
-// A balance below zero never blocks: the entry posts and the result carries the flags.
+// A debit that would take this client's matter balance below zero is refused. A
+// below-zero balance left by restored records still flags.
 // key is the Idempotency-Key; a replay returns the first result and emits nothing.
 func (s *Service) Post(ctx context.Context, who domain.Principal, in PostInput, key string) (PostResult, error) {
 	p, err := s.prepare(ctx, who, in)
@@ -53,7 +55,7 @@ func (s *Service) Post(ctx context.Context, who domain.Principal, in PostInput, 
 }
 
 // PostBulk posts items in order in one transaction. Each item sees the balance the item
-// before it left. Any invalid or denied item posts nothing. Below zero still posts.
+// before it left. Any invalid, denied or overdrawing item posts nothing.
 func (s *Service) PostBulk(ctx context.Context, who domain.Principal, items []PostInput, key string) ([]PostResult, error) {
 	if len(items) == 0 {
 		return nil, domain.Invalid("items", "at least one item is required")
@@ -180,8 +182,8 @@ func (s *Service) Reversals(ctx context.Context) (map[domain.ID]domain.ID, error
 
 // Reverse appends the compensating entry for id. The original row never changes. A
 // reversal cannot itself be reversed, and an entry is reversed at most once. Reversing a
-// deposit can leave a negative balance: it still posts and flags. An entry that paid an
-// invoice isn't reversed once its payment has a refund (Reversible).
+// deposit that would take this client's matter balance below zero is refused. An entry
+// that paid an invoice isn't reversed once its payment has a refund (Reversible).
 func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.ID, in ReverseInput, key string) (PostResult, error) {
 	if trimmed(in.Reason) == "" {
 		return PostResult{}, domain.Invalid("reason", "Type a reason for the reversal.")
@@ -199,7 +201,8 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionTrustWithdraw, orig.MatterID); err != nil {
 		return PostResult{}, err
 	}
-	if effective != "" && orig.EffectiveOn != "" && effective < orig.EffectiveOn {
+	origOn := entryBookOn(orig, s.zone(ctx))
+	if effective != "" && effective < origOn {
 		return PostResult{}, domain.Invalid("effective_on", "reversal effective_on cannot be before the original entry's effective_on")
 	}
 	matter, err := s.practice.Matter(ctx, orig.MatterID)
@@ -233,13 +236,18 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 				}
 			}
 			back := -orig.Signed
-			e, err := s.newEntry(who, orig.TrustAccountID, orig.ClientID, orig.MatterID, orig.StoredType, back, orig.Method, trimmed(in.Reason))
+			e, err := s.newEntry(who, orig.TrustAccountID, orig.ClientID, orig.MatterID, TypeReversal, back, orig.Method, trimmed(in.Reason))
 			if err != nil {
 				return PostResult{}, err
 			}
 			e.ReversesEntryID = &orig.ID
 			// A reversal undoes the same check and invoice link, so it carries both.
 			e.CheckNumber = orig.CheckNumber
+			if effective == "" && orig.EffectiveOn != "" && orig.EffectiveOn > dateIn(s.now(), s.zone(ctx)) {
+				// A leftover future original cannot be undone on today's date: that
+				// would debit spendable funds the original never entered.
+				effective = orig.EffectiveOn
+			}
 			e.EffectiveOn = effective
 			if orig.InvoiceID != nil {
 				invID := *orig.InvoiceID
@@ -441,6 +449,12 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 	if e.EffectiveOn == "" {
 		e.EffectiveOn = dateIn(e.CreatedAt, s.zone(ctx))
 	}
+	if err := s.refuseUnsupportedSchedule(ctx, e); err != nil {
+		return PostResult{}, err
+	}
+	if err := s.requireAvailable(ctx, e); err != nil {
+		return PostResult{}, err
+	}
 	if err := s.insertEntry(ctx, e); err != nil {
 		return PostResult{}, err
 	}
@@ -448,7 +462,7 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 	if err != nil {
 		return PostResult{}, err
 	}
-	cached, err := s.cache(ctx, who, e.TrustAccountID, e.ClientID, e.MatterID, bal.MatterCents)
+	cached, err := s.cache(ctx, who, e.TrustAccountID, e.ClientID, e.MatterID, bal.MatterCents, bal.day)
 	if err != nil {
 		return PostResult{}, err
 	}
@@ -520,18 +534,12 @@ func (s *Service) syncBalances(ctx context.Context, rows []domain.TrustBalance) 
 			continue
 		}
 		seen[k] = true
-		// The sink gets the caller's context without the lock transaction: it writes the
-		// practice store, not trust tables.
-		outer := ctx
-		_, err := s.tx(ctx, func(ctx context.Context) error {
-			if err := s.lock(ctx); err != nil {
-				return err
-			}
-			cur, ok, err := s.cacheRow(ctx, k.account, k.client, k.matter)
+		err := s.balanceTx(ctx, func(ctx context.Context) error {
+			cur, _, ok, err := s.cacheRow(ctx, k.account, k.client, k.matter)
 			if err != nil || !ok {
 				return err
 			}
-			return s.sink(outer, cur)
+			return s.sink(ctx, cur)
 		})
 		if err != nil && firstErr == nil {
 			firstErr = err
@@ -642,6 +650,9 @@ func (c raiseCause) after(e Entry) string {
 }
 
 func absCents(c domain.Cents) domain.Cents {
+	if int64(c) == math.MinInt64 {
+		return c
+	}
 	if isDebit(c) {
 		return -c
 	}

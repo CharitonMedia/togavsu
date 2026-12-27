@@ -59,7 +59,7 @@ func TestLedgersSealedForApplicationRole(t *testing.T) {
 	}
 	matter, clientID := f.matter("Estate of Sealy", "sealy@client.example", nil)
 	f.post(f.admin, matter, clientID, "deposit", 100_00)
-	wd := f.post(f.atty, matter, clientID, "withdrawal", 150_00) // below zero: a flag references it
+	wd := f.restoreBelowZero(matter, clientID, -150_00) // restored below zero: a flag references it
 	rev := f.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": "keyed twice"})
 	if rev.json["entry"].(map[string]any)["entry_type"] != "reversal" {
 		t.Fatalf("reversal: %s", rev.body)

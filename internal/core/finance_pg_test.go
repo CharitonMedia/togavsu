@@ -29,6 +29,7 @@ type fakeSMTP struct {
 	mu     sync.Mutex
 	msgs   []smtpMsg
 	reject bool
+	delay  time.Duration
 }
 
 type smtpMsg struct {
@@ -65,9 +66,21 @@ func (s *fakeSMTP) setReject(v bool) {
 	s.reject = v
 }
 
+func (s *fakeSMTP) setDelay(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.delay = d
+}
+
 func (s *fakeSMTP) serve(c net.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
+	s.mu.Lock()
+	delay := s.delay
+	s.mu.Unlock()
+	if delay > 0 {
+		time.Sleep(delay)
+	}
 	rd := bufio.NewReader(c)
 	say := func(line string) { _, _ = c.Write([]byte(line + "\r\n")) }
 	say("220 fake.smtp ESMTP")
@@ -282,6 +295,26 @@ func (f *fin) post(c *client, matter, clientID, typ string, cents int64) string 
 		f.t.Fatalf("%s %d: %d %s", typ, cents, r.code, r.body)
 	}
 	return str(f.t, r.json, "entry", "id")
+}
+
+// restoreBelowZero writes a carried-over withdrawal and rebuilds balances, which is how
+// a restored ledger can still leave a balance below zero and raise flags.
+func (f *fin) restoreBelowZero(matter, clientID string, signed int64) string {
+	f.t.Helper()
+	id, err := domain.NewID()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	super := f.superuser()
+	if _, err := super.Exec(`INSERT INTO trust_ledger (id, created_at, updated_at, created_by, trust_account_id, client_id, matter_id, entry_type, amount_cents, method, description)
+		VALUES ($1,$2,$2,$3,$4,$5,$6,'withdrawal',$7,'check','Brought back from a backup')`,
+		string(id), time.Now().UTC().UnixMicro(), f.adminID, f.account, clientID, matter, signed); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.app.Trust.RebuildBalances(context.Background()); err != nil {
+		f.t.Fatal(err)
+	}
+	return string(id)
 }
 
 func (f *fin) count(q string, args ...any) int {
@@ -554,28 +587,30 @@ func TestFinanceInvoiceWorkflows(t *testing.T) {
 }
 
 // TestFinanceTrustInvariants is AC-005, AC-006 and AC-007 on the running core: a
-// withdrawal below zero posts, flags and mails the admins and the responsible attorney
-// from the running delivery loop; ledger rows cannot be changed through HTTP, MCP or SQL
-// and reversals restore the balance; reconciliation differences are exact.
+// withdrawal that would take the matter below zero is refused; a restored below-zero
+// balance flags and mails the admins and the responsible attorney from the running
+// delivery loop; ledger rows cannot be changed through HTTP, MCP or SQL and reversals
+// restore the balance; reconciliation differences are exact.
 func TestFinanceTrustInvariants(t *testing.T) {
 	f := newFin(t, func(c *Config) { c.MailEvery = 50 * time.Millisecond })
 	matter, clientID := f.matter("Estate of Okafor", "okafor@client.example", nil)
 	dep := f.post(f.admin, matter, clientID, "deposit", 400_00)
 
-	// AC-005: the withdrawal posts, raises a flag and the loop mails both recipients.
-	r := f.entry(f.atty, matter, clientID, "withdrawal", 650_00)
-	if r.code != http.StatusCreated {
-		t.Fatalf("below-zero withdrawal was blocked: %d %s", r.code, r.body)
+	// A live withdrawal one cent over the available balance is refused.
+	r := f.entry(f.atty, matter, clientID, "withdrawal", 400_01)
+	if r.code != http.StatusConflict {
+		t.Fatalf("overdraft withdrawal: %d %s", r.code, r.body)
 	}
-	wd := str(t, r.json, "entry", "id")
-	if num(t, r.json, "balances", "matter_cents") != -250_00 {
-		t.Fatalf("balance after the withdrawal: %s", r.body)
+	if f.count(`SELECT count(*) FROM trust_ledger`) != 1 {
+		t.Fatal("the refused withdrawal posted")
 	}
-	flags, _ := r.json["flags"].([]any)
-	if len(flags) == 0 {
-		t.Fatalf("no flag raised: %s", r.body)
+	// A restored below-zero balance still flags and the loop mails both recipients.
+	wd := f.restoreBelowZero(matter, clientID, -650_00)
+	flagRows := items(t, f.admin.must(http.StatusOK, "GET", "/api/v1/trust-flags?status=open", nil))
+	if len(flagRows) == 0 {
+		t.Fatal("no flag raised after the restore")
 	}
-	flagID := flags[0].(map[string]any)["id"].(string)
+	flagID := flagRows[0]["id"].(string)
 	if fl := f.admin.must(http.StatusOK, "GET", "/api/v1/trust-flags/"+flagID, nil); fl.json["status"] != "open" || num(t, fl.json, "balance_cents") >= 0 {
 		t.Fatalf("flag: %s", fl.body)
 	}
@@ -605,7 +640,9 @@ func TestFinanceTrustInvariants(t *testing.T) {
 	}
 	// A refused delivery stays queued with its error and goes out on a later tick.
 	f.smtp.setReject(true)
-	f.post(f.atty, matter, clientID, "withdrawal", 10_00)
+	retryMatter, retryClient := f.matter("Estate of Retry", "retry@client.example", nil)
+	f.post(f.admin, retryMatter, retryClient, "deposit", 400_00)
+	f.restoreBelowZero(retryMatter, retryClient, -650_00)
 	deadline = time.Now().Add(10 * time.Second)
 	for f.count(`SELECT count(*) FROM mail_outbox WHERE sent_at = 0 AND attempts > 0 AND last_error <> ''`) == 0 {
 		if time.Now().After(deadline) {
@@ -650,24 +687,39 @@ func TestFinanceTrustInvariants(t *testing.T) {
 	if f.count(`SELECT count(*) FROM trust_ledger`) != rows {
 		t.Fatal("ledger rows changed")
 	}
+	// Put the restored matters back in funds, then take a live withdrawal to reverse.
+	f.staff.must(http.StatusCreated, "POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": "restore covered"})
+	retryFlags := items(t, f.admin.must(http.StatusOK, "GET", "/api/v1/trust-ledger?matter_id="+retryMatter, nil))
+	var retryWD string
+	for _, row := range retryFlags {
+		if row["entry_type"] == "withdrawal" {
+			retryWD = row["id"].(string)
+		}
+	}
+	if retryWD == "" {
+		t.Fatal("retry matter has no restored withdrawal")
+	}
+	f.staff.must(http.StatusCreated, "POST", "/api/v1/trust-ledger/"+retryWD+"/reversals", map[string]any{"reason": "restore covered"})
+	live := f.post(f.atty, matter, clientID, "withdrawal", 10_00)
 	// Reversals: an accountant cannot; staff can, as an attorney can, once; the balance
 	// is restored.
-	if r := f.acct.do("POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": "keyed twice"}); r.code != http.StatusForbidden {
+	if r := f.acct.do("POST", "/api/v1/trust-ledger/"+live+"/reversals", map[string]any{"reason": "keyed twice"}); r.code != http.StatusForbidden {
 		t.Fatalf("accountant reversed: %d %s", r.code, r.body)
 	}
-	if r := f.staff.do("POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": ""}); r.code != http.StatusBadRequest {
+	if r := f.staff.do("POST", "/api/v1/trust-ledger/"+live+"/reversals", map[string]any{"reason": ""}); r.code != http.StatusBadRequest {
 		t.Fatalf("reversal without a reason: %d %s", r.code, r.body)
 	}
-	rev := f.staff.must(http.StatusCreated, "POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": "keyed twice"})
-	if num(t, rev.json, "balances", "matter_cents") != 400_00-10_00 || rev.json["entry"].(map[string]any)["entry_type"] != "reversal" {
+	rev := f.staff.must(http.StatusCreated, "POST", "/api/v1/trust-ledger/"+live+"/reversals", map[string]any{"reason": "keyed twice"})
+	if num(t, rev.json, "balances", "matter_cents") != 400_00 || rev.json["entry"].(map[string]any)["entry_type"] != "reversal" {
 		t.Fatalf("reversal: %s", rev.body)
 	}
-	if r := f.atty.do("POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": "again"}); r.code != http.StatusConflict {
+	if r := f.atty.do("POST", "/api/v1/trust-ledger/"+live+"/reversals", map[string]any{"reason": "again"}); r.code != http.StatusConflict {
 		t.Fatalf("second reversal: %d %s", r.code, r.body)
 	}
-	if orig := f.admin.must(http.StatusOK, "GET", "/api/v1/trust-ledger/"+wd, nil); num(t, orig.json, "amount_cents") != 650_00 {
+	if orig := f.admin.must(http.StatusOK, "GET", "/api/v1/trust-ledger/"+live, nil); num(t, orig.json, "amount_cents") != 10_00 {
 		t.Fatalf("the reversed entry changed: %s", orig.body)
 	}
+	f.post(f.atty, matter, clientID, "withdrawal", 10_00)
 	// The practice copy follows the ledger through the balance sink.
 	if prev := f.atty.must(http.StatusOK, "GET", "/api/v1/matters/"+matter+"/close-preview", nil); !strings.Contains(prev.body, "nonzero_trust") {
 		t.Fatalf("practice close preview misses the trust balance: %s", prev.body)
@@ -678,7 +730,7 @@ func TestFinanceTrustInvariants(t *testing.T) {
 
 	// AC-007: reconciliation is zero on the seeded data and exact when the statement is off.
 	today := time.Now().UTC().Format("2006-01-02")
-	ledger := int64(400_00 - 10_00)
+	ledger := int64(400_00 - 10_00 + 400_00) // first matter 390.00 plus the retry matter 400.00
 	recon := f.admin.must(http.StatusCreated, "POST", "/api/v1/trust-reconciliations", map[string]any{"trust_account_id": f.account, "statement_on": today, "statement_balance_cents": ledger})
 	if num(t, recon.json, "statement_difference_cents") != 0 || num(t, recon.json, "client_sum_difference_cents") != 0 || num(t, recon.json, "ledger_total_cents") != ledger {
 		t.Fatalf("seeded reconciliation: %s", recon.body)
@@ -707,7 +759,7 @@ func TestFinancePermissions(t *testing.T) {
 	open, openClient := f.matter("Estate of Rivera", "rivera@client.example", nil)
 	second, secondClient := f.matter("Estate of Quist", "quist@client.example", nil)
 	wEntry := f.post(f.admin, second, secondClient, "deposit", 900_00)
-	f.post(f.atty, second, secondClient, "withdrawal", 950_00) // raises a flag on the second matter
+	f.post(f.atty, second, secondClient, "withdrawal", 50_00)
 	f.timeEntry(second, 4, 200_00)
 	wInv := items(t, f.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": second}))[0]["id"].(string)
 	oEntry := f.post(f.staff, open, openClient, "deposit", 100_00)
@@ -879,7 +931,7 @@ func TestFinanceTrustNotices(t *testing.T) {
 		t.Fatalf("attorney starts with %d unread", n)
 	}
 	f.post(f.admin, matter, clientID, "deposit", 50_00)
-	f.post(f.atty, matter, clientID, "withdrawal", 80_00)
+	f.restoreBelowZero(matter, clientID, -80_00)
 	if n := unread(f.atty); n != 1 {
 		t.Fatalf("attorney unread after a flag: %d", n)
 	}
@@ -898,7 +950,9 @@ func TestFinanceTrustNotices(t *testing.T) {
 		t.Fatalf("notifications screen does not show the unread count: %.1200s", page.body)
 	}
 	// A second flag raises the count again.
-	f.post(f.atty, matter, clientID, "withdrawal", 5_00)
+	second, secondClient := f.matter("Estate of Second Flag", "second.flag@client.example", nil)
+	f.post(f.admin, second, secondClient, "deposit", 50_00)
+	f.restoreBelowZero(second, secondClient, -80_00)
 	if n := unread(f.atty); n != 2 {
 		t.Fatalf("attorney unread after a second flag: %d", n)
 	}

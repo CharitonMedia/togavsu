@@ -113,6 +113,13 @@ type DocViewer struct {
 	Attention   []DocFlag
 	Action      string
 	ActionLabel string
+	Stages      []DocStage
+	Conversion  []string
+}
+
+// DocStage is one Doc Tender stage on the file page.
+type DocStage struct {
+	Name, Status, Label, Detail string
 }
 
 // DocStatus is what the Files tab shows beside a file for Doc Tender.

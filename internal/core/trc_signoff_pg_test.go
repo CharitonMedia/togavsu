@@ -112,7 +112,7 @@ func TestTRC09SignoffReportPDF(t *testing.T) {
 	}
 	// Each section as CSV, with the worksheet's totals.
 	csv := f.acct.must(http.StatusOK, "GET", "/api/v1/trust/reconciliations/"+rec+"/report?format=csv&section=outstanding_checks", nil).body
-	if !strings.Contains(csv, "Total,,,,"+money(num(t, ws, "outstanding_checks_cents"))) || !strings.Contains(csv, "1001") {
+	if !strings.Contains(csv, "Total,,,,,,"+money(num(t, ws, "outstanding_checks_cents"))) || !strings.Contains(csv, "1001") {
 		t.Fatalf("outstanding checks CSV %s", csv)
 	}
 	if r := f.acct.do("GET", "/api/v1/trust/reconciliations/"+rec+"/report?format=csv&section=nothing", nil); r.code != http.StatusBadRequest {
@@ -193,6 +193,18 @@ func TestTRC12SignoffOverMCP(t *testing.T) {
 		t.Fatalf("reopen result %v %s", err, reopen.body)
 	}
 	f.acct.must(http.StatusOK, "POST", "/api/v1/trust/matches/"+group+"/unmatch", nil)
+	if r := f.atty.do("POST", "/api/v1/trust/reconciliations/"+out.Result.Structured.Reconciliation.ID+"/signoff",
+		map[string]any{"explanation": "Synthetic: the deposit was unmatched for review."}); r.code != http.StatusConflict || !strings.Contains(r.body, "imported bank line") {
+		t.Fatalf("sign-off with unmatched imported line %d %s", r.code, r.body)
+	}
+	var lineID, ledgerID string
+	if err := f.app.Pool.QueryRow(`SELECT bank_line_id FROM trust_matches WHERE group_id = $1 AND action = 'match' AND bank_line_id IS NOT NULL`, group).Scan(&lineID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.Pool.QueryRow(`SELECT ledger_id FROM trust_matches WHERE group_id = $1 AND action = 'match' AND ledger_id IS NOT NULL`, group).Scan(&ledgerID); err != nil {
+		t.Fatal(err)
+	}
+	f.acct.must(http.StatusCreated, "POST", "/api/v1/trust/matches", map[string]any{"trust_account_id": f.account, "bank_line_ids": []string{lineID}, "ledger_ids": []string{ledgerID}})
 	// The first version's report still opens, through the API and MCP, and the API's
 	// sign-off shows the reopen.
 	if r := f.acct.must(http.StatusOK, "GET", "/api/v1/trust/reconciliations/"+rec+"/report", nil); !strings.HasPrefix(r.body, "%PDF") {
@@ -217,7 +229,7 @@ func TestTRC12SignoffOverMCP(t *testing.T) {
 		t.Fatalf("unknown role saved: %d %s", r.code, r.body)
 	}
 	v2 := f.acct.must(http.StatusCreated, "POST", "/api/v1/trust/reconciliations/"+out.Result.Structured.Reconciliation.ID+"/signoff",
-		map[string]any{"explanation": "Synthetic: the deposit was unmatched for review."})
+		map[string]any{})
 	if num(t, v2.json, "version") != 2 || str(t, v2.json, "signer_name") != "Ari Accountant" {
 		t.Fatalf("second version %s", v2.body)
 	}

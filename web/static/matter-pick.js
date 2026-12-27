@@ -19,8 +19,9 @@
 
   // asSelect returns the picker's select, with restore set when the select stands in for
   // a matter id box. A full list is drawn as a matter id box with the list as suggestions;
-  // with search on hand it becomes a select with the same id, name, form and required,
-  // holding the list and any id already typed. restore(value) puts the id box, its list
+  // with search on hand it becomes a select with the same id, name, form, required,
+  // aria-invalid, aria-describedby and autofocus, holding the list and any id already
+  // typed. restore(value) puts the id box, its list
   // and its note back with value in the box, for when search stops working: the list
   // stops at the cap, and only the id box takes a matter past it.
   // ownList finds the id box's list inside its picker, or else inside its form. Two
@@ -65,9 +66,10 @@
       input.setAttribute("list", listID);
     }
     sel = document.createElement("select");
-    ["id", "name", "form"].forEach(function (a) {
+    ["id", "name", "form", "aria-invalid", "aria-describedby"].forEach(function (a) {
       if (input.hasAttribute(a)) { sel.setAttribute(a, input.getAttribute(a)); }
     });
+    if (input.hasAttribute("autofocus")) { sel.setAttribute("autofocus", ""); }
     sel.required = input.required;
     var typed = input.value;
     sel.appendChild(option("", input.getAttribute("placeholder") || "", typed === ""));
