@@ -33,6 +33,9 @@ type signoffScreen struct {
 	UnmatchedBankLines []BankLine
 	Sections           []reportLink
 	Key                string
+	// CurrentChanged is set when this live signed version's frozen figures or
+	// matches no longer agree with the current worksheet.
+	CurrentChanged bool
 }
 
 type reportLink struct {
@@ -44,6 +47,8 @@ type worksheetSign struct {
 	Show, CanSign, UnbalancedAllowed bool
 	// Signed is the live sign-off for the end date, when there is one.
 	Signed *Signoff
+	// Changed is set when current figures or matching state differ from Signed.
+	Changed bool
 }
 
 func (h *Handler) signoffPageRoutes(mux *http.ServeMux) {
@@ -146,6 +151,20 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 			q.Set("section", sec.key)
 			sv.Sections = append(sv.Sections, reportLink{Label: sec.label, Href: reconPath(id) + "/report?" + q.Encode()})
 		}
+		if !sv.Signoff.Reopened {
+			b, err := h.Svc.loadBook(ctx, rec.TrustAccountID)
+			if err != nil {
+				h.fail(w, r, err)
+				return
+			}
+			bal := rec.StatementBalanceCents
+			ws, err := h.Svc.buildWorksheet(ctx, b, rec.StatementOn, &bal)
+			if err != nil {
+				h.fail(w, r, err)
+				return
+			}
+			sv.CurrentChanged = signedFiguresChanged(*sv.Signoff, ws, b.periodGroups(rec.StatementOn))
+		}
 	} else {
 		b, err := h.Svc.loadBook(ctx, rec.TrustAccountID)
 		if err != nil {
@@ -235,6 +254,9 @@ func (h *Handler) worksheetSignCard(r *http.Request, p domain.Principal, account
 		if row.StatementOn == ws.EndOn {
 			if so, err := signoffView(row, rows); err == nil {
 				out.Signed = &so
+				if b, err := h.Svc.loadBook(ctx, account); err == nil {
+					out.Changed = signedFiguresChanged(so, ws, b.periodGroups(ws.EndOn))
+				}
 			}
 		}
 	}

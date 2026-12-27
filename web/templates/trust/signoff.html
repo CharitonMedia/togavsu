@@ -16,6 +16,7 @@
 {{define "panel-recon-sign"}}{{$s := .Signoff}}
 {{with $s.Signoff}}
 <p><strong>Signed, version {{.Version}}</strong></p>
+{{if $s.CurrentChanged}}<p><strong>Review required.</strong> Current figures have changed since this signed version. The signed snapshot and report stay as they were. An admin can reopen this reconciliation to review and sign a new version. <a href="/trust/bank/{{$s.Recon.TrustAccountID}}/worksheet?end={{$s.Recon.StatementOn}}">Open current figures</a>.</p>{{end}}
 <dl class="facts">
   <dt>Signed by</dt><dd>{{.SignerName}}</dd>
   <dt>Signed on</dt><dd>{{date .SignedAt $.Zone}}</dd>
