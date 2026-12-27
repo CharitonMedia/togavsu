@@ -256,6 +256,26 @@ type SpendRow struct {
 	PromptTokens     int    `json:"prompt_tokens"`
 	CompletionTokens int    `json:"completion_tokens"`
 	CostCents        int64  `json:"cost_cents"`
+	PricedCalls      int    `json:"priced_calls"`
+	FreeCalls        int    `json:"free_calls"`
+	UnpricedCalls    int    `json:"unpriced_calls"`
+	Pricing          string `json:"pricing"`
+}
+
+// PricingLabel is the spend line's pricing summary for the admin page.
+func (r SpendRow) PricingLabel() string {
+	switch {
+	case r.UnpricedCalls > zero && r.PricedCalls == zero && r.FreeCalls == zero:
+		return "unpriced"
+	case r.UnpricedCalls > zero:
+		return "mixed, includes unpriced"
+	case r.FreeCalls > zero && r.PricedCalls == zero:
+		return "free"
+	case r.PricedCalls > zero:
+		return "priced"
+	default:
+		return "unpriced"
+	}
 }
 
 // SpendQuery filters the spend report.
@@ -283,7 +303,11 @@ func (s *Service) Spend(ctx context.Context, p domain.Principal, q SpendQuery) (
 		}
 		where, args = where+` AND c.matter_id = ?`, append(args, string(q.MatterID))
 	}
-	rows, err := s.query(ctx, `SELECT c.created_at, COALESCE(c.matter_id, ''), COALESCE(c.file_id, ''), COALESCE(f.extension, ''), c.prompt_tokens, c.completion_tokens, c.cost_cents
+	prices, err := s.prices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.query(ctx, `SELECT c.created_at, COALESCE(c.matter_id, ''), COALESCE(c.file_id, ''), COALESCE(f.extension, ''), c.model, c.prompt_tokens, c.completion_tokens, c.cost_cents
 FROM ai_call_log c LEFT JOIN files f ON f.id = c.file_id WHERE `+where+` ORDER BY c.created_at`, args...)
 	if err != nil {
 		return nil, err
@@ -291,13 +315,14 @@ FROM ai_call_log c LEFT JOIN files f ON f.id = c.file_id WHERE `+where+` ORDER B
 	type call struct {
 		at                 int64
 		matter, file, ext  string
+		model              string
 		prompt, completion int
 		cost               int64
 	}
 	var calls []call
 	for rows.Next() {
 		var c call
-		if err := rows.Scan(&c.at, &c.matter, &c.file, &c.ext, &c.prompt, &c.completion, &c.cost); err != nil {
+		if err := rows.Scan(&c.at, &c.matter, &c.file, &c.ext, &c.model, &c.prompt, &c.completion, &c.cost); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -341,6 +366,17 @@ FROM ai_call_log c LEFT JOIN files f ON f.id = c.file_id WHERE `+where+` ORDER B
 		r.PromptTokens += c.prompt
 		r.CompletionTokens += c.completion
 		r.CostCents += c.cost
+		switch {
+		case c.cost > int64(zero):
+			r.PricedCalls++
+		case prices.kind(c.model) == PricingFree:
+			r.FreeCalls++
+		default:
+			r.UnpricedCalls++
+		}
+	}
+	for _, r := range agg {
+		r.Pricing = r.PricingLabel()
 	}
 	out := make([]SpendRow, zero, len(agg))
 	for _, r := range agg {
@@ -356,6 +392,14 @@ FROM ai_call_log c LEFT JOIN files f ON f.id = c.file_id WHERE `+where+` ORDER B
 		return out[a].FileType < out[b].FileType
 	})
 	return out, nil
+}
+
+// SkippedClosed counts files held because the matter is closed. Those files made no
+// model call and are not successful zero-cost work.
+func (s *Service) SkippedClosed(ctx context.Context) (int, error) {
+	var n int
+	err := s.row(ctx, `SELECT COUNT(*) FROM doc_tender_jobs WHERE status = ?`, StatusMatterClosed).Scan(&n)
+	return n, err
 }
 
 // dailyWork runs the nightly sweep once per firm day and the needs-attention notice at

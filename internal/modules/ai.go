@@ -76,7 +76,11 @@ func (s *Service) router(p domain.Principal, logged *[]AIAttempt, ids *domain.ID
 			fell = one
 			*logged = append(*logged, AIAttempt{Provider: fallback.Provider, Model: fallback.Model, Status: "failed"})
 		}
-		*logged = append(*logged, AIAttempt{Provider: resp.Provider, Model: resp.Model, Status: "succeeded", TokensIn: resp.PromptTokens, TokensOut: resp.CompletionTokens})
+		cost, _, perr := s.callCost(ctx, resp.Model, resp.PromptTokens, resp.CompletionTokens)
+		if perr != nil {
+			return perr
+		}
+		*logged = append(*logged, AIAttempt{Provider: resp.Provider, Model: resp.Model, Status: "succeeded", TokensIn: resp.PromptTokens, TokensOut: resp.CompletionTokens, CostMicroUSD: cost * microUSDPerCent})
 		var user, matter any
 		if !p.UserID.IsZero() {
 			user = string(p.UserID)
@@ -89,7 +93,7 @@ func (s *Service) router(p domain.Principal, logged *[]AIAttempt, ids *domain.ID
 			createdBy = p.ModuleID
 		}
 		return s.appendAICall(ctx, []any{string(id), at, at, createdBy, task, resp.Provider, resp.Model, resp.PromptTokens, resp.CompletionTokens,
-			int64(0), fell, fallback.Provider, fallback.Model, user, p.ModuleID, matter})
+			cost, fell, fallback.Provider, fallback.Model, user, p.ModuleID, matter})
 	}
 	return r
 }
@@ -225,8 +229,9 @@ func (s *Service) CallAI(ctx context.Context, p domain.Principal, scopes []strin
 		}
 		return AICall{}, &domain.APIError{Code: "ai_unavailable", Message: "the AI call failed on every provider: " + scrub(err.Error(), s.d.Settings, ctx)}
 	}
+	cost, _, _ := s.callCost(ctx, resp.Model, resp.PromptTokens, resp.CompletionTokens)
 	out := AICall{ID: logID, CreatedAt: s.now(), CreatedBy: string(p.UserID), Task: task, Provider: resp.Provider, Model: resp.Model,
-		TokensIn: resp.PromptTokens, TokensOut: resp.CompletionTokens, FellBack: resp.FellBack, Attempts: attempts,
+		TokensIn: resp.PromptTokens, TokensOut: resp.CompletionTokens, CostMicroUSD: cost * microUSDPerCent, FellBack: resp.FellBack, Attempts: attempts,
 		Output: map[string]any{"text": resp.Text}, Requester: requester}
 	if out.CreatedBy == "" {
 		out.CreatedBy = p.ModuleID
@@ -367,6 +372,14 @@ ORDER BY created_at DESC, id DESC LIMIT $9`, q.Module, q.Task, q.Provider, strin
 			return out, "", nil
 		}
 	}
+}
+
+func (s *Service) callCost(ctx context.Context, model string, prompt, completion int) (int64, string, error) {
+	raw, err := s.d.Settings.Get(ctx, "ai.model_prices")
+	if err != nil {
+		return int64(zero), doctender.PricingUnpriced, err
+	}
+	return doctender.PriceCall(raw, model, prompt, completion)
 }
 
 // microUSDPerCent converts the log's cost_cents to the contract's cost_micro_usd: a

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -11,10 +12,17 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
+// aiCallRow is one call-log line with the pricing kind distinguished from a zero cost.
+type aiCallRow struct {
+	modules.AICall
+	Pricing   string
+	CostLabel string
+}
+
 // aiCallLogPanel is the AI call log section of the AI and inference admin tab (PRD 8.7,
 // AC-052): one page of the log, newest first, filtered by task and provider.
 type aiCallLogPanel struct {
-	Calls     []modules.AICall
+	Calls     []aiCallRow
 	Task      string
 	Provider  string
 	Tasks     []string
@@ -44,7 +52,31 @@ func aiCallPanel(r *http.Request, p domain.Principal, svc *modules.Service, reg 
 	if err != nil {
 		return nil, err
 	}
-	v.Calls = calls
+	prices, err := reg.Get(r.Context(), "ai.model_prices")
+	if err != nil {
+		return nil, err
+	}
+	v.Calls = make([]aiCallRow, 0, len(calls))
+	for _, c := range calls {
+		_, kind, kerr := doctender.PriceCall(prices, c.Model, c.TokensIn, c.TokensOut)
+		if kerr != nil {
+			kind = doctender.PricingUnpriced
+		}
+		if c.CostMicroUSD > int64(0) {
+			kind = doctender.PricingPriced
+		} else if kind != doctender.PricingFree {
+			kind = doctender.PricingUnpriced
+		}
+		label := kind
+		if kind == doctender.PricingPriced {
+			label = fmt.Sprint(c.CostMicroUSD)
+		} else if kind == doctender.PricingFree {
+			label = "free"
+		} else {
+			label = "unpriced"
+		}
+		v.Calls = append(v.Calls, aiCallRow{AICall: c, Pricing: kind, CostLabel: label})
+	}
 	if next != "" {
 		older := url.Values{"tab": {settings.TabAI}, "cursor": {next}}
 		if v.Task != "" {
@@ -56,4 +88,9 @@ func aiCallPanel(r *http.Request, p domain.Principal, svc *modules.Service, reg 
 		v.Older = "/admin?" + older.Encode()
 	}
 	return v, nil
+}
+
+// effectiveStagePanel lists the Doc Tender routes processing will use.
+func effectiveStagePanel(r *http.Request, _ domain.Principal, reg *settings.Registry) (any, error) {
+	return (&doctender.Router{Settings: reg}).EffectiveStages(r.Context())
 }
