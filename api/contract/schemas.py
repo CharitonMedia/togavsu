@@ -4134,6 +4134,8 @@ SCHEMAS = _register(
                 "permissions": _arr(_obj({"scope": {"type": "string"}, "reason": {"type": "string", "description": "Declared reason from the signed manifest being approved."}, "required": {"type": "boolean"}, "approved": {"type": "boolean"}, "network": _ref("ManifestNetworkEntry")}, ["scope", "reason", "required", "approved"])),
                 "replaces": _null(_enum(["time", "trust", "calendar"])),
                 "status": _enum(["awaiting_approval", "installed", "disabled", "uninstalling"]),
+                "startup": {**_enum(["pending_approval", "installed", "starting", "running", "failed"]), "description": "Actual bring-up beside status: pending_approval while permissions wait, installed after approval, starting while the container comes up, running when the supervisor reports it healthy, failed when start or health failed."},
+                "last_error": {"type": "string", "description": "The last module-specific start or health error, or empty."},
                 "price": {
                     "description": "Manifest price. The older string form fills price_display only; the structured form uses amount_cents, currency, interval, and note. The core never charges it.",
                     "oneOf": [
@@ -4153,7 +4155,7 @@ SCHEMAS = _register(
                     "description": "Price text shown on the install screen.",
                 },
             },
-            ["id", "name", "version", "enabled", "permissions", "status"],
+            ["id", "name", "version", "enabled", "permissions", "status", "startup", "last_error"],
             "An installed module. permissions includes network approvals named network:{host}:{port} or network-setting:{key}:{port}; * uses port 0. Network approvals never become API token scopes.",
         ),
         "ModuleContractLink": _obj(

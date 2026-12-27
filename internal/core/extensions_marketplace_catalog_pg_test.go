@@ -94,8 +94,8 @@ func TestExtensionsMarketplaceCatalog(t *testing.T) {
 	if !strings.Contains(pending.body, `id="module-matter-clock"`) || !strings.Contains(pending.body, `name="scope:`) {
 		t.Fatalf("installed pending permissions: %s", pending.body)
 	}
-	if !strings.Contains(pending.body, ">Installed<") {
-		t.Fatal("Installed state missing after install")
+	if !strings.Contains(pending.body, ">Pending approval<") {
+		t.Fatal("Pending approval state missing after install")
 	}
 	x.approveOnTab("matter-clock")
 

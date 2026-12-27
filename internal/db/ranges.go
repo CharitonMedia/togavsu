@@ -80,9 +80,10 @@ func MigrationRanges() []MigrationRange {
 		// 2590, and goose refuses a lower version that arrives later.
 		{Task: "f09-doc-tender-skipped", Min: 2600, Max: 2609},
 		// 2620 continues trust. 400-499 is below installs that have already applied
-		// 2600, and goose refuses a lower version that arrives later. 2610-2619 stays
-		// free for other work that reserved that block.
+		// 2600, and goose refuses a lower version that arrives later.
 		{Task: "a05-future-trust-reversals", Min: 2620, Max: 2629},
+		// The startup columns must follow both trust migrations on existing installations.
+		{Task: "b03-module-startup", Min: 2630, Max: 2639},
 	}
 }
 
