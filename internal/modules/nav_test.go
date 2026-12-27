@@ -141,6 +141,15 @@ func TestNavEntriesEffectiveRoles(t *testing.T) {
 	if es := entries(modules.Manifest{ID: "clock", Tabs: home, Permissions: scopes("matters:read"), Widgets: widget(domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff, domain.RoleAccountant)}); !same(es[0].Roles, []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff}) {
 		t.Fatalf("widget-all roles: %+v", es[0].Roles)
 	}
+	// Non-staff widget roles (such as client) are ignored: a client-only widget
+	// cannot dead-end a staff tab, and three staff roles plus client does not
+	// expand to include the omitted accountant.
+	if es := entries(modules.Manifest{ID: "client-only-widget", Tabs: home, Widgets: widget(domain.RoleClient)}); len(es[0].Roles) != 0 {
+		t.Fatalf("client-only widget roles: %+v", es[0].Roles)
+	}
+	if es := entries(modules.Manifest{ID: "mixed-client-widget", Tabs: home, Widgets: widget(domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff, domain.RoleClient)}); !same(es[0].Roles, []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff}) {
+		t.Fatalf("mixed client widget roles: %+v", es[0].Roles)
+	}
 	// A sidebar link carries its home tab's roles, like the tab fallback does.
 	m := modules.Manifest{ID: "ledger", Tabs: home, Permissions: scopes("books:read"),
 		Sidebar: []modules.Link{{ID: "books", Title: "Books", Path: "/tab", Section: "money"}}}

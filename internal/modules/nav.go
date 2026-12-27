@@ -200,10 +200,20 @@ func capabilityRoles(m Manifest) []domain.Role {
 	return out
 }
 
+func isStaffRole(r domain.Role) bool {
+	for _, sr := range staffRoles {
+		if r == sr {
+			return true
+		}
+	}
+	return false
+}
+
 // homeTabRoles is the set of roles a home tab of m is open to: the union of the
-// roles the tab's widgets declare, limited to the roles the policy lets work the
-// module. An empty intersection keeps the declared roles — the manifest speaks for
-// the tab. nil means every staff role sees the entry.
+// staff roles the tab's widgets declare, limited to the roles the policy lets work
+// the module. Non-staff roles (such as client) are ignored because clients never
+// enter the staff shell (A07). An empty intersection keeps the declared staff roles
+// — the manifest speaks for the tab. nil means every staff role sees the entry.
 func homeTabRoles(m Manifest, tabID string) []domain.Role {
 	declared := []domain.Role{}
 	targets, allNamed := false, true
@@ -217,6 +227,9 @@ func homeTabRoles(m Manifest, tabID string) []domain.Role {
 			break
 		}
 		for _, r := range w.Roles {
+			if !isStaffRole(r) {
+				continue
+			}
 			found := false
 			for _, d := range declared {
 				if d == r {
@@ -229,9 +242,9 @@ func homeTabRoles(m Manifest, tabID string) []domain.Role {
 			}
 		}
 	}
-	if !targets || !allNamed {
-		// No widget narrows the tab: the capability answer stands (nil is every
-		// staff role).
+	if !targets || !allNamed || len(declared) == 0 {
+		// No widget narrows the tab to staff roles: the capability answer stands
+		// (nil is every staff role).
 		return capabilityRoles(m)
 	}
 	caps := capabilityRoles(m)

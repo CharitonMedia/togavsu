@@ -70,6 +70,9 @@ func screenErrKind(err error) string {
 	if errors.As(err, &api) {
 		switch api.Code {
 		case domain.CodeNotFound:
+			if strings.Contains(strings.ToLower(api.Message), "module") {
+				return screenModule
+			}
 			return screenMatter
 		case domain.CodeForbidden, "scope_denied":
 			return screenPermission
