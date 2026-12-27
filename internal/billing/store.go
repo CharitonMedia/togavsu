@@ -34,6 +34,11 @@ type Store interface {
 	List(ctx context.Context, kind string) ([][]byte, error)
 	// Find reads the rows of kind matching w's indexed columns, with a cursor per row.
 	Find(ctx context.Context, kind string, w Where) ([][]byte, []string, error)
+	// FindHashedIdem returns one idempotency row whose id is SHA-256 hex of
+	// prefix+invoiceID+suffix for an invoice other than skipInvoice. found is
+	// false when none match. The lookup never returns invoice or idempotency
+	// bodies other than that single matching row.
+	FindHashedIdem(ctx context.Context, prefix, suffix, skipInvoice string) (id string, body []byte, found bool, err error)
 	// Unbilled calls fn with each billable, unbilled time entry or expense (kind) matching
 	// w's matter, user and dates, in id order. fn must not keep the row.
 	Unbilled(ctx context.Context, kind string, w Where, fn func(*unbilledRow) error) error
@@ -127,6 +132,25 @@ func (m *Memory) Delete(_ context.Context, kind, id string) error {
 	delete(m.rows[kind], id)
 	delete(m.cols[kind], id)
 	return nil
+}
+
+func (m *Memory) FindHashedIdem(_ context.Context, prefix, suffix, skipInvoice string) (string, []byte, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for invoiceID := range m.rows[kindInvoice] {
+		if invoiceID == "" || invoiceID == skipInvoice {
+			continue
+		}
+		id := digest([]byte(prefix + invoiceID + suffix))
+		body, ok := m.rows[kindIdem][id]
+		if !ok {
+			continue
+		}
+		out := make([]byte, len(body))
+		copy(out, body)
+		return id, out, true, nil
+	}
+	return "", nil, false, nil
 }
 
 func (m *Memory) List(_ context.Context, kind string) ([][]byte, error) {

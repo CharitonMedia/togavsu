@@ -2,7 +2,9 @@ package billing
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -224,6 +226,32 @@ func (m *Memory) Find(_ context.Context, kind string, w Where) ([][]byte, []stri
 		out, cursors = append(out, r.b), append(cursors, cur)
 	}
 	return out, cursors, nil
+}
+
+// legacyApplyTrustIdemSQL joins each invoice id to the idempotency primary key
+// hashed from prefix+invoiceID+suffix. Postgres sha256 needs no extension, and
+// the join reads at most one idempotency body.
+const legacyApplyTrustIdemSQL = `SELECT idem.id, idem.body
+FROM billing_records inv
+JOIN billing_records idem
+  ON idem.kind = $1
+ AND idem.id = encode(sha256(convert_to($2 || inv.id || $3, 'UTF8')), 'hex')
+WHERE inv.kind = $4
+  AND inv.id <> $5
+LIMIT 1`
+
+// FindHashedIdem looks up a legacy apply-trust idempotency claim by hashing each
+// invoice id in SQL and joining billing_records on (kind, id).
+func (p *Postgres) FindHashedIdem(ctx context.Context, prefix, suffix, skipInvoice string) (string, []byte, bool, error) {
+	var id, body string
+	err := audit.Conn(ctx, p.pool).QueryRowContext(ctx, legacyApplyTrustIdemSQL, kindIdem, prefix, suffix, kindInvoice, skipInvoice).Scan(&id, &body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, false, nil
+	}
+	if err != nil {
+		return "", nil, false, err
+	}
+	return id, []byte(body), true, nil
 }
 
 // Find reads the documents of kind that match w through the indexes of migration 1200.

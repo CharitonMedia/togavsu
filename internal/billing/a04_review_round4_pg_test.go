@@ -1,6 +1,7 @@
 package billing
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,8 +11,10 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/trust"
 )
 
 type countingIdemGets struct {
@@ -319,5 +322,449 @@ func TestPGApplyTrustLegacySplitReplayKeepsAppliedCentsAfterSiblingReverse(t *te
 	}
 	if got["trust_account_label"] == "" {
 		t.Fatalf("split replay missing trust_account_label: %s", raw)
+	}
+}
+
+type countingFind struct {
+	Store
+	invoiceRows, idemRows   int
+	invoiceBytes, idemBytes int
+}
+
+func (s *countingFind) Find(ctx context.Context, kind string, w Where) ([][]byte, []string, error) {
+	rows, cursors, err := s.Store.Find(ctx, kind, w)
+	switch kind {
+	case kindInvoice:
+		s.invoiceRows += len(rows)
+		for _, b := range rows {
+			s.invoiceBytes += len(b)
+		}
+	case kindIdem:
+		s.idemRows += len(rows)
+		for _, b := range rows {
+			s.idemBytes += len(b)
+		}
+	}
+	return rows, cursors, err
+}
+
+func seedDummyIdempotency(t *testing.T, r *realTrust, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		id, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := idemRecord{Fingerprint: "unrelated-" + fmt.Sprintf("%d", i), Status: http.StatusOK, Body: json.RawMessage(`{"route":"/api/v1/payments"}`)}
+		if err := r.svc.d.Store.Put(r.ctx, kindIdem, string(id), rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func decodeExactMap(t *testing.T, b []byte) map[string]any {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		t.Fatalf("decode %s: %v", b, err)
+	}
+	return m
+}
+
+func exactInt(t *testing.T, v any) int64 {
+	t.Helper()
+	switch n := v.(type) {
+	case json.Number:
+		i, err := n.Int64()
+		if err != nil {
+			t.Fatalf("json.Number %s: %v", n, err)
+		}
+		return i
+	case int64:
+		return n
+	default:
+		t.Fatalf("want exact integer, got %#v", v)
+		return 0
+	}
+}
+
+func storeLegacyAPIClaim(t *testing.T, r *realTrust, inv Invoice, body map[string]any, key string, raw []byte) {
+	t.Helper()
+	legacy := legacyPaymentBody(t, raw)
+	req, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(req)
+	id := IdemID(r.attorney.UserID, r.attorney.TokenID, r.attorney.ModuleID, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", key)
+	if err := r.svc.d.Store.Put(r.ctx, kindIdem, id, idemRecord{Fingerprint: hex.EncodeToString(sum[:]), Status: http.StatusOK, Body: legacy}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPGApplyTrustFreshKeyLookupTransfersNoInvoiceOrIdempotencyBodies(t *testing.T) {
+	r := realTrustFx(t)
+	a := newAPI(t, r.fx)
+	m, client := r.matter("Narrow legacy lookup", "hourly", 0, 0)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 20, nil)
+	inv := r.sent(m.ID)
+	r.depositOn(m.ID, client, r.account, 200_00)
+	seedDummyInvoices(t, r, 1205)
+	seedDummyIdempotency(t, r, 1205)
+
+	who := string(r.attorney.TokenID)
+	if r.attorney.ModuleID != "" {
+		who = "module:" + r.attorney.ModuleID
+	}
+	apiInput := string(r.attorney.UserID) + "|" + who + "|POST|/api/v1/invoices/" + string(inv.ID) + "/apply-trust|a04-hash-parity"
+	htmlInput := "form|" + string(r.attorney.UserID) + "|/billing/invoices/" + string(inv.ID) + "/apply-trust|a04-hash-parity"
+	for _, in := range []string{apiInput, htmlInput} {
+		sum := sha256.Sum256([]byte(in))
+		want := hex.EncodeToString(sum[:])
+		var got string
+		if err := r.pool.QueryRow(`SELECT encode(sha256(convert_to($1, 'UTF8')), 'hex')`, in).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("SQL hash %s != Go hash %s for %q", got, want, in)
+		}
+	}
+	prefix, suffix := applyTrustAPILegacyHashParts(r.attorney, "a04-fresh-narrow")
+	explain, err := r.pool.Query(`EXPLAIN `+legacyApplyTrustIdemSQL, kindIdem, prefix, suffix, kindInvoice, string(inv.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan strings.Builder
+	for explain.Next() {
+		var line string
+		if err := explain.Scan(&line); err != nil {
+			explain.Close()
+			t.Fatal(err)
+		}
+		plan.WriteString(line)
+		plan.WriteByte('\n')
+	}
+	explain.Close()
+	if err := explain.Err(); err != nil {
+		t.Fatal(err)
+	}
+	planText := plan.String()
+	if !strings.Contains(planText, "billing_records_pkey") && !strings.Contains(strings.ToLower(planText), "index") {
+		t.Fatalf("legacy lookup plan did not use an index/primary key:\n%s", planText)
+	}
+	id, payload, found, err := r.svc.d.Store.FindHashedIdem(r.ctx, prefix, suffix, string(inv.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found || id != "" || len(payload) != 0 {
+		t.Fatalf("fresh key lookup returned id=%q body=%d bytes found=%v, want 0 rows", id, len(payload), found)
+	}
+
+	counter := &countingFind{Store: r.svc.d.Store}
+	r.svc.d.Store = counter
+	body := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": 40_00}
+	start := time.Now()
+	code, raw, _ := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body, "Idempotency-Key", "a04-fresh-narrow")
+	elapsed := time.Since(start)
+	if code != 200 {
+		t.Fatalf("fresh key apply: %d %s", code, raw)
+	}
+	if counter.invoiceRows != 0 || counter.idemRows != 0 || counter.invoiceBytes != 0 || counter.idemBytes != 0 {
+		t.Fatalf("fresh key loaded invoice rows=%d bytes=%d idempotency rows=%d bytes=%d, want 0",
+			counter.invoiceRows, counter.invoiceBytes, counter.idemRows, counter.idemBytes)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("fresh key apply took %s with 1205 invoices and idempotency rows", elapsed)
+	}
+
+	r.logTime(r.attorney, m.ID, "2026-06-02", 20, nil)
+	invA := r.sent(m.ID)
+	r.logTime(r.attorney, m.ID, "2026-06-03", 20, nil)
+	invB := r.sent(m.ID)
+	seedBody := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": 30_00}
+	code, raw, _ = a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(invA.ID)+"/apply-trust", seedBody)
+	if code != 200 {
+		t.Fatalf("seed apply A: %d %s", code, raw)
+	}
+	storeLegacyAPIClaim(t, r, invA, seedBody, "a04-legacy-narrow-cross", raw)
+	payID := domain.ID(decodeMap(t, raw)["id"].(string))
+	if _, err := r.svc.ReversePayment(r.ctx, r.attorney, payID, "void source"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.VoidInvoice(r.ctx, r.attorney, invA.ID, "rebill"); err != nil {
+		t.Fatal(err)
+	}
+
+	before := r.ledgerRows()
+	code, raw, hdr := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(invB.ID)+"/apply-trust", seedBody, "Idempotency-Key", "a04-legacy-narrow-cross")
+	if code != 409 {
+		t.Fatalf("legacy URL key on invoice B after voiding A: %d %s %v, want 409", code, raw, hdr)
+	}
+	if r.ledgerRows() != before {
+		t.Fatalf("legacy URL key on invoice B wrote %d ledger rows", r.ledgerRows()-before)
+	}
+	code, raw, hdr = a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(invA.ID)+"/apply-trust", seedBody, "Idempotency-Key", "a04-legacy-narrow-cross")
+	if code != 200 || hdr.Get("Idempotent-Replay") != "true" {
+		t.Fatalf("legacy URL retry of voided invoice A: %d %s %v", code, raw, hdr)
+	}
+
+	r.logTime(r.attorney, m.ID, "2026-06-04", 20, nil)
+	invC := r.sent(m.ID)
+	counter.invoiceRows, counter.idemRows, counter.invoiceBytes, counter.idemBytes = 0, 0, 0, 0
+	form := url.Values{
+		"funds":           {string(client) + "|" + string(r.account)},
+		"amount":          {"20.00"},
+		"idempotency_key": {"a04-html-fresh-narrow"},
+	}
+	code, loc := a.form(r.attorney, "/billing/invoices/"+string(invC.ID)+"/apply-trust", form, true)
+	if code != 303 || strings.Contains(loc, "error=") {
+		t.Fatalf("HTML fresh key apply: %d %s", code, loc)
+	}
+	if counter.invoiceRows != 0 || counter.idemRows != 0 || counter.invoiceBytes != 0 || counter.idemBytes != 0 {
+		t.Fatalf("HTML fresh key loaded invoice rows=%d bytes=%d idempotency rows=%d bytes=%d, want 0",
+			counter.invoiceRows, counter.invoiceBytes, counter.idemRows, counter.idemBytes)
+	}
+
+	r.logTime(r.attorney, m.ID, "2026-06-05", 20, nil)
+	invD := r.sent(m.ID)
+	r.logTime(r.attorney, m.ID, "2026-06-06", 20, nil)
+	invE := r.sent(m.ID)
+	htmlForm := url.Values{
+		"funds":           {string(client) + "|" + string(r.account)},
+		"amount":          {"15.00"},
+		"idempotency_key": {"a04-html-legacy-void-cross"},
+	}
+	code, loc = a.form(r.attorney, "/billing/invoices/"+string(invD.ID)+"/apply-trust", htmlForm, true)
+	if code != 303 || strings.Contains(loc, "error=") {
+		t.Fatalf("HTML seed apply D: %d %s", code, loc)
+	}
+	fields := map[string][]string{
+		"amount":          {"15.00"},
+		"funds":           {string(client) + "|" + string(r.account)},
+		"idempotency_key": {"a04-html-legacy-void-cross"},
+	}
+	sent, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlID := digest([]byte("form|" + string(r.attorney.UserID) + "|/billing/invoices/" + string(invD.ID) + "/apply-trust|a04-html-legacy-void-cross"))
+	htmlBody, err := json.Marshal(map[string]domain.ID{"id": invD.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.d.Store.Put(r.ctx, kindIdem, htmlID, idemRecord{Fingerprint: digest(sent), Status: http.StatusSeeOther, Body: htmlBody}); err != nil {
+		t.Fatal(err)
+	}
+	newHTML := digest([]byte("form|" + string(r.attorney.UserID) + "|" + applyTrustHTMLScope + "|a04-html-legacy-void-cross"))
+	if err := r.svc.d.Store.Delete(r.ctx, kindIdem, newHTML); err != nil {
+		t.Fatal(err)
+	}
+	paysD, err := r.svc.Payments(r.ctx, r.attorney, PaymentFilter{InvoiceID: invD.ID})
+	if err != nil || len(paysD) == 0 {
+		t.Fatalf("invoice D payments: %v %+v", err, paysD)
+	}
+	if _, err := r.svc.ReversePayment(r.ctx, r.attorney, paysD[0].ID, "void HTML source"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.VoidInvoice(r.ctx, r.attorney, invD.ID, "rebill HTML"); err != nil {
+		t.Fatal(err)
+	}
+	htmlBefore := r.ledgerRows()
+	code, loc = a.form(r.attorney, "/billing/invoices/"+string(invE.ID)+"/apply-trust", htmlForm, true)
+	if code == 303 && !strings.Contains(loc, "error=") {
+		t.Fatalf("HTML legacy URL key on invoice E after voiding D succeeded: %d %s", code, loc)
+	}
+	if r.ledgerRows() != htmlBefore {
+		t.Fatalf("HTML legacy URL key on invoice E wrote %d ledger rows", r.ledgerRows()-htmlBefore)
+	}
+	code, loc = a.form(r.attorney, "/billing/invoices/"+string(invD.ID)+"/apply-trust", htmlForm, true)
+	if code != 303 || strings.Contains(loc, "error=") {
+		t.Fatalf("HTML legacy URL retry of voided invoice D: %d %s", code, loc)
+	}
+}
+
+func TestPGApplyTrustLegacyReplayPreservesLargeIntegerCents(t *testing.T) {
+	r := realTrustFx(t)
+	a := newAPI(t, r.fx)
+	m, client := r.matter("Legacy replay large cents", "hourly", 0, 0)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 20, nil)
+	inv := r.sent(m.ID)
+	r.depositOn(m.ID, client, r.account, 80_00)
+	body := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": 60_00}
+	code, raw, _ := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body)
+	if code != 200 {
+		t.Fatalf("seed apply: %d %s", code, raw)
+	}
+	legacy := legacyPaymentBody(t, raw)
+	var stored map[string]json.RawMessage
+	if err := json.Unmarshal(legacy, &stored); err != nil {
+		t.Fatal(err)
+	}
+	stored["amount_cents"] = json.RawMessage("9007199254740993")
+	legacy, err := json.Marshal(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(req)
+	id := IdemID(r.attorney.UserID, r.attorney.TokenID, r.attorney.ModuleID, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", "a04-legacy-large-cents")
+	if err := r.svc.d.Store.Put(r.ctx, kindIdem, id, idemRecord{Fingerprint: hex.EncodeToString(sum[:]), Status: http.StatusOK, Body: legacy}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, raw, hdr := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body, "Idempotency-Key", "a04-legacy-large-cents")
+	if code != 200 || hdr.Get("Idempotent-Replay") != "true" {
+		t.Fatalf("legacy large cents replay: %d %s %v", code, raw, hdr)
+	}
+	got := decodeExactMap(t, raw)
+	const want int64 = 9007199254740993
+	if exactInt(t, got["amount_cents"]) != want {
+		t.Fatalf("top-level amount_cents rounded: %s", raw)
+	}
+	if exactInt(t, got["applied_cents"]) != want {
+		t.Fatalf("applied_cents rounded: %s", raw)
+	}
+	pays, _ := got["payments"].([]any)
+	if len(pays) != 1 {
+		t.Fatalf("replay payments: %s", raw)
+	}
+	pay, _ := pays[0].(map[string]any)
+	if exactInt(t, pay["amount_cents"]) != want {
+		t.Fatalf("payments[0].amount_cents rounded: %s", raw)
+	}
+}
+
+func TestPGApplyTrustLegacySplitReplayKeepsSiblingSnapshotAfterReverseOrRefund(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*testing.T, *realTrust, domain.ID)
+	}{
+		{"reverse", func(t *testing.T, r *realTrust, sibling domain.ID) {
+			t.Helper()
+			live, err := r.svc.payment(r.ctx, sibling)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := live.UpdatedAt.Add(time.Minute)
+			live.Status, live.ReversedAt, live.ReverseReason, live.UpdatedAt = PayReversed, &now, "cost reversed", now
+			if err := r.svc.d.Store.Put(r.ctx, kindPayment, string(sibling), live); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"refund", func(t *testing.T, r *realTrust, sibling domain.ID) {
+			t.Helper()
+			live, err := r.svc.payment(r.ctx, sibling)
+			if err != nil {
+				t.Fatal(err)
+			}
+			live.RefundedCents = 10_00
+			live.RefundState = RefundPartial
+			live.UpdatedAt = live.UpdatedAt.Add(time.Minute)
+			if err := r.svc.d.Store.Put(r.ctx, kindPayment, string(sibling), live); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := realTrustFx(t)
+			a := newAPI(t, r.fx)
+			m, client := r.matter("Legacy split sibling "+tc.name, "flat", 500_00, 0)
+			r.expense(m.ID, 40_00, 0)
+			inv := r.sent(m.ID)
+			r.deposit(m.ID, client, 540_00)
+			body := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": 540_00}
+			code, raw, _ := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body)
+			if code != 200 {
+				t.Fatalf("seed split apply: %d %s", code, raw)
+			}
+			posted := decodeMap(t, raw)
+			originalPays, _ := posted["payments"].([]any)
+			if len(originalPays) != 2 {
+				t.Fatalf("seed split payments: %s", raw)
+			}
+			originalSibling, _ := originalPays[1].(map[string]any)
+			legacy := legacyPaymentBody(t, raw)
+			req, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(req)
+			key := "a04-legacy-split-sibling-" + tc.name
+			id := IdemID(r.attorney.UserID, r.attorney.TokenID, r.attorney.ModuleID, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", key)
+			if err := r.svc.d.Store.Put(r.ctx, kindIdem, id, idemRecord{Fingerprint: hex.EncodeToString(sum[:]), Status: http.StatusOK, Body: legacy}); err != nil {
+				t.Fatal(err)
+			}
+
+			pays, err := r.svc.Payments(r.ctx, r.attorney, PaymentFilter{InvoiceID: inv.ID})
+			if err != nil || len(pays) != 2 {
+				t.Fatalf("split payments: %v %+v", err, pays)
+			}
+			var sibling Payment
+			primary := domain.ID(posted["id"].(string))
+			for _, row := range pays {
+				if row.ID != primary {
+					sibling = row
+				}
+			}
+			if sibling.ID.IsZero() {
+				t.Fatal("missing split sibling")
+			}
+			sibling.CreatedAt = sibling.CreatedAt.Add(1200 * time.Millisecond)
+			sibling.UpdatedAt = sibling.CreatedAt
+			if err := r.svc.d.Store.Put(r.ctx, kindPayment, string(sibling.ID), sibling); err != nil {
+				t.Fatal(err)
+			}
+			tc.mutate(t, r, sibling.ID)
+			off := false
+			if _, err := r.tr.UpdateAccount(r.ctx, r.admin, r.account, trust.AccountPatch{Active: &off}); err != nil {
+				t.Fatal(err)
+			}
+			label := r.svc.TrustAccountLabel(r.ctx, r.account)
+			if label == "" || label == string(r.account) {
+				t.Fatalf("deactivated account label %q", label)
+			}
+
+			before := r.ledgerRows()
+			code, raw, hdr := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body, "Idempotency-Key", key)
+			if code != 200 || hdr.Get("Idempotent-Replay") != "true" {
+				t.Fatalf("split replay after sibling %s: %d %s %v", tc.name, code, raw, hdr)
+			}
+			if r.ledgerRows() != before {
+				t.Fatalf("split replay after sibling %s wrote %d extra ledger rows", tc.name, r.ledgerRows()-before)
+			}
+			got := decodeMap(t, raw)
+			loadContract(t).check(t, "ApplyTrustResult", got)
+			if got["applied_cents"] != float64(540_00) {
+				t.Fatalf("split replay applied_cents after sibling %s: %s", tc.name, raw)
+			}
+			replayed, _ := got["payments"].([]any)
+			if len(replayed) != 2 {
+				t.Fatalf("split replay payments: %s", raw)
+			}
+			sib, _ := replayed[1].(map[string]any)
+			if sib["status"] != PayCompleted {
+				t.Fatalf("sibling status %v, want original posted %s: %s", sib["status"], PayCompleted, raw)
+			}
+			if sib["reversed_at"] != nil || sib["reverse_reason"] != nil || sib["reversal_entry_id"] != nil {
+				t.Fatalf("sibling leaked reversal metadata: %s", raw)
+			}
+			if fmt.Sprint(sib["refunded_cents"]) != "0" || sib["refund_state"] != RefundNone {
+				t.Fatalf("sibling leaked refund metadata: %s", raw)
+			}
+			if sib["updated_at"] != sib["created_at"] {
+				t.Fatalf("sibling updated_at %v != created_at %v: %s", sib["updated_at"], sib["created_at"], raw)
+			}
+			if sib["trust_account_label"] != label {
+				t.Fatalf("sibling trust_account_label %v, want deactivated label %q: %s", sib["trust_account_label"], label, raw)
+			}
+			if fmt.Sprint(sib["amount_cents"]) != fmt.Sprint(originalSibling["amount_cents"]) || sib["id"] != originalSibling["id"] {
+				t.Fatalf("sibling identity changed: got %#v want %#v body %s", sib, originalSibling, raw)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package billing
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -147,9 +148,26 @@ func (s *Service) applyTrustReplayPayments(ctx context.Context, primary Payment,
 		}
 	}
 	if cost != nil {
-		out = append(out, *cost)
+		out = append(out, originalApplyTrustPayment(*cost))
 	}
 	return out, nil
+}
+
+// originalApplyTrustPayment restores a freshly posted apply-trust payment. Replay
+// matching reads the live row, which may later have been reversed or refunded.
+func originalApplyTrustPayment(p Payment) Payment {
+	p.Status = PayCompleted
+	p.UpdatedAt = p.CreatedAt
+	p.ReversedAt = nil
+	p.ReverseReason = ""
+	p.ReversalEntry = ""
+	p.RefundedCents = noCents
+	p.RefundState = ""
+	p.RefundStartedAt = nil
+	p.RefundedAt = nil
+	p.RefundConfirmationID = ""
+	p.FailureReason = ""
+	return p
 }
 
 func storedApplyTrustInvoiceID(body json.RawMessage) string {
@@ -202,64 +220,45 @@ func applyTrustHTMLLegacyID(user domain.ID, invoiceID, key string) string {
 	return digest([]byte("form|" + string(user) + "|" + applyTrustHTMLLegacyPath(invoiceID) + "|" + key))
 }
 
-func (s *Service) applyTrustInvoiceIDs(ctx context.Context) ([]string, error) {
-	_, ids, err := s.d.Store.Find(ctx, kindInvoice, Where{Head: true})
-	if err != nil {
-		return nil, err
+func applyTrustAPILegacyHashParts(p domain.Principal, key string) (prefix, suffix string) {
+	who := string(p.TokenID)
+	if p.ModuleID != "" {
+		who = "module:" + p.ModuleID
 	}
-	return ids, nil
+	return string(p.UserID) + "|" + who + "|" + http.MethodPost + "|/api/v1/invoices/",
+		"/apply-trust|" + key
 }
 
-func (s *Service) idempotencyIDs(ctx context.Context) (map[string]struct{}, error) {
-	_, ids, err := s.d.Store.Find(ctx, kindIdem, Where{})
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		out[id] = struct{}{}
-	}
-	return out, nil
+func applyTrustHTMLLegacyHashParts(user domain.ID, key string) (prefix, suffix string) {
+	return "form|" + string(user) + "|/billing/invoices/", "/apply-trust|" + key
 }
 
-func (s *Service) findLegacyApplyTrustClaim(ctx context.Context, current string, idForInvoice func(invoiceID string) string) (idemRecord, bool, error) {
-	held, err := s.idempotencyIDs(ctx)
-	if err != nil {
+func (s *Service) findLegacyApplyTrustClaim(ctx context.Context, prefix, suffix, current string) (idemRecord, bool, error) {
+	_, raw, found, err := s.d.Store.FindHashedIdem(ctx, prefix, suffix, current)
+	if err != nil || !found {
 		return idemRecord{}, false, err
 	}
-	if len(held) == 0 {
-		return idemRecord{}, false, nil
+	var rec idemRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return rec, false, err
 	}
-	ids, err := s.applyTrustInvoiceIDs(ctx)
-	if err != nil {
-		return idemRecord{}, false, err
+	if rec.Fingerprint == "" {
+		return rec, false, nil
 	}
-	for _, invoiceID := range ids {
-		if invoiceID == "" || invoiceID == current {
-			continue
-		}
-		id := idForInvoice(invoiceID)
-		if _, ok := held[id]; !ok {
-			continue
-		}
-		return s.idemRecord(ctx, id)
-	}
-	return idemRecord{}, false, nil
+	return rec, true, nil
 }
 
 // otherApplyTrustAPILegacy finds a prior-release apply-trust claim for key on any invoice
 // other than current. The saved id hashes the concrete invoice URL, so lookup recomputes
-// that hash against the idempotency ids loaded in one query.
+// that hash in the store and reads at most one idempotency row.
 func (s *Service) otherApplyTrustAPILegacy(ctx context.Context, p domain.Principal, key, current string) (idemRecord, bool, error) {
-	return s.findLegacyApplyTrustClaim(ctx, current, func(invoiceID string) string {
-		return idemID(p.UserID, p.TokenID, p.ModuleID, http.MethodPost, applyTrustAPILegacyPath(invoiceID), key)
-	})
+	prefix, suffix := applyTrustAPILegacyHashParts(p, key)
+	return s.findLegacyApplyTrustClaim(ctx, prefix, suffix, current)
 }
 
 func (s *Service) otherApplyTrustHTMLLegacy(ctx context.Context, user domain.ID, key, current string) (idemRecord, bool, error) {
-	return s.findLegacyApplyTrustClaim(ctx, current, func(invoiceID string) string {
-		return applyTrustHTMLLegacyID(user, invoiceID, key)
-	})
+	prefix, suffix := applyTrustHTMLLegacyHashParts(user, key)
+	return s.findLegacyApplyTrustClaim(ctx, prefix, suffix, current)
 }
 
 func savedApplyTrustAmount(saved map[string]any) domain.Cents {
@@ -281,7 +280,9 @@ func (h *Handler) hydrateApplyTrustReplay(ctx context.Context, body json.RawMess
 		return body, nil
 	}
 	var saved map[string]any
-	if err := json.Unmarshal(body, &saved); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if err := dec.Decode(&saved); err != nil {
 		return body, nil
 	}
 	id, _ := saved["id"].(string)
