@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Pasu chat hidden CSS fixture</title>
+  <link rel="stylesheet" href="../../../web/static/pasu.css">
+  <link rel="stylesheet" href="../../../web/static/pasu-chat.css">
+</head>
+<body>
+  <div class="pasu-chat" data-pasu-chat>
+    <div class="pasu-chat-columns">
+      <section class="pasu-chat-pane" aria-label="Conversations">
+        <p>List pane stays visible.</p>
+      </section>
+      <section class="pasu-chat-pane pasu-chat-thread" data-chat-thread hidden>
+        <h3>Conversation</h3>
+        <ol class="pasu-chat-messages" data-chat-messages>
+          <li>SUNFLOWER</li>
+        </ol>
+        <form class="pasu-chat-composer" data-chat-composer hidden>
+          <textarea data-chat-text>draft</textarea>
+        </form>
+        <form class="pasu-filter pasu-chat-share" data-chat-share hidden>
+          <button type="button">Share conversation</button>
+        </form>
+        <form class="pasu-filter pasu-chat-filing" data-chat-filing hidden>
+          <button type="submit">File transcript</button>
+        </form>
+      </section>
+    </div>
+  </div>
+</body>
+</html>
