@@ -176,7 +176,7 @@ The nightly update replaces only the core. To update the supervisor, Caddy, and 
 
 ### Check a release's signatures
 
-Run these in the install folder. Start nothing until all three checks pass.
+Run these in the install folder. Start nothing until all five checks pass.
 
 1. Download the images and list the ones the install will run:
 
