@@ -55,21 +55,27 @@ type Runtime struct {
 	// while no module call is running.
 	DeployBusy int
 	// DeployFail, when set, is Deploy's error, which then starts nothing.
+	// Tests that may overlap a Deploy call must use SetDeployFail.
 	DeployFail error
 	// DeployHold, when set, is closed by the test to let Deploy continue, so a
-	// delayed pull stays visible as starting.
+	// delayed pull stays visible as starting. Tests that may overlap a Deploy
+	// call must use SetDeployHold.
 	DeployHold <-chan struct{}
 	// HealthFail, when set for a module, is the health state Health reports
 	// after Deploy (exited, unhealthy, missing, starting). Empty means running.
+	// Tests that may overlap a Health call must use SetHealthFail.
 	HealthFail map[string]string
 	// HealthHold, when set, is closed by the test to let Health return the
 	// snapshot it already read, so a stale GET can overlap a later deploy.
+	// Tests that may overlap a Health call must use SetHealthHold.
 	HealthHold <-chan struct{}
 	// HealthEntered, when set, is closed the first time Health has snapshotted
-	// a module and is waiting on HealthHold.
+	// a module and is waiting on HealthHold. Tests that may overlap a Health
+	// call must use SetHealthEntered.
 	HealthEntered chan struct{}
 	// HealthOmitVersion, when set for a module, makes Health report an empty
-	// version, as an unlabeled container does.
+	// version, as an unlabeled container does. Tests that may overlap a Health
+	// call must use SetHealthOmitVersion.
 	HealthOmitVersion map[string]bool
 	// LeaseBusy and StopBusy are how many coming Lease and Stop calls answer
 	// modules.ErrSupervisorBusy. Set them only while no module call is running.
@@ -140,6 +146,55 @@ func (f *Runtime) CheckRegistryLoginCapability(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.RegistryLoginFail
+}
+
+// SetDeployFail sets DeployFail under the runtime lock so a concurrent Deploy
+// cannot race with the test write.
+func (f *Runtime) SetDeployFail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.DeployFail = err
+}
+
+// SetDeployHold sets DeployHold under the runtime lock so a concurrent Deploy
+// cannot race with the test write.
+func (f *Runtime) SetDeployHold(hold <-chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.DeployHold = hold
+}
+
+// SetHealthFail sets HealthFail under the runtime lock so a concurrent Health
+// cannot race with the test write.
+func (f *Runtime) SetHealthFail(fail map[string]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.HealthFail = fail
+}
+
+// SetHealthHold sets HealthHold under the runtime lock so a concurrent Health
+// cannot race with the test write. Health copies the channel under the same
+// lock and waits on it after unlocking.
+func (f *Runtime) SetHealthHold(hold <-chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.HealthHold = hold
+}
+
+// SetHealthEntered sets HealthEntered under the runtime lock so a concurrent
+// Health cannot race with the test write.
+func (f *Runtime) SetHealthEntered(entered chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.HealthEntered = entered
+}
+
+// SetHealthOmitVersion sets HealthOmitVersion under the runtime lock so a
+// concurrent Health cannot race with the test write.
+func (f *Runtime) SetHealthOmitVersion(omit map[string]bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.HealthOmitVersion = omit
 }
 
 // Deploy implements modules.Runtime.

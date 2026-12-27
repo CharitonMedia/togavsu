@@ -171,7 +171,7 @@ func TestPGReleaseCatalogHasEighteenModules(t *testing.T) {
 func TestPGDelayedPullKeepsStartingAndSavedPermissions(t *testing.T) {
 	e := newEnv(t)
 	hold := make(chan struct{})
-	e.rt.DeployHold = hold
+	e.rt.SetDeployHold(hold)
 	e.installRelease("phone")
 	done := make(chan resp, 1)
 	go func() {
@@ -259,7 +259,7 @@ func TestPGFailedPortalStartAlertsAndRetryMakesOneInstance(t *testing.T) {
 	e.installRelease("phone")
 	e.approveAll("phone")
 	e.installRelease("client-portal")
-	e.rt.DeployFail = errString("portal image pull failed")
+	e.rt.SetDeployFail(errString("portal image pull failed"))
 	r := e.approveAllAllowFail("client-portal")
 	if r.code != http.StatusOK {
 		t.Fatalf("approve portal: %d %s", r.code, r.body)
@@ -274,7 +274,7 @@ func TestPGFailedPortalStartAlertsAndRetryMakesOneInstance(t *testing.T) {
 	if again := e.do("POST", "/api/v1/modules", e.releasePackage("client-portal"), e.as("admin")...); again.code != http.StatusConflict {
 		t.Fatalf("retry must not install a second copy: %d %s", again.code, again.body)
 	}
-	e.rt.DeployFail = nil
+	e.rt.SetDeployFail(nil)
 	enabled, err := e.svc.Enable(e.ctx, e.admin, "client-portal")
 	if err != nil || enabled.Startup != modules.StartupRunning || enabled.LastError != "" {
 		t.Fatalf("retry: %+v %v", enabled, err)
@@ -295,12 +295,12 @@ func TestPGFailedPortalStartAlertsAndRetryMakesOneInstance(t *testing.T) {
 func TestPGReconnectReconcilesHealthAndClearsStaleAlerts(t *testing.T) {
 	e := newEnv(t)
 	e.installSample()
-	e.rt.HealthFail = map[string]string{"matter-clock": "exited"}
+	e.rt.SetHealthFail(map[string]string{"matter-clock": "exited"})
 	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
 	if err != nil || v.Startup != modules.StartupFailed || v.LastError == "" {
 		t.Fatalf("reconnect saw stale running: %+v %v", v, err)
 	}
-	e.rt.HealthFail = nil
+	e.rt.SetHealthFail(nil)
 	if err := e.svc.Start(e.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestPGFailedUpdateDoesNotReportOldContainerAsNewVersionRunning(t *testing.T
 	if e.rt.Last("matter-clock").Version != "1.0.0" {
 		t.Fatalf("installed version %s", e.rt.Last("matter-clock").Version)
 	}
-	e.rt.DeployFail = errString("1.1.0 image pull failed")
+	e.rt.SetDeployFail(errString("1.1.0 image pull failed"))
 	updated := e.build(func(f map[string][]byte) { withVersion(f, "1.1.0") })
 	r := e.do("POST", "/api/v1/modules/matter-clock/update", updated, e.as("admin")...)
 	if r.code != http.StatusOK && r.code != http.StatusAccepted {
@@ -366,7 +366,7 @@ func TestPGFailedUpdateDoesNotReportOldContainerAsNewVersionRunning(t *testing.T
 func TestPGCancelledRequestDoesNotStrandStarting(t *testing.T) {
 	e := newEnv(t)
 	hold := make(chan struct{})
-	e.rt.DeployHold = hold
+	e.rt.SetDeployHold(hold)
 	e.installRelease("phone")
 	v, err := e.svc.Get(e.ctx, e.admin, "phone")
 	if err != nil {
@@ -579,13 +579,13 @@ func TestPGHelpBringUpKeepsAlertWithoutFailingHealthyRuntime(t *testing.T) {
 func TestPGFailedUpdateKeepsFailureWhenOldContainerIsUnlabeled(t *testing.T) {
 	e := newEnv(t)
 	e.installSample()
-	e.rt.DeployFail = errString("1.1.0 image pull failed")
+	e.rt.SetDeployFail(errString("1.1.0 image pull failed"))
 	updated := e.build(func(f map[string][]byte) { withVersion(f, "1.1.0") })
 	r := e.do("POST", "/api/v1/modules/matter-clock/update", updated, e.as("admin")...)
 	if r.code != http.StatusOK && r.code != http.StatusAccepted {
 		t.Fatalf("failed update: %d %s", r.code, r.body)
 	}
-	e.rt.HealthOmitVersion = map[string]bool{"matter-clock": true}
+	e.rt.SetHealthOmitVersion(map[string]bool{"matter-clock": true})
 	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
 	if err != nil {
 		t.Fatal(err)
@@ -593,8 +593,8 @@ func TestPGFailedUpdateKeepsFailureWhenOldContainerIsUnlabeled(t *testing.T) {
 	if v.Version != "1.1.0" || v.Startup != modules.StartupFailed || !strings.Contains(v.LastError, "1.1.0 image pull failed") {
 		t.Fatalf("unlabeled old container masked the failed update: %+v", v)
 	}
-	e.rt.DeployFail = nil
-	e.rt.HealthOmitVersion = nil
+	e.rt.SetDeployFail(nil)
+	e.rt.SetHealthOmitVersion(nil)
 	before := countDeployments(e, "matter-clock")
 	enabled, err := e.svc.Enable(e.ctx, e.admin, "matter-clock")
 	if err != nil || enabled.Startup != modules.StartupRunning || enabled.Version != "1.1.0" {
@@ -611,13 +611,13 @@ func TestPGFailedUpdateKeepsFailureWhenOldContainerIsUnlabeled(t *testing.T) {
 func TestPGFailedUpdateKeepsFailureWhenOldContainerIsStarting(t *testing.T) {
 	e := newEnv(t)
 	e.installSample()
-	e.rt.DeployFail = errString("1.1.0 image pull failed")
+	e.rt.SetDeployFail(errString("1.1.0 image pull failed"))
 	updated := e.build(func(f map[string][]byte) { withVersion(f, "1.1.0") })
 	r := e.do("POST", "/api/v1/modules/matter-clock/update", updated, e.as("admin")...)
 	if r.code != http.StatusOK && r.code != http.StatusAccepted {
 		t.Fatalf("failed update: %d %s", r.code, r.body)
 	}
-	e.rt.HealthFail = map[string]string{"matter-clock": "starting"}
+	e.rt.SetHealthFail(map[string]string{"matter-clock": "starting"})
 	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
 	if err != nil {
 		t.Fatal(err)
@@ -632,8 +632,8 @@ func TestPGStaleHealthReadDoesNotOverwriteNewerUpdateFailure(t *testing.T) {
 	e.installSample()
 	hold := make(chan struct{})
 	entered := make(chan struct{})
-	e.rt.HealthHold = hold
-	e.rt.HealthEntered = entered
+	e.rt.SetHealthHold(hold)
+	e.rt.SetHealthEntered(entered)
 	done := make(chan modules.View, 1)
 	errs := make(chan error, 1)
 	go func() {
@@ -650,7 +650,7 @@ func TestPGStaleHealthReadDoesNotOverwriteNewerUpdateFailure(t *testing.T) {
 		close(hold)
 		t.Fatal("GET never reached the health check")
 	}
-	e.rt.DeployFail = errString("1.1.0 image pull failed")
+	e.rt.SetDeployFail(errString("1.1.0 image pull failed"))
 	updated := e.build(func(f map[string][]byte) { withVersion(f, "1.1.0") })
 	r := e.do("POST", "/api/v1/modules/matter-clock/update", updated, e.as("admin")...)
 	if r.code != http.StatusOK && r.code != http.StatusAccepted {
@@ -658,7 +658,7 @@ func TestPGStaleHealthReadDoesNotOverwriteNewerUpdateFailure(t *testing.T) {
 		t.Fatalf("failed update: %d %s", r.code, r.body)
 	}
 	close(hold)
-	e.rt.HealthHold = nil
+	e.rt.SetHealthHold(nil)
 	select {
 	case err := <-errs:
 		t.Fatal(err)
@@ -685,7 +685,7 @@ func TestPGRetryWhileStartingDoesNotRedeploy(t *testing.T) {
 	if n := countDeployments(e, "phone"); n != 1 {
 		t.Fatalf("initial deployments %d", n)
 	}
-	e.rt.HealthFail = map[string]string{"phone": "starting"}
+	e.rt.SetHealthFail(map[string]string{"phone": "starting"})
 	if _, err := e.svc.Enable(e.ctx, e.admin, "phone"); err != nil {
 		t.Fatal(err)
 	}
@@ -711,7 +711,7 @@ func TestPGRestartingSupervisorHealthKeepsStarting(t *testing.T) {
 	}
 	// Supervisor maps Docker restarting, including a stale unhealthy health
 	// check from the previous run, to starting with an empty error.
-	e.rt.HealthFail = map[string]string{"phone": "starting"}
+	e.rt.SetHealthFail(map[string]string{"phone": "starting"})
 	v, err := e.svc.Get(e.ctx, e.admin, "phone")
 	if err != nil {
 		t.Fatal(err)
@@ -780,7 +780,7 @@ func TestPGCreatedContainerFailsAfterRestartAndRetryStarts(t *testing.T) {
 	if n := countDeployments(e, "phone"); n != 1 {
 		t.Fatalf("initial deployments %d", n)
 	}
-	e.rt.HealthFail = map[string]string{"phone": "created"}
+	e.rt.SetHealthFail(map[string]string{"phone": "created"})
 	v, err := e.svc.Get(e.ctx, e.admin, "phone")
 	if err != nil {
 		t.Fatal(err)
@@ -805,7 +805,7 @@ func TestPGCreatedContainerFailsAfterRestartAndRetryStarts(t *testing.T) {
 	if err != nil || v.Startup != modules.StartupFailed || v.LastError == "" {
 		t.Fatalf("retry left created container unfailed: %+v %v", v, err)
 	}
-	e.rt.HealthFail = nil
+	e.rt.SetHealthFail(nil)
 	v, err = e.svc.Get(e.ctx, e.admin, "phone")
 	if err != nil || v.Startup != modules.StartupRunning || v.LastError != "" {
 		t.Fatalf("after created container started: %+v %v", v, err)
@@ -815,7 +815,7 @@ func TestPGCreatedContainerFailsAfterRestartAndRetryStarts(t *testing.T) {
 func TestPGCreatedContainerStaysStartingWhileDeployInFlight(t *testing.T) {
 	e := newEnv(t)
 	hold := make(chan struct{})
-	e.rt.DeployHold = hold
+	e.rt.SetDeployHold(hold)
 	e.installRelease("phone")
 	done := make(chan resp, 1)
 	go func() {
@@ -835,7 +835,7 @@ func TestPGCreatedContainerStaysStartingWhileDeployInFlight(t *testing.T) {
 		close(hold)
 		t.Fatalf("in-flight deploy never showed starting: %+v", got)
 	}
-	e.rt.HealthFail = map[string]string{"phone": "created"}
+	e.rt.SetHealthFail(map[string]string{"phone": "created"})
 	v, err := e.svc.Get(e.ctx, e.admin, "phone")
 	if err != nil {
 		close(hold)
@@ -845,7 +845,7 @@ func TestPGCreatedContainerStaysStartingWhileDeployInFlight(t *testing.T) {
 		close(hold)
 		t.Fatalf("in-flight created container startup %s, want starting: %+v", v.Startup, v)
 	}
-	e.rt.HealthFail = nil
+	e.rt.SetHealthFail(nil)
 	close(hold)
 	select {
 	case approved := <-done:
@@ -861,7 +861,7 @@ func TestPGMissingContainerFailsStartingModule(t *testing.T) {
 	e := newEnv(t)
 	e.installRelease("phone")
 	e.approveAll("phone")
-	e.rt.HealthFail = map[string]string{"phone": "starting"}
+	e.rt.SetHealthFail(map[string]string{"phone": "starting"})
 	v, err := e.svc.Get(e.ctx, e.admin, "phone")
 	if err != nil || v.Startup != modules.StartupStarting {
 		t.Fatalf("phone never reached starting: %+v %v", v, err)
@@ -869,8 +869,8 @@ func TestPGMissingContainerFailsStartingModule(t *testing.T) {
 	if err := e.rt.Stop(e.ctx, "phone"); err != nil {
 		t.Fatal(err)
 	}
-	e.rt.HealthFail = map[string]string{"phone": "missing"}
-	e.rt.HealthOmitVersion = map[string]bool{"phone": true}
+	e.rt.SetHealthFail(map[string]string{"phone": "missing"})
+	e.rt.SetHealthOmitVersion(map[string]bool{"phone": true})
 	v, err = e.svc.Get(e.ctx, e.admin, "phone")
 	if err != nil {
 		t.Fatal(err)
@@ -904,8 +904,8 @@ func holdConfirmRunningHealth(t *testing.T, e *env) (hold chan struct{}, entered
 	t.Helper()
 	hold = make(chan struct{})
 	entered = make(chan struct{})
-	e.rt.HealthHold = hold
-	e.rt.HealthEntered = entered
+	e.rt.SetHealthHold(hold)
+	e.rt.SetHealthEntered(entered)
 	return hold, entered
 }
 
@@ -942,7 +942,7 @@ func TestPGConcurrentReconcileKeepsRegistrationWarnings(t *testing.T) {
 		t.Fatalf("concurrent GET startup %s, want running: %+v", got.Startup, got)
 	}
 	close(hold)
-	e.rt.HealthHold = nil
+	e.rt.SetHealthHold(nil)
 	select {
 	case approved := <-done:
 		if approved.code != http.StatusOK {
@@ -992,7 +992,7 @@ func TestPGBringUpDoesNotOverwriteConcurrentDisable(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(hold)
-	e.rt.HealthHold = nil
+	e.rt.SetHealthHold(nil)
 	select {
 	case <-done:
 	case <-time.After(15 * time.Second):
@@ -1090,7 +1090,7 @@ func TestPGConcurrentGetAndListKeepActualDeployFailure(t *testing.T) {
 			if r.code != http.StatusAccepted {
 				t.Fatalf("install: %d %s", r.code, r.body)
 			}
-			e.rt.DeployFail = errString("injected image-pull failed")
+			e.rt.SetDeployFail(errString("injected image-pull failed"))
 			hold, entered := holdBringUpCommit(t)
 			done := make(chan resp, 1)
 			go func() {
@@ -1218,7 +1218,7 @@ func TestPGStaleGetAndListDoNotOverwriteCommittedDeployFailure(t *testing.T) {
 			if r.code != http.StatusAccepted {
 				t.Fatalf("install: %d %s", r.code, r.body)
 			}
-			e.rt.DeployFail = errString("injected image-pull failed")
+			e.rt.SetDeployFail(errString("injected image-pull failed"))
 			hold, entered := holdBringUpCommit(t)
 			done := make(chan resp, 1)
 			go func() {
@@ -1245,10 +1245,10 @@ func TestPGStaleGetAndListDoNotOverwriteCommittedDeployFailure(t *testing.T) {
 
 			healthHold := make(chan struct{})
 			healthEntered := make(chan struct{})
-			e.rt.HealthHold = healthHold
-			e.rt.HealthEntered = healthEntered
+			e.rt.SetHealthHold(healthHold)
+			e.rt.SetHealthEntered(healthEntered)
 			t.Cleanup(func() {
-				e.rt.HealthHold = nil
+				e.rt.SetHealthHold(nil)
 				select {
 				case <-healthHold:
 				default:
@@ -1295,7 +1295,7 @@ func TestPGStaleGetAndListDoNotOverwriteCommittedDeployFailure(t *testing.T) {
 			waitForStoredDeployFailure(t, e, "matter-clock", "injected image-pull failed")
 
 			close(healthHold)
-			e.rt.HealthHold = nil
+			e.rt.SetHealthHold(nil)
 			var observed modules.View
 			select {
 			case res := <-got:
@@ -1404,7 +1404,7 @@ func TestPGOlderEnableDoesNotWriteNewerRetry(t *testing.T) {
 				t.Fatalf("stored retry last_error %q, want %q", before, tc.wantLast)
 			}
 			close(hold)
-			e.rt.HealthHold = nil
+			e.rt.SetHealthHold(nil)
 			select {
 			case err := <-done:
 				if err != nil {
