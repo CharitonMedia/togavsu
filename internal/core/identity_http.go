@@ -516,10 +516,13 @@ func (a *App) passwordResetJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// An unknown address answers the same 202, so the route does not reveal accounts.
-	if err := a.Identity.RequestPasswordReset(r.Context(), body.Email); err != nil {
-		writeErr(w, err)
-		return
+	if strings.TrimSpace(body.Email) == "" {
+		if err := a.Identity.RequestPasswordReset(r.Context(), body.Email); err != nil {
+			writeErr(w, err)
+			return
+		}
 	}
+	a.enqueuePasswordReset(body.Email)
 	writeJSON(w, http.StatusAccepted, map[string]any{})
 }
 
@@ -546,18 +549,25 @@ type resetMailer struct {
 	mail interface {
 		Send(context.Context, billing.Message) error
 	}
+	note *recoveryMailStatus
 }
 
-func (m resetMailer) SendPasswordReset(email, token string) error {
-	// smtpMailer bounds the send with mail.smtp_timeout_seconds.
-	err := m.mail.Send(context.Background(), billing.Message{
+func (m resetMailer) SendPasswordReset(ctx context.Context, email, token string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Each send is bounded by mail.smtp_timeout_seconds; Close cancels ctx.
+	err := m.mail.Send(ctx, billing.Message{
 		To:      []string{email},
 		Subject: "Reset your Togavsu password",
 		Text: "Someone asked to reset the password for this Togavsu account.\n\n" +
 			"Reset token: " + token + "\n\n" +
-			"To set a new password, send the token and the new password to POST /api/v1/auth/password-resets/confirm. " +
+			"To set a new password, open /recover/confirm and enter the token, or send the token and the new password to POST /api/v1/auth/password-resets/confirm. " +
 			"The token works once and expires after 15 minutes, or the lockout length an admin set. If you didn't ask for this, ignore this message; your password stays the same.",
 	})
+	if m.note != nil {
+		m.note.set(recoveryMailOutcome(err))
+	}
 	if err != nil {
 		// Logged without the token or the address. Returning the error would answer a
 		// known address differently from an unknown one.

@@ -93,6 +93,10 @@ func (a *App) routes() {
 	m.HandleFunc("GET /login", a.loginPage)
 	m.HandleFunc("POST /login", a.loginPost)
 	m.HandleFunc("POST /login/totp", a.totpPost)
+	m.HandleFunc("GET /recover", a.recoverPage)
+	m.HandleFunc("POST /recover", a.recoverPost)
+	m.HandleFunc("GET /recover/confirm", a.recoverConfirmPage)
+	m.HandleFunc("POST /recover/confirm", a.recoverConfirmPost)
 	m.HandleFunc("GET /logout", a.logoutPage)
 	m.HandleFunc("POST /logout", a.logoutPost)
 	m.HandleFunc("GET /admin/settings", a.settingsPage)
@@ -922,13 +926,21 @@ func loginJSON(res identity.LoginResult) map[string]any {
 	out := map[string]any{"status": res.Status}
 	if res.TOTPToken != "" {
 		out["totp_token"] = res.TOTPToken
+		out["next"] = "totp"
 	}
 	if res.EnrollmentToken != "" {
 		out["enrollment_token"] = res.EnrollmentToken
+		out["next"] = "enroll"
 	}
 	if res.SessionToken != "" {
 		out["user"] = userJSON(res.User)
 		out["csrf_token"] = res.CSRFToken
+		out["must_change_password"] = res.User.MustChangePassword
+		if res.User.MustChangePassword {
+			out["next"] = "change_password"
+		} else {
+			out["next"] = "ready"
+		}
 	}
 	if res.RecoveryCodes != nil {
 		out["recovery_codes"] = res.RecoveryCodes

@@ -1366,6 +1366,7 @@ type adminView struct {
 	Advanced         []settingRow
 	AdvancedOpen     bool
 	Error            string
+	TabNotice        string
 	Appearance       Appearance
 	Presets          []Preset
 	Fonts            []string
@@ -1414,6 +1415,9 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 		tab = adminTabs[0].ID
 	}
 	v := adminView{Tabs: adminTabs, TabGroups: adminTabGroups(), Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
+	if h.AdminNotice != nil {
+		v.TabNotice = h.AdminNotice(ctx, tab)
+	}
 	if demo.Enabled {
 		switch tab {
 		case settings.TabAI, settings.TabUpdates, settings.TabBackups:
