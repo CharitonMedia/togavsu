@@ -9880,7 +9880,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(problem["properties"]["message"]["minLength"], 1)
         self.assertIn("bool", self.spec["components"]["schemas"]["Setting"]["properties"]["type"]["enum"])
         trusted_key = self.spec["components"]["schemas"]["TrustedKey"]
-        self.assertNotIn("key_id", trusted_key["required"])
+        self.assertIn("key_id", trusted_key["required"])
         self.assertEqual(trusted_key["properties"]["key_id"]["type"], "string")
         self.assertEqual(trusted_key["properties"]["key_id"]["minLength"], 1)
         method_not_allowed = self.spec["components"]["responses"]["MethodNotAllowed"]

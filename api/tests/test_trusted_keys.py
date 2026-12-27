@@ -32,6 +32,7 @@ class TrustedKeyContractTest(unittest.TestCase):
             "created_by": "019b76da-a800-7000-8000-000000000001",
             "name": "Chariton Media (built in)",
             "public_key_pem": "public bytes",
+            "key_id": "ed25519-0123456789abcdef0123456789abcdef",
         }
         validator = Draft202012Validator(read)
         for built_in, removed in ((True, False), (True, True), (False, False)):

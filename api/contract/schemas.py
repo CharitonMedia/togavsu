@@ -4282,7 +4282,7 @@ SCHEMAS = _register(
                 "built_in": {"type": "boolean", "readOnly": True, "description": "True for the Chariton Media (built in) key that ships with the core."},
                 "removed": {"type": "boolean", "readOnly": True, "description": "True when built-in trust has been removed; false for ordinary local keys."},
             },
-            ["name", "public_key_pem", "built_in", "removed"],
+            ["name", "public_key_pem", "key_id", "built_in", "removed"],
             TRUSTED_KEY_DESCRIPTION,
         ),
         "DocTenderError": _obj(

@@ -131441,6 +131441,7 @@
           "updated_at",
           "name",
           "public_key_pem",
+          "key_id",
           "built_in",
           "removed"
         ],
