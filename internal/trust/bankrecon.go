@@ -1503,28 +1503,28 @@ func unresolvedImportedLines(ws Worksheet) error {
 // importedStatementBalance is the ending balance of the latest imported statement
 // for end, or nil when no import for that date recorded a balance.
 func (s *Service) importedStatementBalance(ctx context.Context, account domain.ID, end string) (*int64, error) {
+	latest, err := s.latestImportedStatement(ctx, account, end)
+	if err != nil || latest == nil {
+		return nil, err
+	}
+	return latest.StatementBalanceCents, nil
+}
+
+// latestImportedStatement is the newest import for end that recorded a statement
+// balance, or nil when no such import exists.
+func (s *Service) latestImportedStatement(ctx context.Context, account domain.ID, end string) (*BankImport, error) {
 	imps, err := s.imports(ctx, account)
 	if err != nil {
 		return nil, err
 	}
-	var bal *int64
-	for _, i := range imps {
-		if i.StatementEndOn == end && i.StatementBalanceCents != nil {
-			v := *i.StatementBalanceCents
-			bal = &v
+	var latest *BankImport
+	for i := range imps {
+		if imps[i].StatementEndOn == end && imps[i].StatementBalanceCents != nil {
+			found := imps[i]
+			latest = &found
 		}
 	}
-	return bal, nil
-}
-
-// currentWorksheetTyped is the typed balance the worksheet uses when the person
-// did not type one: nil so the imported statement for that date is used, otherwise
-// fallback (the signed typed balance) when no imported statement exists.
-func currentWorksheetTyped(imported, fallback *int64) *int64 {
-	if imported != nil {
-		return nil
-	}
-	return fallback
+	return latest, nil
 }
 
 // latestStatementEnd is the end date of the account's newest import that has one.

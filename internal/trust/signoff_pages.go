@@ -36,8 +36,10 @@ type signoffScreen struct {
 	// CurrentChanged is set when this live signed version's frozen figures or
 	// matches no longer agree with the current worksheet.
 	CurrentChanged bool
-	// WorksheetHref is the worksheet for this date, keeping a typed statement
-	// balance when no imported statement for the date supplies one.
+	// WorksheetHref is the worksheet for this date. A live signed version keeps
+	// its typed statement balance when no imported statement for the date supplies
+	// one. A reopened historical version links to the current worksheet without
+	// injecting that version's old typed balance.
 	WorksheetHref string
 }
 
@@ -126,16 +128,6 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 	}
 	sv := &signoffScreen{Recon: rec, AccountLabel: a.Bank + " " + accountLabel(a), Key: v.Bank.Key,
 		CanSign: h.Svc.CanSign(ctx, p), CanReopen: h.Svc.allowReopen(ctx, p) == nil}
-	imported, err := h.Svc.importedStatementBalance(ctx, rec.TrustAccountID, rec.StatementOn)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	q := url.Values{"end": {rec.StatementOn}}
-	if imported == nil {
-		q.Set("statement_balance", domain.Cents(rec.StatementBalanceCents).String())
-	}
-	sv.WorksheetHref = "/trust/bank/" + string(rec.TrustAccountID) + "/worksheet?" + q.Encode()
 	live := map[domain.ID]bool{}
 	for _, row := range liveSignoffs(rows) {
 		live[row.ID] = true
@@ -157,12 +149,25 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 			sv.Live = &sv.Versions[len(sv.Versions)-1]
 		}
 	}
+	q := url.Values{"end": {rec.StatementOn}}
+	historical := sv.Signoff != nil && sv.Signoff.Reopened
+	if !historical {
+		imported, err := h.Svc.importedStatementBalance(ctx, rec.TrustAccountID, rec.StatementOn)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		if imported == nil {
+			q.Set("statement_balance", domain.Cents(rec.StatementBalanceCents).String())
+		}
+	}
+	sv.WorksheetHref = "/trust/bank/" + string(rec.TrustAccountID) + "/worksheet?" + q.Encode()
 	if sv.Signoff != nil {
-		q := url.Values{"format": {"csv"}}
+		csvQ := url.Values{"format": {"csv"}}
 		for _, sec := range []struct{ key, label string }{{SectionSummary, "Summary"}, {SectionInTransit, "Deposits in transit"},
 			{SectionOutstanding, "Outstanding checks"}, {SectionClients, "Client balances"}, {SectionDifferences, "Differences"}, {SectionMatches, "Match groups"}} {
-			q.Set("section", sec.key)
-			sv.Sections = append(sv.Sections, reportLink{Label: sec.label, Href: reconPath(id) + "/report?" + q.Encode()})
+			csvQ.Set("section", sec.key)
+			sv.Sections = append(sv.Sections, reportLink{Label: sec.label, Href: reconPath(id) + "/report?" + csvQ.Encode()})
 		}
 		if !sv.Signoff.Reopened {
 			b, err := h.Svc.loadBook(ctx, rec.TrustAccountID)
@@ -170,8 +175,12 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 				h.fail(w, r, err)
 				return
 			}
-			fallback := rec.StatementBalanceCents
-			ws, err := h.Svc.buildWorksheet(ctx, b, rec.StatementOn, currentWorksheetTyped(imported, &fallback))
+			typed, err := h.Svc.currentSignedWorksheetTyped(ctx, rec.TrustAccountID, rec.StatementOn)
+			if err != nil {
+				h.fail(w, r, err)
+				return
+			}
+			ws, err := h.Svc.buildWorksheet(ctx, b, rec.StatementOn, typed)
 			if err != nil {
 				h.fail(w, r, err)
 				return

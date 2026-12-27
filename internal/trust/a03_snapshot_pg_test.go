@@ -515,3 +515,192 @@ func TestPGA03CorrectedStatementRequiresReviewOnSignedPage(t *testing.T) {
 		t.Fatalf("downloaded signed PDF changed after corrected statement %d %s", code, hdr.Get("Content-Type"))
 	}
 }
+
+func a03HTTPSignTyped(t *testing.T, attorney caller, account domain.ID, end, balance string) string {
+	t.Helper()
+	wsPath := "/trust/bank/" + string(account) + "/worksheet?end=" + end + "&statement_balance=" + balance
+	action := "/trust/bank/" + string(account) + "/signoff"
+	code, page, _ := attorney.do("GET", wsPath, nil)
+	forms := pageForms(t, page)[action]
+	if code != http.StatusOK || len(forms) != 1 || !strings.Contains(string(page), "<strong>Balanced.</strong>") {
+		t.Fatalf("typed balanced worksheet %s %d %s", balance, code, page)
+	}
+	code, _, h := attorney.do("POST", action, formValues(forms[0]))
+	loc := h.Get("Location")
+	if code != http.StatusSeeOther || !strings.HasPrefix(loc, "/trust/reconciliations/") {
+		t.Fatalf("typed sign-off %s %d %v", balance, code, h)
+	}
+	return loc[:strings.Index(loc+"?", "?")]
+}
+
+// A historical signed version must not push its old typed balance onto the current
+// worksheet. Version 1 stays frozen at $0.00; Worksheet for this date follows version 2.
+func TestPGA03HistoricalWorksheetLinkUsesCurrentBalance(t *testing.T) {
+	e := newEnv(t)
+	e.withReports()
+	empty := ofxFileNoLedgerBalance(a03End)
+	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "a03-zero.ofx", ContentBase64: base64.StdEncoding.EncodeToString(empty)}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+	admin := e.as(t, srv, "admin")
+	v1Path := a03HTTPSignTyped(t, attorney, e.account, a03End, "0.00")
+	code, v1Page, _ := attorney.do("GET", v1Path, nil)
+	if code != http.StatusOK || !strings.Contains(string(v1Page), "Signed, version 1") || !strings.Contains(string(v1Page), "0.00") {
+		t.Fatalf("version 1 signed page %d %s", code, v1Page)
+	}
+
+	code, reopenPage, _ := admin.do("GET", v1Path, nil)
+	reopen := pageForms(t, reopenPage)[v1Path+"/reopen"]
+	if code != http.StatusOK || len(reopen) != 1 {
+		t.Fatalf("reopen form %d %s", code, reopenPage)
+	}
+	code, _, h := admin.do("POST", v1Path+"/reopen", fill(t, reopen[0], map[string]string{"reason": "Synthetic later deposit"}))
+	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "notice=Reopened+version+1") {
+		t.Fatalf("reopen version 1 %d %v", code, h)
+	}
+
+	dep := e.in(TypeDeposit, a03SignedCents)
+	dep.Description, dep.EffectiveOn, dep.Method, dep.CheckNumber = "Synthetic retainer", a03DepositOn, "ach", ""
+	e.post(e.staff, dep)
+	later := ofxFileNoLedgerBalance(a03End, ofxLine{"A03-V2", a03DepositOn, "360.25", "Synthetic retainer", ""})
+	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "a03-v2.ofx", ContentBase64: base64.StdEncoding.EncodeToString(later)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	v2Path := a03HTTPSignTyped(t, attorney, e.account, a03End, "360.25")
+
+	code, current, _ := attorney.do("GET", "/trust/bank/"+string(e.account)+"/worksheet?end="+a03End, nil)
+	currentText := string(current)
+	if code != http.StatusOK || !strings.Contains(currentText, "360.25") || !strings.Contains(currentText, "Signed by Avery Attorney, version 2") {
+		t.Fatalf("direct worksheet does not agree with version 2: %d %s", code, current)
+	}
+	if strings.Contains(currentText, "Review required") {
+		t.Fatalf("direct worksheet falsely requires review after version 2: %s", current)
+	}
+
+	code, v1Page, _ = attorney.do("GET", v1Path, nil)
+	v1Text := string(v1Page)
+	if code != http.StatusOK || !strings.Contains(v1Text, "0.00") || !strings.Contains(v1Text, "Reopened") {
+		t.Fatalf("version 1 page lost its frozen $0.00 figures %d %s", code, v1Page)
+	}
+	if strings.Contains(v1Text, "360.25") {
+		t.Fatalf("version 1 signed page shows version 2 figures: %s", v1Page)
+	}
+	link := a03PageLink(t, v1Page, "Worksheet for this date")
+	if strings.Contains(link, "statement_balance=0.00") {
+		t.Fatalf("historical Worksheet for this date injected version 1's typed $0.00: %s", link)
+	}
+	code, wsPage, _ := attorney.do("GET", link, nil)
+	text := string(wsPage)
+	if code != http.StatusOK {
+		t.Fatalf("worksheet from version 1 %d %s", code, wsPage)
+	}
+	if strings.Contains(text, "Review required") {
+		t.Fatalf("following Worksheet for this date from version 1 falsely requires review: %s", wsPage)
+	}
+	if strings.Contains(link, "statement_balance=0.00") || strings.Contains(text, "statement_balance=0.00") {
+		t.Fatalf("version 1 worksheet link restored the old $0.00 typed balance: %s %s", link, wsPage)
+	}
+	if !strings.Contains(text, "360.25") || !strings.Contains(text, "Signed by Avery Attorney, version 2") {
+		t.Fatalf("worksheet from version 1 does not agree with version 2: %s", wsPage)
+	}
+
+	code, v2Page, _ := attorney.do("GET", v2Path, nil)
+	if code != http.StatusOK || !strings.Contains(string(v2Page), "Signed, version 2") || !strings.Contains(string(v2Page), "360.25") {
+		t.Fatalf("version 2 signed page %d %s", code, v2Page)
+	}
+}
+
+// A typed override signed over a statement that was already imported must stay the
+// current balance until a later statement is imported. A corrected import after
+// sign-off requires review; the snapshot and PDF stay frozen.
+func TestPGA03TypedOverrideOverExistingImportStaysUntilCorrected(t *testing.T) {
+	e := newEnv(t)
+	e.withReports()
+	dep := e.in(TypeDeposit, a03SignedCents)
+	dep.Description, dep.EffectiveOn, dep.Method, dep.CheckNumber = "Synthetic retainer", a03DepositOn, "ach", ""
+	e.post(e.staff, dep)
+	existing := ofxFile(a03End, "345.20", ofxLine{"A03-PRE", a03DepositOn, "360.25", "Synthetic retainer", ""})
+	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "a03-existing.ofx", ContentBase64: base64.StdEncoding.EncodeToString(existing)}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+	signedPath := a03HTTPSignTyped(t, attorney, e.account, a03End, "360.25")
+	code, signedPage, _ := attorney.do("GET", signedPath, nil)
+	signedText := string(signedPage)
+	if code != http.StatusOK || !strings.Contains(signedText, "Signed, version 1") || !strings.Contains(signedText, "360.25") {
+		t.Fatalf("signed page after typed override %d %s", code, signedPage)
+	}
+	if strings.Contains(signedText, "Review required") {
+		t.Fatalf("signed page falsely requires review over a pre-existing import: %s", signedPage)
+	}
+
+	link := a03PageLink(t, signedPage, "Worksheet for this date")
+	code, wsPage, _ := attorney.do("GET", link, nil)
+	text := string(wsPage)
+	if code != http.StatusOK {
+		t.Fatalf("worksheet for this date after typed override %d %s", code, wsPage)
+	}
+	if strings.Contains(text, "Review required") {
+		t.Fatalf("worksheet link falsely requires review over a pre-existing import: %s", wsPage)
+	}
+	if !strings.Contains(text, "360.25") || strings.Contains(text, "345.20") {
+		t.Fatalf("worksheet link did not keep the signed typed $360.25: %s", wsPage)
+	}
+	if !strings.Contains(text, "Signed by Avery Attorney, version 1") {
+		t.Fatalf("worksheet link lost the signed state: %s", wsPage)
+	}
+
+	code, reload, _ := attorney.do("GET", "/trust/bank/"+string(e.account)+"/worksheet?end="+a03End, nil)
+	reloadText := string(reload)
+	if code != http.StatusOK || strings.Contains(reloadText, "Review required") || !strings.Contains(reloadText, "360.25") || strings.Contains(reloadText, "345.20") {
+		t.Fatalf("worksheet reload did not keep the signed typed $360.25: %d %s", code, reload)
+	}
+
+	var reconID domain.ID
+	if err := e.db.QueryRowContext(e.ctx, `SELECT reconciliation_id FROM trust_reconciliation_signoffs WHERE action = $1`, signoffAction).Scan(&reconID); err != nil {
+		t.Fatal(err)
+	}
+	before := a03SnapshotJSON(t, e, reconID)
+	pdf, _, err := e.svc.SignoffReport(e.ctx, e.accountant, reconID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	corrected := ofxFile(a03End, "345.20", ofxLine{"A03-PRE", a03DepositOn, "360.25", "Synthetic retainer", ""})
+	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "a03-corrected-after.ofx", ContentBase64: base64.StdEncoding.EncodeToString(corrected)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	after := a03SnapshotJSON(t, e, reconID)
+	if !bytes.Equal(before, after) {
+		t.Fatalf("persisted snapshot changed after corrected statement\nbefore %s\nafter %s", before, after)
+	}
+	keptPDF, kept, err := e.svc.SignoffReport(e.ctx, e.accountant, reconID)
+	if err != nil || !bytes.Equal(keptPDF, pdf) || kept.Worksheet.BookCents != a03SignedCents || *kept.Worksheet.StatementBalanceCents != a03SignedCents {
+		t.Fatalf("signed export moved after corrected statement %+v %v", kept, err)
+	}
+
+	code, page, _ := attorney.do("GET", "/trust/bank/"+string(e.account)+"/worksheet?end="+a03End, nil)
+	text = string(page)
+	if code != http.StatusOK || !strings.Contains(text, "345.20") || !strings.Contains(text, "Review required") {
+		t.Fatalf("worksheet after corrected import %d %s", code, page)
+	}
+	code, signedPage, _ = attorney.do("GET", signedPath, nil)
+	signedText = string(signedPage)
+	if code != http.StatusOK || !strings.Contains(signedText, "360.25") || !strings.Contains(signedText, "Review required") {
+		t.Fatalf("signed page after corrected import %d %s", code, signedPage)
+	}
+	link = a03PageLink(t, signedPage, "Worksheet for this date")
+	code, wsPage, _ = attorney.do("GET", link, nil)
+	if code != http.StatusOK || !strings.Contains(string(wsPage), "Review required") || !strings.Contains(string(wsPage), "345.20") {
+		t.Fatalf("worksheet link after corrected import %d %s", code, wsPage)
+	}
+	code, pdfPage, hdr := attorney.do("GET", signedPath+"/report", nil)
+	if code != http.StatusOK || hdr.Get("Content-Type") != "application/pdf" || !bytes.Equal(pdfPage, pdf) {
+		t.Fatalf("downloaded signed PDF changed after corrected statement %d %s", code, hdr.Get("Content-Type"))
+	}
+}
