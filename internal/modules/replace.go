@@ -253,6 +253,8 @@ type Principal func(*http.Request) (domain.Principal, error)
 // else to next (PRD 9.5). The module gets a context token for the viewer instead of the
 // core session cookie or bearer token. The core's handlers never see the request, so
 // the core's own data for the domain is read-only while the module serves it.
+// When the request already carries a resolved replacement, Router uses that value
+// and does not look the domain up again.
 func (s *Service) Router(principal Principal, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d := DomainOf(r.URL.Path)
@@ -260,11 +262,17 @@ func (s *Service) Router(principal Principal, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		module, err := s.Replacement(r.Context(), d)
-		if err != nil || module == "" {
+		module, resolved := resolvedReplacement(r.Context(), d)
+		if !resolved {
+			var err error
+			module, err = s.Replacement(r.Context(), d)
 			if err != nil {
 				log.Printf("modules: replacement lookup for %s: %v", d, err)
+				next.ServeHTTP(w, r)
+				return
 			}
+		}
+		if module == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -423,4 +431,25 @@ type frameSessionCSRFKey struct{}
 // Inbound headers and cookies are never used as the source of this value.
 func WithFrameSessionCSRF(ctx context.Context, token string) context.Context {
 	return context.WithValue(ctx, frameSessionCSRFKey{}, token)
+}
+
+type resolvedReplacementKey struct{}
+
+type resolvedReplacementValue struct {
+	domain string
+	module string
+}
+
+// WithResolvedReplacement records the replacement already chosen for this request.
+// Router forwards that module and does not look the domain up again.
+func WithResolvedReplacement(ctx context.Context, domain, module string) context.Context {
+	return context.WithValue(ctx, resolvedReplacementKey{}, resolvedReplacementValue{domain: domain, module: module})
+}
+
+func resolvedReplacement(ctx context.Context, domain string) (string, bool) {
+	v, ok := ctx.Value(resolvedReplacementKey{}).(resolvedReplacementValue)
+	if !ok || v.domain != domain {
+		return "", false
+	}
+	return v.module, true
 }

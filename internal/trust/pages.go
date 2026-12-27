@@ -169,6 +169,10 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 // base fills the shared page fields. A caller without trust read gets the error page.
 func (h *Handler) base(w http.ResponseWriter, r *http.Request, title string) (domain.Principal, *view, bool) {
 	p, err := h.Principal(r)
+	if err == nil && practice.ClientOnly(p) {
+		http.NotFound(w, r)
+		return p, nil, false
+	}
 	if err == nil {
 		err = h.Svc.allow(r.Context(), p, domain.ResTrust, domain.ActionRead, "")
 	}
