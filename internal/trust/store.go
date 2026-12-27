@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -274,20 +275,54 @@ func (s *Service) lookupInvoice(ctx context.Context, id domain.ID) (matterID dom
 // transaction, so two concurrent payouts cannot both spend the same funds, and one
 // matter or client cannot draw on another.
 func (s *Service) requireAvailable(ctx context.Context, e Entry) error {
-	if !isDebit(e.Signed) {
-		return nil
-	}
 	available, err := s.sum(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
 		string(e.TrustAccountID), string(e.ClientID), string(e.MatterID))
 	if err != nil {
 		return err
 	}
-	need := -int64(e.Signed)
-	if available < need {
+	signed := int64(e.Signed)
+	if addOverflows(available, signed) {
+		return domain.Conflict("This posting would overflow the matter's trust balance.")
+	}
+	if debitExceedsAvailable(available, signed) {
 		return domain.Conflict(fmt.Sprintf("This matter has %s available in trust. Posting %s would draw more than that.",
-			domain.Cents(available), domain.Cents(need)))
+			domain.Cents(available), drawnAmount(signed)))
 	}
 	return nil
+}
+
+// debitExceedsAvailable reports whether a signed ledger delta would take available
+// below zero. It never negates math.MinInt64: that overflow wraps back to MinInt64
+// and would otherwise let a huge debit post.
+func debitExceedsAvailable(available, signed int64) bool {
+	if !negative(signed) {
+		return false
+	}
+	if negative(available) {
+		return true
+	}
+	if addOverflows(available, signed) {
+		return true
+	}
+	return negative(available + signed)
+}
+
+// addOverflows reports whether available+delta does not fit in int64 cents.
+func addOverflows(available, delta int64) bool {
+	sum := available + delta
+	return (positive(delta) && sum < available) || (negative(delta) && sum > available)
+}
+
+// drawnAmount is the debit size shown in a refusal. MinInt64 has no positive int64
+// magnitude, so it is formatted from the signed cents string.
+func drawnAmount(signed int64) string {
+	if signed == math.MinInt64 {
+		return strings.TrimPrefix(domain.Cents(signed).String(), "-")
+	}
+	if negative(signed) {
+		return domain.Cents(-signed).String()
+	}
+	return domain.Cents(signed).String()
 }
 
 // sum runs one SUM over the ledger. The ledger is the source of truth for every balance.

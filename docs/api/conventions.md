@@ -245,7 +245,7 @@ A draft takes exactly one selector: `matter_id`, `matter_ids`, or `from_date` wi
 
 A trust post's bearer scope depends on its entry type (`entry_type_scopes`). `trust:write` posts a deposit. A withdrawal, transfer to operating, refund, or adjustment needs `trust:withdraw`. A deposit-only token is `scope_denied` on those types, inside a bulk request too, and the request writes nothing. Role checks still run.
 
-An adjustment amount is signed cents: positive credits the client, negative debits. Deposit, withdrawal, transfer, and refund amounts are zero or more, and the entry type sets the direction. A 1500 withdrawal against a 1000 balance posts at -500 and raises the flag.
+An adjustment amount is signed cents: positive credits the client, negative debits. Deposit, withdrawal, transfer, and refund amounts are zero or more, and the entry type sets the direction. A 1500 withdrawal against a 1000 balance is refused with 409 `conflict`.
 
 Balances: one matter total per client and matter across all trust accounts, one client total per client id, and one balance per account. A second opening for the same client and matter doesn't reset the matter total.
 
@@ -263,7 +263,7 @@ Correct a settled payment with `reversePayment`; setting status `failed` isn't a
 
 ### Below-zero flag
 
-A live trust debit that would take this client's matter balance below zero is refused with 409 `conflict`. That covers a single post, each bulk item in order, a deposit reversal, a trust transfer, a flat-fee apply, an invoice payment from trust, a refund, and processor compensation. Exact available funds post. Restored records can still leave a balance below zero; `trust.flag_raised` then fires, and the flag is a warning. Every active admin and the matter's responsible attorney get an email and an in-app notice. Rollback, denial, and replay emit neither the post nor the flag. A module gets `trust.flag_raised` through [Events](#events) and needs `trust:read` for it. The body adds `client_id`, `trust_account_id`, `balance_cents`, `trust_entry_id`, and `balance_scope` (which balance went negative), read from the flag row when the webhook goes out. A flag a trust module raised has no core row and goes out without those fields.
+A live trust debit that would take this client's matter balance below zero is refused. A single post, a deposit reversal, a trust transfer, a flat-fee apply, an invoice payment from trust, a refund, and processor compensation return 409 `conflict`. A bulk batch that includes such a debit rolls the whole batch back and returns 422 `batch_rejected`. Exact available funds post. Restored records can still leave a balance below zero; `trust.flag_raised` then fires, and the flag is a warning. Every active admin and the matter's responsible attorney get an email and an in-app notice. Rollback, denial, and replay emit neither the post nor the flag. A module gets `trust.flag_raised` through [Events](#events) and needs `trust:read` for it. The body adds `client_id`, `trust_account_id`, `balance_cents`, `trust_entry_id`, and `balance_scope` (which balance went negative), read from the flag row when the webhook goes out. A flag a trust module raised has no core row and goes out without those fields.
 
 ### Replaceable domains
 

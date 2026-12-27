@@ -1,7 +1,10 @@
 package trust
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
+	"net/http"
 	"sync"
 	"testing"
 
@@ -242,6 +245,49 @@ func TestPGAvailableFundsDoNotUseAnotherMatter(t *testing.T) {
 	bal, err = e.svc.balances(e.ctx, e.account, e.clientID, m2.ID)
 	if err != nil || bal.MatterCents != 50000 {
 		t.Fatalf("matter 2 %+v %v", bal, err)
+	}
+	if err := e.svc.VerifyBalances(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPGAvailableFundsRejectMinInt64DebitAdjustment: a debit adjustment of
+// math.MinInt64 cents against $425.50 must not post. Negating MinInt64 overflows
+// signed int64, so the available-funds check has to refuse it without that negation.
+// The API returns 409 and inserts no debit row.
+func TestPGAvailableFundsRejectMinInt64DebitAdjustment(t *testing.T) {
+	e := newEnv(t)
+	e.post(e.staff, e.in(TypeDeposit, 42550))
+	before := e.count("trust_ledger")
+
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+	adj := e.in(TypeAdjustment, math.MinInt64)
+	adj.AdjustmentDirection = Debit
+	adj.Method = "other"
+	code, body, _ := attorney.do("POST", "/api/v1/trust-ledger", adj)
+	if code != http.StatusConflict {
+		t.Fatalf("MinInt64 debit adjustment: HTTP %d %s, want 409", code, body)
+	}
+	var problem struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil || problem.Code != domain.CodeConflict {
+		t.Fatalf("MinInt64 debit adjustment body %s", body)
+	}
+	if n := e.count("trust_ledger"); n != before {
+		t.Fatalf("MinInt64 debit inserted rows: ledger %d, want %d", n, before)
+	}
+	var debitRows int
+	if err := e.db.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM trust_ledger WHERE amount_cents < 0`).Scan(&debitRows); err != nil {
+		t.Fatal(err)
+	}
+	if debitRows != 0 {
+		t.Fatalf("MinInt64 debit inserted %d debit rows", debitRows)
+	}
+	bal, err := e.svc.balances(e.ctx, e.account, e.clientID, e.matter.ID)
+	if err != nil || bal.MatterCents != 42550 {
+		t.Fatalf("balance after MinInt64 debit %+v %v", bal, err)
 	}
 	if err := e.svc.VerifyBalances(e.ctx); err != nil {
 		t.Fatal(err)

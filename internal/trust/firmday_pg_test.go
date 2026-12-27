@@ -23,6 +23,11 @@ func TestPGTrustDaysInFirmZone(t *testing.T) {
 	dep.EffectiveOn, wd.EffectiveOn = "2026-03-02", "2026-03-02"
 	e.post(e.staff, dep)
 	e.post(e.attorney, wd)
+	// Live overdrafts are refused, so a restored below-zero balance raises the
+	// notification whose firm-zone date this test checks. A second matter keeps the
+	// first matter's March ledger, CSV and reconciliation totals unchanged.
+	noteMatter := e.newMatter("2026-0002", "Firm Day Notice", "hourly", 0, e.clientID)
+	e.restoreBelowZero(noteMatter.ID, -5000)
 	srv := e.server(t)
 	admin, attorney := e.as(t, srv, "admin"), e.as(t, srv, "attorney")
 
@@ -82,7 +87,7 @@ func TestPGTrustDaysInFirmZone(t *testing.T) {
 	day := func(q ...string) url.Values {
 		return url.Values{"trust_account_id": {string(e.account)}, "from_date": {q[0]}, "to_date": {q[1]}}
 	}
-	screens := []string{"/trust/matters/" + string(e.matter.ID)}
+	screens := []string{"/trust/notifications", "/trust/matters/" + string(e.matter.ID)}
 
 	// No firm zone: UTC days, as before.
 	for _, path := range screens {

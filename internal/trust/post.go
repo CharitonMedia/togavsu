@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"strings"
 	"time"
 
@@ -646,6 +647,9 @@ func (c raiseCause) after(e Entry) string {
 }
 
 func absCents(c domain.Cents) domain.Cents {
+	if int64(c) == math.MinInt64 {
+		return c
+	}
 	if isDebit(c) {
 		return -c
 	}
