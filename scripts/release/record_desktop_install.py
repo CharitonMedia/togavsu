@@ -60,7 +60,7 @@ def published_digests(path, tag, revision):
     images = record["images"]
     expected = set(SERVICES.values())
     if record.get("tag") != tag or len(images) != len(expected) or {item["name"] for item in images} != expected:
-        raise ValueError("Published digests do not identify the three images for this release tag")
+        raise ValueError("Published digests do not identify the five images for this release tag")
     digests = {}
     for item in images:
         name, digest = item["name"], item["digest"]

@@ -1,9 +1,9 @@
 ---
 name: togavsu-setup
-description: Install and set up Togavsu, the law practice management system, for a firm on Windows or Linux with Docker. On a release it checks the core, supervisor, and optional Laya runtime image signatures before anything starts. It ends with a backup that passed a test restore. Use when someone asks to install or set up Togavsu, or to finish its first-run setup, modules, mail, AI provider, or backups.
+description: Install and set up Togavsu, the law practice management system, for a firm on Windows or Linux with Docker. On a release it checks the core, supervisor, Postgres, Caddy, and optional Laya runtime image signatures before anything starts. It ends with a backup that passed a test restore. Use when someone asks to install or set up Togavsu, or to finish its first-run setup, modules, mail, AI provider, or backups.
 ---
 
-# Install Togavsu: check the core, supervisor, and optional Laya runtime signatures by digest before the first start
+# Install Togavsu: check the core, supervisor, Postgres, Caddy, and optional Laya runtime signatures by digest before the first start
 
 Work through steps 1 to 11 in order. Read [reference/api.md](reference/api.md) before the first API call. The install guide for the version you install is at `https://github.com/CharitonMedia/togavsu/blob/$TAG/docs/release/INSTALL.md` (use `main` in place of `$TAG` on the source route).
 
@@ -31,7 +31,7 @@ Ask these in one message before you start, and note the answers:
 5. How to handle the admin password and the backup passphrase:
    - A (recommended): the person types both into the setup page in their own browser, then makes an API token for you there.
    - B: the person tells you both, and you finish setup through the API.
-6. Which modules to install. The 16 free modules are Documents, Email, Client portal, LawPay and DocuSeal, QuickBooks, Discovery, Intake, Matter wiki, Workflows, Phone, Phone: Google, Phone: Zoom, Quick Notes, Today's Docket, Mileage Log, and PDF. "All" is a fine answer.
+6. Which modules to install. The 18 modules are Documents, Email, Client portal, LawPay and DocuSeal, QuickBooks, Discovery, Intake, Matter wiki, Workflows, Phone, Phone: Google, Phone: Zoom, Quick Notes, Today's Docket, Mileage Log, PDF, Texting, and Telnyx texting. Togavsu doesn't charge for any of them. "All" is a fine answer.
 7. Mail: SMTP host, port, user name, the From address, and an address for a test message. Togavsu encrypts mail with STARTTLS, usually on port 587, or with implicit TLS on port 465. It sends a user name and password only over an encrypted connection. A server without either works only as a relay that needs no sign-in. Ask for the SMTP password when you set it.
 8. AI: the provider (Anthropic, OpenAI, an OpenAI-compatible endpoint with its URL, or a local model with its URL) and which strong and fast models to use. Any one of them starts Doc Tender. Ask for the API key when you set it; a local model may not need one.
 
@@ -83,14 +83,14 @@ Find the newest published release that isn't a release candidate. In PowerShell,
 curl -fsSL "https://api.github.com/repos/CharitonMedia/togavsu/releases?per_page=100" | jq -r --arg rc .rc. '[.[] | select(.draft == false and (.tag_name | contains($rc) | not))][0] // empty | .tag_name, (.assets[].name)'
 ```
 
-A release candidate has `.rc.` in its tag (for example `v1.0.0-alpha.1.rc.1`) and puts the supervisor on the candidate update channel. Don't install one for a firm. If the person names one, tell them it's a release candidate and stop. Tell the person which version you're installing; it updates from the public channel.
+A release candidate has `.rc.` in its tag (for example `v1.1.0-alpha.1.rc.1`) and puts the supervisor on the candidate update channel. Don't install one for a firm. If the person names one, tell them it's a release candidate and stop. Tell the person which version you're installing; it updates from the public channel.
 
 Empty output with no curl error means no release is published; use the source route at the end of this step. If curl shows an error, stop and tell the person; don't fall back to the source route.
 
 With a release (tag `$TAG`):
 
 1. Download `https://github.com/CharitonMedia/togavsu/releases/download/$TAG/togavsu-install-$TAG.zip` and unzip it (`unzip`, or `Expand-Archive` in PowerShell). Work in the `togavsu` folder it makes. That folder holds the release's pinned `compose.yaml` and the `deploy/` files it needs, release keys included. A clone works too: `git clone --depth 1 --branch "$TAG" https://github.com/CharitonMedia/togavsu .`, then download the release's `compose.yaml` asset over the cloned one.
-2. List the pinned release images, including the optional runtime: `docker compose --profile laya --profile laya-train config --images`. The core, supervisor, Postgres, Caddy, and optional Laya runtime lines must end in `@sha256:<digest>`: `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-postgres:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-caddy:<tag>@sha256:<digest>`, and `ghcr.io/charitonmedia/togavsu-laya:<tag>@sha256:<digest>`, where `<tag>` keeps its leading `v` (for example `v1.0.0-alpha.1`). Every published release's `compose.yaml` pins all five this way. If any of those lines lacks `@sha256:` (for example `togavsu-core:local`), there's nothing signed to check: stop and tell the person. Build that tag from source only if they say so, from a clone of the tag; tell them, and say in the report, that no signatures were checked.
+2. List the pinned release images, including the optional runtime: `docker compose --profile laya --profile laya-train config --images`. The core, supervisor, Postgres, Caddy, and optional Laya runtime lines must end in `@sha256:<digest>`: `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-postgres:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-caddy:<tag>@sha256:<digest>`, and `ghcr.io/charitonmedia/togavsu-laya:<tag>@sha256:<digest>`, where `<tag>` keeps its leading `v` (for example `v1.1.0-alpha.1`). Every published release's `compose.yaml` pins all five this way. If any of those lines lacks `@sha256:` (for example `togavsu-core:local`), there's nothing signed to check: stop and tell the person. Build that tag from source only if they say so, from a clone of the tag; tell them, and say in the report, that no signatures were checked.
 3. Pull the images, then check the core, supervisor, Postgres, Caddy, and optional Laya runtime signatures against the pinned digests, with the release key in `deploy/release/cosign.pub`. Cosign runs in Docker; there's nothing to install.
 
    ```sh
@@ -113,7 +113,7 @@ With a release (tag `$TAG`):
 
    In PowerShell:
 
-   - take each core, supervisor, and Laya line from `docker compose --profile laya --profile laya-train config --images`, and stop on any line without `@sha256:`;
+   - take each core, supervisor, Postgres, Caddy, and Laya line from `docker compose --profile laya --profile laya-train config --images`, and stop on any line without `@sha256:`;
    - mount the key with `"${PWD}\deploy\release\cosign.pub:/cosign.pub:ro"`;
    - keep the cosign image pinned to the same digest;
    - check `$LASTEXITCODE` after each run.
@@ -208,11 +208,13 @@ For each module the person chose:
 1. Download `https://github.com/CharitonMedia/togavsu/releases/download/$TAG/<id>.signed.json` into a scratch folder. Check that its SHA-256 (`sha256sum`, or `Get-FileHash -Algorithm SHA256` in PowerShell) equals the module's `package_sha256` in `modules.json`. If it doesn't, stop and tell the person; don't upload it.
 2. Upload it: `POST /api/v1/modules` as multipart, with the file in the field `package`. The core checks the signature against its trusted keys. If it refuses the signer, stop and tell the person. Never add a trusted signing key yourself.
 3. The answer lists the permissions the module asks for, each with its reason. The person decides them in the browser, signed in as the admin: Administrative > Modules and marketplace (`/admin?tab=modules`), under Installed modules, Approve or Decline each permission, then Save decisions. Don't approve with the setup token. Approving gives the module a token that can hold only scopes the approver holds. The setup token holds only the setup scopes; most modules ask for more and fail with `scope_denied`. The admin's own session holds every admin scope. Declining a required permission cancels that module's install.
-4. Check that `GET /api/v1/modules/<id>` shows `installed` and `enabled`, and that its container is running; its status starts with `Up`:
+4. After Save decisions the module's card on the tab reports its actual startup: Starting while the container comes up, then that it is running. `GET /api/v1/modules/<id>` agrees: `status` `installed`, `enabled` true, and `startup` `starting`, then `running`. Wait for `running`, then check that its container is running; its status starts with `Up`:
 
    ```sh
    docker ps --filter label=togavsu.module --format '{{.Names}}  {{.Status}}'
    ```
+
+   If `startup` turns `failed`, the card names the module's error and shows **Retry start** under it. Press it once: it starts the same module again instead of installing a second copy. If it fails again, leave it, tell the person, and list it in the report.
 
 ## 8. Mail, the AI provider, and billing types
 

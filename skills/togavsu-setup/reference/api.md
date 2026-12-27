@@ -127,10 +127,10 @@ Hosted providers refuse an empty `api_key`. `local` takes `{"base_url": ...}` wi
 curl $C "${A[@]}" $BASE/api/v1/trusted-signing-keys          # keys the core trusts for module packages
 curl $C -H "Authorization: Bearer $T" -X POST $BASE/api/v1/modules -F "package=@<dir>/<module>.signed.json"
 #   202: {"id":..., "status":"awaiting_approval", "permissions":[{"scope","reason","required","approved"}], ...}
-curl $C "${A[@]}" $BASE/api/v1/modules                         # data[]: id, name, version, enabled, status
+curl $C "${A[@]}" $BASE/api/v1/modules                         # data[]: id, name, version, enabled, status, startup, last_error
 ```
 
-The person decides the permissions in the browser (SKILL.md step 7). The same decision through the API is `POST /api/v1/modules/<id>/permissions` with `{"decisions":[{"scope":"...","decision":"approve"}]}`; don't send it with the setup token. Status `installed` with `enabled: true` means done; then check the container with `docker ps --filter label=togavsu.module`.
+The person decides the permissions in the browser (SKILL.md step 7). The same decision through the API is `POST /api/v1/modules/<id>/permissions` with `{"decisions":[{"scope":"...","decision":"approve"}]}`; don't send it with the setup token. Status `installed` with `enabled: true` means installed; the `startup` field beside it reports the actual bring-up: `starting` while the container comes up, then `running`, or `failed` with the reason in `last_error`. Wait for `running`, then check the container with `docker ps --filter label=togavsu.module`. A failed start is retried with **Retry start** under the module on the admin tab; it starts the same module again instead of installing a second copy.
 
 ## Backups
 
