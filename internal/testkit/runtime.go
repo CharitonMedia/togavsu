@@ -60,8 +60,17 @@ type Runtime struct {
 	// delayed pull stays visible as starting.
 	DeployHold <-chan struct{}
 	// HealthFail, when set for a module, is the health state Health reports
-	// after Deploy (exited, unhealthy, missing). Empty means running.
+	// after Deploy (exited, unhealthy, missing, starting). Empty means running.
 	HealthFail map[string]string
+	// HealthHold, when set, is closed by the test to let Health return the
+	// snapshot it already read, so a stale GET can overlap a later deploy.
+	HealthHold <-chan struct{}
+	// HealthEntered, when set, is closed the first time Health has snapshotted
+	// a module and is waiting on HealthHold.
+	HealthEntered chan struct{}
+	// HealthOmitVersion, when set for a module, makes Health report an empty
+	// version, as an unlabeled container does.
+	HealthOmitVersion map[string]bool
 	// LeaseBusy and StopBusy are how many coming Lease and Stop calls answer
 	// modules.ErrSupervisorBusy. Set them only while no module call is running.
 	LeaseBusy int
@@ -198,9 +207,8 @@ func (f *Runtime) RecoverPrepared(ctx context.Context, d modules.Deployment) err
 }
 
 // Health implements modules.HealthReporter from the in-process servers.
-func (f *Runtime) Health(_ context.Context, module string) (modules.ModuleHealth, error) {
+func (f *Runtime) Health(ctx context.Context, module string) (modules.ModuleHealth, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	version := ""
 	for i := len(f.deployments) - 1; i >= 0; i-- {
 		if f.deployments[i].Module == module {
@@ -208,13 +216,38 @@ func (f *Runtime) Health(_ context.Context, module string) (modules.ModuleHealth
 			break
 		}
 	}
+	if f.HealthOmitVersion[module] {
+		version = ""
+	}
+	var h modules.ModuleHealth
 	if state := f.HealthFail[module]; state != "" {
-		return modules.ModuleHealth{Module: module, State: state, Error: "container is " + state, Version: version}, nil
+		h = modules.ModuleHealth{Module: module, State: state, Error: "container is " + state, Version: version}
+	} else if f.servers[module] != nil {
+		h = modules.ModuleHealth{Module: module, State: "running", Version: version}
+	} else {
+		h = modules.ModuleHealth{Module: module, State: "missing", Error: "no container", Version: version}
 	}
-	if f.servers[module] != nil {
-		return modules.ModuleHealth{Module: module, State: "running", Version: version}, nil
+	hold := f.HealthHold
+	if hold != nil {
+		// Hold only the first Health call so a later deploy can still read health.
+		f.HealthHold = nil
+		if f.HealthEntered != nil {
+			select {
+			case <-f.HealthEntered:
+			default:
+				close(f.HealthEntered)
+			}
+		}
 	}
-	return modules.ModuleHealth{Module: module, State: "missing", Error: "no container", Version: version}, nil
+	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return modules.ModuleHealth{}, ctx.Err()
+		}
+	}
+	return h, nil
 }
 
 // Lease implements modules.Leaser: one lease at a time, as the supervisor's lock.

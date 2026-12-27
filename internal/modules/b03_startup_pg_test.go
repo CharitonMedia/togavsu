@@ -506,8 +506,8 @@ func TestPGFailedMigrationPreservedAcrossPermissionRedeploy(t *testing.T) {
 func TestPGHealthyReconcileClearsOnlyContainerError(t *testing.T) {
 	e := newEnv(t)
 	e.installSample()
-	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET startup_state = $1, last_error = $2 WHERE id = $3`,
-		modules.StartupFailed, "help: covers refused; container: portal image pull failed", "matter-clock"); err != nil {
+	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET startup_state = $1, last_error = $2, startup_error = $3 WHERE id = $4`,
+		modules.StartupFailed, "help: covers refused", "container: portal image pull failed", "matter-clock"); err != nil {
 		t.Fatal(err)
 	}
 	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
@@ -529,7 +529,7 @@ func TestPGHelpOrWidgetAlertDoesNotMarkHealthyContainerFailed(t *testing.T) {
 	e := newEnv(t)
 	e.installSample()
 	for _, alert := range []string{"help: covers refused", "widgets: catalog refused"} {
-		if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET startup_state = $1, last_error = $2 WHERE id = $3`,
+		if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET startup_state = $1, last_error = $2, startup_error = '' WHERE id = $3`,
 			modules.StartupFailed, alert, "matter-clock"); err != nil {
 			t.Fatal(err)
 		}
@@ -570,6 +570,173 @@ func TestPGHelpBringUpKeepsAlertWithoutFailingHealthyRuntime(t *testing.T) {
 	}
 	if !strings.Contains(v.LastError, "help:") {
 		t.Fatalf("help alert missing: %+v", v)
+	}
+}
+
+func TestPGFailedUpdateKeepsFailureWhenOldContainerIsUnlabeled(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	e.rt.DeployFail = errString("1.1.0 image pull failed")
+	updated := e.build(func(f map[string][]byte) { withVersion(f, "1.1.0") })
+	r := e.do("POST", "/api/v1/modules/matter-clock/update", updated, e.as("admin")...)
+	if r.code != http.StatusOK && r.code != http.StatusAccepted {
+		t.Fatalf("failed update: %d %s", r.code, r.body)
+	}
+	e.rt.HealthOmitVersion = map[string]bool{"matter-clock": true}
+	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Version != "1.1.0" || v.Startup != modules.StartupFailed || !strings.Contains(v.LastError, "1.1.0 image pull failed") {
+		t.Fatalf("unlabeled old container masked the failed update: %+v", v)
+	}
+	e.rt.DeployFail = nil
+	e.rt.HealthOmitVersion = nil
+	before := countDeployments(e, "matter-clock")
+	enabled, err := e.svc.Enable(e.ctx, e.admin, "matter-clock")
+	if err != nil || enabled.Startup != modules.StartupRunning || enabled.Version != "1.1.0" {
+		t.Fatalf("retry: %+v %v", enabled, err)
+	}
+	if n := countDeployments(e, "matter-clock"); n != before+1 {
+		t.Fatalf("retry deployments %d, want %d", n, before+1)
+	}
+	if e.rt.Last("matter-clock").Version != "1.1.0" {
+		t.Fatalf("retry deployed %s, want 1.1.0", e.rt.Last("matter-clock").Version)
+	}
+}
+
+func TestPGFailedUpdateKeepsFailureWhenOldContainerIsStarting(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	e.rt.DeployFail = errString("1.1.0 image pull failed")
+	updated := e.build(func(f map[string][]byte) { withVersion(f, "1.1.0") })
+	r := e.do("POST", "/api/v1/modules/matter-clock/update", updated, e.as("admin")...)
+	if r.code != http.StatusOK && r.code != http.StatusAccepted {
+		t.Fatalf("failed update: %d %s", r.code, r.body)
+	}
+	e.rt.HealthFail = map[string]string{"matter-clock": "starting"}
+	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Startup != modules.StartupFailed || !strings.Contains(v.LastError, "1.1.0 image pull failed") {
+		t.Fatalf("old starting container overwrote the failed update: %+v", v)
+	}
+}
+
+func TestPGStaleHealthReadDoesNotOverwriteNewerUpdateFailure(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	hold := make(chan struct{})
+	entered := make(chan struct{})
+	e.rt.HealthHold = hold
+	e.rt.HealthEntered = entered
+	done := make(chan modules.View, 1)
+	errs := make(chan error, 1)
+	go func() {
+		v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+		if err != nil {
+			errs <- err
+			return
+		}
+		done <- v
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		close(hold)
+		t.Fatal("GET never reached the health check")
+	}
+	e.rt.DeployFail = errString("1.1.0 image pull failed")
+	updated := e.build(func(f map[string][]byte) { withVersion(f, "1.1.0") })
+	r := e.do("POST", "/api/v1/modules/matter-clock/update", updated, e.as("admin")...)
+	if r.code != http.StatusOK && r.code != http.StatusAccepted {
+		close(hold)
+		t.Fatalf("failed update: %d %s", r.code, r.body)
+	}
+	close(hold)
+	e.rt.HealthHold = nil
+	select {
+	case err := <-errs:
+		t.Fatal(err)
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("held GET did not finish")
+	}
+	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Version != "1.1.0" || v.Startup != modules.StartupFailed || !strings.Contains(v.LastError, "1.1.0 image pull failed") {
+		t.Fatalf("stale health read overwrote the update failure: %+v", v)
+	}
+	if strings.Contains(v.LastError, "old 1.0.0 exited") || strings.Contains(strings.ToLower(v.LastError), "exited") && !strings.Contains(v.LastError, "1.1.0 image pull failed") {
+		t.Fatalf("stale health wrote an old container error: %+v", v)
+	}
+}
+
+func TestPGRetryWhileStartingDoesNotRedeploy(t *testing.T) {
+	e := newEnv(t)
+	e.installRelease("phone")
+	e.approveAll("phone")
+	if n := countDeployments(e, "phone"); n != 1 {
+		t.Fatalf("initial deployments %d", n)
+	}
+	e.rt.HealthFail = map[string]string{"phone": "starting"}
+	if _, err := e.svc.Enable(e.ctx, e.admin, "phone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Enable(e.ctx, e.admin, "phone"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countDeployments(e, "phone"); n != 1 {
+		t.Fatalf("retry while starting deployed %d times, want 1", n)
+	}
+	v, err := e.svc.Get(e.ctx, e.admin, "phone")
+	if err != nil || v.Startup != modules.StartupStarting {
+		t.Fatalf("GET after starting retry: %+v %v", v, err)
+	}
+}
+
+func TestPGHealthyReconcileKeepsSemicolonHelpAndStartupErrorsApart(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET startup_state = $1, last_error = $2, startup_error = $3 WHERE id = $4`,
+		modules.StartupFailed, "help: covers refused", "container: registry refused; check credentials", "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Startup != modules.StartupRunning {
+		t.Fatalf("healthy container startup %s, want running: %+v", v.Startup, v)
+	}
+	if v.LastError != "help: covers refused" {
+		t.Fatalf("help alert after healthy reconcile: %q", v.LastError)
+	}
+	if strings.Contains(v.LastError, "check credentials") {
+		t.Fatalf("startup fragment remained: %q", v.LastError)
+	}
+}
+
+func TestPGHealthyReconcileKeepsHelpAlertContainingDidntStart(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	alert := "help: the sample page didn't start with a heading"
+	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET startup_state = $1, last_error = $2, startup_error = '' WHERE id = $3`,
+		modules.StartupFailed, alert, "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Startup != modules.StartupRunning {
+		t.Fatalf("help-only alert forced startup %s: %+v", v.Startup, v)
+	}
+	if v.LastError != alert {
+		t.Fatalf("help alert lost: %q", v.LastError)
 	}
 }
 

@@ -43,7 +43,7 @@ func startupOf(r modRow) string {
 		if r.StartupState == StartupStarting || r.StartupState == StartupRunning || r.StartupState == StartupFailed || r.StartupState == StartupInstalled {
 			return r.StartupState
 		}
-		if r.LastError != "" && startFailure(r.LastError) {
+		if r.StartupError != "" {
 			return StartupFailed
 		}
 		if r.Enabled {
@@ -88,14 +88,6 @@ func moduleStartError(id, detail string) string {
 	return id + " didn't start: " + detail
 }
 
-func alertParts(err string) []string {
-	err = strings.TrimSpace(err)
-	if err == "" {
-		return nil
-	}
-	return strings.Split(err, "; ")
-}
-
 func runtimeAlertPart(part string) bool {
 	part = strings.TrimSpace(part)
 	if part == "" {
@@ -115,40 +107,35 @@ func runtimeAlertPart(part string) bool {
 }
 
 func startFailure(err string) bool {
-	for _, part := range alertParts(err) {
-		if runtimeAlertPart(part) {
-			return true
-		}
-	}
-	return false
-}
-
-func keepNonRuntime(err string) string {
-	var keep []string
-	for _, part := range alertParts(err) {
-		if !runtimeAlertPart(part) {
-			keep = append(keep, part)
-		}
-	}
-	return strings.Join(keep, "; ")
+	return runtimeAlertPart(err)
 }
 
 func joinAlerts(parts ...string) string {
 	var out []string
 	seen := map[string]bool{}
 	for _, part := range parts {
-		for _, p := range alertParts(part) {
-			if seen[p] {
-				continue
-			}
-			seen[p] = true
-			out = append(out, p)
+		part = strings.TrimSpace(part)
+		if part == "" || seen[part] {
+			continue
 		}
+		seen[part] = true
+		out = append(out, part)
 	}
 	return strings.Join(out, "; ")
 }
 
+func combinedLastError(r modRow) string {
+	return joinAlerts(r.LastError, r.StartupError)
+}
+
+func recoveringStartup(r modRow) bool {
+	return r.StartupState == StartupFailed || r.StartupState == StartupStarting || r.StartupError != ""
+}
+
 func versionMatches(h ModuleHealth, r modRow) bool {
+	if recoveringStartup(r) {
+		return h.Version != "" && h.Version == r.Version
+	}
 	return h.Version == "" || h.Version == r.Version
 }
 
@@ -163,17 +150,42 @@ func (s *Service) deploying(id string) bool {
 	return g != nil && len(g.changing) > 0
 }
 
-// persistStartup writes startup_state and last_error without rewriting the rest
-// of the module row, so a health reconcile cannot clobber a concurrent change.
-func (s *Service) persistStartup(ctx context.Context, id, startup, lastError string) error {
-	_, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = $1, last_error = $2, updated_at = $3 WHERE id = $4`,
-		startup, lastError, s.now().UnixMicro(), id)
-	return err
+// persistStartup writes startup_state and startup_error without rewriting the rest
+// of the module row. The write is a compare-and-swap on version and updated_at so
+// a stale health read cannot overwrite a newer deploy.
+func (s *Service) persistStartup(ctx context.Context, r modRow, startup, startupError string) (modRow, error) {
+	if r.UpdatedAt == int64(zero) {
+		fresh, err := s.row(ctx, r.ID)
+		if err != nil {
+			return r, err
+		}
+		r = fresh
+	}
+	at := s.now().UnixMicro()
+	res, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = $1, startup_error = $2, updated_at = $3 WHERE id = $4 AND version = $5 AND updated_at = $6`,
+		startup, startupError, at, r.ID, r.Version, r.UpdatedAt)
+	if err != nil {
+		return r, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return r, err
+	}
+	if n == int64(zero) {
+		fresh, rerr := s.row(ctx, r.ID)
+		if rerr != nil {
+			return r, rerr
+		}
+		return fresh, nil
+	}
+	r.StartupState, r.StartupError, r.UpdatedAt = startup, startupError, at
+	return r, nil
 }
 
-func (s *Service) markStartup(ctx context.Context, r *modRow, startup, lastError string) error {
-	r.StartupState, r.LastError = startup, lastError
-	return s.persistStartup(ctx, r.ID, startup, lastError)
+func (s *Service) markStartup(ctx context.Context, r *modRow, startup, startupError string) error {
+	next, err := s.persistStartup(ctx, *r, startup, startupError)
+	*r = next
+	return err
 }
 
 // reconcile reads supervisor health for an enabled installed module and stores
@@ -196,14 +208,16 @@ func (s *Service) reconcile(ctx context.Context, r modRow) modRow {
 		return r
 	}
 	if healthRunning(h) && versionMatches(h, r) {
-		kept := keepNonRuntime(r.LastError)
-		if r.StartupState != StartupRunning || r.LastError != kept {
-			_ = s.markStartup(ctx, &r, StartupRunning, kept)
+		if r.StartupState != StartupRunning || r.StartupError != "" {
+			_ = s.markStartup(ctx, &r, StartupRunning, "")
 		}
 		return r
 	}
+	if recoveringStartup(r) && !versionMatches(h, r) {
+		return r
+	}
 	if healthRunning(h) && !versionMatches(h, r) {
-		detail := r.LastError
+		detail := r.StartupError
 		if detail == "" {
 			detail = moduleStartError(r.ID, "running container is version "+h.Version+", not "+r.Version)
 		}
@@ -211,20 +225,19 @@ func (s *Service) reconcile(ctx context.Context, r modRow) modRow {
 		return r
 	}
 	if healthStarting(h) {
-		kept := r.LastError
 		if r.StartupState != StartupStarting {
-			_ = s.markStartup(ctx, &r, StartupStarting, kept)
+			_ = s.markStartup(ctx, &r, StartupStarting, r.StartupError)
 		}
 		return r
 	}
 	if healthFailed(h) {
-		detail := r.LastError
-		if keepNonRuntime(detail) == detail || detail == "" {
+		detail := r.StartupError
+		if detail == "" {
 			runtime := h.Error
 			if runtime == "" {
 				runtime = "container is " + h.State
 			}
-			detail = joinAlerts(keepNonRuntime(r.LastError), moduleStartError(r.ID, runtime))
+			detail = moduleStartError(r.ID, runtime)
 		}
 		_ = s.markStartup(ctx, &r, StartupFailed, detail)
 	}
@@ -248,24 +261,23 @@ func (s *Service) reconcileAll(ctx context.Context) {
 func (s *Service) confirmRunning(ctx context.Context, r *modRow) error {
 	ctx, cancel := finishContext(ctx)
 	defer cancel()
-	kept := keepNonRuntime(r.LastError)
 	h, ok, err := s.healthOf(ctx, r.ID)
 	if !ok {
-		return s.markStartup(ctx, r, StartupRunning, kept)
+		return s.markStartup(ctx, r, StartupRunning, "")
 	}
 	if err != nil {
 		if errors.Is(err, ErrSupervisorTooOld) {
-			return s.markStartup(ctx, r, StartupRunning, kept)
+			return s.markStartup(ctx, r, StartupRunning, "")
 		}
-		msg := joinAlerts(kept, moduleStartError(r.ID, err.Error()))
+		msg := moduleStartError(r.ID, err.Error())
 		_ = s.markStartup(ctx, r, StartupFailed, msg)
 		return errors.New(msg)
 	}
 	if healthRunning(h) && versionMatches(h, *r) {
-		return s.markStartup(ctx, r, StartupRunning, kept)
+		return s.markStartup(ctx, r, StartupRunning, "")
 	}
-	if healthStarting(h) {
-		return s.markStartup(ctx, r, StartupStarting, kept)
+	if healthStarting(h) && versionMatches(h, *r) {
+		return s.markStartup(ctx, r, StartupStarting, "")
 	}
 	detail := h.Error
 	if detail == "" {
@@ -275,17 +287,21 @@ func (s *Service) confirmRunning(ctx context.Context, r *modRow) error {
 			detail = "container is " + h.State
 		}
 	}
-	msg := joinAlerts(kept, moduleStartError(r.ID, detail))
+	msg := moduleStartError(r.ID, detail)
 	_ = s.markStartup(ctx, r, StartupFailed, msg)
 	return fmt.Errorf("%s", msg)
 }
 
 func (s *Service) alreadyHealthy(ctx context.Context, r modRow) bool {
 	r = s.reconcile(ctx, r)
-	if !r.Enabled || r.Status != StatusInstalled || startupOf(r) != StartupRunning {
+	if !r.Enabled || r.Status != StatusInstalled {
 		return false
 	}
-	if startFailure(r.LastError) {
+	state := startupOf(r)
+	if state != StartupRunning && state != StartupStarting {
+		return false
+	}
+	if r.StartupError != "" {
 		return false
 	}
 	h, ok, err := s.healthOf(ctx, r.ID)
@@ -295,5 +311,8 @@ func (s *Service) alreadyHealthy(ctx context.Context, r modRow) bool {
 	if err != nil {
 		return false
 	}
-	return healthRunning(h) && versionMatches(h, r)
+	if !(healthRunning(h) || healthStarting(h)) {
+		return false
+	}
+	return versionMatches(h, r)
 }

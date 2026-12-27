@@ -173,7 +173,7 @@ func New(d Deps) (*Service, error) {
 // "" when the core holds none (an uninstalled module). It never logs the password.
 // The module sessions in Schemas read it here (sessions.go).
 func (s *Service) dbPassword(ctx context.Context, module string) (string, error) {
-	r, err := scanMod(s.d.DB.QueryRowContext(ctx, `SELECT `+modCols+` FROM core.modules WHERE id = $1`, module))
+	r, err := scanMod(s.d.DB.QueryRowContext(ctx, `SELECT `+modSelect+` FROM core.modules WHERE id = $1`, module))
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -346,8 +346,8 @@ type modRow struct {
 	ID, Name, Version, Status, Source, PackageID, PendingPackageID string
 	Enabled                                                        bool
 	TokenID, TokenSecret, WebhookSecret, DBRole, DBPassword        string
-	SchemaState, LastError, CreatedBy, StartupState                string
-	CreatedAt                                                      int64
+	SchemaState, LastError, CreatedBy, StartupState, StartupError  string
+	CreatedAt, UpdatedAt                                           int64
 	// DataQuietSince is when the schema last stopped changing; 0 while the module can
 	// write to it (see migration 1001).
 	DataQuietSince int64
@@ -358,7 +358,8 @@ type modRow struct {
 	Price ManifestPrice
 }
 
-const modCols = `id, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, created_by, created_at, data_quiet_since, price_amount_cents, price_currency, price_interval, price_note, delete_backup_id, startup_state`
+const modCols = `id, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, created_by, created_at, data_quiet_since, price_amount_cents, price_currency, price_interval, price_note, delete_backup_id, startup_state, startup_error`
+const modSelect = modCols + `, updated_at`
 
 func (s *Service) q(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.d.DB) }
 
@@ -367,13 +368,13 @@ func scanMod(sc audit.RowScanner) (modRow, error) {
 	var enabled int
 	err := sc.Scan(&r.ID, &r.Name, &r.Version, &r.Status, &enabled, &r.Source, &r.PackageID, &r.PendingPackageID, &r.TokenID,
 		&r.TokenSecret, &r.WebhookSecret, &r.DBRole, &r.DBPassword, &r.SchemaState, &r.LastError, &r.CreatedBy, &r.CreatedAt, &r.DataQuietSince,
-		&r.Price.AmountCents, &r.Price.Currency, &r.Price.Interval, &r.Price.Note, &r.DeleteBackupID, &r.StartupState)
+		&r.Price.AmountCents, &r.Price.Currency, &r.Price.Interval, &r.Price.Note, &r.DeleteBackupID, &r.StartupState, &r.StartupError, &r.UpdatedAt)
 	r.Enabled = enabled == one
 	return r, err
 }
 
 func (s *Service) row(ctx context.Context, id string) (modRow, error) {
-	r, err := scanMod(s.q(ctx).QueryRowContext(ctx, `SELECT `+modCols+` FROM core.modules WHERE id = $1`, id))
+	r, err := scanMod(s.q(ctx).QueryRowContext(ctx, `SELECT `+modSelect+` FROM core.modules WHERE id = $1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return modRow{}, domain.NotFound("module")
 	}
@@ -398,16 +399,16 @@ func b2i(b bool) int {
 func (s *Service) saveRow(ctx context.Context, r modRow) error {
 	at := s.now().UnixMicro()
 	price := r.Price.normalize()
-	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, version = EXCLUDED.version, status = EXCLUDED.status, enabled = EXCLUDED.enabled,
 source = EXCLUDED.source, package_id = EXCLUDED.package_id, pending_package_id = EXCLUDED.pending_package_id, token_id = EXCLUDED.token_id,
 token_secret = EXCLUDED.token_secret, webhook_secret = EXCLUDED.webhook_secret, db_role = EXCLUDED.db_role, db_password = EXCLUDED.db_password,
 schema_state = EXCLUDED.schema_state, last_error = EXCLUDED.last_error, data_quiet_since = EXCLUDED.data_quiet_since,
 price_amount_cents = EXCLUDED.price_amount_cents, price_currency = EXCLUDED.price_currency, price_interval = EXCLUDED.price_interval,
-price_note = EXCLUDED.price_note, delete_backup_id = EXCLUDED.delete_backup_id, startup_state = EXCLUDED.startup_state, updated_at = EXCLUDED.updated_at`,
+price_note = EXCLUDED.price_note, delete_backup_id = EXCLUDED.delete_backup_id, startup_state = EXCLUDED.startup_state, startup_error = EXCLUDED.startup_error, updated_at = EXCLUDED.updated_at`,
 		r.ID, r.Name, r.Version, r.Status, b2i(r.Enabled), r.Source, r.PackageID, r.PendingPackageID, r.TokenID, r.TokenSecret,
 		r.WebhookSecret, r.DBRole, r.DBPassword, r.SchemaState, r.LastError, r.CreatedBy, r.CreatedAt, r.DataQuietSince,
-		price.AmountCents, price.Currency, price.Interval, price.Note, r.DeleteBackupID, r.StartupState, at)
+		price.AmountCents, price.Currency, price.Interval, price.Note, r.DeleteBackupID, r.StartupState, r.StartupError, at)
 	return err
 }
 
@@ -586,7 +587,7 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 		return View{}, err
 	}
 	var settingSpecs []SettingSpec
-	v := View{Source: r.Source, ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, Startup: startupOf(r), LastError: r.LastError,
+	v := View{Source: r.Source, ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, Startup: startupOf(r), LastError: combinedLastError(r),
 		Price: r.Price, PriceDisplay: r.Price.Display(), BackupPaused: s.backupPause(r.ID)}
 	if r.PackageID != "" {
 		pkg, err := s.loadPackage(ctx, r.PackageID)
@@ -686,7 +687,7 @@ func (s *Service) List(ctx context.Context, p domain.Principal) ([]View, error) 
 	if err := requireAdmin(p); err != nil {
 		return nil, err
 	}
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+modCols+` FROM core.modules WHERE status NOT IN ('removed', 'cancelled') ORDER BY id`)
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+modSelect+` FROM core.modules WHERE status NOT IN ('removed', 'cancelled') ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -1234,7 +1235,10 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 // live registrations: no core restart (PRD 9.3).
 func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m Manifest) error {
 	s.setInstalledID(r.ID, true)
-	_ = s.markStartup(ctx, &r, StartupStarting, keepNonRuntime(r.LastError))
+	if fresh, err := s.row(ctx, r.ID); err == nil {
+		r = fresh
+	}
+	_ = s.markStartup(ctx, &r, StartupStarting, "")
 	var errs []string
 	if err := s.SyncPublicPages(ctx, r.ID, m.PublicPages); err != nil {
 		errs = append(errs, "public_pages: "+err.Error())
@@ -1293,44 +1297,39 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 	}
 	persistCtx, cancel := finishContext(ctx)
 	defer cancel()
-	kept := keepNonRuntime(joinAlerts(r.LastError, strings.Join(errs, "; ")))
-	runtimeFailed := false
-	for _, err := range errs {
-		if runtimeAlertPart(err) || strings.HasPrefix(err, "container:") {
-			runtimeFailed = true
-			break
-		}
-	}
-	if !runtimeFailed && s.d.Runtime != nil {
-		r.LastError = joinAlerts(kept, strings.Join(errs, "; "))
+	other, runtime := splitBringUpErrs(errs)
+	r.LastError = joinAlerts(r.LastError, other)
+	if runtime == "" && s.d.Runtime != nil {
 		if err := s.confirmRunning(persistCtx, &r); err != nil {
+			if r.StartupError == "" {
+				r.StartupState, r.StartupError = StartupFailed, err.Error()
+			}
 			return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
 		}
-		if kept != "" || len(errs) > 0 {
-			r.LastError = joinAlerts(kept, strings.Join(filterNonRuntime(errs), "; "))
-			r.StartupState = StartupRunning
+		if r.LastError != "" {
 			return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
 		}
 		return nil
 	}
-	if !runtimeFailed && s.d.Runtime == nil {
-		r.LastError = joinAlerts(kept, strings.Join(filterNonRuntime(errs), "; "))
-		r.StartupState = StartupRunning
+	if runtime == "" && s.d.Runtime == nil {
+		r.StartupState, r.StartupError = StartupRunning, ""
 		return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
 	}
-	r.LastError = joinAlerts(kept, strings.Join(errs, "; "))
+	r.StartupError = runtime
 	r.StartupState = StartupFailed
 	return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
 }
 
-func filterNonRuntime(errs []string) []string {
-	var out []string
+func splitBringUpErrs(errs []string) (other, runtime string) {
+	var kept, failed []string
 	for _, err := range errs {
-		if !runtimeAlertPart(err) && !strings.HasPrefix(err, "container:") {
-			out = append(out, err)
+		if runtimeAlertPart(err) || strings.HasPrefix(err, "container:") {
+			failed = append(failed, err)
+			continue
 		}
+		kept = append(kept, err)
 	}
-	return out
+	return strings.Join(kept, "; "), strings.Join(failed, "; ")
 }
 
 // deployWhenFree starts the module's container, waiting while a backup or restore
@@ -1514,7 +1513,7 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 		}
 		r.DataQuietSince = int64(zero)
 	}
-	r.Status, r.Enabled, r.LastError, r.StartupState = StatusInstalled, true, "", StartupStarting
+	r.Status, r.Enabled, r.LastError, r.StartupState, r.StartupError = StatusInstalled, true, "", StartupStarting, ""
 	if err := s.commit(ctx, func(ctx context.Context) error {
 		if err := s.saveRow(ctx, r); err != nil {
 			return err
@@ -1592,7 +1591,7 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 		r.DataQuietSince = int64(zero)
 	}
 	token := r.TokenID
-	r.Status, r.Enabled, r.TokenID, r.TokenSecret, r.StartupState = StatusDisabled, false, "", "", StartupInstalled
+	r.Status, r.Enabled, r.TokenID, r.TokenSecret, r.StartupState, r.StartupError = StatusDisabled, false, "", "", StartupInstalled, ""
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), moduleRecoveryTimeout())
 	defer cancel()
 	if err := s.commit(ctx, func(ctx context.Context) error {
@@ -1869,7 +1868,7 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 			}
 		}()
 	}
-	r.Version, r.Name, r.PackageID, r.PendingPackageID, r.LastError, r.Price, r.StartupState = pkg.Manifest.Version, pkg.Manifest.Name, pid, "", "", pkg.Manifest.Price, StartupStarting
+	r.Version, r.Name, r.PackageID, r.PendingPackageID, r.LastError, r.Price, r.StartupState, r.StartupError = pkg.Manifest.Version, pkg.Manifest.Name, pid, "", "", pkg.Manifest.Price, StartupStarting, ""
 	if err := s.commit(ctx, func(ctx context.Context) error {
 		if err := s.saveRow(ctx, r); err != nil {
 			return err
@@ -2602,7 +2601,7 @@ func (s *Service) Enabled(ctx context.Context) ([]*Installed, error) {
 // login to what the module's record says (matchLogin). The core does it before it
 // reports healthy; a module a restore stopped stays stopped until an admin starts it.
 func (s *Service) reclaimSchemas(ctx context.Context) error {
-	mods, err := audit.QueryRows(ctx, s.q(ctx), scanMod, `SELECT `+modCols+` FROM core.modules ORDER BY id`)
+	mods, err := audit.QueryRows(ctx, s.q(ctx), scanMod, `SELECT `+modSelect+` FROM core.modules ORDER BY id`)
 	if err != nil {
 		return err
 	}

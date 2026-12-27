@@ -182,14 +182,18 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 		if ver, ok := installed[l.ID]; ok {
 			row.InstalledVersion = ver
 			row.Startup = startup[l.ID]
-			switch {
-			case ver == l.Version:
-				row.Action = "installed"
-			case marketplace.NewerVersion(l.Version, ver):
-				row.Action = "update"
-			default:
-				// Installed version is newer than the listed one: never offer a downgrade.
-				row.Action = "installed_newer"
+			if row.Startup == modules.StartupPending {
+				row.Action = "pending_approval"
+			} else {
+				switch {
+				case ver == l.Version:
+					row.Action = "installed"
+				case marketplace.NewerVersion(l.Version, ver):
+					row.Action = "update"
+				default:
+					// Installed version is newer than the listed one: never offer a downgrade.
+					row.Action = "installed_newer"
+				}
 			}
 		}
 		v.Listings = append(v.Listings, row)
@@ -333,13 +337,19 @@ func (m modulesAdmin) act(r *http.Request, p domain.Principal, action string) (s
 		if err != nil {
 			return "", err
 		}
-		if v.LastError != "" || v.Startup == modules.StartupFailed {
+		if v.Startup == modules.StartupFailed {
 			if v.LastError != "" {
 				return "", domain.Conflict(v.LastError)
 			}
 			return "", domain.Conflict(v.Name + " didn't start.")
 		}
-		return v.Name + " is running.", nil
+		if v.Startup == modules.StartupStarting {
+			return v.Name + " is starting.", nil
+		}
+		if v.Startup == modules.StartupRunning {
+			return v.Name + " is running.", nil
+		}
+		return v.Name + " is " + v.Startup + ".", nil
 	case "report":
 		answer, err := svc.Report(ctx, p, id, r.FormValue("reason"))
 		if err != nil {

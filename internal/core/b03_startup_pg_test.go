@@ -3,11 +3,14 @@ package core
 import (
 	"crypto/ed25519"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
@@ -93,6 +96,84 @@ func TestInstallNoticeAndMarketplaceBadgeStayPendingApproval(t *testing.T) {
 	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
 	if !strings.Contains(tab.body, `id="startup-phone">pending_approval`) {
 		t.Fatal("installed card did not show pending_approval")
+	}
+}
+
+func TestRetryWhileStartingKeepsOneDeployAndStartingFlash(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Synthetic startup key", x.priv.Public().(ed25519.PublicKey))
+	installReleaseOnTab(t, x, "phone")
+	x.approveOnTab("phone")
+	x.rt.HealthFail = map[string]string{"phone": "starting"}
+	notice, problem := x.tabForm(x.admin, "retry", mapValues("module_id", "phone"), nil)
+	if problem != "" {
+		t.Fatalf("first retry: %s", problem)
+	}
+	if !strings.Contains(strings.ToLower(notice), "starting") || strings.Contains(strings.ToLower(notice), "is running") {
+		t.Fatalf("first retry flash %q, want starting", notice)
+	}
+	notice, problem = x.tabForm(x.admin, "retry", mapValues("module_id", "phone"), nil)
+	if problem != "" {
+		t.Fatalf("second retry: %s", problem)
+	}
+	if !strings.Contains(strings.ToLower(notice), "starting") || strings.Contains(strings.ToLower(notice), "is running") {
+		t.Fatalf("second retry flash %q, want starting", notice)
+	}
+	n := 0
+	for _, d := range x.rt.Deployments() {
+		if d.Module == "phone" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("retry while starting deployed %d times, want 1", n)
+	}
+	v, err := x.app.Modules.Get(t.Context(), x.adminP(), "phone")
+	if err != nil || v.Startup != modules.StartupStarting {
+		t.Fatalf("GET after starting retry: %+v %v", v, err)
+	}
+}
+
+func TestPendingMarketplaceBadgeNewerLocalKeepsPending(t *testing.T) {
+	x := newExt(t)
+	addr, _, authorKey, _ := publishCatalog(t)
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": addr})
+	x.trustKey("Catalog author", authorKey.Public().(ed25519.PublicKey))
+	newer, err := matterclock.Build(authorKey, func(f map[string][]byte) {
+		man := string(f["togavsu-module.yaml"])
+		man = strings.Replace(man, `version: "1.0.0"`, `version: "2.0.0"`, 1)
+		man = strings.Replace(man, "version: 1.0.0", "version: 2.0.0", 1)
+		f["togavsu-module.yaml"] = []byte(man)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, problem := x.tabForm(x.admin, "install", nil, newer); problem != "" {
+		t.Fatalf("install newer pending: %s", problem)
+	}
+	ahead := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	if !strings.Contains(ahead.body, "Pending approval") {
+		t.Fatalf("pending 2.0.0 vs 1.0.0 listing: %s", ahead.body)
+	}
+	if strings.Contains(ahead.body, "Installed 2.0.0") {
+		t.Fatal("pending newer local version lost Pending approval")
+	}
+}
+
+func TestPendingMarketplaceBadgeOlderLocalKeepsPending(t *testing.T) {
+	x := newExt(t)
+	addr, call, authorKey, keyID := publishCatalog(t)
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": addr})
+	if _, problem := x.tabForm(x.admin, "install-listing", url.Values{"listing_id": {"matter-clock"}, "version": {"1.0.0"}}, nil); problem != "" {
+		t.Fatalf("install listing: %s", problem)
+	}
+	publishMatterClockVersion(t, call, authorKey, keyID, "1.1.0")
+	older := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	if !strings.Contains(older.body, "Pending approval") {
+		t.Fatalf("pending 1.0.0 vs 1.1.0 listing: %s", older.body)
+	}
+	if strings.Contains(older.body, "Update to 1.1.0") {
+		t.Fatal("pending older local version offered an update instead of Pending approval")
 	}
 }
 
