@@ -115,36 +115,39 @@ func applyTrustReplayNeedsHydration(body json.RawMessage) bool {
 	return label == ""
 }
 
-func (s *Service) applyTrustReplayPayments(ctx context.Context, primary Payment) ([]Payment, error) {
+func (s *Service) applyTrustReplayPayments(ctx context.Context, primary Payment, requested domain.Cents) ([]Payment, error) {
+	// Legacy requests required a positive amount and stored the fee first on a
+	// split. The verified body tells us whether any costs belong to this request.
+	out := []Payment{primary}
+	if !primary.MatterFee || requested <= primary.AmountCents {
+		return out, nil
+	}
+	rest := requested - primary.AmountCents
 	rows, _, err := findOf[Payment](ctx, s.d.Store, kindPayment, Where{InvoiceID: primary.InvoiceID})
 	if err != nil {
 		return nil, err
 	}
-	var siblings []Payment
-	for _, row := range rows {
-		if row.ID == primary.ID || row.InvoiceID != primary.InvoiceID || !row.fromTrust() {
+	var cost *Payment
+	for i := range rows {
+		row := &rows[i]
+		if row.ID == primary.ID || row.MatterFee || row.AmountCents != rest || !row.fromTrust() {
 			continue
 		}
-		if row.ContactID != primary.ContactID || row.TrustAccountID != primary.TrustAccountID {
+		if row.InvoiceID != primary.InvoiceID || row.ContactID != primary.ContactID ||
+			row.TrustAccountID != primary.TrustAccountID || row.Method != primary.Method {
 			continue
 		}
-		// A genuine fee+costs split shares the apply-trust transaction timestamp to the
-		// microsecond. Separate requests keep their own created_at, even 200ms apart.
-		if row.CreatedAt.Equal(primary.CreatedAt) {
-			siblings = append(siblings, row)
+		// A04 shares a timestamp. Older writers read the clock again for
+		// costs, so prefer an exact match, then the nearest subsecond one.
+		if row.CreatedAt.Before(primary.CreatedAt) || row.CreatedAt.Sub(primary.CreatedAt).Seconds() >= 1.0 {
+			continue
+		}
+		if cost == nil || row.CreatedAt.Before(cost.CreatedAt) {
+			cost = row
 		}
 	}
-	out := []Payment{primary}
-	for _, row := range siblings {
-		if primary.MatterFee && !row.MatterFee {
-			out = append(out, row)
-			continue
-		}
-		if !primary.MatterFee && row.MatterFee {
-			out = append([]Payment{row}, out...)
-			continue
-		}
-		out = append(out, row)
+	if cost != nil {
+		out = append(out, *cost)
 	}
 	return out, nil
 }
@@ -256,7 +259,7 @@ func (s *Service) otherApplyTrustHTMLLegacy(ctx context.Context, user domain.ID,
 	return idemRecord{}, false, nil
 }
 
-func (h *Handler) hydrateApplyTrustReplay(ctx context.Context, body json.RawMessage) (json.RawMessage, error) {
+func (h *Handler) hydrateApplyTrustReplay(ctx context.Context, body json.RawMessage, requested domain.Cents) (json.RawMessage, error) {
 	if !applyTrustReplayNeedsHydration(body) {
 		return body, nil
 	}
@@ -272,7 +275,7 @@ func (h *Handler) hydrateApplyTrustReplay(ctx context.Context, body json.RawMess
 	if err != nil {
 		return nil, err
 	}
-	pays, err := h.Svc.applyTrustReplayPayments(ctx, pay)
+	pays, err := h.Svc.applyTrustReplayPayments(ctx, pay, requested)
 	if err != nil {
 		return nil, err
 	}

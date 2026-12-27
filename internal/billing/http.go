@@ -364,13 +364,14 @@ func (h *Handler) writeClaimed(w http.ResponseWriter, r *http.Request, p domain.
 		return
 	}
 	id, legacyID, fp, legacyFP := applyTrustAPILookup(p, r, key, raw)
+	trustRequest, _ := dst.(*invoiceTrustBody)
 	var rec idemRecord
 	if held, found, err := h.Svc.idemRecord(r.Context(), id); err != nil {
 		writeErr(w, err)
 		return
 	} else if found {
 		rec = held
-		h.replay(w, r, p, rec, fp, legacyFP)
+		h.replay(w, r, p, rec, trustRequest, fp, legacyFP)
 		return
 	}
 	if held, found, err := h.Svc.idemRecord(r.Context(), legacyID); err != nil {
@@ -378,7 +379,7 @@ func (h *Handler) writeClaimed(w http.ResponseWriter, r *http.Request, p domain.
 		return
 	} else if found {
 		rec = held
-		h.replay(w, r, p, rec, fp, legacyFP)
+		h.replay(w, r, p, rec, trustRequest, fp, legacyFP)
 		return
 	}
 	if applyTrustAPI(r) {
@@ -419,7 +420,7 @@ func (h *Handler) writeClaimed(w http.ResponseWriter, r *http.Request, p domain.
 			writeErr(w, err)
 			return
 		}
-		h.replay(w, r, p, held, fp, legacyFP)
+		h.replay(w, r, p, held, trustRequest, fp, legacyFP)
 		return
 	}
 	if err != nil {
@@ -467,8 +468,8 @@ func (h *Handler) writeClaimed(w http.ResponseWriter, r *http.Request, p domain.
 // replay answers a request whose Idempotency-Key is already bound to rec: a conflict for
 // another body, the stored result for the same one, or, for an autopay checkout, the
 // module's page opened again for the same initialization after the caller is checked again.
-func (h *Handler) replay(w http.ResponseWriter, r *http.Request, p domain.Principal, rec idemRecord, fp string, altFP ...string) {
-	if !fingerprintMatches(rec.Fingerprint, append([]string{fp}, altFP...)...) {
+func (h *Handler) replay(w http.ResponseWriter, r *http.Request, p domain.Principal, rec idemRecord, trustRequest *invoiceTrustBody, fp, legacyFP string) {
+	if !fingerprintMatches(rec.Fingerprint, fp, legacyFP) {
 		writeJSON(w, http.StatusConflict, domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different body"})
 		return
 	}
@@ -495,8 +496,13 @@ func (h *Handler) replay(w http.ResponseWriter, r *http.Request, p domain.Princi
 		return
 	}
 	body := rec.Body
-	if applyTrustAPI(r) {
-		hydrated, err := h.hydrateApplyTrustReplay(r.Context(), rec.Body)
+	if applyTrustAPI(r) && trustRequest != nil {
+		amount, err := trustRequest.amount()
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		hydrated, err := h.hydrateApplyTrustReplay(r.Context(), rec.Body, amount)
 		if err != nil {
 			writeErr(w, err)
 			return

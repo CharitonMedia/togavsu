@@ -266,6 +266,100 @@ func TestPGApplyTrustLegacyReplayKeepsSingleRequestSplit(t *testing.T) {
 	}
 }
 
+func TestPGApplyTrustLegacyReplayDistinctTimestamps(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		requested domain.Cents
+		wantRows  int
+	}{
+		{"single split", 540_00, 2},
+		{"separate requests", 500_00, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := realTrustFx(t)
+			a := newAPI(t, r.fx)
+			m, client := r.matter(tc.name, "flat", 500_00, 0)
+			r.expense(m.ID, 40_00, 0)
+			inv := r.sent(m.ID)
+			r.deposit(m.ID, client, 540_00)
+			post := func(amount domain.Cents) ApplyTrustResult {
+				t.Helper()
+				res, err := r.svc.ApplyTrustResultOn(r.ctx, r.attorney, inv.ID, client, r.account, amount, "", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res
+			}
+			res := post(tc.requested)
+			fee := res.Payment
+			cost := res.Payments[len(res.Payments)-1]
+			if tc.wantRows == 1 {
+				cost = post(40_00).Payment
+			}
+			// Before A04 each transfer read the clock independently, even in one
+			// transaction. Give both scenarios the same observed 6.185 ms gap.
+			cost.CreatedAt = fee.CreatedAt.Add(6185 * time.Microsecond)
+			cost.UpdatedAt = cost.CreatedAt
+			if err := r.svc.d.Store.Put(r.ctx, kindPayment, string(cost.ID), cost); err != nil {
+				t.Fatal(err)
+			}
+			path := "/api/v1/invoices/" + string(inv.ID) + "/apply-trust"
+			body := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": tc.requested}
+			const key = "legacy-separate-clocks"
+			id := IdemID(r.attorney.UserID, r.attorney.TokenID, r.attorney.ModuleID, http.MethodPost, path, key)
+			// The old concrete-URL claim saved only paymentView of the first transfer.
+			rec := idemRecord{Fingerprint: bodyFingerprint(mustJSON(t, body)), Status: http.StatusOK, Body: mustJSON(t, paymentView(fee))}
+			if err := r.svc.d.Store.Put(r.ctx, kindIdem, id, rec); err != nil {
+				t.Fatal(err)
+			}
+			before := r.ledgerRows()
+			code, raw, hdr := a.do(r.attorney, http.MethodPost, path, body, "Idempotency-Key", key)
+			if code != http.StatusOK || hdr.Get("Idempotent-Replay") != "true" {
+				t.Fatalf("legacy replay: %d %s %v", code, raw, hdr)
+			}
+			var got applyTrustJSON
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.AppliedCents != int64(tc.requested) || len(got.Payments) != tc.wantRows ||
+				got.Payments[0].ID != fee.ID || got.Payments[0].AmountCents != 500_00 ||
+				!strings.Contains(got.TrustAccountLabel, "4242") {
+				t.Fatalf("wrong replay: %s", raw)
+			}
+			if tc.wantRows == 2 && (got.Payments[1].ID != cost.ID || got.Payments[1].AmountCents != 40_00) {
+				t.Fatalf("wrong cost payment: %s", raw)
+			}
+			if delta := r.ledgerRows() - before; delta != 0 {
+				t.Fatalf("replay wrote %d ledger entries", delta)
+			}
+		})
+	}
+}
+
+func TestPGApplyTrustRequiresExplicitPositiveAmount(t *testing.T) {
+	r := realTrustFx(t)
+	a := newAPI(t, r.fx)
+	m, client := r.matter("No automatic amount", "flat", 500_00, 0)
+	r.expense(m.ID, 40_00, 0)
+	inv := r.sent(m.ID)
+	r.deposit(m.ID, client, 540_00)
+	path := "/api/v1/invoices/" + string(inv.ID) + "/apply-trust"
+	body := map[string]any{"client_id": client, "trust_account_id": r.account}
+	before := r.ledgerRows()
+	for _, key := range []string{"omitted", "zero"} {
+		if key == "zero" {
+			body["amount_cents"] = 0
+		}
+		code, raw, _ := a.do(r.attorney, http.MethodPost, path, body, "Idempotency-Key", key)
+		if code != http.StatusBadRequest || !strings.Contains(string(raw), "amount_cents") {
+			t.Fatalf("%s amount: %d %s", key, code, raw)
+		}
+	}
+	if delta := r.ledgerRows() - before; delta != 0 {
+		t.Fatalf("invalid amounts wrote %d ledger entries", delta)
+	}
+}
+
 func legacyPaymentBody(t *testing.T, raw []byte) json.RawMessage {
 	t.Helper()
 	posted := decodeMap(t, raw)
