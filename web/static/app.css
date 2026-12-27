@@ -664,3 +664,8 @@ a.has-summary{-webkit-touch-callout:none}
 .file-view .file-facts dd{margin:0}
 .file-view .acts{display:flex;flex-wrap:wrap;gap:12px}
 .home-alert{margin:0 0 12px;padding:8px 14px;border-radius:6px;background:#fdf0e6;border:1px solid #c9772f;color:#7a3f10;font-size:.85rem;font-weight:600}
+
+[data-decision-setup] fieldset{min-width:0;margin:1rem 0;border:1px solid var(--line);border-radius:6px}
+[data-decision-setup] textarea,[data-decision-setup] input:not([type=checkbox]){display:block;width:100%;box-sizing:border-box}
+[data-decision-setup] dt{font-weight:600}
+[data-decision-setup]{overflow-wrap:anywhere}
