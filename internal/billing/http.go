@@ -326,12 +326,13 @@ func (t *txn) beginApplyTrustClaim() error {
 }
 
 // finishApplyTrustClaim stores the apply-trust result on the key this transaction already bound.
-func (t *txn) finishApplyTrustClaim(body any) error {
+// With no claim the serialized view is unused, so labels are not loaded here.
+func (t *txn) finishApplyTrustClaim(res ApplyTrustResult) error {
 	claim, _ := t.ctx.Value(idemClaimKey{}).(*idemClaim)
 	if claim == nil {
 		return nil
 	}
-	enc, err := json.Marshal(body)
+	enc, err := json.Marshal(t.s.applyTrustView(t.ctx, res))
 	if err != nil {
 		return err
 	}

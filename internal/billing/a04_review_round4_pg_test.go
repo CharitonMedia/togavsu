@@ -1680,3 +1680,139 @@ func TestPGOperatingPaymentListSkipsTrustAccountLabels(t *testing.T) {
 		t.Fatalf("operating-only HTML payment list called AllAccounts %d times, want 0", counter.n)
 	}
 }
+
+func TestPGOpenInvoiceOperatingPaymentSkipsTrustAccountLabels(t *testing.T) {
+	r := realTrustFx(t)
+	a := newAPI(t, r.fx)
+	m, client := r.matter("Open invoice operating only", "hourly", 0, 0)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 20, nil)
+	inv := r.sent(m.ID)
+	if _, err := r.svc.CreatePayment(r.ctx, r.staff, PaymentInput{ContactID: client, MatterID: m.ID, AmountCents: 10_00,
+		Destination: DestOperating, Method: "check", InvoiceID: inv.ID}); err != nil {
+		t.Fatal(err)
+	}
+	live, err := r.svc.Invoice(r.ctx, r.attorney, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !live.Open() {
+		t.Fatalf("invoice status %s, want open after a partial operating payment", live.Status)
+	}
+	if held := r.heldOn(m.ID, client, r.account); held != 0 {
+		t.Fatalf("trust funds %d, want 0", held)
+	}
+
+	counter := wrapAllAccounts(t, r)
+	pageCode, invoicePage := a.page(r.attorney, "/billing/invoices/"+string(inv.ID))
+	if pageCode != 200 {
+		t.Fatalf("HTML invoice: %d", pageCode)
+	}
+	if counter.n != 0 {
+		t.Fatalf("open invoice with an operating payment and no trust funds called AllAccounts %d times, want 0", counter.n)
+	}
+	if !strings.Contains(invoicePage, inv.Number) {
+		t.Fatalf("HTML invoice missing number %s", inv.Number)
+	}
+}
+
+func TestPGApplyTrustSplitLoadsTrustAccountLabelsOnce(t *testing.T) {
+	splitInvoice := func(t *testing.T, r *realTrust, name string) (Invoice, domain.ID) {
+		t.Helper()
+		m, client := r.matter(name, "flat", 500_00, 0)
+		r.expense(m.ID, 40_00, 0)
+		inv := r.sent(m.ID)
+		r.deposit(m.ID, client, 540_00)
+		return inv, client
+	}
+
+	t.Run("direct without claim", func(t *testing.T) {
+		r := realTrustFx(t)
+		inv, client := splitInvoice(t, r, "Direct split no claim")
+		counter := wrapAllAccounts(t, r)
+		res, err := r.svc.ApplyTrustResultOn(context.Background(), r.attorney, inv.ID, client, r.account, 540_00, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Payments) != 2 {
+			t.Fatalf("direct split payments %d, want 2", len(res.Payments))
+		}
+		if counter.n > 1 {
+			t.Fatalf("direct ApplyTrustResultOn without a claim called AllAccounts %d times, want at most 1", counter.n)
+		}
+	})
+
+	t.Run("direct with claim", func(t *testing.T) {
+		r := realTrustFx(t)
+		inv, client := splitInvoice(t, r, "Direct split with claim")
+		counter := wrapAllAccounts(t, r)
+		ctx := context.WithValue(context.Background(), idemClaimKey{}, &idemClaim{ID: "a04-direct-split-claim", Fingerprint: "direct-split"})
+		res, err := r.svc.ApplyTrustResultOn(ctx, r.attorney, inv.ID, client, r.account, 540_00, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Payments) != 2 {
+			t.Fatalf("direct split payments %d, want 2", len(res.Payments))
+		}
+		if counter.n > 1 {
+			t.Fatalf("direct ApplyTrustResultOn with a claim called AllAccounts %d times, want at most 1", counter.n)
+		}
+		var stored idemRecord
+		if err := r.svc.d.Store.Get(r.ctx, kindIdem, "a04-direct-split-claim", &stored); err != nil {
+			t.Fatal(err)
+		}
+		got := decodeMap(t, stored.Body)
+		if label, _ := got["trust_account_label"].(string); label == "" {
+			t.Fatalf("claimed split body missing trust_account_label: %s", stored.Body)
+		}
+		pays, _ := got["payments"].([]any)
+		if len(pays) != 2 {
+			t.Fatalf("claimed split payments: %s", stored.Body)
+		}
+	})
+
+	t.Run("http", func(t *testing.T) {
+		r := realTrustFx(t)
+		a := newAPI(t, r.fx)
+		inv, client := splitInvoice(t, r, "HTTP split labels")
+		counter := wrapAllAccounts(t, r)
+		body := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": 540_00}
+		code, raw, _ := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body)
+		if code != 200 {
+			t.Fatalf("HTTP split apply: %d %s", code, raw)
+		}
+		if counter.n > 1 {
+			t.Fatalf("HTTP apply-trust split called AllAccounts %d times, want at most 1", counter.n)
+		}
+		got := decodeMap(t, raw)
+		if label, _ := got["trust_account_label"].(string); label == "" {
+			t.Fatalf("HTTP split missing trust_account_label: %s", raw)
+		}
+		pays, _ := got["payments"].([]any)
+		if len(pays) != 2 {
+			t.Fatalf("HTTP split payments: %s", raw)
+		}
+	})
+
+	t.Run("http keyed", func(t *testing.T) {
+		r := realTrustFx(t)
+		a := newAPI(t, r.fx)
+		inv, client := splitInvoice(t, r, "HTTP split labels keyed")
+		counter := wrapAllAccounts(t, r)
+		body := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": 540_00}
+		code, raw, _ := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body, "Idempotency-Key", "a04-http-split-labels")
+		if code != 200 {
+			t.Fatalf("HTTP keyed split apply: %d %s", code, raw)
+		}
+		if counter.n > 1 {
+			t.Fatalf("HTTP keyed apply-trust split called AllAccounts %d times, want at most 1", counter.n)
+		}
+		got := decodeMap(t, raw)
+		if label, _ := got["trust_account_label"].(string); label == "" {
+			t.Fatalf("HTTP keyed split missing trust_account_label: %s", raw)
+		}
+		pays, _ := got["payments"].([]any)
+		if len(pays) != 2 {
+			t.Fatalf("HTTP keyed split payments: %s", raw)
+		}
+	})
+}

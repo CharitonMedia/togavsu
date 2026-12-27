@@ -900,7 +900,7 @@ func (s *Service) applyTrustResult(ctx context.Context, p domain.Principal, invo
 		for _, pay := range pays {
 			applied += pay.AmountCents
 		}
-		return t.finishApplyTrustClaim(s.applyTrustView(t.ctx, ApplyTrustResult{Payment: out, Payments: pays, AppliedCents: applied, Posted: posted}))
+		return t.finishApplyTrustClaim(ApplyTrustResult{Payment: out, Payments: pays, AppliedCents: applied, Posted: posted})
 	})
 	if err != nil && fit != nil && overBalance {
 		err = &staleFit{err: err}

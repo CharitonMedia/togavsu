@@ -296,9 +296,11 @@ type applyTrustJSON struct {
 }
 
 func (s *Service) applyTrustView(ctx context.Context, res ApplyTrustResult) applyTrustJSON {
-	out := applyTrustJSON{paymentJSON: s.labeledPaymentView(ctx, res.Payment), AppliedCents: int64(res.AppliedCents)}
-	for _, pay := range res.Payments {
-		out.Payments = append(out.Payments, s.labeledPaymentView(ctx, pay))
+	ctx = withTrustAccountLabelCache(ctx)
+	out := applyTrustJSON{
+		paymentJSON:  s.labeledPaymentView(ctx, res.Payment),
+		AppliedCents: int64(res.AppliedCents),
+		Payments:     s.labeledPaymentViews(ctx, res.Payments),
 	}
 	if out.Payments == nil {
 		out.Payments = []paymentJSON{}

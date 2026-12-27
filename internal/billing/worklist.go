@@ -490,30 +490,37 @@ func (s *Service) CollectionsFor(ctx context.Context, p domain.Principal, inv In
 	if err != nil {
 		return Collections{}, err
 	}
-	labels, err := s.trustAccountLabels(ctx)
-	if err != nil {
-		return Collections{}, err
-	}
 	active, listed, err := s.activeTrustAccounts(ctx)
 	if err != nil {
 		return Collections{}, err
 	}
+	var eligible []TrustBalance
 	for _, b := range bals {
 		if positive(int64(b.BalanceCents)) && s.isClient(inv.MatterID, b.ClientID) {
 			if listed && !active[b.AccountID] {
 				continue
 			}
-			label := labels[b.AccountID]
-			if label == "" {
-				label = string(b.AccountID)
-			}
-			out.Funded = append(out.Funded, FundedSource{
-				TrustBalance: b,
-				ClientName:   s.clientName(ctx, b.ClientID),
-				AccountLabel: label,
-				MatterLabel:  out.MatterLabel,
-			})
+			eligible = append(eligible, b)
 		}
+	}
+	if len(eligible) == 0 {
+		return out, nil
+	}
+	labels, err := s.trustAccountLabels(ctx)
+	if err != nil {
+		return Collections{}, err
+	}
+	for _, b := range eligible {
+		label := labels[b.AccountID]
+		if label == "" {
+			label = string(b.AccountID)
+		}
+		out.Funded = append(out.Funded, FundedSource{
+			TrustBalance: b,
+			ClientName:   s.clientName(ctx, b.ClientID),
+			AccountLabel: label,
+			MatterLabel:  out.MatterLabel,
+		})
 	}
 	if onlyOne(len(out.Funded)) {
 		out.DefaultClient, out.DefaultAcct = out.Funded[0].ClientID, out.Funded[0].AccountID
