@@ -1569,3 +1569,250 @@ func TestPGD06LockContentionDisconnectSettlesFailedOnReplay(t *testing.T) {
 		t.Fatalf("fresh retry produced unexpected drafts: %v", listed)
 	}
 }
+
+func d06DraftVersionContents(t *testing.T, draft map[string]any) map[int64]string {
+	t.Helper()
+	out := map[int64]string{}
+	versions, _ := draft["versions"].([]any)
+	for _, item := range versions {
+		ver, _ := item.(map[string]any)
+		out[int64(num(t, ver, "version"))] = fmt.Sprint(ver["content"])
+	}
+	return out
+}
+
+func TestPGD06IdempotentDraftReplayHidesLaterVersionsWithoutRead(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"d06-office"}]}`))
+			return
+		}
+		n := calls.Add(1)
+		if n == 1 {
+			fmt.Fprintf(w, `{"model":"d06-office","choices":[{"message":{"role":"assistant","content":"VERSION-ONE-AUTHORIZED-CONTENT"}}]}`)
+			return
+		}
+		fmt.Fprintf(w, `{"model":"d06-office","choices":[{"message":{"role":"assistant","content":"VERSION-TWO-LATER-SECRET-CONTENT"}}]}`)
+	}))
+	t.Cleanup(server.Close)
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d06EnableBots(t, d)
+	pasuProjectSetupRoutes(t, d, server, "d06-office-conn", 1, "d06-office")
+	office := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/projects", map[string]any{
+		"scope_kind": "office", "title": "D06 replay project", "instructions": "Draft the synthetic office note.",
+	}).json
+	officePath := "/api/v1/pasu/projects/" + str(t, office, "id")
+	body := map[string]any{
+		"title": "Office note", "prompt": "Write the synthetic office note.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	}
+
+	writeOnly := d.token(map[string]any{"name": "d06-draft-write-only", "scopes": []string{"pasu_projects:write", "pasu_bots:write", "files:read"}})
+	first := writeOnly.do("POST", officePath+"/runs", body, "Idempotency-Key", "d06-write-only-draft")
+	if first.code != http.StatusCreated {
+		t.Fatalf("write-only create: %d %s", first.code, first.body)
+	}
+	if got := d06DraftVersionContents(t, first.json)[1]; got != "VERSION-ONE-AUTHORIZED-CONTENT" {
+		t.Fatalf("write-only create version 1 content: %v", first.json)
+	}
+	draftID := str(t, first.json, "id")
+
+	resumed := d.staff.must(http.StatusOK, "POST", officePath+"/drafts/"+draftID+"/resume", map[string]any{
+		"prompt":        "Continue the synthetic office note.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	}).json
+	if got := d06DraftVersionContents(t, resumed)[2]; got != "VERSION-TWO-LATER-SECRET-CONTENT" {
+		t.Fatalf("staff resume version 2 content: %v", resumed)
+	}
+
+	replay := writeOnly.do("POST", officePath+"/runs", body, "Idempotency-Key", "d06-write-only-draft")
+	if replay.code != http.StatusCreated || str(t, replay.json, "id") != draftID {
+		t.Fatalf("write-only replay: %d %s", replay.code, replay.body)
+	}
+	replayed := d06DraftVersionContents(t, replay.json)
+	if replayed[1] != "VERSION-ONE-AUTHORIZED-CONTENT" {
+		t.Fatalf("write-only replay lost authorized version 1 content: %v", replay.json)
+	}
+	if strings.Contains(replay.body, "VERSION-TWO-LATER-SECRET-CONTENT") {
+		t.Fatalf("write-only replay leaked later version content: %s", replay.body)
+	}
+
+	staffBody := map[string]any{
+		"title": "Staff note", "prompt": "Write the staff synthetic office note.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	}
+	staffFirst := d.staff.do("POST", officePath+"/runs", staffBody, "Idempotency-Key", "d06-staff-draft")
+	if staffFirst.code != http.StatusCreated {
+		t.Fatalf("staff create: %d %s", staffFirst.code, staffFirst.body)
+	}
+	staffDraftID := str(t, staffFirst.json, "id")
+	d.staff.must(http.StatusOK, "POST", officePath+"/drafts/"+staffDraftID+"/resume", map[string]any{
+		"prompt":        "Continue the staff synthetic office note.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	})
+	staffReplay := d.staff.do("POST", officePath+"/runs", staffBody, "Idempotency-Key", "d06-staff-draft")
+	if staffReplay.code != http.StatusCreated || str(t, staffReplay.json, "id") != staffDraftID {
+		t.Fatalf("staff replay: %d %s", staffReplay.code, staffReplay.body)
+	}
+	staffContents := d06DraftVersionContents(t, staffReplay.json)
+	if staffContents[1] == "" || staffContents[2] != "VERSION-TWO-LATER-SECRET-CONTENT" {
+		t.Fatalf("staff replay hid later versions: %v", staffReplay.json)
+	}
+
+	scopedResume := writeOnly.must(http.StatusOK, "POST", officePath+"/drafts/"+draftID+"/resume", map[string]any{
+		"prompt":        "Resume without project read scope.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	})
+	resumeContents := d06DraftVersionContents(t, scopedResume.json)
+	current := int64(num(t, scopedResume.json, "current_version"))
+	if resumeContents[current] == "" {
+		t.Fatalf("write-only resume hid the version generated by this request: %v", scopedResume.json)
+	}
+	if resumeContents[1] != "" || strings.Contains(scopedResume.body, "VERSION-ONE-AUTHORIZED-CONTENT") {
+		t.Fatalf("write-only resume leaked a prior version: %s", scopedResume.body)
+	}
+	if resumeContents[2] != "" {
+		t.Fatalf("write-only resume leaked a later shared version: %s", scopedResume.body)
+	}
+}
+
+func TestPGD06DisconnectedStageDispatchSettlesOrOffersResume(t *testing.T) {
+	f, entered, _, _ := d06HoldAssistant(t)
+	d := f.d
+	d06EnableBots(t, d)
+	_, run, stage1, _, _ := d06AssistantPlan(t, f)
+	runID := str(t, run, "id")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, _ = d06CancelableJSON(t, d.admin, ctx, "/api/v1/pasu/assistant/stages/"+stage1+"/execute", map[string]any{
+			"connection_id": f.connID, "connection_revision": 1, "model": pasuAssistantModelA,
+		})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("stage dispatch never reached the provider")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("cancelled stage request did not return")
+	}
+
+	deadline := time.Now().Add(8 * time.Second)
+	var live map[string]any
+	var stage map[string]any
+	for {
+		live = d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+		stage = live["stages"].([]any)[0].(map[string]any)
+		if stage["state"] != "running" || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
+	if stage["state"] == "running" {
+		if _, err := d.app.Pool.ExecContext(context.Background(), `UPDATE pasu_assistant_stage_states
+			SET updated_at=$2 WHERE stage_id=$1`, stage1, time.Now().Add(-11*time.Minute).UnixMicro()); err != nil {
+			t.Fatal(err)
+		}
+		page = d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
+		if strings.Contains(page, "dispatching") || !strings.Contains(page, "Resume from checkpoint") {
+			t.Fatalf("disconnected running stage stayed stuck after lease expiry: %s", page)
+		}
+		resumed := d.admin.do("POST", "/api/v1/pasu/assistant/stages/"+stage1+"/resume", map[string]any{
+			"connection_id": f.connID, "connection_revision": 1, "model": pasuAssistantModelA,
+		})
+		if resumed.code != http.StatusOK {
+			t.Fatalf("resume after expired disconnected lease: %d %s", resumed.code, resumed.body)
+		}
+		return
+	}
+	if stage["state"] != "failed" {
+		t.Fatalf("disconnected stage settled to unexpected state: %v", live)
+	}
+	if strings.Contains(page, "dispatching") {
+		t.Fatalf("disconnected stage stayed on dispatching: %s", page)
+	}
+	if !strings.Contains(page, "Retry stage") && !strings.Contains(page, "Resume from checkpoint") {
+		t.Fatalf("disconnected stage offered no recovery control: %s", page)
+	}
+}
+
+func TestPGD06ExpiredRunningLeaseOffersResumeWithoutRestart(t *testing.T) {
+	f := pasuAssistantSetup(t)
+	d := f.d
+	d06EnableBots(t, d)
+	_, run, stage1, _, _ := d06AssistantPlan(t, f)
+	runID := str(t, run, "id")
+
+	started := pasuAssistantExecute(t, f, d.admin, stage1, pasuAssistantModelA)
+	if started.code != http.StatusOK {
+		t.Fatalf("first execute: %d %s", started.code, started.body)
+	}
+
+	cpID, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiredAt := time.Now().Add(-11 * time.Minute).UnixMicro()
+	if _, err := d.app.Pool.ExecContext(context.Background(), `UPDATE pasu_assistant_stage_states
+		SET state='running', attempt=attempt+1, lease_revision=lease_revision+1, checkpoint_id=$2, updated_at=$3
+		WHERE stage_id=$1`, stage1, cpID, expiredAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.app.Pool.ExecContext(context.Background(), `INSERT INTO pasu_assistant_checkpoints
+		(id,run_id,stage_id,attempt,actor,created_at,outcome) VALUES ($1,$2,$3,
+		(SELECT attempt FROM pasu_assistant_stage_states WHERE stage_id=$3),$4,$5,'started')`,
+		cpID, runID, stage1, d.adminID, expiredAt); err != nil {
+		t.Fatal(err)
+	}
+
+	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
+	if strings.Contains(page, "dispatching") || !strings.Contains(page, "Resume from checkpoint") {
+		t.Fatalf("expired running lease stayed stuck on dispatching: %s", page)
+	}
+	resumed := d.admin.do("POST", "/api/v1/pasu/assistant/stages/"+stage1+"/resume", map[string]any{
+		"connection_id": f.connID, "connection_revision": 1, "model": pasuAssistantModelA,
+	})
+	if resumed.code != http.StatusOK {
+		t.Fatalf("resume of expired running lease: %d %s", resumed.code, resumed.body)
+	}
+}
+
+func TestPGD06LiveRunningStageHidesResume(t *testing.T) {
+	f, entered, release, _ := d06HoldAssistant(t)
+	d := f.d
+	d06EnableBots(t, d)
+	_, run, stage1, _, _ := d06AssistantPlan(t, f)
+	runID := str(t, run, "id")
+
+	done := make(chan resp, 1)
+	go func() {
+		done <- pasuAssistantExecute(t, f, d.admin, stage1, pasuAssistantModelA)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("live stage never reached the provider")
+	}
+
+	live := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+	if live["stages"].([]any)[0].(map[string]any)["state"] != "running" {
+		t.Fatalf("live stage was not running: %v", live)
+	}
+	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
+	if !strings.Contains(page, "dispatching") || strings.Contains(page, "Resume from checkpoint") {
+		t.Fatalf("live running stage offered Resume: %s", page)
+	}
+	close(release)
+	got := <-done
+	if got.code != http.StatusOK {
+		t.Fatalf("live execute: %d %s", got.code, got.body)
+	}
+}

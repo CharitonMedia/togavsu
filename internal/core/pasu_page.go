@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -213,6 +214,9 @@ func (s pasuStageRow) StateLabel() string {
 	case "pending":
 		return "not started"
 	case "running":
+		if s.expiredRunningLease() {
+			return "failed"
+		}
 		return "dispatching"
 	case "failed":
 		return "failed"
@@ -228,6 +232,23 @@ func (s pasuStageRow) unfinishedCheckpoint() bool {
 	return s.Run != nil && s.Run.Checkpoint != nil && s.Run.Checkpoint.Outcome == "started"
 }
 
+// stageLeaseFresh uses the same lease window as POST .../resume. An unreadable
+// timestamp stays treated as live so a running dispatch is not hijacked.
+func (s pasuStageRow) stageLeaseFresh() bool {
+	if s.Run == nil {
+		return false
+	}
+	at, err := domain.ParseUTC(s.Run.UpdatedAt)
+	if err != nil {
+		return true
+	}
+	return pasuassist.StageLeaseFresh(at, time.Now().UTC())
+}
+
+func (s pasuStageRow) expiredRunningLease() bool {
+	return s.Run != nil && s.Run.State == "running" && !s.stageLeaseFresh()
+}
+
 // CanStart is the first attempt of a pending stage with no checkpoint yet.
 func (s pasuStageRow) CanStart() bool {
 	return !s.Blocked && s.Run != nil && s.Run.State == "pending" && s.Run.Attempt == none
@@ -236,13 +257,20 @@ func (s pasuStageRow) CanStart() bool {
 // CanRetry starts a new attempt after a finished failure. Resume is reserved
 // for an unfinished checkpoint.
 func (s pasuStageRow) CanRetry() bool {
-	return s.Run != nil && s.Run.State == "failed" && !s.unfinishedCheckpoint()
+	if s.Run == nil || s.unfinishedCheckpoint() {
+		return false
+	}
+	return s.Run.State == "failed" || s.expiredRunningLease()
 }
 
 // CanResume continues an interrupted attempt that already wrote a checkpoint.
 // A live running dispatch is not resumable; the lease still owns that attempt.
+// An expired running lease is recoverable the same way POST .../resume allows.
 func (s pasuStageRow) CanResume() bool {
-	return s.Run != nil && s.unfinishedCheckpoint() && s.Run.State == "failed"
+	if s.Run == nil || !s.unfinishedCheckpoint() {
+		return false
+	}
+	return s.Run.State == "failed" || s.expiredRunningLease()
 }
 
 // CanReview is the human gate after a review-required attempt.

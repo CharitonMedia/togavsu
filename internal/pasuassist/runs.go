@@ -62,8 +62,19 @@ func scanStageState(row audit.RowScanner) (stageState, error) {
 	return ss, err
 }
 
+// StageLeaseFreshMicros reports whether a stage lease updated at updatedAt is
+// still owned at now. Resume, retry, and page recovery share this predicate.
+func StageLeaseFreshMicros(updatedAt, now int64) bool {
+	return now-updatedAt <= int64(domain.PasuAssistantStageLease/time.Microsecond)
+}
+
+// StageLeaseFresh is StageLeaseFreshMicros for API timestamps.
+func StageLeaseFresh(updatedAt, now time.Time) bool {
+	return StageLeaseFreshMicros(updatedAt.UnixMicro(), now.UnixMicro())
+}
+
 func (s *Service) stageLeaseFresh(ss stageState) bool {
-	return s.Now().UnixMicro()-ss.UpdatedAt <= int64(domain.PasuAssistantStageLease/time.Microsecond)
+	return StageLeaseFreshMicros(ss.UpdatedAt, s.Now().UnixMicro())
 }
 
 const checkpointColumns = `id,stage_id,attempt,actor,created_at,finished_at,outcome,connection_id,model,detail,checks,artifact_file_id,artifact_version_id`
@@ -902,7 +913,9 @@ func (s *Service) runStage(ctx context.Context, p domain.Principal, rawStage dom
 	// fenced against the active attempt and lease_revision so a superseded
 	// worker cannot clobber a newer attempt.
 	fail := func(checks []CheckResult, detail string) error {
-		return audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+		persistCtx, stopPersist := context.WithTimeout(context.WithoutCancel(ctx), domain.PasuInferenceAuditGrace)
+		defer stopPersist()
+		return audit.WithTx(persistCtx, s.Pool, func(ctx context.Context) error {
 			if _, err := scanRun(s.q(ctx).QueryRowContext(ctx, `SELECT `+runColumns+` FROM pasu_assistant_runs WHERE plan_id=$1 FOR UPDATE`, planID)); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return domain.NotFound("run")
@@ -1035,7 +1048,9 @@ func (s *Service) runStage(ctx context.Context, p domain.Principal, rawStage dom
 			return StageRun{}, ferr
 		}
 		_ = pasuErr(err)
-		return s.projectStageRun(ctx, stageID)
+		persistCtx, stopPersist := context.WithTimeout(context.WithoutCancel(ctx), domain.PasuInferenceAuditGrace)
+		defer stopPersist()
+		return s.projectStageRun(persistCtx, stageID)
 	}
 	checks := []CheckResult{
 		{Name: "input_resolved", Passed: inputOK},
