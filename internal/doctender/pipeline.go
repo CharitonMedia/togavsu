@@ -166,10 +166,12 @@ func (s *Service) runFile(ctx context.Context, j Job) error {
 			return s.deriveFresh(ctx, w)
 		}
 	}
-	// Steps 3 and 4.
-	stepUnits := []unitSpec{s.labelUnit(w, c), s.categorizeUnit(w, c)}
-	if w.edit {
-		stepUnits = stepUnits[:one]
+	// Steps 3 and 4. A category a person locked, or an edit that keeps the earlier
+	// category, skips categorizing. That stage is stored as skipped, never passed.
+	skipCat, skipWhy := s.skipCategorize(w)
+	stepUnits := []unitSpec{s.labelUnit(w, c)}
+	if !skipCat {
+		stepUnits = append(stepUnits, s.categorizeUnit(w, c))
 	}
 	for k, sp := range stepUnits {
 		if byName[sp.Name] == nil {
@@ -184,6 +186,21 @@ func (s *Service) runFile(ctx context.Context, j Job) error {
 				if all[x].Name == sp.Name {
 					byName[sp.Name] = &all[x]
 				}
+			}
+		}
+	}
+	if skipCat && byName["categorize"] == nil {
+		preset := &Unit{Status: unitSkipped, Method: "skipped", CheckMethod: "skipped", CheckResult: skipWhy, FinishedAt: s.now()}
+		if err := s.insertUnit(ctx, j.ID, "categorize", len(specs)+one, preset); err != nil {
+			return err
+		}
+		all, err := s.units(ctx, j.ID)
+		if err != nil {
+			return err
+		}
+		for x := range all {
+			if all[x].Name == "categorize" {
+				byName["categorize"] = &all[x]
 			}
 		}
 	}
@@ -395,7 +412,7 @@ func markdownCopy(name string, v files.VersionView, c *content, label, cat *Unit
 	}
 	for _, u := range []*Unit{label, cat} {
 		if u != nil {
-			fmt.Fprintf(&b, "  - %s: %s (%s)\n", u.Name, u.CheckResult, u.Status)
+			fmt.Fprintf(&b, "  - %s: %s (%s)\n", u.Name, u.CheckResult, stageStatusLabel(u.Status))
 		}
 	}
 	if len(c.Unresolved) > zero {
@@ -540,6 +557,8 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 			if contains(w.file.LockedFields, "category") {
 				how = "person"
 			}
+		} else if contains(w.file.LockedFields, "category") && w.file.CategoryID != nil {
+			resultCat, how = *w.file.CategoryID, "person"
 		}
 		var applied files.TenderResult
 		if upd != (files.TenderUpdate{}) {
@@ -597,6 +616,18 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 		return err
 	}
 	return s.autoResolve(ctx, j.FileID, "provider_down", "the file was published")
+}
+
+// skipCategorize reports a category stage Doc Tender will not run: a person locked
+// the category, or an edit keeps the earlier category. The stage is skipped, not passed.
+func (s *Service) skipCategorize(w *work) (bool, string) {
+	if contains(w.file.LockedFields, "category") {
+		return true, "category was set by staff"
+	}
+	if w.edit {
+		return true, "an edit keeps the earlier category"
+	}
+	return false, ""
 }
 
 // decidedBefore says whether an earlier result for the file already published its

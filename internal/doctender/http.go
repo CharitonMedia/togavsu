@@ -235,6 +235,18 @@ type FileTender struct {
 	ActionLabel string
 	// Closed is true when the file's matter is closed; nothing is processed then.
 	Closed bool
+	// Stages is the latest job's unit history, labeled completed, skipped or failed.
+	Stages []StageHistory
+	// Conversion is the conversion and extraction limits recorded on those units.
+	Conversion []string
+}
+
+// StageHistory is one Doc Tender stage as the file page and a reload show it.
+type StageHistory struct {
+	Name   string
+	Status string
+	Label  string
+	Detail string
 }
 
 // Tender reads the file's Doc Tender state for the viewer as p sees the file.
@@ -262,6 +274,24 @@ func (s *Service) Tender(ctx context.Context, p domain.Principal, fileID domain.
 		out.ActionLabel = "Process with Doc Tender"
 	case ActionRerun:
 		out.ActionLabel = "Re-run naming and category"
+	}
+	jobs, err := s.jobsWhere(ctx, `file_id = ? AND kind = 'file' ORDER BY created_at DESC, id DESC`, f.ID)
+	if err != nil {
+		return FileTender{}, err
+	}
+	if len(jobs) > zero {
+		units, err := s.units(ctx, jobs[zero].ID)
+		if err != nil {
+			return FileTender{}, err
+		}
+		for _, u := range units {
+			out.Stages = append(out.Stages, StageHistory{
+				Name: u.Name, Status: u.Status, Label: stageStatusLabel(u.Status), Detail: u.CheckResult,
+			})
+			if strings.Contains(u.CheckResult, "conversion limit:") {
+				out.Conversion = append(out.Conversion, u.Name+": "+u.CheckResult)
+			}
+		}
 	}
 	return out, nil
 }
