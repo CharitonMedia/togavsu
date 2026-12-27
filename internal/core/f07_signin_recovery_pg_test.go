@@ -1,13 +1,16 @@
 package core
 
 import (
+	"crypto/ed25519"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
@@ -194,6 +197,7 @@ func TestF07RecoveryPublicMessagesAndAdminMailStatus(t *testing.T) {
 		admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
 	}
 	anon.must(http.StatusAccepted, "POST", "/api/v1/auth/password-resets", map[string]any{"email": "nia@firm.example"})
+	app.waitRecovery()
 	relay.mu.Lock()
 	var body string
 	for _, m := range relay.msgs {
@@ -219,6 +223,7 @@ func TestF07RecoveryPublicMessagesAndAdminMailStatus(t *testing.T) {
 	if failPublic.code != http.StatusOK || !strings.Contains(failPublic.body, f07PublicResetNotice) {
 		t.Fatalf("failed delivery changed the public recovery message: %d %s", failPublic.code, failPublic.body)
 	}
+	app.waitRecovery()
 	failed := admin.must(http.StatusOK, "GET", "/admin?tab=notifications_mail", nil)
 	if !strings.Contains(failed.body, "Last password reset mail: failed") {
 		t.Fatalf("admin mail tab hid failed delivery: %s", failed.body)
@@ -248,5 +253,141 @@ func TestF07RecoveryPublicMessagesAndAdminMailStatus(t *testing.T) {
 	})
 	if str(t, done.json, "next") != "ready" {
 		t.Fatalf("reset password login was not ready: %s", done.body)
+	}
+}
+
+func TestPGF07RecoveryPublicTimingAndErrors(t *testing.T) {
+	app, srv := start(t, testDSN(t))
+	admin := firstRun(t, srv.URL)
+	_, _ = enrollUser(t, app, srv.URL, admin, "Nia Staff", "nia@firm.example", domain.RoleStaff)
+	anon := newClient(t, srv.URL)
+
+	relay := newFakeSMTP(t)
+	relay.setDelay(700 * time.Millisecond)
+	for k, v := range map[string]any{"mail.smtp_host": "127.0.0.1", "mail.smtp_port": relay.port(), "mail.smtp_from": "system@firm.example", "mail.smtp_starttls": false} {
+		admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
+	}
+
+	htmlUnknown, htmlUnknownFor := timeDo(anon, "POST", "/recover", url.Values{"email": {"nobody@firm.example"}})
+	htmlKnown, htmlKnownFor := timeDo(anon, "POST", "/recover", url.Values{"email": {"nia@firm.example"}})
+	if htmlUnknown.code != http.StatusOK || htmlKnown.code != http.StatusOK || htmlUnknown.body != htmlKnown.body {
+		t.Fatalf("HTML recovery answers differed: unknown %d %s known %d %s", htmlUnknown.code, htmlUnknown.body, htmlKnown.code, htmlKnown.body)
+	}
+	if !strings.Contains(htmlKnown.body, f07PublicResetNotice) {
+		t.Fatalf("HTML recovery hid the public notice: %s", htmlKnown.body)
+	}
+	assertCloseTiming(t, "HTML recovery", htmlUnknownFor, htmlKnownFor, 700*time.Millisecond)
+
+	apiUnknown, apiUnknownFor := timeDo(anon, "POST", "/api/v1/auth/password-resets", map[string]any{"email": "nobody@firm.example"})
+	apiKnown, apiKnownFor := timeDo(anon, "POST", "/api/v1/auth/password-resets", map[string]any{"email": "nia@firm.example"})
+	if apiUnknown.code != http.StatusAccepted || apiKnown.code != http.StatusAccepted || apiUnknown.body != apiKnown.body {
+		t.Fatalf("JSON recovery answers differed: unknown %d %s known %d %s", apiUnknown.code, apiUnknown.body, apiKnown.code, apiKnown.body)
+	}
+	assertCloseTiming(t, "JSON recovery", apiUnknownFor, apiKnownFor, 700*time.Millisecond)
+	app.waitRecovery()
+
+	if _, err := app.Pool.Exec(`ALTER TABLE sessions ADD CONSTRAINT f07_block_reset_challenge CHECK (false) NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	errHTMLUnknown := anon.do("POST", "/recover", url.Values{"email": {"nobody@firm.example"}})
+	errHTMLKnown := anon.do("POST", "/recover", url.Values{"email": {"nia@firm.example"}})
+	if errHTMLUnknown.code != http.StatusOK || errHTMLKnown.code != http.StatusOK || errHTMLUnknown.body != errHTMLKnown.body {
+		t.Fatalf("token-creation error changed HTML recovery: unknown %d %s known %d %s", errHTMLUnknown.code, errHTMLUnknown.body, errHTMLKnown.code, errHTMLKnown.body)
+	}
+	errAPIUnknown := anon.do("POST", "/api/v1/auth/password-resets", map[string]any{"email": "nobody@firm.example"})
+	errAPIKnown := anon.do("POST", "/api/v1/auth/password-resets", map[string]any{"email": "nia@firm.example"})
+	if errAPIUnknown.code != http.StatusAccepted || errAPIKnown.code != http.StatusAccepted || errAPIUnknown.body != errAPIKnown.body {
+		t.Fatalf("token-creation error changed JSON recovery: unknown %d %s known %d %s", errAPIUnknown.code, errAPIUnknown.body, errAPIKnown.code, errAPIKnown.body)
+	}
+
+	relay.setReject(true)
+	failUnknown := anon.do("POST", "/recover", url.Values{"email": {"nobody@firm.example"}})
+	failKnown := anon.do("POST", "/recover", url.Values{"email": {"nia@firm.example"}})
+	if failUnknown.code != http.StatusOK || failKnown.code != http.StatusOK || failUnknown.body != failKnown.body {
+		t.Fatalf("failed delivery changed HTML recovery: unknown %d %s known %d %s", failUnknown.code, failUnknown.body, failKnown.code, failKnown.body)
+	}
+}
+
+func TestPGF07AdminMailRouteStatus(t *testing.T) {
+	_, srv := start(t, testDSN(t))
+	admin := firstRun(t, srv.URL)
+
+	neither := admin.must(http.StatusOK, "GET", "/admin?tab=notifications_mail", nil)
+	if !strings.Contains(neither.body, "Password reset mail cannot be sent") {
+		t.Fatalf("unconfigured mail was reported ready: %s", neither.body)
+	}
+
+	admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.smtp_host", map[string]any{"value": "127.0.0.1"})
+	admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.smtp_from", map[string]any{"value": "system@firm.example"})
+	missingPort := admin.must(http.StatusOK, "GET", "/admin?tab=notifications_mail", nil)
+	if !strings.Contains(missingPort.body, "Password reset mail cannot be sent") {
+		t.Fatalf("SMTP without a port was reported ready: %s", missingPort.body)
+	}
+
+	relay := newFakeSMTP(t)
+	admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.smtp_port", map[string]any{"value": relay.port()})
+	ready := admin.must(http.StatusOK, "GET", "/admin?tab=notifications_mail", nil)
+	if !strings.Contains(ready.body, "Password reset mail can be sent") {
+		t.Fatalf("complete SMTP settings were reported unconfigured: %s", ready.body)
+	}
+}
+
+func TestPGF07AdminMailModuleRouteStatus(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	x.rt.Handle("mail-router", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/system-mail" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+
+	for _, key := range []string{"mail.smtp_host", "mail.smtp_port", "mail.smtp_from"} {
+		x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": ""})
+	}
+	cleared := x.admin.must(http.StatusOK, "GET", "/admin?tab=notifications_mail", nil)
+	if !strings.Contains(cleared.body, "Password reset mail cannot be sent") {
+		t.Fatalf("cleared SMTP was reported ready: %s", cleared.body)
+	}
+
+	pkg := x.build(func(f map[string][]byte) {
+		m := string(f[modules.ManifestFile])
+		m = strings.Replace(m, "id: matter-clock", "id: mail-router", 1)
+		m = strings.Replace(m, "name: Matter Clock", "name: Mail Router", 1)
+		m = strings.Replace(m, "  events: /events\n", "  events: /events\n  system_mail: /system-mail\n", 1)
+		m = strings.Replace(m, "permissions:\n", "permissions:\n  - scope: mail:system\n    reason: Deliver system mail.\n    required: false\n", 1)
+		f[modules.ManifestFile] = []byte(m)
+	})
+	if _, problem := x.tabForm(x.admin, "install", nil, pkg); problem != "" {
+		t.Fatalf("install: %s", problem)
+	}
+	x.approveOnTab("mail-router")
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.route_through_email_module", map[string]any{"value": true})
+
+	moduleOnly := x.admin.must(http.StatusOK, "GET", "/admin?tab=notifications_mail", nil)
+	if !strings.Contains(moduleOnly.body, "Password reset mail can be sent") {
+		t.Fatalf("enabled mail module without SMTP was reported unconfigured: %s", moduleOnly.body)
+	}
+}
+
+func timeDo(c *client, method, path string, body any) (resp, time.Duration) {
+	c.t.Helper()
+	start := time.Now()
+	r := c.do(method, path, body)
+	return r, time.Since(start)
+}
+
+func assertCloseTiming(t *testing.T, what string, unknown, known, delivery time.Duration) {
+	t.Helper()
+	if unknown >= delivery/2 || known >= delivery/2 {
+		t.Fatalf("%s waited on delivery: unknown %s known %s", what, unknown, known)
+	}
+	delta := known - unknown
+	if delta < 0 {
+		delta = -delta
+	}
+	if delta >= delivery/2 {
+		t.Fatalf("%s timing revealed the account: unknown %s known %s", what, unknown, known)
 	}
 }

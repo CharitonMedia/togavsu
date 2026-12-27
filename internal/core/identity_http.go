@@ -516,10 +516,13 @@ func (a *App) passwordResetJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// An unknown address answers the same 202, so the route does not reveal accounts.
-	if err := a.Identity.RequestPasswordReset(r.Context(), body.Email); err != nil {
-		writeErr(w, err)
-		return
+	if strings.TrimSpace(body.Email) == "" {
+		if err := a.Identity.RequestPasswordReset(r.Context(), body.Email); err != nil {
+			writeErr(w, err)
+			return
+		}
 	}
+	a.enqueuePasswordReset(body.Email)
 	writeJSON(w, http.StatusAccepted, map[string]any{})
 }
 

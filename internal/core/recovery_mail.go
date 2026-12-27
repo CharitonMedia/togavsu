@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -33,13 +35,50 @@ func (s *recoveryMailStatus) get() string {
 	return s.last
 }
 
-func mailConfigured(ctx context.Context, reg *settings.Registry) bool {
-	if reg == nil {
+func (a *App) mailConfigured(ctx context.Context) bool {
+	if a == nil || a.sysMail == nil {
 		return false
 	}
-	host, herr := reg.Get(ctx, "mail.smtp_host")
-	from, ferr := reg.Get(ctx, "mail.smtp_from")
-	return herr == nil && ferr == nil && strings.TrimSpace(host) != "" && strings.TrimSpace(from) != ""
+	return a.sysMail.Configured(ctx) == nil
+}
+
+// enqueuePasswordReset starts the reset after the public handler has answered.
+// The public status, body and timing stay the same for every address.
+func (a *App) enqueuePasswordReset(email string) {
+	if a == nil || a.Identity == nil {
+		return
+	}
+	a.bgMu.Lock()
+	defer a.bgMu.Unlock()
+	if a.bgClosed {
+		return
+	}
+	spawn(&a.recoveryWG, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), a.recoveryTimeout())
+		defer cancel()
+		if err := a.Identity.RequestPasswordReset(ctx, email); err != nil {
+			log.Printf("core: password reset request did not complete")
+		}
+	})
+}
+
+func (a *App) recoveryTimeout() time.Duration {
+	sec := ""
+	if a.Settings != nil {
+		sec, _ = a.Settings.Get(context.Background(), "mail.smtp_timeout_seconds")
+	}
+	limit, err := time.ParseDuration(sec + "s")
+	if err != nil {
+		limit, _ = time.ParseDuration(sec)
+	}
+	return limit
+}
+
+func (a *App) waitRecovery() {
+	if a == nil {
+		return
+	}
+	a.recoveryWG.Wait()
 }
 
 func (a *App) adminTabNotice(ctx context.Context, tab string) string {
@@ -92,7 +131,7 @@ func (a *App) securityNotice(ctx context.Context) string {
 }
 
 func (a *App) mailNotice(ctx context.Context) string {
-	configured := mailConfigured(ctx, a.Settings)
+	configured := a.mailConfigured(ctx)
 	last := ""
 	if a.recoveryMail != nil {
 		last = a.recoveryMail.get()

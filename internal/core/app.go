@@ -154,6 +154,8 @@ type App struct {
 	sysMail *systemMailer
 	// recoveryMail is the last password-reset mail outcome for administrators.
 	recoveryMail *recoveryMailStatus
+	// recoveryWG tracks password-reset work that continues after the public response.
+	recoveryWG sync.WaitGroup
 	// supervisorMailOutbox is Config.SupervisorMailOutbox (resolved), drained by DeliverMail.
 	supervisorMailOutbox string
 
@@ -841,6 +843,7 @@ func (a *App) Close() error {
 	if a.pasuBots != nil {
 		a.pasuBots.close()
 	}
+	a.recoveryWG.Wait()
 	return a.Pool.Close()
 }
 

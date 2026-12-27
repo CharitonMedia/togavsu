@@ -29,6 +29,7 @@ type fakeSMTP struct {
 	mu     sync.Mutex
 	msgs   []smtpMsg
 	reject bool
+	delay  time.Duration
 }
 
 type smtpMsg struct {
@@ -65,9 +66,21 @@ func (s *fakeSMTP) setReject(v bool) {
 	s.reject = v
 }
 
+func (s *fakeSMTP) setDelay(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.delay = d
+}
+
 func (s *fakeSMTP) serve(c net.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
+	s.mu.Lock()
+	delay := s.delay
+	s.mu.Unlock()
+	if delay > 0 {
+		time.Sleep(delay)
+	}
 	rd := bufio.NewReader(c)
 	say := func(line string) { _, _ = c.Write([]byte(line + "\r\n")) }
 	say("220 fake.smtp ESMTP")

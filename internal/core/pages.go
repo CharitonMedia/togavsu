@@ -373,10 +373,13 @@ func (a *App) recoverPage(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) recoverPost(w http.ResponseWriter, r *http.Request) {
 	email := r.FormValue("email")
-	if err := a.Identity.RequestPasswordReset(r.Context(), email); err != nil {
-		render(w, status(err), "recover", view{Title: "Reset your password", Error: message(err), Form: map[string]string{"email": email}})
-		return
+	if strings.TrimSpace(email) == "" {
+		if err := a.Identity.RequestPasswordReset(r.Context(), email); err != nil {
+			render(w, status(err), "recover", view{Title: "Reset your password", Error: message(err), Form: map[string]string{"email": email}})
+			return
+		}
 	}
+	a.enqueuePasswordReset(email)
 	render(w, http.StatusOK, "recover", view{Title: "Reset your password", Form: map[string]string{"sent": "1"}})
 }
 
