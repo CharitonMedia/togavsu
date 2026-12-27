@@ -344,9 +344,11 @@ func (s *Service) StartRun(ctx context.Context, p domain.Principal, rawPlan doma
 	return out, nil
 }
 
-// RecoverInterrupted settles assistant stages a previous process left running.
-// The unfinished started checkpoint stays in place so resume can continue that
-// attempt; stages that never reached a checkpoint stay pending for retry.
+// RecoverInterrupted settles assistant stages a previous process left running
+// and reopens a completed run that still has a stage awaiting review or any
+// other non-terminal stage. The unfinished started checkpoint stays in place
+// so resume can continue that attempt; stages that never reached a checkpoint
+// stay pending for retry.
 func (s *Service) RecoverInterrupted(ctx context.Context) error {
 	rows, err := audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (domain.ID, error) {
 		var id domain.ID
@@ -376,6 +378,44 @@ func (s *Service) RecoverInterrupted(ctx context.Context) error {
 			_, err = s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_runs
 				SET state='paused',pause_reason='interrupted',finished_at=NULL,updated_at=$1,version=version+1
 				WHERE id=$2 AND state IN ('in_progress','completed')`, now, ss.RunID)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	openRuns, err := audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (domain.ID, error) {
+		var id domain.ID
+		err := r.Scan(&id)
+		return id, err
+	}, `SELECT DISTINCT r.id FROM pasu_assistant_runs r
+		JOIN pasu_assistant_stage_states s ON s.run_id=r.id
+		WHERE r.state='completed' AND s.state <> 'completed'`)
+	if err != nil {
+		return err
+	}
+	now = s.Now().UnixMicro()
+	for _, runID := range openRuns {
+		if err := audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+			run, err := scanRun(s.q(ctx).QueryRowContext(ctx, `SELECT `+runColumns+` FROM pasu_assistant_runs WHERE id=$1 FOR UPDATE`, runID))
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if run.State != "completed" {
+				return nil
+			}
+			var open bool
+			if err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pasu_assistant_stage_states WHERE run_id=$1 AND state <> 'completed')`, runID).Scan(&open); err != nil {
+				return err
+			}
+			if !open {
+				return nil
+			}
+			_, err = s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_runs
+				SET state='in_progress',finished_at=NULL,pause_reason='',updated_at=$1,version=version+1
+				WHERE id=$2 AND state='completed'`, now, runID)
 			return err
 		}); err != nil {
 			return err

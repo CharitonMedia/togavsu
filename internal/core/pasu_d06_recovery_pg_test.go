@@ -1,7 +1,9 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -827,5 +829,283 @@ func TestPGD06BotResumeRefusesCompletedAndContinuesUnfinished(t *testing.T) {
 	}
 	if calls.Load() != before+1 {
 		t.Fatalf("resume duplicated provider side effects: before=%d after=%d", before, calls.Load())
+	}
+}
+
+func d06ProjectRunState(t *testing.T, replay resp) string {
+	t.Helper()
+	if details, ok := replay.json["details"].(map[string]any); ok {
+		return fmt.Sprint(details["state"])
+	}
+	return fmt.Sprint(replay.json["state"])
+}
+
+func d06CancelableJSON(t *testing.T, c *client, ctx context.Context, path string, body any, hdr ...string) (int, string, error) {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.csrf != "" {
+		req.Header.Set("X-CSRF-Token", c.csrf)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer res.Body.Close()
+	out, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(out), nil
+}
+
+func TestPGD06DisconnectedProjectRunSettlesFailedAfterRestart(t *testing.T) {
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"d06-office"}]}`))
+			return
+		}
+		n := calls.Add(1)
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		if n == 1 {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-release:
+			}
+		}
+		fmt.Fprintf(w, `{"model":"d06-office","choices":[{"message":{"role":"assistant","content":"Office draft"}}]}`)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d06EnableBots(t, d)
+	pasuProjectSetupRoutes(t, d, server, "d06-office-conn", 1, "d06-office")
+	office := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/projects", map[string]any{
+		"scope_kind": "office", "title": "D06 office project", "instructions": "Draft the synthetic office note.",
+	}).json
+	officePath := "/api/v1/pasu/projects/" + str(t, office, "id")
+	body := map[string]any{
+		"title": "Office note", "prompt": "Write the synthetic office note.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, _ = d06CancelableJSON(t, d.staff, ctx, officePath+"/runs", body, "Idempotency-Key", "d06-office-disconnect")
+	}()
+	select {
+	case <-entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("keyed office project run never reached the provider")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("cancelled office project request did not return")
+	}
+
+	d.restart()
+	replay := d.staff.do("POST", officePath+"/runs", body, "Idempotency-Key", "d06-office-disconnect")
+	if state := d06ProjectRunState(t, replay); state == "running" {
+		t.Fatalf("disconnected keyed project run stayed running after restart: %d %s", replay.code, replay.body)
+	}
+	if replay.code != http.StatusConflict || d06ProjectRunState(t, replay) != "failed" {
+		t.Fatalf("replay after disconnect: %d %s", replay.code, replay.body)
+	}
+
+	retried := d.staff.do("POST", officePath+"/runs", body, "Idempotency-Key", "d06-office-disconnect-retry")
+	if retried.code != http.StatusCreated {
+		t.Fatalf("fresh key after disconnected project run: %d %s", retried.code, retried.body)
+	}
+	listed := d.staff.must(http.StatusOK, "GET", officePath+"/drafts", nil).json
+	if len(listed["drafts"].([]any)) != 1 {
+		t.Fatalf("fresh retry produced unexpected drafts: %v", listed)
+	}
+}
+
+func TestPGD06CancelledBotAfterCheckpointRetriesWithoutDeadlock(t *testing.T) {
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	hold := atomic.Bool{}
+	hold.Store(true)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"d06-bot"}]}`))
+		case "/v1/chat/completions":
+			calls.Add(1)
+			if hold.Load() {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				select {
+				case <-r.Context().Done():
+					return
+				case <-release:
+				}
+			}
+			_, _ = io.WriteString(w, `{"model":"d06-bot","choices":[{"message":{"content":"retried after cancel"}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		hold.Store(false)
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d06EnableBots(t, d)
+	now := d.app.now().UTC()
+	conn := pasuConnectionView{ID: "d06-bot-conn", Revision: 1, Provider: inference.Local, EndpointID: "d06-bot-ep",
+		BaseURL: server.URL + "/v1", AccountID: "d06-bot-acct", Mode: "local", Enabled: true, HasCredential: true}
+	k := inference.Key{ConnectionID: conn.ID, ConnectionRevision: 1, Model: "d06-bot", Operation: inference.BotStage}
+	d.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{
+		"expected_revision": 1, "revision": 2, "connections": []pasuConnectionView{conn},
+		"approvals": []inference.Approval{{Route: k, Revision: 1, Approved: true, AllowGeneral: true,
+			Evidence: &inference.Evidence{Route: k, EndpointID: conn.EndpointID, AccountID: conn.AccountID, Revision: 1,
+				ReferenceID: "d06-bot-ref", EffectiveAt: now.Add(-time.Hour), ExpiresAt: now.Add(24 * time.Hour),
+				Conditions: inference.Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}}}},
+		"credentials": map[string]string{conn.ID: "synthetic-d06-bot-key"},
+	})
+	d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/models", nil)
+	botID := str(t, d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil).json["bots"].([]any)[0].(map[string]any), "id")
+
+	started := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{
+		"input": "Cancel the synthetic D06 turn.", "connection_id": conn.ID, "connection_revision": 1, "model": "d06-bot",
+	}).json
+	runID := str(t, started, "id")
+	select {
+	case <-entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("live bot run never reached the provider")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var live map[string]any
+	for time.Now().Before(deadline) {
+		live = d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runs/"+runID, nil).json
+		if len(live["checkpoints"].([]any)) > 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if live == nil || len(live["checkpoints"].([]any)) == 0 {
+		t.Fatalf("running bot never wrote a started checkpoint: %v", live)
+	}
+
+	cancelled := d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/runs/"+runID+"/cancel", nil).json
+	if str(t, cancelled, "state") != "cancelled" {
+		t.Fatalf("cancel: %v", cancelled)
+	}
+	page := d.staff.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
+	if !strings.Contains(page, "/ui/static/pasu-bots.js") {
+		t.Fatalf("bots page did not load the run controls: %s", page)
+	}
+	js := d.staff.must(http.StatusOK, "GET", "/ui/static/pasu-bots.js", nil).body
+	if !strings.Contains(js, `"Retry run"`) {
+		t.Fatalf("cancelled bot UI lost the retry control: %s", js)
+	}
+	cancelledOffersResume := strings.Contains(js, `checkpointCount ? "Resume from checkpoint"`) &&
+		!strings.Contains(js, `cancelledRun`) &&
+		!strings.Contains(js, `r.state === "cancelled" ?`)
+	if cancelledOffersResume {
+		t.Fatal("cancelled bot UI still offered Resume from checkpoint")
+	}
+	if strings.Contains(js, `checkpointCount ? "/resume"`) &&
+		!strings.Contains(js, `cancelledRun`) &&
+		!strings.Contains(js, `r.state === "cancelled" ? "/retry"`) {
+		t.Fatal("cancelled bot UI still posted resume for a checkpointed cancel")
+	}
+
+	if resume := d.staff.do("POST", "/api/v1/pasu/bots/runs/"+runID+"/resume", map[string]any{}); resume.code != http.StatusConflict ||
+		!strings.Contains(strings.ToLower(resume.body), "retry") {
+		t.Fatalf("resume of cancelled bot: %d %s", resume.code, resume.body)
+	}
+	hold.Store(false)
+	before := calls.Load()
+	retried := d.staff.do("POST", "/api/v1/pasu/bots/runs/"+runID+"/retry", map[string]any{})
+	if retried.code != http.StatusOK {
+		t.Fatalf("retry of cancelled checkpointed bot: %d %s", retried.code, retried.body)
+	}
+	done := pasuBotWaitState(t, d.staff, runID, "complete")
+	if str(t, done, "output") != "retried after cancel" {
+		t.Fatalf("retry output: %v", done)
+	}
+	if calls.Load() != before+1 {
+		t.Fatalf("retry duplicated provider side effects: before=%d after=%d", before, calls.Load())
+	}
+}
+
+func TestPGD06LegacyCompletedReviewRunReopensUntilApproval(t *testing.T) {
+	f := pasuAssistantSetup(t)
+	d := f.d
+	d06EnableBots(t, d)
+	_, run, stage1, stage2, _ := d06AssistantPlan(t, f)
+	runID := str(t, run, "id")
+	if exec := pasuAssistantExecute(t, f, d.admin, stage1, pasuAssistantModelA); exec.code != http.StatusOK || exec.json["state"] != "review" {
+		t.Fatalf("stage 1 execute: %d %s", exec.code, exec.body)
+	}
+	if _, err := d.app.Pool.ExecContext(context.Background(), `UPDATE pasu_assistant_runs
+		SET state='completed', finished_at=$2, pause_reason='', updated_at=$2 WHERE id=$1`,
+		runID, time.Now().UnixMicro()); err != nil {
+		t.Fatal(err)
+	}
+	seeded := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+	if seeded["state"] != "completed" || seeded["stages"].([]any)[0].(map[string]any)["state"] != "review" {
+		t.Fatalf("legacy fixture: %v", seeded)
+	}
+
+	d.restart()
+	recovered := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+	if recovered["state"] != "in_progress" {
+		t.Fatalf("legacy completed run with a review stage stayed %v: %v", recovered["state"], recovered)
+	}
+	if recovered["stages"].([]any)[0].(map[string]any)["state"] != "review" {
+		t.Fatalf("review stage lost after recovery: %v", recovered)
+	}
+
+	d.admin.must(http.StatusOK, "POST", "/api/v1/pasu/assistant/stages/"+stage1+"/review", map[string]any{"decision": "approve"})
+	stillOpen := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+	if stillOpen["stages"].([]any)[0].(map[string]any)["state"] != "completed" {
+		t.Fatalf("stage 1 approval: %v", stillOpen)
+	}
+	if stillOpen["state"] == "completed" {
+		t.Fatalf("run completed while stage 2 was still open: %v", stillOpen)
+	}
+	if exec := pasuAssistantExecute(t, f, d.admin, stage2, pasuAssistantModelA); exec.code != http.StatusOK {
+		t.Fatalf("stage 2 execute: %d %s", exec.code, exec.body)
+	}
+	final := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+	if final["state"] != "completed" {
+		t.Fatalf("run after remaining stage finished: %v", final)
 	}
 }

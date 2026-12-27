@@ -809,7 +809,10 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 	}
 	ver, bundle, err := a.pasuProjectExecuteAssistant(r.Context(), p, projectID, in)
 	if err != nil {
-		if failErr := a.pasuProjectFinishRun(r.Context(), p, projectID, run.ID, "", err.Error()); failErr != nil {
+		persistCtx, stopPersist := pasuProjectPersistContext(r.Context())
+		failErr := a.pasuProjectFinishRun(persistCtx, p, projectID, run.ID, "", err.Error())
+		stopPersist()
+		if failErr != nil {
 			writeErr(w, failErr)
 			return
 		}
@@ -821,9 +824,11 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	persistCtx, stopPersist := pasuProjectPersistContext(r.Context())
+	defer stopPersist()
 	var savedProj pasuProjectRecord
 	var savedDraft pasuProjectDraftRecord
-	err = audit.WithTx(r.Context(), a.Pool, func(ctx context.Context) error {
+	err = audit.WithTx(persistCtx, a.Pool, func(ctx context.Context) error {
 		store, err := a.pasuProjectRowsForContext(ctx)
 		if err != nil {
 			return err
@@ -867,11 +872,15 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		_ = a.pasuProjectFinishRun(r.Context(), p, projectID, run.ID, "", err.Error())
+		_ = a.pasuProjectFinishRun(persistCtx, p, projectID, run.ID, "", err.Error())
 		writeErr(w, pasuProjectRunFailure(err, run.ID))
 		return
 	}
 	writeJSON(w, http.StatusCreated, a.pasuProjectDraftViewFor(r.Context(), p, &savedProj, savedDraft))
+}
+
+func pasuProjectPersistContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), domain.PasuInferenceAuditGrace)
 }
 
 func pasuProjectRunFingerprint(projectID domain.ID, in pasuProjectAssistantExecInput) (string, error) {

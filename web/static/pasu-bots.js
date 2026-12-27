@@ -362,11 +362,13 @@
     }
     var approvalDenied = r.pending_approval && r.pending_approval.status === "denied";
     var checkpointCount = (r.checkpoints || []).length;
-    if (r.state === "failed" || (r.state === "cancelled" && !approvalDenied)) {
+    var cancelledRun = r.state === "cancelled";
+    if (r.state === "failed" || (cancelledRun && !approvalDenied)) {
       var recoverBtn = document.createElement("button");
       recoverBtn.type = "button";
       recoverBtn.className = "pasu-bot-resume-btn";
-      recoverBtn.textContent = checkpointCount ? "Resume from checkpoint" : "Retry run";
+      var resumeFromCheckpoint = !cancelledRun && checkpointCount;
+      recoverBtn.textContent = resumeFromCheckpoint ? "Resume from checkpoint" : "Retry run";
       recoverBtn.disabled = !currentBot || currentBot.archived || !currentBot.enabled || isSelectionBlocked();
       recoverBtn.addEventListener("click", async function () {
         try {
@@ -381,9 +383,9 @@
             model: sel.model,
             effort: sel.effort
           } : {};
-          var path = checkpointCount ? "/resume" : "/retry";
+          var path = resumeFromCheckpoint ? "/resume" : "/retry";
           await api("POST", "/runs/" + encodeURIComponent(r.id) + path, payload);
-          notice(checkpointCount ? "Run resumed from checkpoint." : "Run retried.");
+          notice(resumeFromCheckpoint ? "Run resumed from checkpoint." : "Run retried.");
           await Promise.all([loadRuns(), loadRuntime()]);
         } catch (e) { notice(e.message); }
       });
