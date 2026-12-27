@@ -392,7 +392,7 @@ func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	data := pageData{Title: f.Name, CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Notice: q.Get("notice"), Error: q.Get("error"),
-		Editable: editableExt[strings.TrimPrefix(strings.ToLower(f.Extension), ".")] && f.TrashedAt == nil && !f.Record,
+		Editable: domain.FirmPerson(p) && editableExt[strings.TrimPrefix(strings.ToLower(f.Extension), ".")] && f.TrashedAt == nil && !f.Record,
 		CanShare: domain.FirmPerson(p) && !f.Library}
 	if f.MatterID != nil {
 		data.MatterID = *f.MatterID

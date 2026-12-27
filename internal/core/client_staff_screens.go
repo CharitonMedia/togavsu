@@ -13,18 +13,26 @@ import (
 // must change a password still lands on /portal/security.
 func (a *App) clientStaffScreenGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !clientStaffScreenPath(r.URL.Path) {
-			next.ServeHTTP(w, r)
+		if a.refuseClientStaffScreen(w, r) {
 			return
 		}
-		r = memoCaller(r)
-		c, err := a.caller(r)
-		if err != nil || !modules.ClientOnly(c.Principal) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		http.NotFound(w, r)
+		next.ServeHTTP(w, r)
 	})
+}
+
+// refuseClientStaffScreen writes 404 and reports true when a client-only user asked
+// for a staff HTML screen. Callers use it before a replacement module sees a core URL.
+func (a *App) refuseClientStaffScreen(w http.ResponseWriter, r *http.Request) bool {
+	if !clientStaffScreenPath(r.URL.Path) {
+		return false
+	}
+	r = memoCaller(r)
+	c, err := a.caller(r)
+	if err != nil || !modules.ClientOnly(c.Principal) {
+		return false
+	}
+	http.NotFound(w, r)
+	return true
 }
 
 // clientStaffScreenPath reports a staff HTML screen a client-only user must not open.

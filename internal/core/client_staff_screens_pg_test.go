@@ -2,10 +2,13 @@ package core
 
 import (
 	"crypto/ed25519"
+	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/api"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
@@ -92,6 +95,10 @@ func TestA07ClientStaffScreenPolicy(t *testing.T) {
 	if !strings.Contains(page.body, "Invoice") {
 		t.Fatalf("client invoice page: %s", page.body)
 	}
+	pdf := cli.must(http.StatusOK, "GET", "/billing/invoices/"+inv+"/pdf", nil)
+	if pdf.code != http.StatusOK || len(pdf.body) == 0 {
+		t.Fatalf("client invoice PDF: %d len=%d", pdf.code, len(pdf.body))
+	}
 	for _, staffOnly := range []string{"Edit history", "Void this invoice", "Internal notes"} {
 		if strings.Contains(page.body, staffOnly) {
 			t.Errorf("client invoice page leaked %q", staffOnly)
@@ -115,9 +122,30 @@ func TestA07ClientStaffScreenPolicy(t *testing.T) {
 	if strings.Contains(files.body, "hale-firm-only.txt") {
 		t.Fatal("client files tab showed a firm-only file")
 	}
+	for _, staffOnly := range []string{"Move to trash", "Keep as a record", "/files/" + sharedID + "/edit", ">Edit<"} {
+		if strings.Contains(files.body, staffOnly) {
+			t.Errorf("client files tab leaked %q", staffOnly)
+		}
+	}
 	sharedPage := cli.must(http.StatusOK, "GET", "/files/"+sharedID, nil)
 	if !strings.Contains(sharedPage.body, "hale-shared.txt") {
 		t.Fatalf("client shared file page: %s", sharedPage.body)
+	}
+	if !strings.Contains(sharedPage.body, "Download") {
+		t.Fatalf("client shared file page lost download: %s", sharedPage.body)
+	}
+	for _, staffOnly := range []string{"Move to trash", "Keep as a record", "/files/" + sharedID + "/edit", ">Edit<", "Rename", "Set status"} {
+		if strings.Contains(sharedPage.body, staffOnly) {
+			t.Errorf("client shared file page leaked %q", staffOnly)
+		}
+	}
+	staffFiles := x.staff.must(http.StatusOK, "GET", "/practice/matters/"+matter+"/files", nil)
+	if !strings.Contains(staffFiles.body, "Move to trash") || !strings.Contains(staffFiles.body, "Keep as a record") {
+		t.Fatalf("staff files tab lost staff controls: %s", staffFiles.body)
+	}
+	staffShared := x.staff.must(http.StatusOK, "GET", "/files/"+sharedID, nil)
+	if !strings.Contains(staffShared.body, "/files/"+sharedID+"/edit") {
+		t.Fatalf("staff shared file page lost Edit: %s", staffShared.body)
 	}
 	if r := cli.do("GET", "/files/"+secretID, nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
 		t.Errorf("client opened firm-only file: %d %s", r.code, r.body)
@@ -149,6 +177,142 @@ func TestA07ClientStaffScreenPolicy(t *testing.T) {
 	if !strings.Contains(unfiled.body, "/m/matter-clock/") {
 		t.Fatalf("staff unfiled tab: %s", unfiled.body)
 	}
+}
+
+// TestA07ClientRefusedReplacedStaffScreens checks that core applies the client
+// staff-screen gate before forwarding a replaced billing or calendar URL.
+func TestA07ClientRefusedReplacedStaffScreens(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+
+	matter, contact := x.matter("A07 Replace Estate", "replace.client@example.test", nil)
+	x.timeEntry(matter, 10, 300_00)
+	inv := sendInvoice(t, x.fin, matter)
+	cliKit, _ := testkit.EnrollUser(t, x.app.Identity, x.srv.URL, x.admin.kit(), "Replace Client", "replace.client@example.test", domain.ID(contact), domain.RoleClient)
+	cli := wrapClient(cliKit)
+
+	calendar, _ := extCalendarModule(t)
+	x.rt.Handle("calendar-plus", calendar)
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extCalendarManifest))); problem != "" {
+		t.Fatalf("install calendar-plus: %s", problem)
+	}
+	x.approveOnTab("calendar-plus")
+	if notice, problem := x.tabForm(x.admin, "domain", url.Values{"domain": {"calendar"}, "module_id": {"calendar-plus"}}, nil); problem != "" || !strings.Contains(notice, "calendar") {
+		t.Fatalf("switch calendar: %q %q", notice, problem)
+	}
+
+	timeMod := extTimeReplaceModule(t)
+	x.rt.Handle("time-plus", timeMod)
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extTimeManifest))); problem != "" {
+		t.Fatalf("install time-plus: %s", problem)
+	}
+	x.approveOnTab("time-plus")
+	if notice, problem := x.tabForm(x.admin, "domain", url.Values{"domain": {"time"}, "module_id": {"time-plus"}}, nil); problem != "" || !strings.Contains(notice, "time") {
+		t.Fatalf("switch time: %q %q", notice, problem)
+	}
+
+	for _, path := range []string{"/calendar", "/billing", "/billing/invoices"} {
+		beforeCal := len(x.rt.Paths("calendar-plus"))
+		beforeTime := len(x.rt.Paths("time-plus"))
+		r := cli.do("GET", path, nil)
+		if r.code != http.StatusNotFound {
+			t.Errorf("client GET replaced %s: %d, want 404; body %.240s", path, r.code, r.body)
+		}
+		if strings.Contains(r.body, "calendar-plus") || strings.Contains(r.body, "time-plus") || strings.Contains(r.body, "served_by") {
+			t.Errorf("client GET replaced %s reached the replacement module: %s", path, r.body)
+		}
+		if got := x.rt.Paths("calendar-plus"); len(got) != beforeCal {
+			t.Errorf("client GET %s forwarded to calendar-plus: %v", path, got[beforeCal:])
+		}
+		if got := x.rt.Paths("time-plus"); len(got) != beforeTime {
+			t.Errorf("client GET %s forwarded to time-plus: %v", path, got[beforeTime:])
+		}
+	}
+
+	if r := x.staff.must(http.StatusOK, "GET", "/calendar", nil); r.json["served_by"] != "calendar-plus" {
+		t.Fatalf("staff replaced calendar: %s", r.body)
+	}
+	if r := x.staff.must(http.StatusOK, "GET", "/billing/invoices", nil); r.json["served_by"] != "time-plus" {
+		t.Fatalf("staff replaced billing: %s", r.body)
+	}
+
+	beforeTime := len(x.rt.Paths("time-plus"))
+	invPage := cli.do("GET", "/billing/invoices/"+inv, nil)
+	if invPage.code == http.StatusNotFound {
+		t.Fatalf("client linked invoice refused after billing replacement: %d %s", invPage.code, invPage.body)
+	}
+	if got := x.rt.Paths("time-plus"); len(got) == beforeTime {
+		t.Fatalf("client linked invoice was not forwarded to the billing replacement")
+	}
+	portal := cli.do("GET", "/portal", nil)
+	if portal.code != http.StatusOK && portal.code != http.StatusSeeOther {
+		t.Fatalf("client portal after replacement: %d %s", portal.code, portal.body)
+	}
+}
+
+// TestA07StaffBannerAdminOnly is the CORE-34 contract: listing staff banners is admin-only
+// for browser sessions as well as bearer callers.
+func TestA07StaffBannerAdminOnly(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	x.rt.Serve("banner-mod", func(m testkit.Module) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("banner"))
+		})
+	})
+	pkg := x.build(func(f map[string][]byte) {
+		f[modules.ManifestFile] = patchManifest(f[modules.ManifestFile], "banner-mod", "Banner",
+			"  - scope: banner:show\n    reason: Staff banner.\n",
+			"staff_banner:\n  path: /banner\n  height: 40\n")
+	})
+	if _, problem := x.tabForm(x.admin, "install", nil, pkg); problem != "" {
+		t.Fatalf("install: %s", problem)
+	}
+	x.approveOnTab("banner-mod")
+
+	matter, contact := x.matter("A07 Banner Estate", "banner.client@example.test", nil)
+	_ = matter
+	cliKit, _ := testkit.EnrollUser(t, x.app.Identity, x.srv.URL, x.admin.kit(), "Banner Client", "banner.client@example.test", domain.ID(contact), domain.RoleClient)
+	cli := wrapClient(cliKit)
+
+	if r := cli.do("GET", "/api/v1/modules/banners", nil); r.code != http.StatusForbidden {
+		t.Errorf("client session GET banners: %d %s", r.code, r.body)
+	}
+	if r := x.staff.do("GET", "/api/v1/modules/banners", nil); r.code != http.StatusForbidden {
+		t.Errorf("staff session GET banners: %d %s", r.code, r.body)
+	}
+	if r := x.atty.do("GET", "/api/v1/modules/banners", nil); r.code != http.StatusForbidden {
+		t.Errorf("attorney session GET banners: %d %s", r.code, r.body)
+	}
+	list := x.admin.must(http.StatusOK, "GET", "/api/v1/modules/banners", nil)
+	if !strings.Contains(list.body, "banner-mod") {
+		t.Fatalf("admin banners: %s", list.body)
+	}
+}
+
+func extTimeReplaceModule(t *testing.T) http.Handler {
+	t.Helper()
+	var spec struct {
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
+	}
+	if err := json.Unmarshal(api.OpenAPI, &spec); err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string]map[string]json.RawMessage{}
+	for p, ops := range spec.Paths {
+		if modules.DomainOf(p) == modules.DomainTime {
+			paths[p] = ops
+		}
+	}
+	doc, _ := json.Marshal(map[string]any{"openapi": "3.1.0", "paths": paths})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/openapi.json" {
+			_, _ = w.Write(doc)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "served_by": "time-plus", "path": r.URL.Path})
+	})
 }
 
 func sendInvoice(t *testing.T, f *fin, matter string) string {

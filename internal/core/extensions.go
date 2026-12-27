@@ -242,6 +242,9 @@ func (a *App) extend(h http.Handler) http.Handler {
 				if !a.gateReplaced(w, r) {
 					return
 				}
+				if a.refuseClientStaffScreen(w, r) {
+					return
+				}
 			}
 		}
 		routed.ServeHTTP(w, r)
