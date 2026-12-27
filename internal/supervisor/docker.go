@@ -698,8 +698,9 @@ func (d *DockerRuntime) StartModule(ctx context.Context, name string) error {
 	return nil
 }
 
-// ModuleHealth reports the owned container for name: missing, created, starting,
-// running, healthy, unhealthy, or exited.
+// ModuleHealth reports the owned container for name: missing, starting,
+// running, healthy, unhealthy, failed, exited, or dead. A container Docker still
+// lists as created has not been started and cannot become healthy on its own.
 func (d *DockerRuntime) ModuleHealth(ctx context.Context, name string) (ModuleHealth, error) {
 	if err := safeModule(name); err != nil {
 		return ModuleHealth{}, err
@@ -756,11 +757,21 @@ func (d *DockerRuntime) inspectModuleHealth(ctx context.Context, id string) (Mod
 	case (health == "" || health == "none") && state == "running":
 		out.State = "running"
 	case state == "created":
-		out.State = "starting"
+		out.State, out.Error = "failed", "container was created but never started"
 	case state == "restarting":
 		out.State = "starting"
+	case state == "paused":
+		out.State, out.Error = "failed", "container is paused"
+	case state == "removing":
+		out.State, out.Error = "failed", "container is being removed"
+	case state == "exited":
+		out.State = "exited"
+	case state == "dead":
+		out.State, out.Error = "dead", "container is dead"
 	case state == "":
 		out.State, out.Error = "missing", "no container"
+	default:
+		out.State, out.Error = "failed", "container is "+state
 	}
 	return out, nil
 }

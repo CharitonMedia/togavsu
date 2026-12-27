@@ -743,6 +743,90 @@ func TestPGHealthyReconcileKeepsHelpAlertContainingDidntStart(t *testing.T) {
 	}
 }
 
+func TestPGCreatedContainerFailsAfterRestartAndRetryStarts(t *testing.T) {
+	e := newEnv(t)
+	e.installRelease("phone")
+	e.approveAll("phone")
+	if n := countDeployments(e, "phone"); n != 1 {
+		t.Fatalf("initial deployments %d", n)
+	}
+	e.rt.HealthFail = map[string]string{"phone": "created"}
+	v, err := e.svc.Get(e.ctx, e.admin, "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Startup != modules.StartupFailed {
+		t.Fatalf("created container left startup %s, want failed: %+v", v.Startup, v)
+	}
+	if v.LastError == "" {
+		t.Fatalf("created container left an empty error: %+v", v)
+	}
+	if !strings.Contains(v.LastError, "created") {
+		t.Fatalf("created container error %q", v.LastError)
+	}
+	retried, err := e.svc.Enable(e.ctx, e.admin, "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countDeployments(e, "phone"); n != 2 {
+		t.Fatalf("retry skipped deploy while created: deployments %d, want 2: %+v", n, retried)
+	}
+	v, err = e.svc.Get(e.ctx, e.admin, "phone")
+	if err != nil || v.Startup != modules.StartupFailed || v.LastError == "" {
+		t.Fatalf("retry left created container unfailed: %+v %v", v, err)
+	}
+	e.rt.HealthFail = nil
+	v, err = e.svc.Get(e.ctx, e.admin, "phone")
+	if err != nil || v.Startup != modules.StartupRunning || v.LastError != "" {
+		t.Fatalf("after created container started: %+v %v", v, err)
+	}
+}
+
+func TestPGCreatedContainerStaysStartingWhileDeployInFlight(t *testing.T) {
+	e := newEnv(t)
+	hold := make(chan struct{})
+	e.rt.DeployHold = hold
+	e.installRelease("phone")
+	done := make(chan resp, 1)
+	go func() {
+		done <- e.approveAllAllowFail("phone")
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	var got modules.View
+	for time.Now().Before(deadline) {
+		v, err := e.svc.Get(e.ctx, e.admin, "phone")
+		if err == nil && v.Startup == modules.StartupStarting {
+			got = v
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got.Startup != modules.StartupStarting {
+		close(hold)
+		t.Fatalf("in-flight deploy never showed starting: %+v", got)
+	}
+	e.rt.HealthFail = map[string]string{"phone": "created"}
+	v, err := e.svc.Get(e.ctx, e.admin, "phone")
+	if err != nil {
+		close(hold)
+		t.Fatal(err)
+	}
+	if v.Startup != modules.StartupStarting {
+		close(hold)
+		t.Fatalf("in-flight created container startup %s, want starting: %+v", v.Startup, v)
+	}
+	e.rt.HealthFail = nil
+	close(hold)
+	select {
+	case approved := <-done:
+		if approved.code != http.StatusOK {
+			t.Fatalf("approve: %d %s", approved.code, approved.body)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("in-flight deploy did not finish")
+	}
+}
+
 func TestPGMissingContainerFailsStartingModule(t *testing.T) {
 	e := newEnv(t)
 	e.installRelease("phone")

@@ -69,12 +69,12 @@ func healthRunning(h ModuleHealth) bool {
 }
 
 func healthStarting(h ModuleHealth) bool {
-	return h.State == "starting" || h.State == "created"
+	return h.State == "starting"
 }
 
 func healthFailed(h ModuleHealth) bool {
 	switch h.State {
-	case "missing", "exited", "dead", "unhealthy", "failed":
+	case "missing", "exited", "dead", "unhealthy", "failed", "created", "paused", "removing":
 		return true
 	}
 	return false

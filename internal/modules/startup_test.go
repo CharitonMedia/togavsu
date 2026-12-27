@@ -29,10 +29,13 @@ func TestHealthRunningAndFailed(t *testing.T) {
 	if !healthRunning(ModuleHealth{State: "running"}) || !healthRunning(ModuleHealth{State: "healthy"}) {
 		t.Fatal("running and healthy must count as running")
 	}
-	for _, state := range []string{"missing", "exited", "dead", "unhealthy", "failed"} {
+	for _, state := range []string{"missing", "exited", "dead", "unhealthy", "failed", "created", "paused", "removing"} {
 		if !healthFailed(ModuleHealth{State: state}) {
 			t.Fatalf("%s must count as failed", state)
 		}
+	}
+	if healthStarting(ModuleHealth{State: "created"}) {
+		t.Fatal("created must not count as starting")
 	}
 	if healthFailed(ModuleHealth{State: "starting"}) || healthRunning(ModuleHealth{State: "starting"}) {
 		t.Fatal("starting is neither running nor failed")

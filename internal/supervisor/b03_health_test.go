@@ -25,7 +25,7 @@ func TestModuleHealthReportsStartingRunningAndFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, err = rt.ModuleHealth(ctx, "phone")
-	if err != nil || h.State != "starting" {
+	if err != nil || h.State != "failed" || strings.TrimSpace(h.Error) == "" {
 		t.Fatalf("created container: %+v %v", h, err)
 	}
 	if err := rt.StartModule(ctx, "phone"); err != nil {
@@ -43,6 +43,76 @@ func TestModuleHealthReportsStartingRunningAndFailed(t *testing.T) {
 	h, err = rt.ModuleHealth(ctx, "phone")
 	if err != nil || h.State != "exited" {
 		t.Fatalf("exited: %+v %v", h, err)
+	}
+}
+
+func moduleHealthInspect(t *testing.T, status, health string) ModuleHealth {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("filters"), "togavsu.helper.module=phone") {
+			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"Id": "mod1", "Names": []string{"/togavsu-mod-phone"}, "Image": "phone:1", "State": status,
+			"Labels":          map[string]string{"togavsu.module": "phone", "togavsu.module.version": "1.0.0", "togavsu.role": "module"},
+			"NetworkSettings": map[string]any{"Networks": map[string]any{"togavsu_modules": map[string]any{}}},
+		}})
+	})
+	mux.HandleFunc("/v1.44/containers/mod1/json", func(w http.ResponseWriter, r *http.Request) {
+		state := map[string]any{"Status": status}
+		if health != "" {
+			state["Health"] = map[string]any{"Status": health}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"State":  state,
+			"Config": map[string]any{"Labels": map[string]string{"togavsu.module": "phone", "togavsu.module.version": "1.0.0"}},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
+	h, err := rt.ModuleHealth(context.Background(), "phone")
+	if err != nil {
+		t.Fatalf("inspect %s/%s: %v", status, health, err)
+	}
+	return h
+}
+
+func TestModuleHealthCreatedContainerIsFailed(t *testing.T) {
+	h := moduleHealthInspect(t, "created", "")
+	if h.State != "failed" {
+		t.Fatalf("created container state %q, want failed: %+v", h.State, h)
+	}
+	if strings.TrimSpace(h.Error) == "" {
+		t.Fatalf("created container left an empty error: %+v", h)
+	}
+	if h.State == "starting" {
+		t.Fatalf("created container reported starting: %+v", h)
+	}
+}
+
+func TestModuleHealthRunningHealthStartingStaysStarting(t *testing.T) {
+	h := moduleHealthInspect(t, "running", "starting")
+	if h.State != "starting" {
+		t.Fatalf("running health starting: %+v", h)
+	}
+}
+
+func TestModuleHealthStuckDockerStatesAreNotStarting(t *testing.T) {
+	for _, status := range []string{"paused", "removing", "dead", "exited"} {
+		h := moduleHealthInspect(t, status, "")
+		if h.State == "starting" {
+			t.Fatalf("%s container reported starting: %+v", status, h)
+		}
+		if h.State == "running" || h.State == "healthy" {
+			t.Fatalf("%s container reported healthy: %+v", status, h)
+		}
+	}
+	restarting := moduleHealthInspect(t, "restarting", "")
+	if restarting.State != "starting" {
+		t.Fatalf("restarting container: %+v", restarting)
 	}
 }
 
