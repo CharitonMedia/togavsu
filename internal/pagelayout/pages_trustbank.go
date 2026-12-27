@@ -83,7 +83,7 @@ func TrustBankImport() Page {
 }
 
 // TrustWorksheet is the reconciliation worksheet: the statement form, the three-way
-// totals, their detail lists, the sign-off, and bank lines with no ledger entry.
+// totals, their detail lists, unmatched imported bank lines, and the sign-off.
 func TrustWorksheet() Page {
 	return trustPage(PageTrustWorksheet, "Reconciliation worksheet",
 		trustPanel(PanelTrustWorksheetForm, "Statement"),
@@ -91,8 +91,8 @@ func TrustWorksheet() Page {
 		trustPanel(PanelTrustInTransit, "Deposits in transit"),
 		trustPanel(PanelTrustOutstanding, "Outstanding checks and withdrawals"),
 		trustPanel(PanelTrustClients, "Client balances"),
-		trustPanel(PanelTrustWorksheetSign, "Sign off"),
-		trustPanel(PanelTrustBankOnly, "Bank lines with no ledger entry"))
+		trustPanel(PanelTrustBankOnly, "Bank lines with no ledger entry"),
+		trustPanel(PanelTrustWorksheetSign, "Sign off"))
 }
 
 // TrustSignoff is one saved reconciliation: its figures, its sign-off, the report, the

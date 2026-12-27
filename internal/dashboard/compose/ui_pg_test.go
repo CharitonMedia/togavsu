@@ -379,7 +379,7 @@ func TestUINotifications(t *testing.T) {
 		e.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", body)
 	}
 	post("deposit", 50_00)
-	post("withdrawal", 80_00)
+	e.restoreBelowZero(m, clientID, -80_00)
 	if n := bell(e.atty); n != 1 {
 		t.Fatalf("bell after a flag: %d", n)
 	}
@@ -399,8 +399,10 @@ func TestUINotifications(t *testing.T) {
 	if n := bell(e.atty); n != 0 {
 		t.Fatalf("open did not mark read: %d", n)
 	}
-	post("withdrawal", 5_00)
-	post("withdrawal", 5_00)
+	e.resolveOpenTrustFlags()
+	e.restoreBelowZero(m, clientID, -5_00)
+	e.resolveOpenTrustFlags()
+	e.restoreBelowZero(m, clientID, -5_00)
 	if n := bell(e.atty); n != 2 {
 		t.Fatalf("bell after two more flags: %d", n)
 	}

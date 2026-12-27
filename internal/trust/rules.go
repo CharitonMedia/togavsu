@@ -7,8 +7,9 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// Money sign rules. A debit is a negative amount, a credit a positive one, and a balance
-// below zero flags (PRD 8.4). These are fixed ledger rules, not settings.
+// Money sign rules. A debit is a negative amount, a credit a positive one. A live debit
+// that would take the matter below zero is refused; a restored below-zero balance flags.
+// These are fixed ledger rules, not settings.
 
 func negative(v int64) bool { return v < int64(0) }
 

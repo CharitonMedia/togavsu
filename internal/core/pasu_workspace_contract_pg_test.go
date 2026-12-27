@@ -784,7 +784,7 @@ func TestPGPasuOrdinaryNoticeDoesNotInheritAccountantTrustAccess(t *testing.T) {
 	}
 	// Use the real trust writer to generate the same kind from a financial source.
 	f.post(f.staff, matter, contact, "deposit", 100)
-	f.post(f.atty, matter, contact, "withdrawal", 200)
+	f.restoreBelowZero(matter, contact, -200)
 	var financial string
 	if err := f.app.Pool.QueryRow(`SELECT id FROM core.notifications
 		WHERE user_id=$1 AND kind=$2 AND matter_id=$3 AND link LIKE '/trust/flags/%'`,

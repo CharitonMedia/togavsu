@@ -1,0 +1,17 @@
+{
+  "projects": [
+    {
+      "project": "firm-a",
+      "modules": [
+        {"module": "client-portal", "version": "1.0.0", "container": "togavsu-mod-client-portal", "state": "exited"},
+        {"module": "matter-clock", "version": "1.0.0", "container": "togavsu-mod-matter-clock", "state": "running"}
+      ]
+    },
+    {
+      "project": "firm-b",
+      "modules": [
+        {"module": "client-portal", "version": "1.0.0", "container": "firm-b-legacy-client-portal", "state": "running"}
+      ]
+    }
+  ]
+}

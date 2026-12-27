@@ -235,6 +235,18 @@ type FileTender struct {
 	ActionLabel string
 	// Closed is true when the file's matter is closed; nothing is processed then.
 	Closed bool
+	// Stages is the latest job's unit history, labeled completed, skipped or failed.
+	Stages []StageHistory
+	// Conversion is the conversion and extraction limits recorded on those units.
+	Conversion []string
+}
+
+// StageHistory is one Doc Tender stage as the file page and a reload show it.
+type StageHistory struct {
+	Name   string
+	Status string
+	Label  string
+	Detail string
 }
 
 // Tender reads the file's Doc Tender state for the viewer as p sees the file.
@@ -262,6 +274,24 @@ func (s *Service) Tender(ctx context.Context, p domain.Principal, fileID domain.
 		out.ActionLabel = "Process with Doc Tender"
 	case ActionRerun:
 		out.ActionLabel = "Re-run naming and category"
+	}
+	jobs, err := s.jobsWhere(ctx, `file_id = ? AND kind = 'file' ORDER BY created_at DESC, id DESC`, f.ID)
+	if err != nil {
+		return FileTender{}, err
+	}
+	if len(jobs) > zero {
+		units, err := s.units(ctx, jobs[zero].ID)
+		if err != nil {
+			return FileTender{}, err
+		}
+		for _, u := range units {
+			out.Stages = append(out.Stages, StageHistory{
+				Name: u.Name, Status: u.Status, Label: stageStatusLabel(u.Status), Detail: u.CheckResult,
+			})
+			if strings.Contains(u.CheckResult, "conversion limit:") {
+				out.Conversion = append(out.Conversion, u.Name+": "+u.CheckResult)
+			}
+		}
 	}
 	return out, nil
 }
@@ -628,14 +658,15 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	cols := []string{"day", "matter_id", "file_type", "calls", "prompt_tokens", "completion_tokens", "cost_cents"}
+	cols := []string{"day", "matter_id", "file_type", "calls", "prompt_tokens", "completion_tokens", "cost_cents", "priced_calls", "free_calls", "unpriced_calls", "pricing"}
 	if q.Get("format") == "csv" {
 		w.Header().Set("Content-Type", "text/csv")
 		cw := csv.NewWriter(w)
 		_ = cw.Write(cols)
 		for _, row := range rows {
 			_ = cw.Write([]string{row.Day, row.MatterID, row.FileType, strconv.Itoa(row.Calls), strconv.Itoa(row.PromptTokens),
-				strconv.Itoa(row.CompletionTokens), fmt.Sprint(row.CostCents)})
+				strconv.Itoa(row.CompletionTokens), fmt.Sprint(row.CostCents), strconv.Itoa(row.PricedCalls), strconv.Itoa(row.FreeCalls),
+				strconv.Itoa(row.UnpricedCalls), row.Pricing})
 		}
 		cw.Flush()
 		return
@@ -643,7 +674,8 @@ func (h *Handler) spend(w http.ResponseWriter, r *http.Request) {
 	out := make([]map[string]any, zero, len(rows))
 	for _, row := range rows {
 		out = append(out, map[string]any{"day": row.Day, "matter_id": row.MatterID, "file_type": row.FileType, "calls": row.Calls,
-			"prompt_tokens": row.PromptTokens, "completion_tokens": row.CompletionTokens, "cost_cents": row.CostCents})
+			"prompt_tokens": row.PromptTokens, "completion_tokens": row.CompletionTokens, "cost_cents": row.CostCents,
+			"priced_calls": row.PricedCalls, "free_calls": row.FreeCalls, "unpriced_calls": row.UnpricedCalls, "pricing": row.Pricing})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"report": "doc-tender-spend", "columns": cols, "rows": out})
 }
@@ -669,6 +701,10 @@ type pageData struct {
 	Spend     []SpendRow
 	Enabled   bool
 	Choices   map[string][]string
+	// Stages are the effective Doc Tender models processing will use.
+	Stages []StageChoice
+	// SkippedClosed is files held because the matter is closed; they are not passed work.
+	SkippedClosed int
 	// Matters is the Assign matter picker. HasMatters is false when matters can't be
 	// listed, and the form takes a typed matter id instead.
 	Matters    practice.MatterList
@@ -882,8 +918,11 @@ func (h *Handler) renderAdmin(w http.ResponseWriter, r *http.Request, p domain.P
 	on, _ := h.Svc.boolSetting(ctx, "doctender.enabled")
 	count, _ := h.Svc.OpenCount(ctx, p)
 	choices := map[string][]string{TaskLabeling: ChoicesForTask(TaskLabeling), TaskCategorizing: ChoicesForTask(TaskCategorizing)}
+	stages, _ := h.Svc.EffectiveStages(ctx)
+	skipped, _ := h.Svc.SkippedClosed(ctx)
 	data := pageData{Title: "Doc Tender", CSRF: csrfOf(r), Admin: true, Reviewer: true, Error: errMsg, Notice: notice,
-		Naming: naming, Cats: cats, DocTypes: types, TypesText: r.PostFormValue("types"), Spend: spend, Enabled: on, OpenCount: count, Choices: choices}
+		Naming: naming, Cats: cats, DocTypes: types, TypesText: r.PostFormValue("types"), Spend: spend, Enabled: on, OpenCount: count, Choices: choices,
+		Stages: stages, SkippedClosed: skipped}
 	if err := h.arrange(r, p, &data, "admin.html"); err != nil {
 		h.pageErr(w, r, err)
 		return

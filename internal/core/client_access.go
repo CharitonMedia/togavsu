@@ -32,26 +32,35 @@ func (a *App) clientAccessRoutes(m *http.ServeMux) {
 // Static assets stay open so the security page can load; every other page redirects.
 func (a *App) passwordChangeGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := r.URL.Path
-		if path == "/api/v1/me/password" || path == "/api/v1/auth/logout" ||
-			path == "/portal/security" || path == "/portal/security/totp" || path == "/portal/security/totp/confirm" ||
-			path == "/portal/sign-out" || passwordChangeStatic(path) ||
-			(r.Method == http.MethodGet && passivePath(path)) {
-			next.ServeHTTP(w, r)
-			return
-		}
 		r = memoCaller(r)
-		c, err := a.caller(r)
-		if err != nil || !c.Principal.MustChangePassword || !modules.ClientOnly(c.Principal) {
-			next.ServeHTTP(w, r)
+		if a.holdPasswordChange(w, r) {
 			return
 		}
-		if strings.HasPrefix(path, "/api/") || path == "/mcp" {
-			writeErr(w, &domain.APIError{Code: "password_change_required", Message: "change your password before continuing"})
-			return
-		}
-		http.Redirect(w, r, "/portal/security", http.StatusSeeOther)
+		next.ServeHTTP(w, r)
 	})
+}
+
+// holdPasswordChange writes the password-change answer and reports true when a
+// client signed in with a temporary password may not continue. Callers use it
+// before a staff-screen 404 or a replacement module sees the request.
+func (a *App) holdPasswordChange(w http.ResponseWriter, r *http.Request) bool {
+	path := r.URL.Path
+	if path == "/api/v1/me/password" || path == "/api/v1/auth/logout" ||
+		path == "/portal/security" || path == "/portal/security/totp" || path == "/portal/security/totp/confirm" ||
+		path == "/portal/sign-out" || passwordChangeStatic(path) ||
+		(r.Method == http.MethodGet && passivePath(path)) {
+		return false
+	}
+	c, err := a.caller(r)
+	if err != nil || !c.Principal.MustChangePassword || !modules.ClientOnly(c.Principal) {
+		return false
+	}
+	if strings.HasPrefix(path, "/api/") || path == "/mcp" {
+		writeErr(w, &domain.APIError{Code: "password_change_required", Message: "change your password before continuing"})
+		return true
+	}
+	http.Redirect(w, r, "/portal/security", http.StatusSeeOther)
+	return true
 }
 
 func passwordChangeStatic(path string) bool {

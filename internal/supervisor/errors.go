@@ -72,6 +72,9 @@ var (
 	// ErrModuleImage means Docker couldn't download a module's image: the registry
 	// refused the pull, doesn't have the image, or didn't answer.
 	ErrModuleImage = errors.New("the module's image couldn't be downloaded")
+	// ErrVolumeMismatch means an owned module container still mounts a data volume
+	// whose name this installation would replace. Retrying will not settle it.
+	ErrVolumeMismatch = errors.New("module data volume does not match this installation")
 	// ErrTooLarge means an uploaded or fetched archive passed the size bound.
 	ErrTooLarge = errors.New("backup archive is larger than the restore size limit")
 )
@@ -90,6 +93,8 @@ func PublicCode(err error) (code string, status int) {
 		return "outside_update_window", 409
 	case errors.Is(err, ErrUpdatesPaused):
 		return "updates_paused", 409
+	case errors.Is(err, ErrVolumeMismatch):
+		return "module_volume_mismatch", 409
 	case errors.Is(err, ErrBusy):
 		return "operation_in_progress", 409
 	case errors.Is(err, ErrShuttingDown):

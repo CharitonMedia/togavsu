@@ -25,8 +25,8 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the Doc Tender migrations (range 800-899). They run after the
-// core migrations in internal/db and the files migrations (600-699).
+// Migrations returns the Doc Tender migrations (800-899, 2000-2049, and 2600-2609).
+// They run after the core migrations in internal/db and the files migrations (600-699).
 func Migrations() ([]db.Migration, error) { return db.LoadFS(migrationFS) }
 
 // Migrate applies the Doc Tender migrations to plain, a connection without a
@@ -353,11 +353,12 @@ func (s *Service) logCall(ctx context.Context, task string, resp Response, fallb
 		return err
 	}
 	cost := prices.costCents(resp.Model, resp.PromptTokens, resp.CompletionTokens)
+	pricing := prices.kind(resp.Model)
 	userID, moduleID := aiLogActor(ctx)
 	_, err = s.d.Pool.ExecContext(ctx, db.Rebind(`INSERT INTO ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens,
-cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.d.Dialect),
+cost_cents, pricing, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.d.Dialect),
 		id, at, at, string(s.d.System.UserID), task, resp.Provider, resp.Model, resp.PromptTokens, resp.CompletionTokens,
-		cost, fell, fallback.Provider, fallback.Model, userID, moduleID, nullID(matterID), nullID(fileID))
+		cost, pricing, fell, fallback.Provider, fallback.Model, userID, moduleID, nullID(matterID), nullID(fileID))
 	if err != nil {
 		return err
 	}
