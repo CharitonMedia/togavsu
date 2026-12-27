@@ -633,9 +633,9 @@ func TestPGPasu09IntegratedFreshMindWalkCheckpointsAndReviewGate(t *testing.T) {
 	botRunID := str(t, botRun, "id")
 	pasuBotWaitState(t, d.staff, botRunID, "failed")
 
-	// Resume on approved pasu-walk-b: reads untrusted-delimited ICM and pauses for human approval before writing.
+	// Retry on approved pasu-walk-b: reads untrusted-delimited ICM and pauses for human approval before writing.
 	failBotModelA.Store(false)
-	d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/runs/"+botRunID+"/resume", map[string]any{
+	d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/runs/"+botRunID+"/retry", map[string]any{
 		"connection_id": conn.ID, "connection_revision": 1, "model": "pasu-walk-b",
 	})
 	botWaiting := pasuBotWaitState(t, d.staff, botRunID, "awaiting_approval")

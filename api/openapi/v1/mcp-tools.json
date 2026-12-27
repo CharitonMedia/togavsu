@@ -14692,6 +14692,46 @@
       }
     },
     {
+      "name": "resumePasuAssistantStage",
+      "method": "POST",
+      "path": "/api/v1/pasu/assistant/stages/{stage_id}/resume",
+      "features": [
+        "pasu-assistant"
+      ],
+      "scopes": [
+        "pasu_assistant:write",
+        "pasu_assistant:read",
+        "pasu_tasks:read",
+        "pasu_tasks:write",
+        "files:read",
+        "files:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
       "name": "reviewPasuAssistantStage",
       "method": "POST",
       "path": "/api/v1/pasu/assistant/stages/{stage_id}/review",
@@ -26259,6 +26299,41 @@
       "name": "resumePasuBotRun",
       "method": "POST",
       "path": "/api/v1/pasu/bots/runs/{run_id}/resume",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "retryPasuBotRun",
+      "method": "POST",
+      "path": "/api/v1/pasu/bots/runs/{run_id}/retry",
       "features": [
         "pasu-bots"
       ],
