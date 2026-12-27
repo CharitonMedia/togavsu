@@ -36,7 +36,8 @@ type signoffScreen struct {
 	// CurrentChanged is set when this live signed version's frozen figures or
 	// matches no longer agree with the current worksheet.
 	CurrentChanged bool
-	// RawDifference is the stored statement balance less the stored ledger total.
+	// RawDifference is the statement balance less the ledger total. Signed and
+	// reopened versions take both figures from the frozen signed snapshot.
 	RawDifference int64
 	// AdjustedDifference is the adjusted bank balance less the trust ledger, from
 	// the frozen signed worksheet or the current draft worksheet.
@@ -132,8 +133,7 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sv := &signoffScreen{Recon: rec, AccountLabel: a.Bank + " " + accountLabel(a), Key: v.Bank.Key,
-		CanSign: h.Svc.CanSign(ctx, p), CanReopen: h.Svc.allowReopen(ctx, p) == nil,
-		RawDifference: rawDifference(rec.StatementBalanceCents, rec.LedgerTotalCents)}
+		CanSign: h.Svc.CanSign(ctx, p), CanReopen: h.Svc.allowReopen(ctx, p) == nil}
 	live := map[domain.ID]bool{}
 	for _, row := range liveSignoffs(rows) {
 		live[row.ID] = true
@@ -155,6 +155,10 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 			sv.Live = &sv.Versions[len(sv.Versions)-1]
 		}
 	}
+	if sv.Signoff != nil {
+		sv.Recon = signedDisplayRecon(rec, sv.Signoff.Worksheet)
+	}
+	sv.RawDifference = rawDifference(sv.Recon.StatementBalanceCents, sv.Recon.LedgerTotalCents)
 	q := url.Values{"end": {rec.StatementOn}}
 	if sv.Signoff == nil {
 		imported, err := h.Svc.importedStatementBalance(ctx, rec.TrustAccountID, rec.StatementOn)

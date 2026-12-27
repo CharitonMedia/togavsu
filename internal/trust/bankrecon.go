@@ -826,6 +826,20 @@ func rawDifference(statement, ledger int64) int64 {
 	return statement - ledger
 }
 
+// signedDisplayRecon copies a stored reconciliation and, for a signed or reopened
+// version, replaces the summary figures with the frozen worksheet. Drafts keep
+// the stored row. The stored row itself is never rewritten.
+func signedDisplayRecon(rec Reconciliation, ws Worksheet) Reconciliation {
+	if ws.StatementBalanceCents != nil {
+		rec.StatementBalanceCents = *ws.StatementBalanceCents
+	}
+	rec.LedgerTotalCents = ws.BookCents
+	rec.ClientBalancesSumCents = ws.ClientsCents
+	rec.StatementDifferenceCents = rawDifference(rec.StatementBalanceCents, rec.LedgerTotalCents)
+	rec.ClientSumDifferenceCents = rec.LedgerTotalCents - rec.ClientBalancesSumCents
+	return rec
+}
+
 func containsID(ids []domain.ID, id domain.ID) bool {
 	for _, x := range ids {
 		if x == id {

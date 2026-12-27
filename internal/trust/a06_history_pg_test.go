@@ -419,3 +419,220 @@ func TestPGA06HistoryLabelsDifferencesAndVersions(t *testing.T) {
 		t.Fatalf("version 1 page after re-sign %d %s", code, page)
 	}
 }
+
+func a06Fact(page, label string) string {
+	m := regexp.MustCompile(`<dt>` + regexp.QuoteMeta(label) + `</dt><dd[^>]*>([^<]*)</dd>`).FindStringSubmatch(page)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+func a06HistoryCells(page, recID string) []string {
+	needle := `href="/trust/reconciliations/` + recID + `"`
+	for _, row := range regexp.MustCompile(`(?s)<tr>.*?</tr>`).FindAllString(page, -1) {
+		if !strings.Contains(row, needle) {
+			continue
+		}
+		var cells []string
+		for _, cell := range regexp.MustCompile(`<td class="num[^"]*">([^<]*)</td>`).FindAllStringSubmatch(row, -1) {
+			cells = append(cells, cell[1])
+		}
+		return cells
+	}
+	return nil
+}
+
+func a06CSVRow(t *testing.T, rows []map[string]string, recID string) map[string]string {
+	t.Helper()
+	for _, row := range rows {
+		if row["reconciliation_id"] == recID {
+			return row
+		}
+	}
+	t.Fatalf("history CSV has no row for %s: %+v", recID, rows)
+	return nil
+}
+
+func a06SummaryValue(t *testing.T, raw []byte, item string) string {
+	t.Helper()
+	rows, err := csv.NewReader(strings.NewReader(string(raw))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if len(row) >= 2 && row[0] == item {
+			return row[1]
+		}
+	}
+	t.Fatalf("summary CSV has no %q: %s", item, raw)
+	return ""
+}
+
+func a06WantSignedFigures(t *testing.T, where, statement, ledger, raw, adjusted string) {
+	t.Helper()
+	if statement != "1250.25" || ledger != "1000.15" || raw != "250.10" || adjusted != "0.00" {
+		t.Fatalf("%s figures statement=%s ledger=%s raw=%s adjusted=%s", where, statement, ledger, raw, adjusted)
+	}
+}
+
+func a06AssertSignedSurfaces(t *testing.T, e *env, attorney caller, recID domain.ID) {
+	t.Helper()
+	code, page, _ := attorney.do("GET", "/trust/reconciliations/"+string(recID), nil)
+	detail := string(page)
+	if code != http.StatusOK {
+		t.Fatalf("signed detail %d %s", code, page)
+	}
+	a06WantSignedFigures(t, "signed detail", a06Fact(detail, "Statement balance"), a06Fact(detail, "Trust ledger total"),
+		a06Fact(detail, "Raw difference"), a06Fact(detail, "Adjusted difference"))
+
+	code, page, _ = attorney.do("GET", "/trust/reconciliation", nil)
+	if code != http.StatusOK {
+		t.Fatalf("history %d %s", code, page)
+	}
+	cells := a06HistoryCells(string(page), string(recID))
+	if len(cells) < 5 {
+		t.Fatalf("history row for %s: %v\n%s", recID, cells, page)
+	}
+	a06WantSignedFigures(t, "history table", cells[0], cells[1], cells[3], cells[4])
+
+	row := a06CSVRow(t, a06HistoryCSV(t, e), string(recID))
+	a06WantSignedFigures(t, "history CSV", row["statement_balance"], row["ledger_total"], row["raw_difference"], row["adjusted_difference"])
+	if row["statement_difference"] != "250.10" {
+		t.Fatalf("history CSV statement_difference %s", row["statement_difference"])
+	}
+
+	summary, _, err := e.svc.ReportCSV(e.ctx, e.accountant, recID, SectionSummary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a06WantSignedFigures(t, "signed summary CSV", a06SummaryValue(t, summary, "Statement balance"),
+		a06SummaryValue(t, summary, "Trust ledger balance"), a06SummaryValue(t, summary, "Raw difference"),
+		a06SummaryValue(t, summary, "Adjusted difference"))
+}
+
+// A draft saved before an outstanding check is posted keeps its stored totals.
+// After sign-off, every signed surface reads the frozen snapshot, including after
+// reopen and signing version 2.
+func TestPGA06SignedFiguresFollowFrozenSnapshotWhenDraftPredatesCheck(t *testing.T) {
+	e := newEnv(t)
+	a06Freeze(e)
+	e.withReports()
+	if _, err := e.reg.Set(e.ctx, "trust.recon_allow_unbalanced_signoff", "false", e.admin); err != nil {
+		t.Fatal(err)
+	}
+	dep := e.dated(e.staff, TypeDeposit, a06DepositCents, a06DepositOn, "ach", "")
+	imported := a06Import(t, e, "a06-draft-first.ofx", "1250.25",
+		ofxLine{"A06-IN", a06DepositOn, "1250.25", "Synthetic deposit", ""},
+	)
+	if imported.AutoMatched != 1 {
+		t.Fatalf("automatic matches %d, want 1", imported.AutoMatched)
+	}
+	if dep.ID.IsZero() {
+		t.Fatal("deposit was not stored")
+	}
+
+	rec := e.reconcile(e.attorney, a06End, a06DepositCents)
+	if rec.StatementBalanceCents != a06DepositCents || rec.LedgerTotalCents != a06DepositCents || rec.StatementDifferenceCents != 0 {
+		t.Fatalf("draft saved before the outstanding check %+v", rec)
+	}
+
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+	code, page, _ := attorney.do("GET", "/trust/reconciliations/"+string(rec.ID), nil)
+	draftPage := string(page)
+	if code != http.StatusOK || a06Fact(draftPage, "Trust ledger total") != "1250.25" || a06Fact(draftPage, "Raw difference") != "0.00" ||
+		!strings.Contains(draftPage, "Draft") {
+		t.Fatalf("unsigned draft still reads the saved row %d %s", code, page)
+	}
+
+	wdIn := e.in(TypeWithdrawal, a06OutstandingCents)
+	wdIn.Description, wdIn.EffectiveOn, wdIn.CheckNumber = "Synthetic outstanding check", a06WithdrawalOn, "1001"
+	wd := e.post(e.attorney, wdIn).Entry
+	if wd.ID.IsZero() {
+		t.Fatal("outstanding check was not stored")
+	}
+
+	so, err := e.sign(e.attorney, rec.ID, "")
+	if err != nil || !so.Balanced || so.Worksheet.BookCents != a06OutstandingBook || so.Worksheet.StatementBalanceCents == nil ||
+		*so.Worksheet.StatementBalanceCents != a06DepositCents {
+		t.Fatalf("sign after later outstanding check %+v %v", so, err)
+	}
+	if d := adjustedDifference(so.Worksheet); d == nil || *d != 0 {
+		t.Fatalf("signed adjusted difference %+v", so.Worksheet)
+	}
+
+	var storedDiff, storedLedger, storedStatement int64
+	if err := e.db.QueryRowContext(e.ctx, `SELECT difference_cents, ledger_total_cents, statement_balance_cents FROM trust_reconciliations WHERE id = $1`, string(rec.ID)).
+		Scan(&storedDiff, &storedLedger, &storedStatement); err != nil {
+		t.Fatal(err)
+	}
+	if storedDiff != 0 || storedLedger != a06DepositCents || storedStatement != a06DepositCents {
+		t.Fatalf("signing rewrote the saved draft row: diff %d ledger %d statement %d", storedDiff, storedLedger, storedStatement)
+	}
+
+	a06AssertSignedSurfaces(t, e, attorney, rec.ID)
+
+	reopened, err := e.svc.ReopenReconciliation(e.ctx, e.admin, rec.ID, ReopenInput{Reason: "Synthetic A06 snapshot review"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a06AssertSignedSurfaces(t, e, attorney, rec.ID)
+
+	v2, err := e.sign(e.attorney, reopened.Reconciliation.ID, "")
+	if err != nil || v2.Version != 2 || !v2.Balanced || v2.Worksheet.BookCents != a06OutstandingBook {
+		t.Fatalf("sign version 2 %+v %v", v2, err)
+	}
+	a06AssertSignedSurfaces(t, e, attorney, rec.ID)
+	a06AssertSignedSurfaces(t, e, attorney, reopened.Reconciliation.ID)
+
+	if err := e.db.QueryRowContext(e.ctx, `SELECT difference_cents, ledger_total_cents, statement_balance_cents FROM trust_reconciliations WHERE id = $1`, string(rec.ID)).
+		Scan(&storedDiff, &storedLedger, &storedStatement); err != nil {
+		t.Fatal(err)
+	}
+	if storedDiff != 0 || storedLedger != a06DepositCents || storedStatement != a06DepositCents {
+		t.Fatalf("reopen or version 2 rewrote version 1's saved row: diff %d ledger %d statement %d", storedDiff, storedLedger, storedStatement)
+	}
+}
+
+// A reopened signed version headlines Version N, reopened, matching History.
+func TestPGA06ReopenedDetailHeadlinesVersionReopened(t *testing.T) {
+	e := newEnv(t)
+	a06Freeze(e)
+	e.withReports()
+	dep := e.dated(e.staff, TypeDeposit, a06DepositCents, a06DepositOn, "ach", "")
+	imported := a06Import(t, e, "a06-reopen-headline.ofx", "1250.25",
+		ofxLine{"A06-IN", a06DepositOn, "1250.25", "Synthetic deposit", ""},
+	)
+	if imported.AutoMatched != 1 || dep.ID.IsZero() {
+		t.Fatalf("fixtures auto=%d deposit=%s", imported.AutoMatched, dep.ID)
+	}
+	rec := e.reconcile(e.attorney, a06End, a06DepositCents)
+	so, err := e.sign(e.attorney, rec.ID, "")
+	if err != nil || so.Version != 1 {
+		t.Fatalf("sign %+v %v", so, err)
+	}
+
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+	code, page, _ := attorney.do("GET", "/trust/reconciliations/"+string(rec.ID), nil)
+	if code != http.StatusOK || !strings.Contains(string(page), "Signed, version 1") {
+		t.Fatalf("active signed headline %d %s", code, page)
+	}
+
+	if _, err := e.svc.ReopenReconciliation(e.ctx, e.admin, rec.ID, ReopenInput{Reason: "Synthetic A06 reopen headline"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	code, page, _ = attorney.do("GET", "/trust/reconciliation", nil)
+	if code != http.StatusOK || !strings.Contains(string(page), "Version 1, reopened") {
+		t.Fatalf("reopened history %d %s", code, page)
+	}
+	code, page, _ = attorney.do("GET", "/trust/reconciliations/"+string(rec.ID), nil)
+	text := string(page)
+	if code != http.StatusOK || !strings.Contains(text, "Version 1, reopened") {
+		t.Fatalf("reopened detail headline %d %s", code, page)
+	}
+	if strings.Contains(text, "Signed, version 1") {
+		t.Fatalf("reopened detail still headlines Signed, version 1: %s", page)
+	}
+}

@@ -114,6 +114,10 @@ func (s *Service) ReconciliationReport(ctx context.Context, who domain.Principal
 	if err != nil {
 		return Report{}, err
 	}
+	all, err = s.historyDisplayRecons(ctx, all)
+	if err != nil {
+		return Report{}, err
+	}
 	rep := Report{Report: "reconciliations", Columns: []string{"statement_on", "trust_account_id", "statement_balance", "ledger_total", "client_balances_sum", "statement_difference", "raw_difference", "adjusted_difference", "client_sum_difference", "reconciled_by", "reconciliation_id", "signoff"}, Rows: []map[string]string{}}
 	// The sign-off state (PRD batch 3 section 7.7), as the history screen shows it.
 	signed, err := s.signoffLabels(ctx, all)
@@ -135,6 +139,29 @@ func (s *Service) ReconciliationReport(ctx context.Context, who domain.Principal
 		})
 	}
 	return rep, nil
+}
+
+// historyDisplayRecons answers the figures history and its CSV show. Signed and
+// reopened versions use the frozen signed snapshot. Drafts keep the stored row.
+func (s *Service) historyDisplayRecons(ctx context.Context, recons []Reconciliation) ([]Reconciliation, error) {
+	signed, _, err := s.signoffByRecon(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Reconciliation, len(recons))
+	for i, rec := range recons {
+		out[i] = rec
+		row, ok := signed[rec.ID]
+		if !ok {
+			continue
+		}
+		var snap signoffSnapshot
+		if err := json.Unmarshal([]byte(row.Snapshot), &snap); err != nil {
+			return nil, err
+		}
+		out[i] = signedDisplayRecon(rec, snap.Worksheet)
+	}
+	return out, nil
 }
 
 // historyAdjustedDifferences answers each reconciliation's adjusted difference.

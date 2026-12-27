@@ -568,6 +568,11 @@ func (h *Handler) reconPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	recons, err = h.Svc.historyDisplayRecons(r.Context(), recons)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	for i := range recons {
 		v.Recons = append(v.Recons, recons[len(recons)-1-i])
 	}
