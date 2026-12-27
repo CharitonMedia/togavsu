@@ -36,6 +36,11 @@ type signoffScreen struct {
 	// CurrentChanged is set when this live signed version's frozen figures or
 	// matches no longer agree with the current worksheet.
 	CurrentChanged bool
+	// RawDifference is the stored statement balance less the stored ledger total.
+	RawDifference int64
+	// AdjustedDifference is the adjusted bank balance less the trust ledger, from
+	// the frozen signed worksheet or the current draft worksheet.
+	AdjustedDifference *int64
 	// WorksheetHref is the worksheet for this date. Signed records use a date-only
 	// link so the worksheet resolves the current balance when it is opened. An
 	// unsigned reconciliation may still carry its saved typed balance when no
@@ -127,7 +132,8 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sv := &signoffScreen{Recon: rec, AccountLabel: a.Bank + " " + accountLabel(a), Key: v.Bank.Key,
-		CanSign: h.Svc.CanSign(ctx, p), CanReopen: h.Svc.allowReopen(ctx, p) == nil}
+		CanSign: h.Svc.CanSign(ctx, p), CanReopen: h.Svc.allowReopen(ctx, p) == nil,
+		RawDifference: rawDifference(rec.StatementBalanceCents, rec.LedgerTotalCents)}
 	live := map[domain.ID]bool{}
 	for _, row := range liveSignoffs(rows) {
 		live[row.ID] = true
@@ -168,6 +174,7 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 			csvQ.Set("section", sec.key)
 			sv.Sections = append(sv.Sections, reportLink{Label: sec.label, Href: reconPath(id) + "/report?" + csvQ.Encode()})
 		}
+		sv.AdjustedDifference = adjustedDifference(sv.Signoff.Worksheet)
 		if !sv.Signoff.Reopened {
 			b, err := h.Svc.loadBook(ctx, rec.TrustAccountID)
 			if err != nil {
@@ -200,6 +207,7 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 		}
 		sv.Balanced = ws.Balanced
 		sv.UnmatchedBankLines = ws.UnmatchedBankLines
+		sv.AdjustedDifference = adjustedDifference(ws)
 		sv.UnbalancedAllowed, err = h.Svc.unbalancedAllowed(ctx)
 		if err != nil {
 			h.fail(w, r, err)

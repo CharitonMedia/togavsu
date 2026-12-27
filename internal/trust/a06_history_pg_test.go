@@ -1,0 +1,421 @@
+package trust
+
+import (
+	"encoding/base64"
+	"encoding/csv"
+	"net/http"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// A06: matched pairs keep their signed amounts on the screen and in CSV, history
+// labels raw and adjusted differences separately, and draft, signed and reopened
+// versions stay distinct without rewriting frozen totals.
+
+const (
+	a06DepositCents       int64 = 125025
+	a06WithdrawalCents    int64 = 25010
+	a06AutoCents          int64 = 30025
+	a06BookCents          int64 = 130040
+	a06OutstandingCents   int64 = 25010
+	a06RawWithOutstanding int64 = 25010
+	a06OutstandingBook    int64 = 100015
+	a06CentCents          int64 = 1
+	a06End                      = "2026-11-30"
+	a06DepositOn                = "2026-11-05"
+	a06WithdrawalOn             = "2026-11-12"
+	a06AutoOn                   = "2026-11-18"
+)
+
+func a06Freeze(e *env) {
+	at := time.Date(2026, 11, 20, 15, 0, 0, 0, time.UTC)
+	e.svc.now = func() time.Time { return at }
+}
+
+func a06Import(t *testing.T, e *env, name, balance string, lines ...ofxLine) ImportResult {
+	t.Helper()
+	res, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{
+		FileName: name, ContentBase64: base64.StdEncoding.EncodeToString(ofxFile(a06End, balance, lines...)),
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func a06LineByAmount(t *testing.T, e *env, cents int64) BankLine {
+	t.Helper()
+	lines, err := e.svc.BankLines(e.ctx, e.staff, e.account, BankLineFilter{Status: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range lines.Items {
+		if l.AmountCents == cents {
+			return l
+		}
+	}
+	t.Fatalf("no bank line for %d", cents)
+	return BankLine{}
+}
+
+func a06MatchByHand(t *testing.T, e *env, line BankLine, entry Entry) Match {
+	t.Helper()
+	m, err := e.svc.Match(e.ctx, e.staff, MatchInput{TrustAccountID: e.account, BankLineIDs: []domain.ID{line.ID}, LedgerIDs: []domain.ID{entry.ID}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func a06ReloadBookAmounts(t *testing.T, e *env) map[int64]Match {
+	t.Helper()
+	b, err := e.svc.loadBook(e.ctx, e.account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[int64]Match{}
+	for _, m := range b.groups {
+		out[m.AmountCents] = *m
+	}
+	return out
+}
+
+func a06MatchedAmountsOnPage(page string) []string {
+	matched := page
+	if i := strings.Index(page, `id="matched"`); i >= 0 {
+		matched = page[i:]
+		if j := strings.Index(matched, `id="imports"`); j >= 0 {
+			matched = matched[:j]
+		}
+	}
+	var amounts []string
+	for _, cell := range regexp.MustCompile(`<td class="num[^"]*">([^<]+)</td>`).FindAllStringSubmatch(matched, -1) {
+		amounts = append(amounts, cell[1])
+	}
+	return amounts
+}
+
+func a06CSVAmounts(t *testing.T, raw []byte) []string {
+	t.Helper()
+	rows, err := csv.NewReader(strings.NewReader(string(raw))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) < 2 {
+		t.Fatalf("match CSV has no data rows: %s", raw)
+	}
+	amountAt := -1
+	for i, col := range rows[0] {
+		if col == "Amount" {
+			amountAt = i
+		}
+	}
+	if amountAt < 0 {
+		t.Fatalf("match CSV has no Amount column: %s", raw)
+	}
+	var amounts []string
+	for _, row := range rows[1:] {
+		if amountAt < len(row) {
+			amounts = append(amounts, row[amountAt])
+		}
+	}
+	return amounts
+}
+
+func a06ContainsAll(got []string, want ...string) bool {
+	have := map[string]int{}
+	for _, v := range got {
+		have[v]++
+	}
+	for _, v := range want {
+		if have[v] == 0 {
+			return false
+		}
+		have[v]--
+	}
+	return true
+}
+
+func a06HistoryCSV(t *testing.T, e *env) []map[string]string {
+	t.Helper()
+	rep, err := e.svc.ReconciliationReport(e.ctx, e.accountant, e.account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep.Rows
+}
+
+// Manual matches of +$1,250.25 and −$250.10 and an automatic match of $300.25 keep
+// those signed amounts on the bank-lines screen and in the signed CSV after reload.
+func TestPGA06MatchedAmountsStaySignedOnScreenAndCSV(t *testing.T) {
+	e := newEnv(t)
+	a06Freeze(e)
+	e.withReports()
+	auto := e.dated(e.staff, TypeDeposit, a06AutoCents, a06AutoOn, "ach", "")
+	imported := a06Import(t, e, "a06.ofx", "1300.40",
+		ofxLine{"A06-IN", a06DepositOn, "1250.25", "Synthetic deposit", ""},
+		ofxLine{"A06-OUT", a06WithdrawalOn, "-250.10", "Synthetic withdrawal", "1001"},
+		ofxLine{"A06-AUTO", a06AutoOn, "300.25", "Synthetic automatic deposit", ""},
+	)
+	if imported.AutoMatched != 1 {
+		t.Fatalf("automatic matches %d, want 1", imported.AutoMatched)
+	}
+	dep := e.dated(e.staff, TypeDeposit, a06DepositCents, a06DepositOn, "ach", "")
+	wdIn := e.in(TypeWithdrawal, a06WithdrawalCents)
+	wdIn.Description, wdIn.EffectiveOn, wdIn.CheckNumber = "Synthetic withdrawal", a06WithdrawalOn, "1001"
+	wd := e.post(e.attorney, wdIn).Entry
+	inLine := a06LineByAmount(t, e, a06DepositCents)
+	outLine := a06LineByAmount(t, e, -a06WithdrawalCents)
+	manualIn := a06MatchByHand(t, e, inLine, dep)
+	manualOut := a06MatchByHand(t, e, outLine, wd)
+	if manualIn.AmountCents != a06DepositCents || manualOut.AmountCents != -a06WithdrawalCents {
+		t.Fatalf("manual match amounts %+v %+v", manualIn, manualOut)
+	}
+
+	reloaded := a06ReloadBookAmounts(t, e)
+	if _, ok := reloaded[a06DepositCents]; !ok {
+		t.Fatalf("reloaded book lost +1250.25 match amount: %+v", reloaded)
+	}
+	if _, ok := reloaded[-a06WithdrawalCents]; !ok {
+		t.Fatalf("reloaded book lost -250.10 match amount: %+v", reloaded)
+	}
+	if _, ok := reloaded[a06AutoCents]; !ok {
+		t.Fatalf("reloaded book lost 300.25 match amount: %+v", reloaded)
+	}
+	if _, zero := reloaded[0]; zero {
+		t.Fatalf("reloaded matched pairs displayed zero: %+v", reloaded)
+	}
+
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+	code, page, _ := attorney.do("GET", "/trust/bank/"+string(e.account), nil)
+	if code != http.StatusOK {
+		t.Fatalf("bank lines %d %s", code, page)
+	}
+	screen := a06MatchedAmountsOnPage(string(page))
+	if !a06ContainsAll(screen, "1250.25", "-250.10", "300.25") {
+		t.Fatalf("matched screen amounts %v, page %s", screen, page)
+	}
+	if a06ContainsAll(screen, "0.00") {
+		t.Fatalf("matched screen still shows a zero amount: %v", screen)
+	}
+
+	ws, err := e.svc.Worksheet(e.ctx, e.attorney, e.account, a06End, nil)
+	if err != nil || !ws.Balanced || ws.BookCents != a06BookCents {
+		t.Fatalf("matched worksheet %+v %v", ws, err)
+	}
+	rec := e.reconcile(e.attorney, a06End, a06BookCents)
+	so, err := e.sign(e.attorney, rec.ID, "")
+	if err != nil || !so.Balanced {
+		t.Fatalf("sign %+v %v", so, err)
+	}
+	if len(so.MatchGroups) != 3 {
+		t.Fatalf("signed match groups %+v", so.MatchGroups)
+	}
+	for _, g := range so.MatchGroups {
+		if g.AmountCents == 0 {
+			t.Fatalf("signed match group stored a zero amount: %+v", g)
+		}
+	}
+
+	code, page, _ = attorney.do("GET", "/trust/bank/"+string(e.account), nil)
+	if code != http.StatusOK {
+		t.Fatalf("bank lines after sign %d %s", code, page)
+	}
+	screen = a06MatchedAmountsOnPage(string(page))
+	if !a06ContainsAll(screen, "1250.25", "-250.10", "300.25") {
+		t.Fatalf("matched screen after reload %v", screen)
+	}
+
+	csvBody, _, err := e.svc.ReportCSV(e.ctx, e.accountant, rec.ID, SectionMatches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csvAmounts := a06CSVAmounts(t, csvBody)
+	if !a06ContainsAll(csvAmounts, "1250.25", "-250.10", "300.25") {
+		t.Fatalf("match CSV amounts %v\n%s", csvAmounts, csvBody)
+	}
+	if a06ContainsAll(csvAmounts, "0.00") {
+		t.Fatalf("match CSV still shows a zero amount: %v\n%s", csvAmounts, csvBody)
+	}
+	code, httpCSV, _ := attorney.do("GET", "/trust/reconciliations/"+string(rec.ID)+"/report?format=csv&section=match_groups", nil)
+	if code != http.StatusOK || !a06ContainsAll(a06CSVAmounts(t, httpCSV), "1250.25", "-250.10", "300.25") {
+		t.Fatalf("HTTP match CSV %d %s", code, httpCSV)
+	}
+
+	var storedIn, storedOut, storedAuto int64
+	if err := e.db.QueryRowContext(e.ctx, `SELECT amount_cents FROM bank_statement_lines WHERE id = $1`, string(inLine.ID)).Scan(&storedIn); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.QueryRowContext(e.ctx, `SELECT amount_cents FROM bank_statement_lines WHERE id = $1`, string(outLine.ID)).Scan(&storedOut); err != nil {
+		t.Fatal(err)
+	}
+	autoLine := a06LineByAmount(t, e, a06AutoCents)
+	if err := e.db.QueryRowContext(e.ctx, `SELECT amount_cents FROM bank_statement_lines WHERE id = $1`, string(autoLine.ID)).Scan(&storedAuto); err != nil {
+		t.Fatal(err)
+	}
+	if storedIn != a06DepositCents || storedOut != -a06WithdrawalCents || storedAuto != a06AutoCents {
+		t.Fatalf("persisted bank amounts %d %d %d", storedIn, storedOut, storedAuto)
+	}
+	if auto.ID.IsZero() {
+		t.Fatal("automatic deposit was not stored")
+	}
+}
+
+// History, the worksheet and the signed report label raw and adjusted differences
+// separately. Frozen signed totals stay put across reopen and re-sign. A one-cent
+// unresolved difference remains visible and unsigned.
+func TestPGA06HistoryLabelsDifferencesAndVersions(t *testing.T) {
+	e := newEnv(t)
+	a06Freeze(e)
+	e.withReports()
+	if _, err := e.reg.Set(e.ctx, "trust.recon_allow_unbalanced_signoff", "false", e.admin); err != nil {
+		t.Fatal(err)
+	}
+	dep := e.dated(e.staff, TypeDeposit, a06DepositCents, a06DepositOn, "ach", "")
+	wdIn := e.in(TypeWithdrawal, a06OutstandingCents)
+	wdIn.Description, wdIn.EffectiveOn, wdIn.CheckNumber = "Synthetic outstanding check", a06WithdrawalOn, "1001"
+	wd := e.post(e.attorney, wdIn).Entry
+	imported := a06Import(t, e, "a06-outstanding.ofx", "1250.25",
+		ofxLine{"A06-IN", a06DepositOn, "1250.25", "Synthetic deposit", ""},
+	)
+	if imported.AutoMatched != 1 {
+		t.Fatalf("automatic matches %d, want 1", imported.AutoMatched)
+	}
+	if dep.ID.IsZero() || wd.ID.IsZero() {
+		t.Fatal("ledger fixtures were not stored")
+	}
+
+	ws, err := e.svc.Worksheet(e.ctx, e.attorney, e.account, a06End, nil)
+	if err != nil || !ws.Balanced || *ws.StatementBalanceCents != a06DepositCents || ws.BookCents != a06OutstandingBook ||
+		ws.OutstandingOutCents != a06OutstandingCents || *ws.AdjustedBankCents != ws.BookCents {
+		t.Fatalf("outstanding worksheet %+v %v", ws, err)
+	}
+
+	rec := e.reconcile(e.attorney, a06End, a06DepositCents)
+	if rec.StatementDifferenceCents != a06RawWithOutstanding || rec.LedgerTotalCents != a06OutstandingBook {
+		t.Fatalf("stored raw figures %+v", rec)
+	}
+
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+	admin := e.as(t, srv, "admin")
+	code, page, _ := attorney.do("GET", "/trust/bank/"+string(e.account)+"/worksheet?end="+a06End, nil)
+	text := string(page)
+	if code != http.StatusOK || !strings.Contains(text, "Raw difference") || !strings.Contains(text, "Adjusted difference") ||
+		!strings.Contains(text, "250.10") || !strings.Contains(text, "0.00") {
+		t.Fatalf("worksheet labels %d %s", code, page)
+	}
+
+	code, page, _ = attorney.do("GET", "/trust/reconciliation", nil)
+	hist := string(page)
+	if code != http.StatusOK || !strings.Contains(hist, "Raw difference") || !strings.Contains(hist, "Adjusted difference") ||
+		!strings.Contains(hist, "Draft") || !strings.Contains(hist, "250.10") {
+		t.Fatalf("draft history %d %s", code, page)
+	}
+	rows := a06HistoryCSV(t, e)
+	if len(rows) != 1 || rows[0]["statement_difference"] != "250.10" || rows[0]["adjusted_difference"] != "0.00" || rows[0]["signoff"] != "Draft" {
+		t.Fatalf("draft history CSV %+v", rows)
+	}
+
+	so, err := e.sign(e.attorney, rec.ID, "")
+	if err != nil || !so.Balanced || so.Worksheet.BookCents != rec.LedgerTotalCents {
+		t.Fatalf("sign outstanding %+v %v", so, err)
+	}
+	frozenBook := so.Worksheet.BookCents
+	frozenAdj := *so.Worksheet.AdjustedBankCents
+	code, page, _ = attorney.do("GET", "/trust/reconciliation", nil)
+	hist = string(page)
+	if code != http.StatusOK || !strings.Contains(hist, "Signed, version 1") || !strings.Contains(hist, "Raw difference") ||
+		!strings.Contains(hist, "Adjusted difference") {
+		t.Fatalf("signed history %d %s", code, page)
+	}
+	code, page, _ = attorney.do("GET", "/trust/reconciliations/"+string(rec.ID), nil)
+	signedPage := string(page)
+	if code != http.StatusOK || !strings.Contains(signedPage, "Raw difference") || !strings.Contains(signedPage, "Adjusted difference") ||
+		!strings.Contains(signedPage, "250.10") || !strings.Contains(signedPage, "Signed, version 1") {
+		t.Fatalf("signed page labels %d %s", code, page)
+	}
+	summary, _, err := e.svc.ReportCSV(e.ctx, e.accountant, rec.ID, SectionSummary)
+	if err != nil || !strings.Contains(string(summary), "Raw difference") || !strings.Contains(string(summary), "Adjusted difference") ||
+		!strings.Contains(string(summary), "250.10") {
+		t.Fatalf("summary CSV %v\n%s", err, summary)
+	}
+
+	reopened, err := e.svc.ReopenReconciliation(e.ctx, e.admin, rec.ID, ReopenInput{Reason: "Synthetic A06 review"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := e.svc.ReconciliationSignoff(e.ctx, e.accountant, rec.ID)
+	if err != nil || !kept.Reopened || kept.Worksheet.BookCents != frozenBook || *kept.Worksheet.AdjustedBankCents != frozenAdj ||
+		kept.Worksheet.StatementBalanceCents == nil || *kept.Worksheet.StatementBalanceCents != a06DepositCents {
+		t.Fatalf("reopened version 1 lost frozen totals %+v %v", kept, err)
+	}
+	var storedDiff, storedLedger, storedStatement int64
+	if err := e.db.QueryRowContext(e.ctx, `SELECT difference_cents, ledger_total_cents, statement_balance_cents FROM trust_reconciliations WHERE id = $1`, string(rec.ID)).
+		Scan(&storedDiff, &storedLedger, &storedStatement); err != nil {
+		t.Fatal(err)
+	}
+	if storedDiff != a06RawWithOutstanding || storedLedger != rec.LedgerTotalCents || storedStatement != a06DepositCents {
+		t.Fatalf("historical recon row changed: diff %d ledger %d statement %d", storedDiff, storedLedger, storedStatement)
+	}
+
+	code, page, _ = attorney.do("GET", "/trust/reconciliation", nil)
+	hist = string(page)
+	if code != http.StatusOK || !strings.Contains(hist, "Version 1, reopened") || !strings.Contains(hist, "Draft") {
+		t.Fatalf("reopened history %d %s", code, page)
+	}
+
+	centBalance := a06DepositCents + a06CentCents
+	live, err := e.svc.Worksheet(e.ctx, e.attorney, e.account, a06End, &centBalance)
+	if err != nil || live.Balanced || live.BookCents != frozenBook || live.AdjustedBankCents == nil ||
+		*live.AdjustedBankCents-live.BookCents != a06CentCents {
+		t.Fatalf("one-cent worksheet %+v %v", live, err)
+	}
+	if _, err := e.svc.SignWorksheet(e.ctx, e.attorney, SignWorksheetInput{TrustAccountID: e.account, EndOn: a06End, StatementBalanceCents: &centBalance}, ""); apiCode(err) != "conflict" {
+		t.Fatalf("one-cent sign-off %v", err)
+	}
+	if _, err := e.svc.ReconciliationSignoff(e.ctx, e.attorney, reopened.Reconciliation.ID); apiCode(err) != "not_found" {
+		t.Fatalf("one-cent version became signed: %v", err)
+	}
+
+	code, page, _ = attorney.do("GET", "/trust/reconciliations/"+string(reopened.Reconciliation.ID), nil)
+	draftPage := string(page)
+	if code != http.StatusOK || !strings.Contains(draftPage, "Draft") {
+		t.Fatalf("one-cent draft page %d %s", code, page)
+	}
+	code, page, _ = attorney.do("GET", "/trust/bank/"+string(e.account)+"/worksheet?end="+a06End+"&statement_balance=1250.26", nil)
+	wsPage := string(page)
+	if code != http.StatusOK || strings.Contains(wsPage, "<strong>Balanced.</strong>") || !strings.Contains(wsPage, "0.01") ||
+		!strings.Contains(wsPage, "Raw difference") || !strings.Contains(wsPage, "Adjusted difference") {
+		t.Fatalf("one-cent worksheet page %d %s", code, page)
+	}
+	code, page, _ = attorney.do("GET", "/trust/reconciliation", nil)
+	hist = string(page)
+	if code != http.StatusOK || !strings.Contains(hist, "Draft") || !strings.Contains(hist, "Version 1, reopened") ||
+		strings.Contains(hist, "Signed, version 2") {
+		t.Fatalf("one-cent history %d %s", code, page)
+	}
+
+	v2, err := e.sign(e.attorney, reopened.Reconciliation.ID, "")
+	if err != nil || v2.Version != 2 || !v2.Balanced || v2.Worksheet.BookCents != frozenBook {
+		t.Fatalf("re-sign %+v %v", v2, err)
+	}
+	first, err := e.svc.ReconciliationSignoff(e.ctx, e.accountant, rec.ID)
+	if err != nil || first.Worksheet.BookCents != frozenBook || *first.Worksheet.AdjustedBankCents != frozenAdj || !first.Reopened {
+		t.Fatalf("version 1 after re-sign %+v %v", first, err)
+	}
+	code, page, _ = attorney.do("GET", "/trust/reconciliation", nil)
+	hist = string(page)
+	if code != http.StatusOK || !strings.Contains(hist, "Signed, version 2") || !strings.Contains(hist, "Version 1, reopened") {
+		t.Fatalf("re-signed history %d %s", code, page)
+	}
+	code, page, _ = admin.do("GET", "/trust/reconciliations/"+string(rec.ID), nil)
+	if code != http.StatusOK || !strings.Contains(string(page), "1250.25") || !strings.Contains(string(page), "Reopened") {
+		t.Fatalf("version 1 page after re-sign %d %s", code, page)
+	}
+}

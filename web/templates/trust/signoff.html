@@ -8,7 +8,8 @@
   <dt>Statement balance</dt><dd>{{money $s.Recon.StatementBalanceCents}}</dd>
   <dt>Trust ledger total</dt><dd>{{money $s.Recon.LedgerTotalCents}}</dd>
   <dt>Sum of client balances</dt><dd>{{money $s.Recon.ClientBalancesSumCents}}</dd>
-  <dt>Statement difference</dt><dd class="{{if ne $s.Recon.StatementDifferenceCents 0}}debit{{end}}">{{money $s.Recon.StatementDifferenceCents}}</dd>
+  <dt>Raw difference</dt><dd class="{{if ne $s.RawDifference 0}}debit{{end}}">{{money $s.RawDifference}}</dd>
+  <dt>Adjusted difference</dt><dd class="{{if and $s.AdjustedDifference (ne (derefc $s.AdjustedDifference) 0)}}debit{{end}}">{{if $s.AdjustedDifference}}{{money (derefc $s.AdjustedDifference)}}{{end}}</dd>
   <dt>Saved</dt><dd>{{date $s.Recon.CreatedAt $.Zone}}</dd>
 </dl>
 {{end}}
@@ -29,7 +30,7 @@
 </dl>
 {{if .Reopened}}<p><strong>Reopened</strong> by {{.ReopenedByName}}. Reason: {{.ReopenReason}}{{with .NextReconciliationID}} <a href="/trust/reconciliations/{{deref .}}">Open the new version</a>.{{end}}</p>{{end}}
 {{else}}
-<p><strong>Not signed</strong></p>
+<p><strong>Draft</strong></p>
 {{if $s.Live}}<p>Version {{$s.Live.Version}} for this date is signed. <a href="/trust/reconciliations/{{$s.Live.ReconciliationID}}">Open it</a>.</p>
 {{else if not $s.CanSign}}<p class="hint">Your role can't sign trust reconciliations. An admin sets who can sign on the Trust tab of the Administrative page.</p>
 {{else if $s.UnmatchedBankLines}}<p class="hint">This reconciliation still has an imported bank line that isn't matched. Match each imported bank line or create its ledger entry, then sign. An unmatched imported line is not an outstanding book item.</p>

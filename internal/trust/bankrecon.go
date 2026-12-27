@@ -698,6 +698,7 @@ func (s *Service) loadBook(ctx context.Context, account domain.ID) (*book, error
 	}
 	for _, m := range all {
 		if !m.Unmatched {
+			fillMatchAmountFromBook(b, m)
 			b.groups[m.ID] = m
 		}
 	}
@@ -788,6 +789,41 @@ func (s *Service) fillMatchAmounts(ctx context.Context, ms ...*Match) error {
 		m.AmountCents = total
 	}
 	return nil
+}
+
+// fillMatchAmountFromBook sets a match group's signed amount from the lines and
+// entries already loaded for the account. Bank-line totals keep their signs, so a
+// withdrawal stays negative and a matched pair is never shown as zero.
+func fillMatchAmountFromBook(b *book, m *Match) {
+	var total int64
+	for _, id := range m.BankLineIDs {
+		if l, ok := b.line(id); ok {
+			total += l.AmountCents
+		}
+	}
+	if len(m.BankLineIDs) == 0 {
+		for _, id := range m.LedgerIDs {
+			if e, ok := b.entry(id); ok && positive(int64(e.Signed)) {
+				total += int64(e.Signed)
+			}
+		}
+	}
+	m.AmountCents = total
+}
+
+// adjustedDifference is the adjusted bank balance less the trust ledger, or nil
+// when the worksheet has no statement balance to adjust.
+func adjustedDifference(ws Worksheet) *int64 {
+	if ws.AdjustedBankCents == nil {
+		return nil
+	}
+	v := *ws.AdjustedBankCents - ws.BookCents
+	return &v
+}
+
+// rawDifference is the statement balance less the trust ledger.
+func rawDifference(statement, ledger int64) int64 {
+	return statement - ledger
 }
 
 func containsID(ids []domain.ID, id domain.ID) bool {

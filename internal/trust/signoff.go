@@ -824,7 +824,7 @@ func (s *Service) signoffLabels(ctx context.Context, recons []Reconciliation) (m
 		case ok:
 			out[rec.ID] = fmt.Sprintf("Signed, version %d", row.Version)
 		default:
-			out[rec.ID] = "Not signed"
+			out[rec.ID] = "Draft"
 		}
 	}
 	return out, nil

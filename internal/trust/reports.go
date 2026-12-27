@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"sort"
 	"strconv"
 	"time"
@@ -113,9 +114,13 @@ func (s *Service) ReconciliationReport(ctx context.Context, who domain.Principal
 	if err != nil {
 		return Report{}, err
 	}
-	rep := Report{Report: "reconciliations", Columns: []string{"statement_on", "trust_account_id", "statement_balance", "ledger_total", "client_balances_sum", "statement_difference", "client_sum_difference", "reconciled_by", "reconciliation_id", "signoff"}, Rows: []map[string]string{}}
+	rep := Report{Report: "reconciliations", Columns: []string{"statement_on", "trust_account_id", "statement_balance", "ledger_total", "client_balances_sum", "statement_difference", "raw_difference", "adjusted_difference", "client_sum_difference", "reconciled_by", "reconciliation_id", "signoff"}, Rows: []map[string]string{}}
 	// The sign-off state (PRD batch 3 section 7.7), as the history screen shows it.
 	signed, err := s.signoffLabels(ctx, all)
+	if err != nil {
+		return Report{}, err
+	}
+	adjusted, err := s.historyAdjustedDifferences(ctx, all)
 	if err != nil {
 		return Report{}, err
 	}
@@ -124,11 +129,53 @@ func (s *Service) ReconciliationReport(ctx context.Context, who domain.Principal
 			"statement_on": r.StatementOn, "trust_account_id": string(r.TrustAccountID),
 			"statement_balance": domain.Cents(r.StatementBalanceCents).String(), "ledger_total": domain.Cents(r.LedgerTotalCents).String(),
 			"client_balances_sum": domain.Cents(r.ClientBalancesSumCents).String(), "statement_difference": domain.Cents(r.StatementDifferenceCents).String(),
+			"raw_difference": domain.Cents(r.StatementDifferenceCents).String(), "adjusted_difference": adjusted[r.ID],
 			"client_sum_difference": domain.Cents(r.ClientSumDifferenceCents).String(), "reconciled_by": string(r.CreatedBy), "reconciliation_id": string(r.ID),
 			"signoff": signed[r.ID],
 		})
 	}
 	return rep, nil
+}
+
+// historyAdjustedDifferences answers each reconciliation's adjusted difference.
+// Signed and reopened versions keep the frozen worksheet figure. Drafts use the
+// current worksheet for that statement date and stored statement balance.
+func (s *Service) historyAdjustedDifferences(ctx context.Context, recons []Reconciliation) (map[domain.ID]string, error) {
+	out := map[domain.ID]string{}
+	signed, _, err := s.signoffByRecon(ctx)
+	if err != nil {
+		return nil, err
+	}
+	books := map[domain.ID]*book{}
+	for _, rec := range recons {
+		if row, ok := signed[rec.ID]; ok {
+			var snap signoffSnapshot
+			if err := json.Unmarshal([]byte(row.Snapshot), &snap); err != nil {
+				return nil, err
+			}
+			if d := adjustedDifference(snap.Worksheet); d != nil {
+				out[rec.ID] = domain.Cents(*d).String()
+			}
+			continue
+		}
+		b := books[rec.TrustAccountID]
+		if b == nil {
+			b, err = s.loadBook(ctx, rec.TrustAccountID)
+			if err != nil {
+				return nil, err
+			}
+			books[rec.TrustAccountID] = b
+		}
+		bal := rec.StatementBalanceCents
+		ws, err := s.buildWorksheet(ctx, b, rec.StatementOn, &bal)
+		if err != nil {
+			return nil, err
+		}
+		if d := adjustedDifference(ws); d != nil {
+			out[rec.ID] = domain.Cents(*d).String()
+		}
+	}
+	return out, nil
 }
 
 // CSV renders the report rows in column order.
