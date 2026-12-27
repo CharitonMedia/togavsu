@@ -47,6 +47,9 @@ class Element {
     }
   }
   removeAttribute(name) { delete this.attrs[name]; }
+  remove() {
+    if (this.parentNode) this.parentNode.removeChild(this);
+  }
   addEventListener(type, fn) {
     (this.handlers[type] ||= []).push(fn);
   }
@@ -144,19 +147,25 @@ function chatDom() {
     shares: el("ul", { "data-chat-shares": "" }),
     filing: el("form", { "data-chat-filing": "", hidden: true }),
     filingDest: el("select", { "data-chat-filing-destination": "", value: "office" }),
-    filingMatter: el("option", { "data-chat-filing-matter": "", hidden: true }),
+    filingMatterMissing: el("p", { "data-chat-filing-matter-missing": "", hidden: true }),
     filingFolder: el("select", { "data-chat-filing-folder": "" }),
     folderField: el("label", { "data-chat-folder-field": "", hidden: true }),
+    filingSubmit: el("button", { "data-chat-filing-submit": "" }),
     newMatter: el("select", { "data-chat-new-matter": "" }),
     filingState: el("span", { "data-chat-filing-state": "" }),
     taskLink: el("details", { "data-chat-tasklink": "", hidden: true }),
     taskLinkForm: el("form", { "data-chat-tasklink-form": "" }),
+    taskSearch: el("input", { "data-chat-task-search": "" }),
+    taskId: el("input", { "data-chat-task-id": "" }),
+    taskResults: el("ul", { "data-chat-task-results": "" }),
     taskLinks: el("ul", { "data-chat-tasklinks": "" }),
     refresh: el("button", { "data-chat-refresh": "" }),
     create: el("button", { "data-chat-new": "" }),
     shareAdd: el("button", { "data-chat-share-add": "" }),
   };
-  nodes.taskLinkForm.appendChild(el("input", { name: "task_id" }));
+  nodes.filingDest.appendChild(el("option", { value: "office" }));
+  nodes.taskLinkForm.appendChild(nodes.taskSearch);
+  nodes.taskLinkForm.appendChild(nodes.taskId);
   const root = el("div", { "data-pasu-chat": "" });
   for (const node of Object.values(nodes)) root.appendChild(node);
   const document = {
@@ -229,6 +238,12 @@ async function boot(world) {
     if (url.startsWith("/api/v1/user-directory")) {
       return jsonResponse(200, { data: world.users || [], page: {} });
     }
+    if (url.includes("/task-candidates")) {
+      return jsonResponse(200, { cards: world.cards || [] });
+    }
+    if (url.startsWith("/api/v1/pasu/tasks/")) {
+      return jsonResponse(200, { id: url.split("/").pop(), title: "Board card" });
+    }
     if (listURL) {
       const rows = world.staleList ? capturedRows : world.list(url);
       const page = world.staleList ? capturedPage : (world.page || { next_cursor: null, next_before: null });
@@ -259,7 +274,8 @@ async function boot(world) {
   }
   const context = {
     document,
-    window: {},
+    window: { location: { search: "" } },
+    URLSearchParams,
     fetch,
     console,
     setTimeout,

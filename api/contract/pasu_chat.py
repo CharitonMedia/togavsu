@@ -166,6 +166,21 @@ def add_pasu_chat_routes(api) -> None:
             }, ["destination"]),
             response_schema=_obj({"created": {"type": "boolean"}, "filing": _FILING}, ["created", "filing"]),
             **{**write, "scopes": ["pasu_chat:write", "pasu_chat:read", "files:write"]})
+    api.add("get", "/api/v1/pasu/chat/conversations/{conversation_id}/task-candidates", operation_id="searchPasuChatTaskCandidates",
+            summary="Search authorized board cards for a conversation",
+            description="Owner only, and an API token also needs pasu_tasks:read. Returns only board cards the caller can already access. Search matches title, owner, creator, and matter or office context. Unauthorized cards never appear, including when a raw task id is supplied as the query.",
+            response_schema=_obj({"cards": {"type": "array", "items": _obj({
+                "id": _ID, "title": {"type": "string"}, "owner_id": _ID, "owner_name": {"type": "string"},
+                "matter_id": _ID, "matter_name": {"type": "string"},
+            }, ["id", "title", "owner_name", "matter_name"])}}, ["cards"]),
+            extra_parameters=[{
+                "in": "query", "name": "q", "required": False, "schema": {"type": "string", "maxLength": 250},
+                "description": "Search text matched against card title, owner, creator, and matter or office context.",
+            }, {
+                "in": "query", "name": "limit", "required": False, "schema": {"type": "integer", "minimum": 1, "maximum": 200},
+                "description": "Maximum cards to return.",
+            }],
+            **{**read, "scopes": ["pasu_chat:read", "pasu_tasks:read"]})
     api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/task-links", operation_id="linkPasuChatTask",
             summary="Link a board task to the conversation",
             description="Owner only, and an API token also needs pasu_tasks:read because linking reads and references board tasks. Only while the Kanban board module is enabled. The task must be one the caller can already access. Linking is optional; layout changes never alter conversation permissions.",

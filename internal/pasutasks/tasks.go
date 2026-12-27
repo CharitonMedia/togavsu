@@ -357,6 +357,62 @@ func (s *Service) List(ctx context.Context, p domain.Principal, f TaskQuery) (Pa
 	return out, nil
 }
 
+func escapeLike(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return s
+}
+
+// SearchCards returns authorized tasks whose title, owner, creator, or matter
+// context matches q. An empty q lists recent authorized cards. Inaccessible
+// matters never appear, even when the search text matches them.
+func (s *Service) SearchCards(ctx context.Context, p domain.Principal, q string, limit int) ([]Task, error) {
+	if err := authorize(p, taskRead); err != nil {
+		return nil, err
+	}
+	q, ok := clean(q, domain.PasuTaskTitleMaxChars)
+	if !ok {
+		return nil, domain.Invalid("q", "search text is too long")
+	}
+	limit, _, err := bounds(limit, "")
+	if err != nil {
+		return nil, err
+	}
+	pattern := "%" + escapeLike(q) + "%"
+	out := make([]Task, 0, limit)
+	var cursor domain.ID
+	for len(out) < limit {
+		rows, err := audit.QueryRows(ctx, s.q(ctx), loadTask, `SELECT `+taskColumns+` FROM pasu_tasks
+			WHERE ($1='' OR id<$1) AND ($2='' OR title ILIKE $3 ESCAPE '\'
+			  OR EXISTS (SELECT 1 FROM users u WHERE u.id = pasu_tasks.assignee_id AND u.name ILIKE $3 ESCAPE '\')
+			  OR EXISTS (SELECT 1 FROM users u WHERE u.id = pasu_tasks.created_by AND u.name ILIKE $3 ESCAPE '\')
+			  OR EXISTS (SELECT 1 FROM matters m WHERE m.id = pasu_tasks.matter_id AND m.name ILIKE $3 ESCAPE '\')
+			  OR (pasu_tasks.matter_id IS NULL AND 'General office' ILIKE $3 ESCAPE '\'))
+			ORDER BY id DESC LIMIT $4`, cursor, q, pattern, limit)
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, t := range rows {
+			cursor = t.ID
+			if err := s.allowMatter(ctx, p, t.MatterID); err != nil {
+				continue
+			}
+			out = append(out, s.project(ctx, p, t))
+			if len(out) == limit {
+				break
+			}
+		}
+		if len(rows) < limit {
+			break
+		}
+	}
+	return out, nil
+}
+
 func clean(s string, max int) (string, bool) {
 	v := strings.TrimSpace(s)
 	return v, utf8.ValidString(v) && utf8.RuneCountInString(v) <= max && !strings.ContainsRune(v, '\x00')

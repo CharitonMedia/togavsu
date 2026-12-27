@@ -127,23 +127,27 @@ type pasuSelection struct {
 	UseFilters, Live                                          bool
 	Tab                                                       string
 	Member, Matter, Cursor, State, Priority, Lane, Assignment string
-	Task, Receipt                                             string
+	Task, Receipt, Card, Return                               string
 }
 
 func readPasuSelection(v url.Values) pasuSelection {
 	return pasuSelection{UseFilters: v.Get("filters") == "1", Live: v.Get("live") == "1", Tab: v.Get("view"), Member: v.Get("member"), Matter: v.Get("matter_id"),
 		Cursor: v.Get("cursor"), State: v.Get("state"), Priority: v.Get("priority"),
-		Lane: v.Get("lane"), Assignment: v.Get("assignment"), Task: v.Get("focus_task"), Receipt: v.Get("focus_receipt")}
+		Lane: v.Get("lane"), Assignment: v.Get("assignment"), Task: v.Get("focus_task"), Receipt: v.Get("focus_receipt"),
+		Card: v.Get("card"), Return: v.Get("return")}
 }
 
 func (s pasuSelection) path() string {
 	q := url.Values{}
 	for k, v := range map[string]string{"view": s.Tab, "member": s.Member, "matter_id": s.Matter,
 		"cursor": s.Cursor, "state": s.State, "priority": s.Priority, "lane": s.Lane, "assignment": s.Assignment,
-		"focus_task": s.Task, "focus_receipt": s.Receipt} {
+		"focus_task": s.Task, "focus_receipt": s.Receipt, "card": s.Card} {
 		if v != "" {
 			q.Set(k, v)
 		}
+	}
+	if safe := pasuSafeReturnPath(s.Return); safe != "" {
+		q.Set("return", safe)
 	}
 	if s.Live && (s.Task != "" || s.Receipt != "") {
 		q.Set("live", "1")
@@ -314,6 +318,7 @@ type pasuWorkspace struct {
 	Options                                                []pasuOption
 	ProposeDraft                                           pasuProposeDraft
 	CSRF, Back, Next, MemberName, MatterName, CreateKey    string
+	ReturnPath, OpenCard                                   string
 	Inspecting, Admin, CanChange, Focused, InboxOnlyMember bool
 }
 
@@ -394,7 +399,8 @@ func (u *UI) writePasuWorkspace(w http.ResponseWriter, r *http.Request, p domain
 		draft.Stages = emptyProposeStages()
 	}
 	v := pasuWorkspace{Selection: sel, CSRF: csrfOf(r), Back: sel.path(), Admin: p.HasRole(domain.RoleAdmin),
-		Inspecting: sel.Member != "" && sel.Member != string(p.UserID), Options: pasuBoardOptions(), ProposeDraft: draft}
+		Inspecting: sel.Member != "" && sel.Member != string(p.UserID), Options: pasuBoardOptions(), ProposeDraft: draft,
+		ReturnPath: pasuSafeReturnPath(sel.Return), OpenCard: sel.Card}
 	v.CanChange = !v.Inspecting && (sel.Tab == pasuBots && sw.Bots || sel.Tab != pasuBots && sw.Boards)
 	v.CreateKey = pageKey()
 	v.Focused = sel.Task != "" || sel.Receipt != ""
@@ -436,6 +442,12 @@ func (u *UI) writePasuWorkspace(w http.ResponseWriter, r *http.Request, p domain
 	if (sw.Boards && (sel.Tab == pasuMy || sel.Tab == pasuFirm || sel.Tab == pasuInbox)) ||
 		(sw.Bots && sel.Tab == pasuBots) {
 		if err := u.loadPasuWorkspace(r, p, &v); err != nil {
+			pasuError(w, r, err)
+			return
+		}
+	}
+	if sel.Card != "" && (sel.Tab == pasuMy || sel.Tab == pasuFirm) {
+		if err := u.resolvePasuOpenCard(r, p, &v); err != nil {
 			pasuError(w, r, err)
 			return
 		}
@@ -1305,4 +1317,78 @@ func (v pasuWorkspace) Panel(c pasuCell) pasuPanelData { return pasuPanelData{V:
 
 func (v pasuWorkspace) AssignedTo(card pasuCard, id domain.ID) bool {
 	return card.AssigneeID != nil && *card.AssigneeID == id
+}
+
+func (u *UI) resolvePasuOpenCard(r *http.Request, p domain.Principal, v *pasuWorkspace) error {
+	id, err := domain.ParseID(v.Selection.Card)
+	if err != nil {
+		return domain.NotFound("task")
+	}
+	task, err := u.App.PasuTasks.Get(r.Context(), p, id)
+	if err != nil {
+		return err
+	}
+	found := false
+	for i := range v.Columns {
+		for _, card := range v.Columns[i].Cards {
+			if card.ID == task.ID {
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		names := map[domain.ID]string{}
+		for _, member := range v.Staff {
+			names[member.ID] = member.Name
+		}
+		item := pasuCard{Task: task, AssigneeName: "Unassigned", MatterName: "General office", ActionKey: pageKey()}
+		if task.AssigneeID != nil {
+			item.AssigneeName = names[*task.AssigneeID]
+			if item.AssigneeName == "" {
+				item.AssigneeName = "Firm staff"
+			}
+		}
+		if task.MatterID != nil {
+			item.MatterName = "Linked matter"
+			if m, matterErr := u.App.Practice.GetMatter(r.Context(), p, *task.MatterID); matterErr == nil {
+				item.MatterName = m.Matter.Name
+			}
+		}
+		placed := false
+		for i := range v.Columns {
+			if v.Columns[i].State == task.State {
+				v.Columns[i].Cards = append([]pasuCard{item}, v.Columns[i].Cards...)
+				placed = true
+				break
+			}
+		}
+		if !placed {
+			v.Columns = append(v.Columns, pasuColumn{State: task.State, Label: task.State, Cards: []pasuCard{item}})
+		}
+	}
+	v.OpenCard = string(task.ID)
+	return nil
+}
+
+func pasuSafeReturnPath(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.ContainsAny(raw, "\\\x00") || strings.HasPrefix(raw, "//") || strings.Contains(raw, "://") {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.IsAbs() || u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" {
+		return ""
+	}
+	if u.Path != pasuPath || strings.Contains(u.Path, "..") {
+		return ""
+	}
+	out := u.Path
+	if u.RawQuery != "" {
+		out += "?" + u.RawQuery
+	}
+	if strings.Contains(out, "..") {
+		return ""
+	}
+	return out
 }

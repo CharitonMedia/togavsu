@@ -556,6 +556,7 @@
     "saveCalendarLink",
     "saveTimer",
     "search",
+    "searchPasuChatTaskCandidates",
     "sendInvoice",
     "sendModuleMail",
     "sendPasuChatMessage",

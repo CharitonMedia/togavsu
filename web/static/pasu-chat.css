@@ -43,6 +43,9 @@
 .pasu-chat-shares li, .pasu-chat-tasklinks li { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
 .pasu-chat-shares button { min-block-size: 2.75rem; }
 .pasu-chat-tasklink summary { min-block-size: 2.75rem; align-content: center; cursor: pointer; }
+.pasu-chat-task-results { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
+.pasu-chat-task-results button { inline-size: 100%; min-block-size: 2.75rem; text-align: start; }
+.pasu-chat-task-results button[aria-selected="true"] { font-weight: 700; outline: 2px solid currentColor; }
 @media (max-width: 55rem) {
   .pasu-chat-columns { grid-template-columns: minmax(0, 1fr); }
 }
