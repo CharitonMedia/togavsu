@@ -1189,6 +1189,9 @@ EVENT_EXEMPTIONS = {
     "resumePasuBotRun": (
         "Resuming a bot run from its checkpoint updates durable run state and audit log only."
     ),
+    "retryPasuBotRun": (
+        "Retrying a bot run that has no checkpoint updates durable run state and audit log only."
+    ),
     "putPasuBotICM": (
         "Versioned ICM namespace documents (firm, user, matter, run) stay in access-checked sealed storage and "
         "emit no activity-stream event."

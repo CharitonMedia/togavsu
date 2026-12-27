@@ -915,11 +915,21 @@ func (a *App) requireCommittedPasuBots(ctx context.Context) error {
 	return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, tx), a.Settings, pasu.Bots)
 }
 
+// pasuBotRunRetry restarts a failed or cancelled run that never wrote a
+// checkpoint. Resume is reserved for runs that already have a real checkpoint.
+func (a *App) pasuBotRunRetry(w http.ResponseWriter, r *http.Request) {
+	a.pasuBotRunRecover(w, r, false)
+}
+
 // pasuBotRunResume resumes a queued, interrupted, or failed run from its
 // latest DB-authoritative checkpoint (including after a cold restart or with
 // an explicit approved model switch), rechecking live actor, bot, matter, and
 // route authorization and never duplicating completed stage effects.
 func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
+	a.pasuBotRunRecover(w, r, true)
+}
+
+func (a *App) pasuBotRunRecover(w http.ResponseWriter, r *http.Request, resume bool) {
 	p, err := a.principal(r)
 	if err != nil {
 		writeErr(w, err)
@@ -947,6 +957,14 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 	}
 	if rec.ActorID != p.UserID {
 		writeErr(w, domain.Forbidden("only the run actor can resume this run"))
+		return
+	}
+	if resume && len(rec.Checkpoints) == none {
+		writeErr(w, domain.Conflict("resume needs a real checkpoint; retry the run instead"))
+		return
+	}
+	if !resume && len(rec.Checkpoints) > none {
+		writeErr(w, domain.Conflict("this run has a checkpoint; resume it instead of retrying"))
 		return
 	}
 	if rec.State == "complete" {

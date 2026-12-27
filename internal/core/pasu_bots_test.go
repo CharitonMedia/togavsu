@@ -364,18 +364,21 @@ func TestPGPasuBotsICMNamespacesResumeModelSwitchAndElevationRefusal(t *testing.
 	bots := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil).json["bots"].([]any)
 	botID := str(t, bots[0].(map[string]any), "id")
 
-	// Run fails on model-a outage, then resumes cleanly via approved model switch to model-b without silent fallback.
+	// Run fails on model-a outage with zero checkpoints, then retries via approved model switch to model-b without silent fallback.
 	failedRun := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{"input": "Summarize ICM rules", "connection_id": "bot-conn", "connection_revision": 1, "model": "model-a"}).json
 	runID := str(t, failedRun, "id")
 	pasuBotWaitState(t, d.staff, runID, "failed")
 
-	// Resuming with an unapproved/revoked model is blocked (409).
+	// Resume is refused with zero checkpoints; retrying an unapproved model is blocked (409).
 	d.staff.must(http.StatusConflict, "POST", "/api/v1/pasu/bots/runs/"+runID+"/resume", map[string]any{
 		"connection_id": "bot-conn", "connection_revision": 1, "model": "unapproved-model",
 	})
+	d.staff.must(http.StatusConflict, "POST", "/api/v1/pasu/bots/runs/"+runID+"/retry", map[string]any{
+		"connection_id": "bot-conn", "connection_revision": 1, "model": "unapproved-model",
+	})
 
-	// Resuming with approved model-b succeeds and includes untrusted-delimited ICM context.
-	d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/runs/"+runID+"/resume", map[string]any{
+	// Retrying with approved model-b succeeds and includes untrusted-delimited ICM context.
+	d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/runs/"+runID+"/retry", map[string]any{
 		"connection_id": "bot-conn", "connection_revision": 1, "model": "model-b",
 	})
 	done := pasuBotWaitState(t, d.staff, runID, "complete")

@@ -23,6 +23,11 @@ func (a *App) recoverPasuInterruptedInference(ctx context.Context) {
 	if err := a.recoverPasuPendingChat(ctx); err != nil {
 		log.Printf("core: could not settle interrupted chat replies: %v", err)
 	}
+	if a.PasuAssistant != nil {
+		if err := a.PasuAssistant.RecoverInterrupted(ctx); err != nil {
+			log.Printf("core: could not settle interrupted assistant stages: %v", err)
+		}
+	}
 }
 
 func (a *App) recoverPasuStaleBotRuns(ctx context.Context) error {

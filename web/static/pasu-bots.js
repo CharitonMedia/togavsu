@@ -361,17 +361,18 @@
       actions.appendChild(denyBtn);
     }
     var approvalDenied = r.pending_approval && r.pending_approval.status === "denied";
+    var checkpointCount = (r.checkpoints || []).length;
     if (r.state === "failed" || (r.state === "cancelled" && !approvalDenied)) {
-      var resumeBtn = document.createElement("button");
-      resumeBtn.type = "button";
-      resumeBtn.className = "pasu-bot-resume-btn";
-      resumeBtn.textContent = "Resume from checkpoint";
-      resumeBtn.disabled = !currentBot || currentBot.archived || !currentBot.enabled || isSelectionBlocked();
-      resumeBtn.addEventListener("click", async function () {
+      var recoverBtn = document.createElement("button");
+      recoverBtn.type = "button";
+      recoverBtn.className = "pasu-bot-resume-btn";
+      recoverBtn.textContent = checkpointCount ? "Resume from checkpoint" : "Retry run";
+      recoverBtn.disabled = !currentBot || currentBot.archived || !currentBot.enabled || isSelectionBlocked();
+      recoverBtn.addEventListener("click", async function () {
         try {
           var sel = picker.getSelection();
           if (isSelectionBlocked()) {
-            notice(blockedEl.textContent || "Choose an approved model and effort before resuming.");
+            notice(blockedEl.textContent || "Choose an approved model and effort before retrying.");
             return;
           }
           var payload = sel && sel.connection_id && sel.model ? {
@@ -380,12 +381,13 @@
             model: sel.model,
             effort: sel.effort
           } : {};
-          await api("POST", "/runs/" + encodeURIComponent(r.id) + "/resume", payload);
-          notice("Run resumed from checkpoint.");
+          var path = checkpointCount ? "/resume" : "/retry";
+          await api("POST", "/runs/" + encodeURIComponent(r.id) + path, payload);
+          notice(checkpointCount ? "Run resumed from checkpoint." : "Run retried.");
           await Promise.all([loadRuns(), loadRuntime()]);
         } catch (e) { notice(e.message); }
       });
-      actions.appendChild(resumeBtn);
+      actions.appendChild(recoverBtn);
     }
     if (actions.children.length) li.appendChild(actions);
     return li;
