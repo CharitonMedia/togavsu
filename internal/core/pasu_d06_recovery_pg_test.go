@@ -1581,24 +1581,66 @@ func d06DraftVersionContents(t *testing.T, draft map[string]any) map[int64]strin
 	return out
 }
 
+func d06DraftVersions(t *testing.T, draft map[string]any) []map[string]any {
+	t.Helper()
+	raw, _ := draft["versions"].([]any)
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		ver, _ := item.(map[string]any)
+		out = append(out, ver)
+	}
+	return out
+}
+
+func d06FindDraft(t *testing.T, listed map[string]any, draftID string) map[string]any {
+	t.Helper()
+	drafts, _ := listed["drafts"].([]any)
+	for _, item := range drafts {
+		draft, _ := item.(map[string]any)
+		if str(t, draft, "id") == draftID {
+			return draft
+		}
+	}
+	t.Fatalf("draft %s missing from list: %v", draftID, listed)
+	return nil
+}
+
+func d06AssertBodyOmits(t *testing.T, body, label string, secrets ...string) {
+	t.Helper()
+	for _, secret := range secrets {
+		if secret != "" && strings.Contains(body, secret) {
+			t.Fatalf("%s leaked %q: %s", label, secret, body)
+		}
+	}
+}
+
 func TestPGD06IdempotentDraftReplayHidesLaterVersionsWithoutRead(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
-			_, _ = w.Write([]byte(`{"data":[{"id":"d06-office"}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"id":"d06-office"},{"id":"d06-office-v2"},{"id":"d06-office-v3"}]}`))
 			return
 		}
 		n := calls.Add(1)
-		if n == 1 {
+		switch n {
+		case 1:
 			fmt.Fprintf(w, `{"model":"d06-office","choices":[{"message":{"role":"assistant","content":"VERSION-ONE-AUTHORIZED-CONTENT"}}]}`)
-			return
+		case 2:
+			fmt.Fprintf(w, `{"model":"d06-office-v2","choices":[{"message":{"role":"assistant","content":"VERSION-TWO-LATER-SECRET-CONTENT"}}]}`)
+		case 3:
+			fmt.Fprintf(w, `{"model":"d06-office-v3","choices":[{"message":{"role":"assistant","content":"VERSION-THREE-LATER-SECRET-CONTENT"}}]}`)
+		case 5:
+			fmt.Fprintf(w, `{"model":"d06-office","choices":[{"message":{"role":"assistant","content":"VERSION-TWO-LATER-SECRET-CONTENT"}}]}`)
+		case 6:
+			fmt.Fprintf(w, `{"model":"d06-office","choices":[{"message":{"role":"assistant","content":"VERSION-FOUR-WRITE-ONLY-RESUME-CONTENT"}}]}`)
+		default:
+			fmt.Fprintf(w, `{"model":"d06-office","choices":[{"message":{"role":"assistant","content":"STAFF-DRAFT-CONTENT"}}]}`)
 		}
-		fmt.Fprintf(w, `{"model":"d06-office","choices":[{"message":{"role":"assistant","content":"VERSION-TWO-LATER-SECRET-CONTENT"}}]}`)
 	}))
 	t.Cleanup(server.Close)
 	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
 	d06EnableBots(t, d)
-	pasuProjectSetupRoutes(t, d, server, "d06-office-conn", 1, "d06-office")
+	pasuProjectSetupRoutes(t, d, server, "d06-office-conn", 1, "d06-office", "d06-office-v2", "d06-office-v3")
 	office := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/projects", map[string]any{
 		"scope_kind": "office", "title": "D06 replay project", "instructions": "Draft the synthetic office note.",
 	}).json
@@ -1616,26 +1658,130 @@ func TestPGD06IdempotentDraftReplayHidesLaterVersionsWithoutRead(t *testing.T) {
 	if got := d06DraftVersionContents(t, first.json)[1]; got != "VERSION-ONE-AUTHORIZED-CONTENT" {
 		t.Fatalf("write-only create version 1 content: %v", first.json)
 	}
+	if calls.Load() != 1 {
+		t.Fatalf("write-only create provider calls: %d", calls.Load())
+	}
 	draftID := str(t, first.json, "id")
+	firstVersions := d06DraftVersions(t, first.json)
+	if len(firstVersions) != 1 || int64(num(t, firstVersions[0], "version")) != 1 {
+		t.Fatalf("write-only create versions: %v", first.json)
+	}
+	v1SHA := str(t, firstVersions[0], "sha256")
+	v1Author := str(t, firstVersions[0], "author_id")
+	v1Model := str(t, firstVersions[0], "model")
+	v1Created := str(t, firstVersions[0], "created_at")
+	v1Updated := str(t, first.json, "updated_at")
 
 	resumed := d.staff.must(http.StatusOK, "POST", officePath+"/drafts/"+draftID+"/resume", map[string]any{
 		"prompt":        "Continue the synthetic office note.",
-		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office-v2",
 	}).json
 	if got := d06DraftVersionContents(t, resumed)[2]; got != "VERSION-TWO-LATER-SECRET-CONTENT" {
 		t.Fatalf("staff resume version 2 content: %v", resumed)
+	}
+	v2 := d06DraftVersions(t, resumed)
+	var v2Rec map[string]any
+	for _, ver := range v2 {
+		if int64(num(t, ver, "version")) == 2 {
+			v2Rec = ver
+		}
+	}
+	if v2Rec == nil {
+		t.Fatalf("staff resume missing version 2: %v", resumed)
+	}
+
+	resumed3 := d.staff.must(http.StatusOK, "POST", officePath+"/drafts/"+draftID+"/resume", map[string]any{
+		"prompt":        "Continue the synthetic office note again.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office-v3",
+	}).json
+	if got := d06DraftVersionContents(t, resumed3)[3]; got != "VERSION-THREE-LATER-SECRET-CONTENT" {
+		t.Fatalf("staff resume version 3 content: %v", resumed3)
+	}
+	var v3Rec map[string]any
+	for _, ver := range d06DraftVersions(t, resumed3) {
+		if int64(num(t, ver, "version")) == 3 {
+			v3Rec = ver
+		}
+	}
+	if v3Rec == nil {
+		t.Fatalf("staff resume missing version 3: %v", resumed3)
+	}
+	if calls.Load() != 3 {
+		t.Fatalf("provider calls after versions 2 and 3: %d", calls.Load())
 	}
 
 	replay := writeOnly.do("POST", officePath+"/runs", body, "Idempotency-Key", "d06-write-only-draft")
 	if replay.code != http.StatusCreated || str(t, replay.json, "id") != draftID {
 		t.Fatalf("write-only replay: %d %s", replay.code, replay.body)
 	}
+	if calls.Load() != 3 {
+		t.Fatalf("write-only replay called the provider again: %d", calls.Load())
+	}
+	if int64(num(t, replay.json, "current_version")) != 1 {
+		t.Fatalf("write-only replay current_version: %v", replay.json)
+	}
+	replayedVersions := d06DraftVersions(t, replay.json)
+	if len(replayedVersions) != 1 || int64(num(t, replayedVersions[0], "version")) != 1 {
+		t.Fatalf("write-only replay versions: %v", replay.json)
+	}
 	replayed := d06DraftVersionContents(t, replay.json)
 	if replayed[1] != "VERSION-ONE-AUTHORIZED-CONTENT" {
 		t.Fatalf("write-only replay lost authorized version 1 content: %v", replay.json)
 	}
+	if str(t, replay.json, "updated_at") != v1Updated || str(t, replay.json, "created_at") != str(t, first.json, "created_at") ||
+		str(t, replay.json, "state") != str(t, first.json, "state") || str(t, replay.json, "title") != str(t, first.json, "title") {
+		t.Fatalf("write-only replay drifted from the version 1 snapshot: first=%v replay=%v", first.json, replay.json)
+	}
+	if str(t, replayedVersions[0], "sha256") != v1SHA || str(t, replayedVersions[0], "author_id") != v1Author ||
+		str(t, replayedVersions[0], "model") != v1Model || str(t, replayedVersions[0], "created_at") != v1Created {
+		t.Fatalf("write-only replay version 1 metadata drifted: %v", replayedVersions[0])
+	}
+	v2Author := str(t, v2Rec, "author_id")
+	v3Author := str(t, v3Rec, "author_id")
+	v2Model := str(t, v2Rec, "model")
+	v3Model := str(t, v3Rec, "model")
+	laterAuthors := []string{}
+	if v2Author != v1Author {
+		laterAuthors = append(laterAuthors, v2Author)
+	}
+	if v3Author != v1Author && v3Author != v2Author {
+		laterAuthors = append(laterAuthors, v3Author)
+	}
+	laterModels := []string{}
+	if v2Model != v1Model {
+		laterModels = append(laterModels, v2Model)
+	}
+	if v3Model != v1Model && v3Model != v2Model {
+		laterModels = append(laterModels, v3Model)
+	}
+	d06AssertBodyOmits(t, replay.body, "write-only replay",
+		"VERSION-TWO-LATER-SECRET-CONTENT",
+		"VERSION-THREE-LATER-SECRET-CONTENT",
+		str(t, v2Rec, "sha256"),
+		str(t, v3Rec, "sha256"),
+		str(t, v2Rec, "created_at"),
+		str(t, v3Rec, "created_at"),
+		str(t, resumed, "updated_at"),
+		str(t, resumed3, "updated_at"),
+	)
+	d06AssertBodyOmits(t, replay.body, "write-only replay later author", laterAuthors...)
+	d06AssertBodyOmits(t, replay.body, "write-only replay later model", laterModels...)
 	if strings.Contains(replay.body, "VERSION-TWO-LATER-SECRET-CONTENT") {
 		t.Fatalf("write-only replay leaked later version content: %s", replay.body)
+	}
+
+	reader := d.token(map[string]any{"name": "d06-draft-reader", "scopes": []string{"pasu_projects:read"}})
+	listed := reader.must(http.StatusOK, "GET", officePath+"/drafts", nil).json
+	readerDraft := d06FindDraft(t, listed, draftID)
+	if int64(num(t, readerDraft, "current_version")) != 3 || len(d06DraftVersions(t, readerDraft)) != 3 {
+		t.Fatalf("reader with pasu_projects:read hid later versions: %v", readerDraft)
+	}
+	staffListed := d.staff.must(http.StatusOK, "GET", officePath+"/drafts", nil).json
+	staffDraft := d06FindDraft(t, staffListed, draftID)
+	staffContentsNow := d06DraftVersionContents(t, staffDraft)
+	if int64(num(t, staffDraft, "current_version")) != 3 || staffContentsNow[1] != "VERSION-ONE-AUTHORIZED-CONTENT" ||
+		staffContentsNow[2] != "VERSION-TWO-LATER-SECRET-CONTENT" || staffContentsNow[3] != "VERSION-THREE-LATER-SECRET-CONTENT" {
+		t.Fatalf("staff reader hid later versions: %v", staffDraft)
 	}
 
 	staffBody := map[string]any{
@@ -1666,7 +1812,7 @@ func TestPGD06IdempotentDraftReplayHidesLaterVersionsWithoutRead(t *testing.T) {
 	})
 	resumeContents := d06DraftVersionContents(t, scopedResume.json)
 	current := int64(num(t, scopedResume.json, "current_version"))
-	if resumeContents[current] == "" {
+	if resumeContents[current] != "VERSION-FOUR-WRITE-ONLY-RESUME-CONTENT" {
 		t.Fatalf("write-only resume hid the version generated by this request: %v", scopedResume.json)
 	}
 	if resumeContents[1] != "" || strings.Contains(scopedResume.body, "VERSION-ONE-AUTHORIZED-CONTENT") {
@@ -1675,6 +1821,18 @@ func TestPGD06IdempotentDraftReplayHidesLaterVersionsWithoutRead(t *testing.T) {
 	if resumeContents[2] != "" {
 		t.Fatalf("write-only resume leaked a later shared version: %s", scopedResume.body)
 	}
+	if resumeContents[3] != "" || strings.Contains(scopedResume.body, "VERSION-THREE-LATER-SECRET-CONTENT") {
+		t.Fatalf("write-only resume leaked version 3: %s", scopedResume.body)
+	}
+	if len(d06DraftVersions(t, scopedResume.json)) != 1 {
+		t.Fatalf("write-only resume returned extra versions: %v", scopedResume.json)
+	}
+	d06AssertBodyOmits(t, scopedResume.body, "write-only resume",
+		str(t, v2Rec, "sha256"),
+		str(t, v3Rec, "sha256"),
+		"VERSION-TWO-LATER-SECRET-CONTENT",
+		"VERSION-THREE-LATER-SECRET-CONTENT",
+	)
 }
 
 func TestPGD06DisconnectedStageDispatchSettlesOrOffersResume(t *testing.T) {
