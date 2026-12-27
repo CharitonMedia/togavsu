@@ -231,7 +231,7 @@ type paymentJSON struct {
 
 func paymentView(p Payment) paymentJSON {
 	acct := p.TrustAccountID
-	if p.Destination != DestTrust {
+	if p.Destination != DestTrust && !p.fromTrust() {
 		acct = ""
 	}
 	state := p.RefundState

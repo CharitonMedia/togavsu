@@ -127,7 +127,9 @@ type page struct {
 	Invoice     Invoice
 	Collections Collections
 	Clients     map[domain.ID]string
-	Payments    []Payment
+	// TrustAccountLabels names each trust account shown as a funding source, receipt, or history row.
+	TrustAccountLabels map[domain.ID]string
+	Payments           []Payment
 	// Pay is the payment page's payment and actions, and SplitPays the listed payments whose
 	// trust entry is reversed though they are still completed.
 	Pay       paymentScreen
@@ -360,6 +362,7 @@ func (h *Handler) basePage(w http.ResponseWriter, r *http.Request, p domain.Prin
 		CanWrite: can(domain.ResInvoice, domain.ActionWrite), CanApprove: can(domain.ResInvoice, domain.ActionApproveInvoice),
 		CanTrust: can(domain.ResTrust, domain.ActionTrustWithdraw), Today: h.Svc.today(ctx), Reports: reportNames, ReportTitles: reportTitles,
 		Clients: map[domain.ID]string{}, MatterNames: map[domain.ID]string{}, TypeNames: map[string]string{},
+		TrustAccountLabels: map[domain.ID]string{},
 	}
 }
 
@@ -409,6 +412,30 @@ func checkCSRF(r *http.Request) error {
 	c, err := r.Cookie(practice.CSRFCookie)
 	if err != nil || c.Value == "" || c.Value != r.FormValue("csrf") {
 		return domain.Forbidden("csrf")
+	}
+	return nil
+}
+
+func (h *Handler) fillTrustAccountLabels(ctx context.Context, pg *page, pays []Payment) error {
+	labels, err := h.Svc.trustAccountLabels(ctx)
+	if err != nil {
+		return err
+	}
+	for id, label := range labels {
+		pg.TrustAccountLabels[id] = label
+	}
+	for _, pay := range pays {
+		if pay.TrustAccountID.IsZero() {
+			continue
+		}
+		if pg.TrustAccountLabels[pay.TrustAccountID] == "" {
+			pg.TrustAccountLabels[pay.TrustAccountID] = h.Svc.TrustAccountLabel(ctx, pay.TrustAccountID)
+		}
+	}
+	for _, src := range pg.Collections.Funded {
+		if src.AccountLabel != "" {
+			pg.TrustAccountLabels[src.AccountID] = src.AccountLabel
+		}
 	}
 	return nil
 }
@@ -477,6 +504,9 @@ func (h *Handler) invoicePage(_ http.ResponseWriter, r *http.Request, p domain.P
 	if pays, err := h.Svc.Payments(ctx, p, PaymentFilter{InvoiceID: inv.ID}); err == nil {
 		pg.Payments = pays
 	}
+	if err := h.fillTrustAccountLabels(ctx, pg, pg.Payments); err != nil {
+		return "", err
+	}
 	if pg.History, err = h.historyRows(ctx, p, "invoice", inv.ID); err != nil {
 		return "", err
 	}
@@ -506,6 +536,9 @@ func (h *Handler) paymentsPage(_ http.ResponseWriter, r *http.Request, p domain.
 	}
 	for _, pay := range pays {
 		h.names(r, pg, pay.MatterID)
+	}
+	if err := h.fillTrustAccountLabels(r.Context(), pg, pays); err != nil {
+		return "", err
 	}
 	return "payments.html", nil
 }
@@ -600,6 +633,9 @@ func (h *Handler) invoiceAction(r *http.Request, p domain.Principal) (string, st
 			return back, "", err
 		}
 		client, acct, _ := strings.Cut(r.FormValue("funds"), "|")
+		if strings.TrimSpace(client) == "" || strings.TrimSpace(acct) == "" {
+			return back, "", domain.Invalid("funds", "Choose a funding account.")
+		}
 		_, _, err = h.Svc.ApplyTrust(ctx, p, id, domain.ID(client), domain.ID(acct), amount)
 		return back, "Trust funds applied to this invoice.", err
 	case "payment":

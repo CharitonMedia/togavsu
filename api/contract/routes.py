@@ -2431,8 +2431,9 @@ def _billing(api: Contract) -> None:
         description=(
             "Posts one trust transfer to operating and a matching payment. The amount is required in the body. "
             "An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust "
-            "handler posts the one ledger row; a time module never posts a second. An amount above the "
-            "matter's available trust funds returns 409 conflict."
+            "handler posts the one ledger row; a time module never posts a second. The named trust_account_id is the "
+            "only account drawn; the server never substitutes another. Available funds on that account are rechecked "
+            "at commit. An amount above the named account's available trust funds returns 409 conflict."
         ),
         tag="Billing",
         features=["collections", "trust-ledger"],

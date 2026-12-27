@@ -175,6 +175,9 @@ func (h *Handler) paymentPage(_ http.ResponseWriter, r *http.Request, p domain.P
 	v.Key = string(key)
 	h.paymentActions(ctx, p, &v)
 	h.names(r, pg, pay.MatterID)
+	if err := h.fillTrustAccountLabels(ctx, pg, []Payment{pay}); err != nil {
+		return "", err
+	}
 	pg.Title, pg.Pay = "Payment", v
 	return "payment.html", nil
 }

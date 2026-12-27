@@ -444,16 +444,33 @@ func (s *Service) overdue(ctx context.Context, p domain.Principal, max int) ([]I
 		Keep: func(r Invoice) bool { return r.Open() && !s.zeroFee(r.MatterID) }})
 }
 
-// Collections is the panel on a sent invoice with a balance: funded clients for Apply trust,
-// with the default client when only one holds funds.
+// FundedSource is one eligible trust account for Apply trust: the client, the account
+// label, the matter, and the funds available in that account now.
+type FundedSource struct {
+	TrustBalance
+	ClientName   string
+	AccountLabel string
+	MatterLabel  string
+}
+
+// Collections is the panel on a sent invoice with a balance: funded accounts for Apply trust,
+// with the default client and account only when exactly one account holds funds.
 type Collections struct {
 	Show          bool
-	Funded        []TrustBalance
+	Funded        []FundedSource
 	DefaultClient domain.ID
 	DefaultAcct   domain.ID
 	Balance       domain.Cents
-	// Suggested prefills Apply trust: the balance due, or the default client's funds if less.
+	// Suggested prefills Apply trust: the balance due, or the default account's funds if less.
 	Suggested domain.Cents
+	// MatterLabel is the invoice matter, shown with each funding choice.
+	MatterLabel string
+}
+
+// NeedChoice reports whether Apply trust must wait for an explicit funding-account pick.
+func (c Collections) NeedChoice() bool {
+	n := len(c.Funded)
+	return !isZero(int64(n)) && !onlyOne(n)
 }
 
 // CollectionsFor builds the panel. Zero-fee matters drop out of collections.
@@ -466,13 +483,27 @@ func (s *Service) CollectionsFor(ctx context.Context, p domain.Principal, inv In
 		return Collections{}, err
 	}
 	out.Show = true
+	out.MatterLabel = matterLabel(inv)
 	bals, _, err := s.balances(ctx, inv.MatterID)
+	if err != nil {
+		return Collections{}, err
+	}
+	labels, err := s.trustAccountLabels(ctx)
 	if err != nil {
 		return Collections{}, err
 	}
 	for _, b := range bals {
 		if positive(int64(b.BalanceCents)) && s.isClient(inv.MatterID, b.ClientID) {
-			out.Funded = append(out.Funded, b)
+			label := labels[b.AccountID]
+			if label == "" {
+				label = string(b.AccountID)
+			}
+			out.Funded = append(out.Funded, FundedSource{
+				TrustBalance: b,
+				ClientName:   s.clientName(ctx, b.ClientID),
+				AccountLabel: label,
+				MatterLabel:  out.MatterLabel,
+			})
 		}
 	}
 	if onlyOne(len(out.Funded)) {
@@ -480,6 +511,64 @@ func (s *Service) CollectionsFor(ctx context.Context, p domain.Principal, inv In
 		out.Suggested = min(out.Balance, out.Funded[0].BalanceCents)
 	}
 	return out, nil
+}
+
+func matterLabel(inv Invoice) string {
+	switch {
+	case inv.MatterNum != "" && inv.MatterName != "":
+		return inv.MatterNum + " " + inv.MatterName
+	case inv.MatterName != "":
+		return inv.MatterName
+	default:
+		return inv.MatterNum
+	}
+}
+
+func trustAccountLabel(a TrustAccount) string {
+	switch {
+	case a.Name != "" && a.LastFour != "":
+		return a.Name + " ****" + a.LastFour
+	case a.Name != "":
+		return a.Name
+	case a.LastFour != "":
+		return "****" + a.LastFour
+	default:
+		return string(a.ID)
+	}
+}
+
+// trustAccountLabels names each active trust account. The read runs as the system, as
+// Balances does, so a staff member who may see billing gets the same labels as an attorney.
+func (s *Service) trustAccountLabels(ctx context.Context) (map[domain.ID]string, error) {
+	out := map[domain.ID]string{}
+	ta, ok := s.d.Trust.(TrustAccounts)
+	if !ok {
+		return out, nil
+	}
+	rows, err := ta.Accounts(ctx, domain.SystemPrincipal())
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range rows {
+		out[a.ID] = trustAccountLabel(a)
+	}
+	return out, nil
+}
+
+// TrustAccountLabel is the display name of one trust account, or the id when the seam
+// cannot list accounts.
+func (s *Service) TrustAccountLabel(ctx context.Context, id domain.ID) string {
+	if id.IsZero() {
+		return ""
+	}
+	labels, err := s.trustAccountLabels(ctx)
+	if err != nil {
+		return string(id)
+	}
+	if label := labels[id]; label != "" {
+		return label
+	}
+	return string(id)
 }
 
 // Summary is a matter's billing numbers for At a Glance and the close screen.

@@ -1277,7 +1277,7 @@ SCHEMAS = _register(
                 "reference_number": {"type": "string"},
                 "status": _PAY_STATUS,
                 "invoice_id": _null(_uuid()),
-                "trust_account_id": _null(_uuid("Set when destination is trust. Null when destination is operating.")),
+                "trust_account_id": _null(_uuid("Set when destination is trust, and on an apply-trust internal_transfer that drew from the named trust account. Null on an operating payment that did not draw from trust.")),
                 "trust_entry_id": _null(_uuid()),
                 "fee_type": {"type":"string"},
                 "is_pro_bono": {"type":"boolean"},

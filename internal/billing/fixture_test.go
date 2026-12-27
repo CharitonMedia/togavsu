@@ -80,6 +80,17 @@ func (f *fakeTrust) balance(ctx context.Context, matter, client domain.ID) domai
 	return b
 }
 
+// held is what client holds for the matter in one trust account.
+func (f *fakeTrust) held(ctx context.Context, matter, client, account domain.ID) domain.Cents {
+	var b domain.Cents
+	for _, e := range f.entries(ctx) {
+		if e.Matter == matter && e.Client == client && e.Account == account {
+			b += e.Signed
+		}
+	}
+	return b
+}
+
 func (f *fakeTrust) Post(ctx context.Context, p domain.Principal, in TrustPosting) (TrustPosted, error) {
 	if f.fail != nil {
 		return TrustPosted{}, f.fail
@@ -93,10 +104,10 @@ func (f *fakeTrust) Post(ctx context.Context, p domain.Principal, in TrustPostin
 		signed = -signed
 	}
 	e := fakeEntry{ID: id, Type: in.EntryType, Matter: in.MatterID, Client: in.ClientID, Account: in.AccountID, Signed: signed, Payment: in.PaymentID, Invoice: in.InvoiceID, Check: in.CheckNumber, EffectiveOn: in.EffectiveOn}
-	if signed < 0 && f.balance(ctx, in.MatterID, in.ClientID)+signed < 0 {
+	if signed < 0 && f.held(ctx, in.MatterID, in.ClientID, in.AccountID)+signed < 0 {
 		return TrustPosted{}, domain.Conflict("This matter does not have enough available trust funds.")
 	}
-	e.Flagged = f.balance(ctx, in.MatterID, in.ClientID)+signed < 0
+	e.Flagged = f.held(ctx, in.MatterID, in.ClientID, in.AccountID)+signed < 0
 	if err := f.st.Put(ctx, "fake_trust", string(id), e); err != nil {
 		return TrustPosted{}, err
 	}
@@ -152,7 +163,7 @@ func (f *fakeTrust) Reverse(ctx context.Context, p domain.Principal, entry domai
 	}
 	id, _ := domain.NewID()
 	e := fakeEntry{ID: id, Type: "reversal", Matter: orig.Matter, Client: orig.Client, Account: orig.Account, Signed: -orig.Signed, Reverses: entry}
-	if e.Signed < 0 && f.balance(ctx, orig.Matter, orig.Client)+e.Signed < 0 {
+	if e.Signed < 0 && f.held(ctx, orig.Matter, orig.Client, orig.Account)+e.Signed < 0 {
 		return TrustPosted{}, domain.Conflict("This matter does not have enough available trust funds.")
 	}
 	if err := f.st.Put(ctx, "fake_trust", string(id), e); err != nil {
