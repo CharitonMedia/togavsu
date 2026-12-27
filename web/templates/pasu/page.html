@@ -382,7 +382,7 @@
     </select></span>
     <label>Objective <textarea name="objective" maxlength="4000" required>{{.ProposeDraft.Objective}}</textarea></label>
     <label>Title <input name="title" maxlength="250" placeholder="Defaults to the objective" value="{{.ProposeDraft.Title}}"></label>
-    <p class="muted">Supported intents: document_summary (summarize), scheduling_proposal (schedule, meeting, deadline, calendar), and draft (draft, prepare, write). An ordinary multi-word office objective with no stages becomes a draft. Greetings and conversational filler are refused. If the planner cannot tell, correct the objective or supply stages. Your input stays on this form.</p>
+    <p class="muted">Supported intents: document_summary (summarize), scheduling_proposal (schedule, meeting, deadline, calendar), and draft (draft, prepare, write). An ordinary multi-word office objective with no stages becomes a draft. Recognized greetings and courtesy phrases are refused. If the planner cannot tell, correct the objective or supply stages. Your input stays on this form.</p>
     <fieldset class="pasu-plan-stages">
       <legend>Optional stages</legend>
       {{range .ProposeDraft.Stages}}

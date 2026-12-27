@@ -125,6 +125,8 @@ func TestPGD07CourtesyAndConciseOfficeRequests(t *testing.T) {
 		"What's up?",
 		"hello there",
 		"hello",
+		"How is your day?",
+		"Hello team",
 	}
 	for _, objective := range courtesy {
 		api := d.admin.do("POST", "/api/v1/pasu/assistant/plans", map[string]any{"objective": objective})
@@ -164,6 +166,7 @@ func TestPGD07CourtesyAndConciseOfficeRequests(t *testing.T) {
 
 	office := []string{
 		"Do payroll",
+		"Email team",
 		d07ListObjective,
 		d07DraftObjective,
 	}

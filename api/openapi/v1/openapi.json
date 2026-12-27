@@ -47967,7 +47967,7 @@
       "post": {
         "operationId": "proposePasuAssistantPlan",
         "summary": "Propose an assistant plan",
-        "description": "Turns one bounded office objective into a reviewable scoped plan: staged inputs, actions, outputs, checks and dependencies, all inside the firm's already approved inference routes. With no stage list the plan is derived from the objective: summarize proposes document_summary; schedule, meeting, deadline or calendar proposes scheduling_proposal; draft, prepare or write proposes draft. An ordinary multi-word office objective that matches none of those becomes a draft. Pinning an input also proposes a document_summary stage. A vague objective, greeting, or conversational filler is refused unless an input is pinned or a stage list is provided. A personal API token also needs files:read when a stage pins an input file.",
+        "description": "Turns one bounded office objective into a reviewable scoped plan: staged inputs, actions, outputs, checks and dependencies, all inside the firm's already approved inference routes. With no stage list the plan is derived from the objective: summarize proposes document_summary; schedule, meeting, deadline or calendar proposes scheduling_proposal; draft, prepare or write proposes draft. An ordinary multi-word office objective that matches none of those becomes a draft. Pinning an input also proposes a document_summary stage. A recognized greeting or courtesy phrase is refused unless an input is pinned or a stage list is provided. A personal API token also needs files:read when a stage pins an input file.",
         "tags": [
           "Pasu"
         ],

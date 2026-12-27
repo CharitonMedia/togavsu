@@ -272,7 +272,7 @@ func contractionTokens(tok string) ([]string, bool) {
 func greetingWrapper(tok string) bool {
 	switch tok {
 	case "hello", "hi", "hey", "yo", "greetings", "please",
-		"assistant", "pasu", "there", "everyone", "team":
+		"assistant", "pasu", "there":
 		return true
 	default:
 		return false
@@ -296,6 +296,7 @@ func courtesyPhrases() [][]string {
 		{"thanks", "so", "much"},
 		{"how", "are", "you"},
 		{"how", "are", "you", "doing"},
+		{"how", "is", "your", "day"},
 		{"how", "is", "it", "going"},
 		{"how", "do", "you", "do"},
 		{"what", "is", "up"},

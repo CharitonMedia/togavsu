@@ -63,6 +63,8 @@ func TestDerivedKindsVagueObjectiveStaysEmpty(t *testing.T) {
 		"Good morning, good to see you",
 		"Pleased to meet you",
 		"Great to see you",
+		"How is your day?",
+		"Hello team",
 	} {
 		if got := derivedKinds(objective, false); len(got) != 0 {
 			t.Fatalf("vague objective %q derived stages: %v", objective, got)
@@ -87,6 +89,7 @@ func TestDerivedKindsKeepsOrdinaryOfficeRequests(t *testing.T) {
 		"Review intake",
 		"List three items for an inventory test",
 		"Draft three synthetic inventory review steps using only the supplied description.",
+		"Email team",
 	} {
 		if got := derivedKinds(objective, false); !slices.Equal(got, []StageKind{Draft}) {
 			t.Fatalf("office objective %q: got %v want draft", objective, got)
