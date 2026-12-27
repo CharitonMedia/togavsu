@@ -294,8 +294,12 @@ func (h *Handler) patchAccount(w http.ResponseWriter, r *http.Request, p domain.
 func entryFilter(r *http.Request) (EntryFilter, error) {
 	limit, err := limitOf(r)
 	q := r.URL.Query()
+	if err != nil {
+		return EntryFilter{}, err
+	}
+	cutoff, err := cutoffFromQuery(q)
 	return EntryFilter{Cursor: q.Get("cursor"), Limit: limit, MatterID: qID(r, "matter_id"), ClientID: qID(r, "client_id"),
-		TrustAccountID: qID(r, "trust_account_id"), FromDate: q.Get("from_date"), ToDate: q.Get("to_date")}, err
+		TrustAccountID: qID(r, "trust_account_id"), FromDate: q.Get("from_date"), ToDate: cutoff}, err
 }
 
 func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -356,6 +360,48 @@ func (h *Handler) reverseEntry(w http.ResponseWriter, r *http.Request, p domain.
 	}
 	res, err := h.Svc.Reverse(r.Context(), p, pathID(r, "trust_entry_id"), in, idKey(r))
 	writeResult(w, http.StatusCreated, res, err)
+}
+
+func reportCutoff(r *http.Request) (string, error) {
+	return cutoffFromQuery(r.URL.Query())
+}
+
+func cutoffFromQuery(q map[string][]string) (string, error) {
+	return dateCutoff(q, "to_date", "as_of")
+}
+
+// All supplied values, including repeated query parameters, must agree.
+func dateCutoff(q map[string][]string, keys ...string) (string, error) {
+	var day string
+	for _, key := range keys {
+		for _, value := range q[key] {
+			if !validDate(value) {
+				return "", domain.Invalid(key, "use YYYY-MM-DD")
+			}
+			if day != "" && value != day {
+				return "", domain.Invalid(key, "The cutoff dates must name the same day.")
+			}
+			day = value
+		}
+	}
+	for _, from := range q["from_date"] {
+		if err := validateDateRange(from, day); err != nil {
+			return "", err
+		}
+	}
+	return day, nil
+}
+
+// A signed report belongs to one statement. Never recalculate a frozen version.
+func checkStatementCutoff(r *http.Request, statement string) error {
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		return err
+	}
+	if cutoff != "" && cutoff != statement {
+		return domain.Invalid("to_date", "The cutoff must match the statement date.")
+	}
+	return nil
 }
 
 func (h *Handler) balances(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -561,23 +607,43 @@ func writeReport(w http.ResponseWriter, r *http.Request, rep Report, err error) 
 }
 
 func (h *Handler) reportBalances(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	rep, err := h.Svc.BalancesReport(r.Context(), p, qID(r, "trust_account_id"))
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		writeReport(w, r, Report{}, err)
+		return
+	}
+	rep, err := h.Svc.BalancesReport(r.Context(), p, qID(r, "trust_account_id"), cutoff)
 	writeReport(w, r, rep, err)
 }
 
 func (h *Handler) reportClient(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	rep, err := h.Svc.ClientLedger(r.Context(), p, qID(r, "client_id"), qID(r, "matter_id"))
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		writeReport(w, r, Report{}, err)
+		return
+	}
+	rep, err := h.Svc.ClientLedger(r.Context(), p, qID(r, "client_id"), qID(r, "matter_id"), cutoff)
 	writeReport(w, r, rep, err)
 }
 
 func (h *Handler) reportAccount(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	q := r.URL.Query()
-	rep, err := h.Svc.AccountLedger(r.Context(), p, qID(r, "trust_account_id"), q.Get("from_date"), q.Get("to_date"))
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		writeReport(w, r, Report{}, err)
+		return
+	}
+	rep, err := h.Svc.AccountLedger(r.Context(), p, qID(r, "trust_account_id"), q.Get("from_date"), cutoff)
 	writeReport(w, r, rep, err)
 }
 
 func (h *Handler) reportRecon(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	rep, err := h.Svc.ReconciliationReport(r.Context(), p, qID(r, "trust_account_id"))
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	rep, err := h.Svc.reconciliationReport(r.Context(), p, qID(r, "trust_account_id"), cutoff)
 	writeReport(w, r, rep, err)
 }
 

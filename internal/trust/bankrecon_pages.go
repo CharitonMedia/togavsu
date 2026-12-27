@@ -562,7 +562,12 @@ func (h *Handler) worksheetPage(w http.ResponseWriter, r *http.Request) {
 	}
 	bv := v.Bank
 	bv.Account, bv.AccountLabel = b.account, accountLabel(b.account)
-	bv.End, bv.BalanceText = r.URL.Query().Get("end"), strings.TrimSpace(r.URL.Query().Get("statement_balance"))
+	bv.End, err = dateCutoff(r.URL.Query(), "end", "to_date", "as_of")
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	bv.BalanceText = strings.TrimSpace(r.URL.Query().Get("statement_balance"))
 	bv.SignBalanceText = bv.BalanceText
 	if bv.End == "" {
 		bv.End = h.Svc.latestStatementEnd(ctx, account)

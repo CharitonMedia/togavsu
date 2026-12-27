@@ -217,6 +217,29 @@ INSERT INTO carry_test_apply.child VALUES (10, 1, 'first'), (12, 2, 'second');`)
 	t.Cleanup(func() { exec("DROP SCHEMA IF EXISTS carry_test_apply CASCADE;") })
 }
 
+func TestCarryInvalidatesOnlyRestoredTrustBalances(t *testing.T) {
+	c, exec := carryGuardDB(t, "carry_test_trust_balances")
+	exec(`CREATE SCHEMA core;
+CREATE TABLE core.trust_ledger (id text PRIMARY KEY, trust_account_id text, client_id text, matter_id text);
+CREATE TABLE core.trust_ledger_details (id text PRIMARY KEY, ledger_id text REFERENCES core.trust_ledger(id));
+CREATE TABLE core.trust_balance_cache (trust_account_id text, client_id text, matter_id text, balance_cents bigint, balance_day text);
+INSERT INTO core.trust_ledger VALUES ('old','a','c','m2');
+INSERT INTO core.trust_balance_cache VALUES ('a','c','m1',100,'2026-06-15'), ('a','c','m2',200,'2026-06-15'), ('b','c','m1',300,'2026-06-15');`)
+	items := []CarryItem{
+		{Key: "entry", Table: "core.trust_ledger", Op: CarryAdded, KeyColumns: []string{"id"},
+			SavedColumns: []string{"id", "trust_account_id", "client_id", "matter_id"}, Saved: []string{"new", "a", "c", "m1"}},
+		{Key: "detail", Table: "core.trust_ledger_details", Op: CarryAdded, KeyColumns: []string{"id"},
+			SavedColumns: []string{"id", "ledger_id"}, Saved: []string{"detail", "old"}},
+	}
+	if err := c.Apply(t.Context(), carryTestJobID(), items, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := carryQuery(t, c, "SELECT balance_cents || ':' || balance_day FROM core.trust_balance_cache ORDER BY balance_cents")
+	if strings.Join(got, ",") != "100:,200:,300:2026-06-15" {
+		t.Fatalf("balances after carry-over: %v", got)
+	}
+}
+
 func TestCarryApply(t *testing.T) {
 	c, exec := carryTestDB(t)
 	carryApplySetup(t, exec)

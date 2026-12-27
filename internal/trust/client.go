@@ -71,6 +71,9 @@ func (s *Service) ClientTrust(ctx context.Context, who domain.Principal, matters
 	if contact.IsZero() {
 		return nil, domain.Forbidden("linked contact is required")
 	}
+	if err := s.RefreshBalances(ctx); err != nil {
+		return nil, err
+	}
 	out := make([]ClientTrustMatter, 0, len(matters))
 	for _, matter := range matters {
 		if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, matter); err != nil {

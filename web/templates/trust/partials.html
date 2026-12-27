@@ -35,6 +35,7 @@
 {{end}}
 {{define "report-filter"}}
 <form method="get" class="inline">
+  {{with .Cutoff}}<input type="hidden" name="to_date" value="{{.}}">{{end}}
   <label>Account <select name="trust_account_id"><option value="">All accounts</option>{{range .Accounts}}<option value="{{.ID}}"{{if eq .ID $.ReportAccount}} selected{{end}}>{{.Name}} ****{{.LastFour}}</option>{{end}}</select></label>
   <button type="submit">Run</button>
   <a href="{{.ReportCSV}}">Download CSV</a>
@@ -70,7 +71,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
   <div class="panel-head">
     <h2>{{.P.Title}}</h2>
     {{if $v.Layout.Editing}}<div class="panel-ops">{{if not .Top}}{{template "panel-op" .Up}}{{end}}{{if not .End}}{{template "panel-op" .Down}}{{end}}{{template "panel-op" .Move}}{{template "panel-op" .Hide}}</div>
-    {{else if eq $id "matter-ledger"}}<a class="panel-link" href="/api/v1/reports/trust-client-ledger?client_id={{$v.Matter.Client}}&amp;matter_id={{$v.Matter.ID}}&amp;format=csv">Download CSV</a>
+    {{else if eq $id "matter-ledger"}}<a class="panel-link" href="/api/v1/reports/trust-client-ledger?client_id={{$v.Matter.Client}}&amp;matter_id={{$v.Matter.ID}}&amp;format=csv{{with $v.Cutoff}}&amp;to_date={{.}}{{end}}">Download CSV</a>
     {{end}}
   </div>
   <div class="panel-body">
@@ -244,7 +245,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 {{if not .Accounts}}<p>Add a trust account before posting a trust entry. {{if .CanManageAccounts}}<a href="/trust/bank">Add a trust account</a>{{else}}Ask an admin to add a trust account.{{end}}</p>{{end}}
 <dl class="facts">
   <dt>Client</dt><dd>{{label .Labels .Matter.Client}}</dd>
-  <dt>Trust balance</dt><dd class="{{if lt .MatterBalance 0}}debit{{end}}">{{money .MatterBalance}}</dd>
+  <dt>Trust balance{{with .Cutoff}} as of {{.}}{{end}}</dt><dd class="{{if lt .MatterBalance 0}}debit{{end}}">{{money .MatterBalance}}</dd>
   <dt>Evergreen minimum</dt><dd>{{if .Evergreen}}{{.Evergreen}}{{else}}None{{end}}</dd>
   {{if ne .Fee.Status "not_flat_fee"}}<dt>Flat fee</dt><dd>{{money .Fee.FlatFeeCents}} · <strong class="status" data-status="{{.Fee.Status}}">{{feeLabel .Fee.Status}}</strong></dd>{{end}}
 </dl>
@@ -289,6 +290,6 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 {{/* The check number and check or slip date on both new-entry forms (PRD batch 3 section 7.3). */}}
 {{define "check-fields"}}
   <label>Check number <input name="check_number" autocomplete="off" value="{{.Prefill.CheckNumber}}"></label>
-  <label>Check or slip date <input type="date" name="effective_on" required value="{{if .Prefill.EffectiveOn}}{{.Prefill.EffectiveOn}}{{else}}{{.Today}}{{end}}"></label>
-  <p class="hint wide">A withdrawal or refund paid by check needs the check number. A check deposit can have one too. Leave it blank for other methods. The date is the one on the check or deposit slip.</p>
+  <label>Check or slip date <input type="date" name="effective_on" required max="{{.Today}}" value="{{if .Prefill.EffectiveOn}}{{.Prefill.EffectiveOn}}{{else}}{{.Today}}{{end}}"></label>
+  <p class="hint wide">A withdrawal or refund paid by check needs the check number. A check deposit can have one too. Leave it blank for other methods. The date is the one on the check or deposit slip. A date after today is refused.</p>
 {{end}}

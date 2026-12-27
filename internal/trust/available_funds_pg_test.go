@@ -34,7 +34,7 @@ func TestPGAvailableFundsRejectOverdraftOnEachPath(t *testing.T) {
 		if bal.MatterCents != want {
 			t.Fatalf("matter balance %d, want %d", bal.MatterCents, want)
 		}
-		rep, err := e.svc.ClientLedger(e.ctx, e.attorney, e.clientID, e.matter.ID)
+		rep, err := e.svc.ClientLedger(e.ctx, e.attorney, e.clientID, e.matter.ID, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -45,7 +45,7 @@ func TestPGAvailableFundsRejectOverdraftOnEachPath(t *testing.T) {
 		if last != domain.Cents(want).String() {
 			t.Fatalf("report balance %s, want %s", last, domain.Cents(want).String())
 		}
-		brows, err := e.svc.BalancesReport(e.ctx, e.attorney, e.account)
+		brows, err := e.svc.BalancesReport(e.ctx, e.attorney, e.account, "")
 		if err != nil {
 			t.Fatal(err)
 		}
