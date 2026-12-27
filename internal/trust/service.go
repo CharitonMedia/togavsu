@@ -9,6 +9,7 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -71,17 +72,19 @@ type Deps struct {
 	Users    Users
 	Matters  domain.MatterReader
 	Events   Publisher
-	// BalanceSink, when set, gets each changed per-matter cache row after commit, so the
-	// practice close warning and At a Glance read the same balance. Each call holds the
-	// trust write lock and carries the row as re-read from the cache, so calls for one
-	// owner arrive in commit order. A failed call is logged; RebuildBalances repushes
-	// every row.
+	// BalanceSink runs under the trust write lock with the transaction in ctx.
+	// Rollover writes the cache and sink together so a failed owner can retry.
+	// Posts and rebuilds push in a fresh transaction after commit, re-reading
+	// the latest row under the lock. RebuildBalances repushes every row.
 	BalanceSink func(ctx context.Context, row domain.TrustBalance) error
 	Now         func() time.Time
 }
 
 // Service is the trust application service.
 type Service struct {
+	rolloverMu                sync.Mutex
+	checkedFrom, checkedUntil time.Time
+
 	db       *sql.DB
 	audit    *audit.Service
 	settings *settings.Registry

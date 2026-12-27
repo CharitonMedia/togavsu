@@ -534,18 +534,12 @@ func (s *Service) syncBalances(ctx context.Context, rows []domain.TrustBalance) 
 			continue
 		}
 		seen[k] = true
-		// The sink gets the caller's context without the lock transaction: it writes the
-		// practice store, not trust tables.
-		outer := ctx
-		_, err := s.tx(ctx, func(ctx context.Context) error {
-			if err := s.lock(ctx); err != nil {
-				return err
-			}
+		err := s.balanceTx(ctx, func(ctx context.Context) error {
 			cur, ok, err := s.cacheRow(ctx, k.account, k.client, k.matter)
 			if err != nil || !ok {
 				return err
 			}
-			return s.sink(outer, cur)
+			return s.sink(ctx, cur)
 		})
 		if err != nil && firstErr == nil {
 			firstErr = err

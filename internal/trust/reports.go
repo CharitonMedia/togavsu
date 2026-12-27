@@ -141,6 +141,10 @@ func ledgerReport(name string, entries []Entry, loc *time.Location) Report {
 
 // ReconciliationReport is the reconciliation history the caller may read.
 func (s *Service) ReconciliationReport(ctx context.Context, who domain.Principal, account domain.ID) (Report, error) {
+	return s.reconciliationReport(ctx, who, account, "")
+}
+
+func (s *Service) reconciliationReport(ctx context.Context, who domain.Principal, account domain.ID, cutoff string) (Report, error) {
 	all, err := s.readRecons(ctx, who, account)
 	if err != nil {
 		return Report{}, err
@@ -152,6 +156,9 @@ func (s *Service) ReconciliationReport(ctx context.Context, who domain.Principal
 	rep := Report{Report: "reconciliations", Columns: []string{"statement_on", "trust_account_id", "statement_balance", "ledger_total", "client_balances_sum", "statement_difference", "raw_difference", "adjusted_difference", "client_sum_difference", "reconciled_by", "reconciliation_id", "signoff"}, Rows: []map[string]string{}}
 	// The sign-off state (PRD batch 3 section 7.7), as the history screen shows it.
 	for _, r := range view.Recons {
+		if cutoff != "" && r.StatementOn > cutoff {
+			continue
+		}
 		rep.Rows = append(rep.Rows, map[string]string{
 			"statement_on": r.StatementOn, "trust_account_id": string(r.TrustAccountID),
 			"statement_balance": domain.Cents(r.StatementBalanceCents).String(), "ledger_total": domain.Cents(r.LedgerTotalCents).String(),

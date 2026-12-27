@@ -40,6 +40,13 @@ func TestA05ThreeWayReversalIdentityInSignedPDF(t *testing.T) {
 	if !strings.HasPrefix(pdf.body, "%PDF") {
 		t.Fatalf("report is not a PDF: %.40q", pdf.body)
 	}
+	for _, path := range []string{"/trust/reconciliations/" + recID + "/report", "/api/v1/trust/reconciliations/" + recID + "/report"} {
+		if got := f.acct.must(http.StatusOK, "GET", path+"?as_of="+end, nil); got.body != pdf.body {
+			t.Fatalf("signed PDF changed at %s", path)
+		}
+		f.acct.must(http.StatusBadRequest, "GET", path+"?to_date=2026-06-14", nil)
+		f.acct.must(http.StatusBadRequest, "GET", path+"?as_of=bogus", nil)
+	}
 	text := pdfText([]byte(pdf.body))
 	flat := strings.ReplaceAll(text, "\n", "")
 	if !strings.Contains(text, "reversal") || !strings.Contains(flat, dep[:13]) || !strings.Contains(flat, wd[:13]) {

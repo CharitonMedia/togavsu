@@ -19,6 +19,9 @@ func (s *Service) FlatFeeStatus(ctx context.Context, who domain.Principal, matte
 	if err != nil {
 		return FlatFee{}, notFound(err, "matter")
 	}
+	if err := s.RefreshBalances(ctx); err != nil {
+		return FlatFee{}, err
+	}
 	return s.flatFee(ctx, m, "")
 }
 

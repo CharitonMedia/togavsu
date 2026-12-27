@@ -43,7 +43,8 @@ type Service struct {
 	// runningPlans names the matter's active or past due payment plans (SetPlanWarnings).
 	runningPlans func(ctx context.Context, matter domain.ID) ([]string, error)
 	// evergreen is trust's per-matter evergreen minimum (SetEvergreenStore).
-	evergreen EvergreenStore
+	evergreen    EvergreenStore
+	trustRefresh func(context.Context) error
 	// matterTime is billing's logged time for a matter (SetMatterTime).
 	matterTime MatterTimeReader
 	// partyHolds names the money that keeps a contact on a matter (SetPartyHolds).

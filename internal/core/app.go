@@ -463,6 +463,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	reg.OnChange = func(ctx context.Context, c settings.Change) {
 		if c.Key == settingTimeZone {
 			app.keepLogZone(ctx)
+			if app.Trust != nil {
+				app.Trust.ResetBalanceDay()
+			}
 		}
 		app.onSettingChanged(ctx, c.Key)
 	}
@@ -637,6 +640,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	app.openLawPay(cfg.LawPayGateway, cfg.Key)
 	app.openPlans()
+	app.Practice.SetTrustRefresh(app.Trust.RefreshBalances)
 	app.Practice.SetEvergreenStore(app.Trust)
 	app.Practice.SetMatterTime(func(ctx context.Context, p domain.Principal, matter domain.ID) (string, int, error) {
 		minutes, entries, err := app.Billing.MatterTime(ctx, p, matter)

@@ -3,13 +3,17 @@ package trust
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"math/big"
 	"regexp"
 	"sort"
+	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // Entry returns one ledger row.
@@ -127,7 +131,8 @@ func (s *Service) ledgerPage(ctx context.Context, who domain.Principal, f EntryF
 			if len(out) == 0 && positive(int64(from)) {
 				// Past the end: the first page, as an out-of-range offset always gave.
 				var first int
-				return s.ledgerPage(ctx, who, EntryFilter{MatterID: f.MatterID, ClientID: f.ClientID, TrustAccountID: f.TrustAccountID}, first, n)
+				f.before = ""
+				return s.ledgerPage(ctx, who, f, first, n)
 			}
 			return out, false, nil
 		}
@@ -146,6 +151,9 @@ func (s *Service) Balances(ctx context.Context, who domain.Principal, f EntryFil
 	}
 	rd, err := s.ledgerReader(ctx, who, f.MatterID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.RefreshBalances(ctx); err != nil {
 		return nil, err
 	}
 	// One ledger sum per (account, client, matter) group, then the same per-matter read
@@ -246,6 +254,9 @@ func (s *Service) MatterBalance(ctx context.Context, who domain.Principal, matte
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, matter); err != nil {
 		return 0, err
 	}
+	if err := s.RefreshBalances(ctx); err != nil {
+		return 0, err
+	}
 	return s.clientMatterCents(ctx, client, matter)
 }
 
@@ -253,10 +264,11 @@ func (s *Service) MatterBalance(ctx context.Context, who domain.Principal, matte
 // spendable ledger sum for that client, matter and account, and every ledger owner has a
 // cache row. A leftover future receipt stays on the ledger and out of that sum.
 func (s *Service) VerifyBalances(ctx context.Context) error {
-	if err := s.refreshMaturedCacheRows(ctx); err != nil {
+	loc, now := s.zone(ctx), s.now()
+	if err := s.refreshMaturedCacheRows(ctx, loc, now, ""); err != nil {
 		return err
 	}
-	today := s.spendableToday(ctx)
+	today := dateIn(now, loc)
 	rows, err := s.db.QueryContext(ctx, `SELECT l.trust_account_id, l.client_id, l.matter_id, CAST(SUM(CASE WHEN `+liveSpendableSQL("l", "$1")+` THEN l.amount_cents ELSE 0 END) AS TEXT), MAX(c.balance_cents), COUNT(c.id)
 		FROM trust_ledger l LEFT JOIN trust_balance_cache c
 		  ON c.trust_account_id = l.trust_account_id AND c.client_id = l.client_id AND c.matter_id = l.matter_id
@@ -284,60 +296,81 @@ func (s *Service) VerifyBalances(ctx context.Context) error {
 	return rows.Err()
 }
 
-// refreshMaturedCacheRows rewrites only those cache rows whose own firm day is
-// before today and whose cached balance still matches that prior day's spendable
-// ledger sum. A same-day row stays untouched. A stale row that was already wrong
-// on its own day is a verification mismatch even when today's newly matured
-// ledger happens to equal the tampered number, and that corrupt row is left
-// unchanged.
-func (s *Service) refreshMaturedCacheRows(ctx context.Context) error {
-	today := s.spendableToday(ctx)
-	loc := s.zone(ctx)
-	rows, err := s.db.QueryContext(ctx, `SELECT trust_account_id, client_id, matter_id, balance_cents, updated_at FROM trust_balance_cache`)
+// RefreshBalances checks once per firm day. New posts are already current.
+// Reads inside billing transactions use the ledger directly and must not start
+// a write or publish an uncommitted balance to practice.
+func (s *Service) RefreshBalances(ctx context.Context) error {
+	if audit.Tx(ctx, s.db) != nil {
+		return nil
+	}
+	s.rolloverMu.Lock()
+	defer s.rolloverMu.Unlock()
+	now := s.now()
+	if !now.Before(s.checkedFrom) && now.Before(s.checkedUntil) {
+		return nil
+	}
+	// A transient setting read failure must not cache UTC for the whole day.
+	name, err := s.settings.Get(ctx, "firm.time_zone")
 	if err != nil {
 		return err
 	}
-	type cacheOwner struct {
-		a, c, m domain.ID
-		cents   int64
-		updated int64
-	}
-	var stale []cacheOwner
-	for rows.Next() {
-		var o cacheOwner
-		if err := rows.Scan(&o.a, &o.c, &o.m, &o.cents, &o.updated); err != nil {
-			rows.Close()
-			return err
-		}
-		if dateIn(fromMicro(o.updated), loc) < today {
-			stale = append(stale, o)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
+	loc, err := domain.LoadZone(name)
+	if err != nil {
 		return err
 	}
-	rows.Close()
-	if len(stale) == 0 {
-		return nil
+	today := dateIn(now, loc)
+	var after string
+	if !s.checkedUntil.IsZero() && !now.Before(s.checkedUntil) {
+		after = dateIn(s.checkedFrom, loc)
 	}
-	var pushed []domain.TrustBalance
-	_, err = s.tx(ctx, func(ctx context.Context) error {
-		pushed = nil
-		if err := s.lock(ctx); err != nil {
-			return err
-		}
-		for _, o := range stale {
+	if err := s.refreshMaturedCacheRows(ctx, loc, now, after); err != nil {
+		return err
+	}
+	s.checkedFrom, s.checkedUntil = fromMicro(dayStart(today, loc)), fromMicro(dayEnd(today, loc))
+	return nil
+}
+
+// ResetBalanceDay invalidates the midnight boundaries after a time zone change.
+func (s *Service) ResetBalanceDay() {
+	s.rolloverMu.Lock()
+	defer s.rolloverMu.Unlock()
+	s.checkedFrom, s.checkedUntil = time.Time{}, time.Time{}
+}
+
+// Only an effective date after the cache day can change a live balance.
+// Verification independently checks every stale row, even on a previously
+// checked day. Close the cursor before taking a transaction from the pool.
+func (s *Service) refreshMaturedCacheRows(ctx context.Context, loc *time.Location, now time.Time, after string) error {
+	today := dateIn(now, loc)
+	q := `SELECT c.trust_account_id, c.client_id, c.matter_id FROM trust_balance_cache c
+		WHERE c.updated_at < $1`
+	args := []any{dayStart(today, loc)}
+	if after != "" {
+		q += ` AND EXISTS (SELECT 1 FROM trust_ledger l JOIN trust_ledger_details d ON d.ledger_id=l.id
+			WHERE l.trust_account_id=c.trust_account_id AND l.client_id=c.client_id AND l.matter_id=c.matter_id
+			AND d.effective_on > $2 AND d.effective_on <= $3)`
+		args = append(args, after, today)
+	}
+	type owner struct{ a, c, m domain.ID }
+	stale, err := audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (owner, error) {
+		var o owner
+		err := r.Scan(&o.a, &o.c, &o.m)
+		return o, err
+	}, q+" ORDER BY c.trust_account_id, c.client_id, c.matter_id", args...)
+	if err != nil {
+		return err
+	}
+	for _, o := range stale {
+		// One commit per owner: a failed sink cannot undo earlier successful
+		// deliveries, or leave its own cache row stamped as current.
+		err := s.balanceTx(ctx, func(ctx context.Context) error {
 			cur, had, err := s.cacheRow(ctx, o.a, o.c, o.m)
-			if err != nil {
+			if err != nil || !had {
 				return err
-			}
-			if !had {
-				continue
 			}
 			rowDay := dateIn(cur.UpdatedAt, loc)
 			if rowDay >= today {
-				continue
+				return nil
 			}
 			prior, err := s.ownerSpendableAsOf(ctx, o.a, o.c, o.m, rowDay)
 			if err != nil {
@@ -346,25 +379,40 @@ func (s *Service) refreshMaturedCacheRows(ctx context.Context) error {
 			if int64(cur.BalanceCents) != prior {
 				return fmt.Errorf("trust: cached balance for account %s client %s matter %s does not match the ledger (%d)", o.a, o.c, o.m, prior)
 			}
-			nowSum, err := s.ownerSpendableAsOf(ctx, o.a, o.c, o.m, today)
-			if err != nil {
+			sum, err := s.ownerSpendableAsOf(ctx, o.a, o.c, o.m, today)
+			if err != nil || sum == prior {
 				return err
 			}
-			if int64(cur.BalanceCents) == nowSum {
-				continue
-			}
-			row, err := s.cache(ctx, domain.SystemPrincipal(), o.a, o.c, o.m, nowSum)
-			if err != nil {
+			// Stamp the same instant used to compute the cutoff even if the
+			// transaction itself straddles another midnight.
+			cur.UpdatedAt, cur.BalanceCents = now, domain.Cents(sum)
+			_, err = s.q(ctx).ExecContext(ctx, `UPDATE trust_balance_cache SET balance_cents=$1, updated_at=$2 WHERE id=$3`, sum, micro(now), cur.ID)
+			if err != nil || s.sink == nil {
 				return err
 			}
-			pushed = append(pushed, row)
+			return s.sink(ctx, cur)
+		})
+		if err != nil {
+			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return err
 	}
-	return s.syncBalances(ctx, pushed)
+	return nil
+}
+
+// balanceTx always locks trust before practice. If a practice writer
+// needs the pool, release the connection and re-read under a fresh lock.
+func (s *Service) balanceTx(ctx context.Context, fn func(context.Context) error) error {
+	for {
+		joined, err := s.tx(ctx, func(ctx context.Context) error {
+			if err := s.lock(ctx); err != nil {
+				return err
+			}
+			return fn(ctx)
+		})
+		if joined || !errors.Is(err, practice.ErrTrustSinkBusy) {
+			return err
+		}
+	}
 }
 
 func (s *Service) ownerSpendableAsOf(ctx context.Context, account, client, matter domain.ID, asOf string) (int64, error) {

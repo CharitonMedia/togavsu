@@ -120,6 +120,7 @@ type view struct {
 	Labels        map[string]string
 	ReportAccount domain.ID
 	ReportCSV     string
+	Cutoff        string
 	// Layout is the viewer's arrangement of the screen's panels and its setup bar.
 	Layout pagelayout.Arrangement
 	// Bank is the Bank statements screens' content; Prefill fills the ledger's new-entry
@@ -131,10 +132,6 @@ type view struct {
 	Signoff       *signoffScreen
 	SignStates    map[domain.ID]string
 	AdjustedDiffs map[domain.ID]string
-}
-
-func reportCSV(name string, account domain.ID) string {
-	return reportCSVCutoff(name, account, "")
 }
 
 func reportCSVCutoff(name string, account domain.ID, cutoff string) string {
@@ -284,7 +281,12 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 	if c, err := strconv.Atoi(r.URL.Query().Get("from")); err == nil && positive(int64(c)) {
 		from = c
 	}
-	entries, more, err := h.Svc.ledgerPage(ctx, p, EntryFilter{MatterID: matter}, from, n)
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	entries, more, err := h.Svc.ledgerPage(ctx, p, EntryFilter{MatterID: matter, bookThrough: cutoff}, from, n)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -294,6 +296,9 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 		older := url.Values{"from": {strconv.Itoa(from + n)}}
 		if !matter.IsZero() {
 			older.Set("matter_id", string(matter))
+		}
+		if cutoff != "" {
+			older.Set("to_date", cutoff)
 		}
 		v.OlderEntries = "/trust/ledger?" + older.Encode()
 	}
@@ -616,6 +621,7 @@ func (h *Handler) balancesPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	v.Cutoff = cutoff
 	v.ReportCSV = reportCSVCutoff("trust-balances", v.ReportAccount, cutoff)
 	v.Accounts, _ = h.Svc.accounts(r.Context())
 	rep, err := h.Svc.BalancesReport(r.Context(), p, v.ReportAccount, cutoff)
@@ -758,7 +764,13 @@ func (h *Handler) reconPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Accounts, _ = h.Svc.accounts(r.Context())
 	v.ReportAccount = qID(r, "trust_account_id")
-	v.ReportCSV = reportCSV("reconciliations", v.ReportAccount)
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	v.Cutoff = cutoff
+	v.ReportCSV = reportCSVCutoff("reconciliations", v.ReportAccount, cutoff)
 	recons, err := h.Svc.readRecons(r.Context(), p, v.ReportAccount)
 	if err != nil {
 		h.fail(w, r, err)
@@ -770,7 +782,10 @@ func (h *Handler) reconPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range view.Recons {
-		v.Recons = append(v.Recons, view.Recons[len(view.Recons)-1-i])
+		rec := view.Recons[len(view.Recons)-1-i]
+		if cutoff == "" || rec.StatementOn <= cutoff {
+			v.Recons = append(v.Recons, rec)
+		}
 	}
 	v.SignStates = view.States
 	v.AdjustedDiffs = view.Adjusted
@@ -804,10 +819,13 @@ func (h *Handler) reconPost(w http.ResponseWriter, r *http.Request) {
 // matterTrustBalance is the existing trust funds Matter Trust displays. Posting still
 // uses the primary client on v.Matter.Client. When no primary is set, this falls back
 // to primaryClient so a funded non-primary party still shows its ledger balance.
-func (h *Handler) matterTrustBalance(ctx context.Context, matter, postingClient domain.ID) (int64, error) {
+func (h *Handler) matterTrustBalance(ctx context.Context, matter, postingClient domain.ID, cutoff string) (int64, error) {
 	client := postingClient
 	if client.IsZero() {
 		client = h.Svc.primaryClient(matter)
+	}
+	if cutoff != "" {
+		return h.Svc.sum(ctx, `client_id = $1 AND matter_id = $2 AND `+bookOnOrBeforeSQL("", "$3", "$4"), client, matter, cutoff, dayEnd(cutoff, h.Svc.zone(ctx)))
 	}
 	return h.Svc.clientMatterCents(ctx, client, matter)
 }
@@ -830,18 +848,22 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Matter = matterOption{ID: m.ID, Label: m.Number + " " + m.Name, Client: h.Svc.primaryClientForMatter(m.ID)}
 	v.Title = "Trust: " + v.Matter.Label
+	if v.Cutoff, err = reportCutoff(r); err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	if v.Fee, err = h.Svc.FlatFeeStatus(ctx, p, id); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if v.MatterBalance, err = h.matterTrustBalance(ctx, id, v.Matter.Client); err != nil {
+	if v.MatterBalance, err = h.matterTrustBalance(ctx, id, v.Matter.Client, v.Cutoff); err != nil {
 		h.fail(w, r, err)
 		return
 	}
 	if minimum, has, err := h.Svc.evergreen(ctx, id); err == nil && has {
 		v.Evergreen = domain.Cents(minimum).String()
 	}
-	entries, err := h.Svc.visibleEntries(ctx, p, EntryFilter{MatterID: id})
+	entries, err := h.Svc.visibleEntries(ctx, p, EntryFilter{MatterID: id, bookThrough: v.Cutoff})
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -900,7 +922,7 @@ func (h *Handler) showMatterPost(w http.ResponseWriter, r *http.Request, p domai
 		h.fail(w, r, err)
 		return
 	}
-	if v.MatterBalance, err = h.matterTrustBalance(ctx, id, v.Matter.Client); err != nil {
+	if v.MatterBalance, err = h.matterTrustBalance(ctx, id, v.Matter.Client, v.Cutoff); err != nil {
 		h.fail(w, r, err)
 		return
 	}

@@ -363,27 +363,36 @@ func reportCutoff(r *http.Request) (string, error) {
 }
 
 func cutoffFromQuery(q map[string][]string) (string, error) {
-	toDate := ""
-	asOf := ""
-	if vs := q["to_date"]; len(vs) > 0 {
-		toDate = vs[0]
+	return dateCutoff(q, "to_date", "as_of")
+}
+
+// All supplied values, including repeated query parameters, must agree.
+func dateCutoff(q map[string][]string, keys ...string) (string, error) {
+	var day string
+	for _, key := range keys {
+		for _, value := range q[key] {
+			if !validDate(value) {
+				return "", domain.Invalid(key, "use YYYY-MM-DD")
+			}
+			if day != "" && value != day {
+				return "", domain.Invalid(key, "The cutoff dates must name the same day.")
+			}
+			day = value
+		}
 	}
-	if vs := q["as_of"]; len(vs) > 0 {
-		asOf = vs[0]
+	return day, nil
+}
+
+// A signed report belongs to one statement. Never recalculate a frozen version.
+func checkStatementCutoff(r *http.Request, statement string) error {
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		return err
 	}
-	if toDate != "" && !validDate(toDate) {
-		return "", domain.Invalid("to_date", "use YYYY-MM-DD")
+	if cutoff != "" && cutoff != statement {
+		return domain.Invalid("to_date", "The cutoff must match the statement date.")
 	}
-	if asOf != "" && !validDate(asOf) {
-		return "", domain.Invalid("as_of", "use YYYY-MM-DD")
-	}
-	if toDate != "" && asOf != "" && toDate != asOf {
-		return "", domain.Invalid("to_date", "to_date and as_of must name the same day")
-	}
-	if toDate != "" {
-		return toDate, nil
-	}
-	return asOf, nil
+	return nil
 }
 
 func (h *Handler) balances(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -626,7 +635,12 @@ func (h *Handler) reportAccount(w http.ResponseWriter, r *http.Request, p domain
 }
 
 func (h *Handler) reportRecon(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	rep, err := h.Svc.ReconciliationReport(r.Context(), p, qID(r, "trust_account_id"))
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	rep, err := h.Svc.reconciliationReport(r.Context(), p, qID(r, "trust_account_id"), cutoff)
 	writeReport(w, r, rep, err)
 }
 

@@ -94,7 +94,11 @@ func entryWhere(f EntryFilter, loc *time.Location) ([]string, []any) {
 	if f.FromDate != "" {
 		add("created_at >=", dayStart(f.FromDate, loc))
 	}
-	if f.ToDate != "" {
+	if f.bookThrough != "" {
+		// The HTML ledger uses book dates, like the client and account reports.
+		args = append(args, f.bookThrough, dayEnd(f.bookThrough, loc))
+		where = append(where, bookOnOrBeforeSQL("trust_ledger", "$"+strconv.Itoa(len(args)-1), "$"+strconv.Itoa(len(args))))
+	} else if f.ToDate != "" {
 		add("created_at <", dayEnd(f.ToDate, loc))
 		args = append(args, f.ToDate)
 		where = append(where, asOfSQL("", "$"+strconv.Itoa(len(args))))
