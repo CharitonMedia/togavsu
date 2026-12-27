@@ -51,6 +51,20 @@ PROBLEM_CODES = [
     "carryover_not_ready",
     "operation_in_progress",
     "recovery_required",
+    "refund_exceeds_payment",
+    "contract_unlinked",
+    "ai_unavailable",
+    "supervisor_error",
+    "supervisor_unavailable",
+    "restore_in_progress",
+    "restore_outcome_unknown",
+    "not_configured",
+    "internal",
+    "merge_in_progress",
+    "request_in_progress",
+    "gone",
+    "module_unavailable",
+    "unavailable",
 ]
 
 
@@ -371,19 +385,34 @@ SCHEMAS = _register(
         ),
         "Uuid": _uuid(),
         "Role": _ROLE,
-        "Problem": _obj(
-            {
-                "type": {"type": "string", "format": "uri", "description": "Problem type URI. The running core doesn't send it."},
-                "title": {"type": "string"},
-                "status": {"type": "integer"},
-                "code": _enum(PROBLEM_CODES),
-                "detail": {"type": "string"},
-                "request_id": _uuid("Request id. The running core doesn't send it and doesn't create X-Request-Id."),
-                "errors": _arr(_ref("FieldError")),
-            },
-            ["type", "title", "status", "code", "detail", "request_id"],
-            "Error body as this document defines it. The running core sends code and message, plus field when one field is at fault. Core-package routes such as sign-in, settings, backups, and /mcp also send status; Doc Tender routes wrap code and message as {\"error\": {...}}; a LawPay payment error sends error, code, and lawpay_transaction_id. This schema requires type, title, status, code, detail, and request_id and allows no other field but errors, so a running error body won't validate against it.",
-        ),
+        "Problem": {
+            **_obj(
+                {
+                    "code": _enum(PROBLEM_CODES),
+                    "message": {"type": "string"},
+                    "field": {"type": "string"},
+                    "status": {"type": "integer"},
+                    "details": {"type": "object", "additionalProperties": True},
+                    "type": {"type": "string", "description": "Problem type URI. Optional RFC 9457 field."},
+                    "title": {"type": "string"},
+                    "detail": {"type": "string"},
+                    "request_id": {"type": "string"},
+                    "errors": _arr(_ref("FieldError")),
+                    "holder": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["user_id", "name"],
+                        "properties": {"user_id": _uuid(), "name": {"type": "string"}},
+                    },
+                    "since": {"type": "string"},
+                    "renewed_at": {"type": "string"},
+                    "items": {"type": "array", "items": {"type": "string"}},
+                },
+                ["code", "message"],
+                "Error body as this document defines it. The running core sends code and message, plus field when one field is at fault. Core-package routes such as sign-in, settings, backups, and /mcp also send status. RFC 9457 type, title, status, and detail are accepted when a route sends them. Doc Tender routes wrap code and message as {\"error\": {...}}; a LawPay payment error sends error, code, and lawpay_transaction_id.",
+            ),
+            "additionalProperties": True,
+        },
         "FieldError": _obj(
             {
                 "path": {"type": "string", "description": "JSON pointer or item index path, such as /items/0/amount_cents."},
@@ -5562,6 +5591,10 @@ COMPONENTS["responses"] = {
     "TooManyRequests": {
         "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default. Some module service calls also have their own limit for each module, modules.service_call_limit.<operationId>, 120 a minute by default.",
         "headers": {"Retry-After": {"$ref": "#/components/headers/RetryAfter"}},
+        "content": _PROBLEM_CONTENT,
+    },
+    "InternalError": {
+        "description": "The core could not finish the request. The body is code internal with a message.",
         "content": _PROBLEM_CONTENT,
     },
 }

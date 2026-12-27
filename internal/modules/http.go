@@ -165,15 +165,61 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func writeList[T any](w http.ResponseWriter, rows []T, err error) {
+func (h *Handler) writePaged[T any](w http.ResponseWriter, r *http.Request, rows []T, id func(T) string, err error) {
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	if rows == nil {
 		rows = []T{}
 	}
-	limit := len(rows)
-	if limit < domain.APIPageSizeMin {
-		limit = domain.APIPageSizeMin
+	limit, err := h.pageLimit(r)
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
-	writeResult(w, http.StatusOK, map[string]any{"data": rows, "page": map[string]any{"limit": limit, "next_cursor": nil}}, err)
+	page, next, err := slicePage(rows, id, r.URL.Query().Get("cursor"), limit)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var cursor any
+	if next != "" {
+		cursor = next
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": page, "page": map[string]any{"limit": limit, "next_cursor": cursor}})
+}
+
+func slicePage[T any](rows []T, id func(T) string, cursor string, limit int) ([]T, string, error) {
+	start := zero
+	if cursor != "" {
+		found := false
+		for i, row := range rows {
+			if id(row) == cursor {
+				start = i + one
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, "", invalid("cursor", "cursor is not from this list")
+		}
+	}
+	end := start + limit
+	next := ""
+	var page []T
+	if end < len(rows) {
+		page = rows[start:end]
+		next = id(rows[end-1])
+	} else if start < len(rows) {
+		page = rows[start:]
+	} else {
+		page = []T{}
+	}
+	if page == nil {
+		page = []T{}
+	}
+	return page, next, nil
 }
 
 func writeResult(w http.ResponseWriter, status int, value any, err error) {
@@ -448,7 +494,7 @@ func packageBody(r *http.Request, js any) ([]byte, bool, error) {
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request, c Caller) {
 	v, err := h.Svc.List(r.Context(), c.Principal)
-	writeList(w, v, err)
+	h.writePaged(w, r, v, func(row View) string { return row.ID }, err)
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -574,11 +620,7 @@ func (h *Handler) createDevice(w http.ResponseWriter, r *http.Request, c Caller)
 
 func (h *Handler) listDevices(w http.ResponseWriter, r *http.Request, c Caller) {
 	v, err := h.Svc.ListModuleDeviceGrants(r.Context(), c.Principal)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": v})
+	h.writePaged(w, r, v, func(row ModuleDevice) string { return string(row.ID) }, err)
 }
 
 func (h *Handler) revokeDevice(w http.ResponseWriter, r *http.Request, c Caller) {

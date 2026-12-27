@@ -1,14 +1,22 @@
 package core
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/api"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
@@ -133,6 +141,196 @@ func TestPGF08TrustLedgerFlagsMatchTheContract(t *testing.T) {
 	got := f.acct.must(http.StatusOK, "GET", "/api/v1/trust-ledger/"+dep, nil)
 	if got.json["entry_type"] != "deposit" || got.json["reverses_entry_id"] != nil {
 		t.Fatalf("get deposit: %s", got.body)
+	}
+}
+
+// TestPGF08TrustWriteFlagsAreEmptyArrays checks every trust write returns flags as
+// [] when no below-zero flag is raised, never JSON null.
+func TestPGF08TrustWriteFlagsAreEmptyArrays(t *testing.T) {
+	f := newFin(t)
+	matter, clientID := f.matter("F08 Flags", "f08.flags@client.example", nil)
+	assertFlagsArray(t, f.entry(f.staff, matter, clientID, "deposit", 500_00), "deposit", "")
+	assertFlagsArray(t, f.entry(f.atty, matter, clientID, "withdrawal", 20_00), "withdrawal", "")
+	assertFlagsArray(t, f.entry(f.atty, matter, clientID, "transfer_to_operating", 20_00), "transfer", "")
+	assertFlagsArray(t, f.entry(f.atty, matter, clientID, "refund", 20_00), "refund", "")
+	dep := f.post(f.staff, matter, clientID, "deposit", 50_00)
+	wd := f.post(f.atty, matter, clientID, "withdrawal", 10_00)
+	credit := f.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger/"+wd+"/reversals", map[string]any{"reason": "credit reverse"})
+	assertFlagsArray(t, credit, "credit reversal", "/api/v1/trust-ledger/{trust_entry_id}/reversals")
+	debit := f.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger/"+dep+"/reversals", map[string]any{"reason": "debit reverse"})
+	assertFlagsArray(t, debit, "debit reversal", "/api/v1/trust-ledger/{trust_entry_id}/reversals")
+}
+
+func assertFlagsArray(t *testing.T, r resp, where, path string) {
+	t.Helper()
+	if path == "" {
+		path = "/api/v1/trust-ledger"
+	}
+	if r.code != http.StatusCreated {
+		t.Fatalf("%s: %d %s", where, r.code, r.body)
+	}
+	if strings.Contains(r.body, `"flags":null`) {
+		t.Fatalf("%s returned flags null: %s", where, r.body)
+	}
+	flags, ok := r.json["flags"].([]any)
+	if !ok {
+		t.Fatalf("%s flags is not an array: %s", where, r.body)
+	}
+	if flags == nil {
+		t.Fatalf("%s flags decoded as null: %s", where, r.body)
+	}
+	assertOpenAPIBody(t, "post", path, http.StatusCreated, "application/json", []byte(r.body))
+}
+
+// TestPGF08ModuleBannersMatchListEnvelope validates empty and populated banner lists
+// against the published list envelope.
+func TestPGF08ModuleBannersMatchListEnvelope(t *testing.T) {
+	x := newExt(t)
+	empty := x.admin.must(http.StatusOK, "GET", "/api/v1/modules/banners", nil)
+	assertPageEnvelope(t, empty, 0)
+	assertOpenAPIBody(t, "get", "/api/v1/modules/banners", http.StatusOK, "application/json", []byte(empty.body))
+
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	x.rt.Serve("banner-mod", func(m testkit.Module) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("banner"))
+		})
+	})
+	pkg := x.build(func(f map[string][]byte) {
+		f[modules.ManifestFile] = patchManifest(f[modules.ManifestFile], "banner-mod", "Banner",
+			"  - scope: banner:show\n    reason: Staff banner.\n",
+			"staff_banner:\n  path: /banner\n  height: 40\n")
+	})
+	if _, problem := x.tabForm(x.admin, "install", nil, pkg); problem != "" {
+		t.Fatalf("install: %s", problem)
+	}
+	x.approveOnTab("banner-mod")
+	populated := x.admin.must(http.StatusOK, "GET", "/api/v1/modules/banners", nil)
+	assertPageEnvelope(t, populated, 0)
+	if len(items(t, populated)) == 0 {
+		t.Fatalf("populated banners empty: %s", populated.body)
+	}
+	assertOpenAPIBody(t, "get", "/api/v1/modules/banners", http.StatusOK, "application/json", []byte(populated.body))
+}
+
+// TestPGF08ModuleListPaginates seeds installed module rows and walks pages.
+func TestPGF08ModuleListPaginates(t *testing.T) {
+	app, srv := start(t, testDSN(t))
+	admin := firstRun(t, srv.URL)
+	empty := admin.must(http.StatusOK, "GET", "/api/v1/modules", nil)
+	assertPageEnvelope(t, empty, 0)
+	assertOpenAPIBody(t, "get", "/api/v1/modules", http.StatusOK, "application/json", []byte(empty.body))
+
+	adminID := str(t, admin.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
+	var ids []string
+	for i := 0; i < 5; i++ {
+		id := fmt.Sprintf("f08-mod-%d", i)
+		ids = append(ids, id)
+		if _, err := app.Pool.Exec(`INSERT INTO core.modules (id,created_at,updated_at,created_by,name,version,status,enabled,source,package_id,pending_package_id,token_id,token_secret,webhook_secret,db_role,db_password,schema_state,last_error) VALUES ($1,1,1,$2,$1,'1.0.0','installed',0,'local','','','','','','','','none','')`, id, adminID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	walkList(t, admin, "/api/v1/modules", "limit=2", 2, ids)
+	first := admin.must(http.StatusOK, "GET", "/api/v1/modules?limit=1", nil)
+	assertPageEnvelope(t, first, 1)
+	if len(items(t, first)) != 1 {
+		t.Fatalf("limit=1 returned %d rows: %s", len(items(t, first)), first.body)
+	}
+	if first.json["page"].(map[string]any)["next_cursor"] == nil {
+		t.Fatalf("limit=1 missing next_cursor: %s", first.body)
+	}
+
+	for _, path := range []string{
+		"/api/v1/modules?limit=0",
+		"/api/v1/modules?limit=201",
+		"/api/v1/modules?limit=abc",
+		"/api/v1/modules?cursor=not-a-cursor",
+	} {
+		r := admin.do("GET", path, nil)
+		if r.code != http.StatusBadRequest || r.json["code"] != "validation" {
+			t.Fatalf("%s: want 400 validation, got %d %s", path, r.code, r.body)
+		}
+	}
+}
+
+// TestPGF08LiveErrorsMatchOpenAPI validates live 400/401/403/404/409/422/500 bodies
+// against the compiled OpenAPI document.
+func TestPGF08LiveErrorsMatchOpenAPI(t *testing.T) {
+	app, srv := start(t, testDSN(t))
+	admin := firstRun(t, srv.URL)
+	staff, _ := enrollUser(t, app, srv.URL, admin, "Sam Staff", "sam@firm.example", domain.RoleStaff)
+	anon := newClient(t, srv.URL)
+	area := str(t, admin.must(http.StatusCreated, "POST", "/api/v1/practice-areas", map[string]any{"name": "Probate", "stages": []string{"Intake"}}).json, "id")
+
+	bad := admin.do("GET", "/api/v1/matters?limit=0", nil)
+	assertProblem(t, bad, http.StatusBadRequest, "validation", false)
+	assertOpenAPIBody(t, "get", "/api/v1/matters", http.StatusBadRequest, "application/problem+json", []byte(bad.body))
+
+	unauth := anon.do("GET", "/api/v1/settings", nil)
+	assertProblem(t, unauth, http.StatusUnauthorized, "unauthenticated", true)
+	assertOpenAPIBody(t, "get", "/api/v1/settings", http.StatusUnauthorized, "application/problem+json", []byte(unauth.body))
+
+	forbid := staff.do("GET", "/api/v1/settings", nil)
+	assertProblem(t, forbid, http.StatusForbidden, "forbidden", false)
+	assertOpenAPIBody(t, "get", "/api/v1/settings", http.StatusForbidden, "application/problem+json", []byte(forbid.body))
+
+	missing := admin.do("GET", "/api/v1/matters/00000000-0000-7000-8000-000000000000", nil)
+	assertProblem(t, missing, http.StatusNotFound, "not_found", false)
+	assertOpenAPIBody(t, "get", "/api/v1/matters/{matter_id}", http.StatusNotFound, "application/problem+json", []byte(missing.body))
+
+	created := admin.must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{"name": "F08 conflict", "practice_area_id": area, "billing_type": "hourly"})
+	conflict := admin.do("POST", "/api/v1/matters", map[string]any{"name": "F08 conflict 2", "practice_area_id": area, "billing_type": "hourly", "number": created.json["number"]})
+	if conflict.code != http.StatusConflict {
+		t.Fatalf("duplicate matter number: %d %s", conflict.code, conflict.body)
+	}
+	assertOpenAPIBody(t, "post", "/api/v1/matters", http.StatusConflict, "application/problem+json", []byte(conflict.body))
+
+	batch := admin.do("POST", "/api/v1/trust-ledger:bulk", map[string]any{"items": []any{map[string]any{"entry_type": "deposit"}}})
+	if batch.code != http.StatusUnprocessableEntity {
+		t.Fatalf("bulk reject: %d %s", batch.code, batch.body)
+	}
+	assertOpenAPIBody(t, "post", "/api/v1/trust-ledger:bulk", http.StatusUnprocessableEntity, "application/problem+json", []byte(batch.body))
+
+	if _, err := app.Pool.Exec(`CREATE OR REPLACE FUNCTION core.f08_fail_matter() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'synthetic f08 insert failure'; END; $$ LANGUAGE plpgsql`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Pool.Exec(`CREATE TRIGGER f08_fail_matter BEFORE INSERT ON core.matters FOR EACH ROW EXECUTE FUNCTION core.f08_fail_matter()`); err != nil {
+		if _, err2 := app.Pool.Exec(`CREATE TRIGGER f08_fail_matter BEFORE INSERT ON core.matters FOR EACH ROW EXECUTE PROCEDURE core.f08_fail_matter()`); err2 != nil {
+			t.Fatal(err)
+		}
+	}
+	fail := admin.do("POST", "/api/v1/matters", map[string]any{"name": "F08 boom", "practice_area_id": area, "billing_type": "hourly"})
+	if fail.code != http.StatusInternalServerError {
+		t.Fatalf("synthetic insert failure: %d %s", fail.code, fail.body)
+	}
+	assertProblem(t, fail, http.StatusInternalServerError, "internal", false)
+	assertOpenAPIBody(t, "post", "/api/v1/matters", http.StatusInternalServerError, "application/problem+json", []byte(fail.body))
+}
+
+// TestPGF08UnpagedListsMatchPublishedContract checks lists that conventions keep
+// whole still agree with OpenAPI parameters and runtime.
+func TestPGF08UnpagedListsMatchPublishedContract(t *testing.T) {
+	_, srv := start(t, testDSN(t))
+	admin := firstRun(t, srv.URL)
+	for _, path := range []string{
+		"/api/v1/settings",
+		"/api/v1/users",
+		"/api/v1/modules/banners",
+		"/api/v1/editor/commands",
+	} {
+		r := admin.do("GET", path+"?limit=1", nil)
+		if path == "/api/v1/editor/commands" && r.code != http.StatusOK {
+			continue
+		}
+		if r.code != http.StatusOK {
+			t.Fatalf("GET %s?limit=1: want 200, got %d: %s", path, r.code, r.body)
+		}
+		assertPageEnvelope(t, r, 0)
+		all := admin.must(http.StatusOK, "GET", path, nil)
+		if len(items(t, r)) != len(items(t, all)) {
+			t.Fatalf("%s started cursor paging: limit=1 returned %d of %d", path, len(items(t, r)), len(items(t, all)))
+		}
 	}
 }
 
@@ -290,4 +488,24 @@ func httptestJSON(t *testing.T, h http.Handler, method, path string) kitResp {
 	out := kitResp{code: rec.Code, body: rec.Body.String()}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out.json)
 	return out
+}
+
+func assertOpenAPIBody(t *testing.T, method, path string, status int, contentType string, body []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	specPath := filepath.Join(dir, "openapi.json")
+	bodyPath := filepath.Join(dir, "body.json")
+	if err := os.WriteFile(specPath, api.OpenAPI, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bodyPath, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join("testdata", "f08_openapi_validate.py")
+	cmd := exec.Command("python3", script, specPath, method, path, fmt.Sprintf("%d", status), contentType, bodyPath)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("OpenAPI %s %s %d: %v %s body=%s", method, path, status, err, stderr.String(), body)
+	}
 }

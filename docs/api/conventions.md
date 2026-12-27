@@ -134,7 +134,7 @@ A module kit route miss is JSON `code` `unsupported_operation`. A mounted module
 
 Over `/mcp`, a failed call comes back as an HTTP 200 tool result with `isError: true` and the route's body in `structuredContent`. A body without `status` carries no status there. The OpenAPI document says a tool error sets the JSON-RPC error data to the problem; the running core returns a tool result instead.
 
-The `Problem` schema in the OpenAPI document doesn't describe these bodies. It requires `type`, `title`, `status`, `detail`, and `request_id`, allows no other fields, so `message` and `field` fail it, and its code list leaves out `refund_exceeds_payment`, `contract_unlinked`, `ai_unavailable`, `supervisor_error`, `supervisor_unavailable`, `restore_in_progress`, `not_configured`, and `internal`. A running error body won't validate against it. The core doesn't create `X-Request-Id`; a contract call passes on the provider's when it sends one.
+The `Problem` schema in the OpenAPI document requires `code` and `message`. It also accepts `field`, `status`, `details`, RFC 9457 `type`, `title`, `detail`, and `request_id`, and the extra fields some routes send (`holder`, `since`, `renewed_at`, `items`). Its code list includes `refund_exceeds_payment`, `contract_unlinked`, `ai_unavailable`, `supervisor_error`, `supervisor_unavailable`, `restore_in_progress`, `not_configured`, and `internal`. Operations publish a `500` response with that schema. The core doesn't create `X-Request-Id`; a contract call passes on the provider's when it sends one.
 
 Codes any route can send:
 

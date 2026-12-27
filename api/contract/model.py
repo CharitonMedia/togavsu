@@ -615,6 +615,7 @@ class Contract:
         extra_access: dict | None = None,
         create_success: str = "201",
         extra_features: list[str] | None = None,
+        paginate: bool = True,
     ) -> None:
         if write is None:
             write = f"{schema}Write"
@@ -635,13 +636,17 @@ class Contract:
             collection,
             operation_id=f"list{schema}",
             summary=f"List {plural}",
-            description=f"Cursor-paginated {plural} the caller is allowed to see.",
+            description=(
+                f"Cursor-paginated {plural} the caller is allowed to see."
+                if paginate
+                else f"{plural[0].upper() + plural[1:]} the caller is allowed to see. The whole collection is returned in one page."
+            ),
             **common,
             features=features,
             roles=read_roles,
             scopes=[read_scope],
             response_schema=_page(schema),
-            paginate=True,
+            paginate=paginate,
             csv=csv,
             include=include,
             query=filters,
@@ -766,8 +771,8 @@ def _skeleton() -> dict:
             "description": (
                 "Covers /api/v1, the agent card at /llms.txt (no sign-in), and the MCP transport at /mcp. "
                 "Money is integer cents, ids are UUIDv7, timestamps are UTC, and lists page with an opaque cursor. "
-                "The running core sends error bodies with code, message, and, when one field is at fault, field, "
-                "and they don't match the Problem schema here. Where an operation lists validation_failed, the "
+                "The running core sends error bodies with code, message, and, when one field is at fault, field. "
+                "Where an operation lists validation_failed, the "
                 "running core sends validation; only the routes under /api/v1/backups, /api/v1/backup-destinations, /api/v1/backup-uploads, and /api/v1/restores send validation_failed. "
                 "docs/api/conventions.md describes what the running core does."
             ),
@@ -897,6 +902,7 @@ def _responses(
         responses["409"] = {"$ref": "#/components/responses/Conflict"}
         responses["422"] = {"$ref": "#/components/responses/Unprocessable"}
     responses["429"] = {"$ref": "#/components/responses/TooManyRequests"}
+    responses["500"] = {"$ref": "#/components/responses/InternalError"}
     if extra_responses:
         responses.update(extra_responses)
     return responses

@@ -724,7 +724,6 @@ def _identity(api: Contract) -> None:
         scopes=["trust:read"],
         query=["matter_id"],
         response_schema=_page("ClientTrustLedgerEntry"),
-        paginate=True,
         extra_access={**VIEWER, "client": "own"},
     )
     api.add(
@@ -3766,7 +3765,6 @@ def _files(api: Contract) -> None:
         roles=BILLING,
         scopes=["files:read"],
         response_schema=_page("FileHistoryEntry"),
-        paginate=True,
         extra_access={**FILE_ACCESS, "accountant": SHARED["accountant"]},
     )
     api.add(
@@ -6605,7 +6603,7 @@ def _modules(api: Contract) -> None:
         features=["modules"],
         roles=ADMIN,
         scopes=["modules:read"],
-        response="ModuleStaffBanner",
+        response_schema=_page("ModuleStaffBanner"),
         paginate=True,
     )
     api.add(
