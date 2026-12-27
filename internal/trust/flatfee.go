@@ -38,6 +38,18 @@ func (s *Service) primaryClient(matter domain.ID) domain.ID {
 	return first
 }
 
+// primaryClientForMatter is the matter's primary client link. Unlike primaryClient, it
+// does not fall back to a non-primary client party. Matter Trust uses this so a deposit
+// cannot post until someone is marked primary.
+func (s *Service) primaryClientForMatter(matter domain.ID) domain.ID {
+	for _, p := range s.practice.Parties(matter, "") {
+		if p.Role == "client" && p.MatterID == matter && p.Primary {
+			return p.ContactID
+		}
+	}
+	return ""
+}
+
 func (s *Service) flatFee(ctx context.Context, m domain.Matter, client domain.ID) (FlatFee, error) {
 	if client.IsZero() {
 		client = s.primaryClient(m.ID)

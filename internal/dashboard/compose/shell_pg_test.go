@@ -157,6 +157,7 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 		"/help":                                "/help",
 		"/help/topics/{topic_id}":              "/help/topics/practice-matters",
 		"/practice/matters":                    "/practice/matters",
+		"/practice/areas":                      "/practice/areas",
 		"/practice/matters/new":                "/practice/matters/new",
 		"/practice/matters/needs-case-number":  "/practice/matters/needs-case-number",
 		"/practice/matters/{matter_id}":        "/practice/matters/" + matter,

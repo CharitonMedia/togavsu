@@ -23,9 +23,11 @@
 <tr><th>Adjusted bank balance</th><td class="num">{{if .AdjustedBankCents}}{{money (derefc .AdjustedBankCents)}}{{end}}</td></tr>
 <tr><th>Trust ledger balance</th><td class="num">{{money .BookCents}}</td></tr>
 <tr><th>Total of client balances</th><td class="num">{{money .ClientsCents}}</td></tr>
+<tr><th>Raw difference</th><td class="num {{if and .StatementBalanceCents (ne (derefc .StatementBalanceCents) .BookCents)}}debit{{end}}">{{if .StatementBalanceCents}}{{money (rawdiff (derefc .StatementBalanceCents) .BookCents)}}{{else}}Missing{{end}}</td></tr>
+<tr><th>Adjusted difference</th><td class="num {{if and .AdjustedBankCents (ne (derefc .AdjustedBankCents) .BookCents)}}debit{{end}}">{{if .AdjustedBankCents}}{{money (rawdiff (derefc .AdjustedBankCents) .BookCents)}}{{else}}Missing{{end}}</td></tr>
 </tbody>
 </table></div>
-{{if .Differences}}<h3>Differences</h3>
+{{if .Differences}}<h3>Adjusted differences</h3>
 <ul>{{range .Differences}}<li>{{.Label}}: {{money .AmountCents}}</li>{{end}}</ul>{{end}}
 {{end}}{{end}}
 
