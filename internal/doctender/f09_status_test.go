@@ -1025,8 +1025,10 @@ func currencyXLSXWithStyles(t *testing.T, styles, styleAttr string) []byte {
 }
 
 func TestF09XLSXQuotedLabelsAreNotCurrency(t *testing.T) {
-	limit := "conversion limit: currency formatting was stored with the workbook but not applied"
-	for _, format := range []string{`"SKU "#,##0`, `"QTY "#,##0`, `#,##0" PCS"`} {
+	for _, format := range []string{
+		`"SKU "#,##0`, `"QTY "#,##0`, `#,##0" PCS"`, `#,##0" HRS"`, `"BOX "#,##0`,
+		`"XXX "#,##0`, `"XTS "#,##0`,
+	} {
 		t.Run(format, func(t *testing.T) {
 			if sheetFormatHasCurrency(format) {
 				t.Fatalf("sheetFormatHasCurrency(%q) = true, want false", format)
@@ -1046,7 +1048,7 @@ func TestF09XLSXQuotedLabelsAreNotCurrency(t *testing.T) {
 			if strings.Contains(got, "SKU 230") || strings.Contains(got, "QTY 230") || strings.Contains(got, "230 PCS") {
 				t.Fatalf("quoted label format %q rewrote stored numbers: %q", format, got)
 			}
-			if sheets[0].CurrencyLimit == limit || strings.Contains(sheets[0].CurrencyLimit, "currency formatting was stored") {
+			if sheets[0].CurrencyLimit != "" {
 				t.Fatalf("quoted label format %q emitted a false currency conversion warning: %q", format, sheets[0].CurrencyLimit)
 			}
 		})
@@ -1332,6 +1334,8 @@ func TestF09XLSXUnrenderedCurrencyLiteralsKeepStoredNumberAndLimit(t *testing.T)
 		`"$"0.00[h]`,
 		`"$"0.00" "`,
 		`"CAD  "0.00`,
+		`#,##0.00" XCG"`,
+		`#,##0.00" ZWG"`,
 		`[$NZ$-1409-extra]#,##0.00`,
 		`";";0;"NZ$"0.00`,
 		`0\;;0;"NZ$"0.00`,
@@ -1352,7 +1356,7 @@ func TestF09XLSXUnrenderedCurrencyLiteralsKeepStoredNumberAndLimit(t *testing.T)
 				t.Fatal(err)
 			}
 			got := sheetOriginalText(sheets[0].Rows)
-			if !strings.Contains(got, "230") {
+			if got != "230" {
 				t.Fatalf("unrendered currency format %q lost stored 230: %q", format, got)
 			}
 			if strings.Contains(got, "NZ$230.00") || strings.Contains(got, "$230.00") || strings.Contains(got, "$230") || strings.Contains(got, "NZ$230") {
@@ -1400,6 +1404,8 @@ func TestF09XLSXCurrencyDisplay(t *testing.T) {
 		{"-230", `"$"#,##0.00`, "-$230.00"},
 		{"-1.2345678E+6", `"NZ$"#,##0.00`, "-NZ$1,234,567.80"},
 		{"1234", `"CAD "0.00`, "CAD 1234.00"},
+		{"230", `"XCG "#,##0.00`, "XCG 230.00"},
+		{"230", `"ZWG "#,##0.00`, "ZWG 230.00"},
 		{"0", `[$€-407]#,##0.00`, "€0.00"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
