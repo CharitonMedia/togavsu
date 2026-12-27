@@ -11,5 +11,5 @@ var Pending = []string{
 	"merge POST /api/v1/contacts/{id}/merge and POST /api/v1/matters/{id}/merge",
 	"archive matter POST /api/v1/matters/{id}/archive is blocked on a contracts change: domain.Matter and migration 0001 have no archived column",
 	"MCP and bearer tokens reach only contract operations: GET /api/v1/reports/matters and GET /api/v1/matters/{matter_id}/conflict-checks are served but are not in api/openapi/v1, so they need a contract change",
-	"practice area, county and referral admin screens; a fresh install has no practice area until one is created through POST /api/v1/practice-areas",
+	"county and referral admin screens",
 }

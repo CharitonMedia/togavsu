@@ -364,6 +364,8 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET /practice/matters", h.mattersPage)
 	mux.HandleFunc("POST /practice/matters", h.createMatterPost)
 	mux.HandleFunc("GET /practice/matters/new", h.newMatterPage)
+	mux.HandleFunc("GET /practice/areas", h.areasPage)
+	mux.HandleFunc("POST /practice/areas", h.createAreaPost)
 	mux.HandleFunc("GET /practice/matters/needs-case-number", h.needsCasePage)
 	mux.HandleFunc("GET /practice/matters/{matter_id}", h.matterPage)
 	mux.HandleFunc("GET /practice/matters/{matter_id}/close", h.closePage)
@@ -472,6 +474,7 @@ type page struct {
 	CanReopen      bool
 	MarkerChoices  []string
 	Areas          []domain.PracticeArea
+	CanManageAreas bool
 	MatterNotes    []NoteLine
 	Checks         []ConflictRun
 	ContactFields  []ShownField
