@@ -331,10 +331,11 @@ func waitForCarryover(ctx context.Context, pool *sql.DB, cfg Config) error {
 	if err != nil || len(prepared) == 0 {
 		return err
 	}
-	// Only rows inserted by a committed writer are visible here. Preserve
-	// every other owner's cutoff, including any pre-existing discrepancy.
+	// Restoring an effective date alone leaves the ledger row's xmin unchanged.
+	// Match either committed row and preserve every other owner's cutoff.
 	_, err = pool.ExecContext(ctx, `UPDATE trust_balance_cache c SET balance_day=''
-		FROM trust_ledger l WHERE l.xmin::text = ANY($1)
+		FROM trust_ledger l LEFT JOIN trust_ledger_details d ON d.ledger_id=l.id
+		WHERE (l.xmin::text = ANY($1) OR d.xmin::text = ANY($1))
 		AND (c.trust_account_id,c.client_id,c.matter_id)=(l.trust_account_id,l.client_id,l.matter_id)`, prepared)
 	return err
 }
