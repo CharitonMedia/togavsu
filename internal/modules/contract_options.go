@@ -162,7 +162,7 @@ func (s *Service) linkedProviders(ctx context.Context, contract string) ([]*Inst
 // waiting for an admin to decide their permissions. One whose package can't be read is
 // left out.
 func (s *Service) linkableModules(ctx context.Context) ([]*Installed, error) {
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+modCols+` FROM core.modules WHERE status IN ('installed', 'disabled', 'awaiting_approval') ORDER BY id`)
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+modSelect+` FROM core.modules WHERE status IN ('installed', 'disabled', 'awaiting_approval') ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}

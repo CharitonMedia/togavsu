@@ -49,11 +49,11 @@ func TestPGCanceledUninstallPutsTheModuleBack(t *testing.T) {
 	}
 
 	// The container won't start again: the admins hear about it.
-	e.rt.DeployFail = errors.New("synthetic: the image can't be pulled")
+	e.rt.SetDeployFail(errors.New("synthetic: the image can't be pulled"))
 	if err := uninstall(); err == nil {
 		t.Fatal("a canceled uninstall went ahead")
 	}
-	e.rt.DeployFail = nil
+	e.rt.SetDeployFail(nil)
 	if !login() {
 		t.Fatal("the login stayed locked")
 	}
@@ -83,14 +83,14 @@ func TestPGPreparedUninstallRecoversAfterRestart(t *testing.T) {
 		}
 	}
 	e.backups.Fail = errors.New("synthetic backup failure")
-	e.rt.DeployFail = errors.New("synthetic recovery interruption")
+	e.rt.SetDeployFail(errors.New("synthetic recovery interruption"))
 	if _, err := e.svc.Uninstall(e.ctx, e.admin, "matter-clock", modules.UninstallInput{Data: "delete", Confirmation: "matter-clock"}); err == nil {
 		t.Fatal("failed backup was accepted")
 	}
 	if e.count("SELECT COUNT(*) FROM core.modules WHERE id = 'matter-clock' AND uninstall_prepare LIKE 'stop:%'") != 1 || !e.schemaExists("matter-clock") {
 		t.Fatal("recovery intent or schema was lost")
 	}
-	e.rt.DeployFail = nil
+	e.rt.SetDeployFail(nil)
 	if err := e.svc.RecoverPreparedUninstalls(e.ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -171,7 +171,7 @@ func New(d Deps) (*Service, error) {
 // "" when the core holds none (an uninstalled module). It never logs the password.
 // The module sessions in Schemas read it here (sessions.go).
 func (s *Service) dbPassword(ctx context.Context, module string) (string, error) {
-	r, err := scanMod(s.d.DB.QueryRowContext(ctx, `SELECT `+modCols+` FROM core.modules WHERE id = $1`, module))
+	r, err := scanMod(s.d.DB.QueryRowContext(ctx, `SELECT `+modSelect+` FROM core.modules WHERE id = $1`, module))
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -344,8 +344,8 @@ type modRow struct {
 	ID, Name, Version, Status, Source, PackageID, PendingPackageID string
 	Enabled                                                        bool
 	TokenID, TokenSecret, WebhookSecret, DBRole, DBPassword        string
-	SchemaState, LastError, CreatedBy                              string
-	CreatedAt                                                      int64
+	SchemaState, LastError, CreatedBy, StartupState, StartupError  string
+	CreatedAt, UpdatedAt                                           int64
 	// DataQuietSince is when the schema last stopped changing; 0 while the module can
 	// write to it (see migration 1001).
 	DataQuietSince int64
@@ -356,7 +356,8 @@ type modRow struct {
 	Price ManifestPrice
 }
 
-const modCols = `id, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, created_by, created_at, data_quiet_since, price_amount_cents, price_currency, price_interval, price_note, delete_backup_id`
+const modCols = `id, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, created_by, created_at, data_quiet_since, price_amount_cents, price_currency, price_interval, price_note, delete_backup_id, startup_state, startup_error`
+const modSelect = modCols + `, updated_at`
 
 func (s *Service) q(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.d.DB) }
 
@@ -365,13 +366,13 @@ func scanMod(sc audit.RowScanner) (modRow, error) {
 	var enabled int
 	err := sc.Scan(&r.ID, &r.Name, &r.Version, &r.Status, &enabled, &r.Source, &r.PackageID, &r.PendingPackageID, &r.TokenID,
 		&r.TokenSecret, &r.WebhookSecret, &r.DBRole, &r.DBPassword, &r.SchemaState, &r.LastError, &r.CreatedBy, &r.CreatedAt, &r.DataQuietSince,
-		&r.Price.AmountCents, &r.Price.Currency, &r.Price.Interval, &r.Price.Note, &r.DeleteBackupID)
+		&r.Price.AmountCents, &r.Price.Currency, &r.Price.Interval, &r.Price.Note, &r.DeleteBackupID, &r.StartupState, &r.StartupError, &r.UpdatedAt)
 	r.Enabled = enabled == one
 	return r, err
 }
 
 func (s *Service) row(ctx context.Context, id string) (modRow, error) {
-	r, err := scanMod(s.q(ctx).QueryRowContext(ctx, `SELECT `+modCols+` FROM core.modules WHERE id = $1`, id))
+	r, err := scanMod(s.q(ctx).QueryRowContext(ctx, `SELECT `+modSelect+` FROM core.modules WHERE id = $1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return modRow{}, domain.NotFound("module")
 	}
@@ -394,19 +395,25 @@ func b2i(b bool) int {
 }
 
 func (s *Service) saveRow(ctx context.Context, r modRow) error {
+	return s.saveRowReturningStamp(ctx, &r)
+}
+
+// Bring-up must use the timestamp of its own commit. Rereading it later
+// could let an older request claim a newer retry's row and credentials.
+func (s *Service) saveRowReturningStamp(ctx context.Context, r *modRow) error {
 	at := s.now().UnixMicro()
 	price := r.Price.normalize()
-	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+	return s.q(ctx).QueryRowContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, version = EXCLUDED.version, status = EXCLUDED.status, enabled = EXCLUDED.enabled,
 source = EXCLUDED.source, package_id = EXCLUDED.package_id, pending_package_id = EXCLUDED.pending_package_id, token_id = EXCLUDED.token_id,
 token_secret = EXCLUDED.token_secret, webhook_secret = EXCLUDED.webhook_secret, db_role = EXCLUDED.db_role, db_password = EXCLUDED.db_password,
 schema_state = EXCLUDED.schema_state, last_error = EXCLUDED.last_error, data_quiet_since = EXCLUDED.data_quiet_since,
 price_amount_cents = EXCLUDED.price_amount_cents, price_currency = EXCLUDED.price_currency, price_interval = EXCLUDED.price_interval,
-price_note = EXCLUDED.price_note, delete_backup_id = EXCLUDED.delete_backup_id, updated_at = EXCLUDED.updated_at`,
+price_note = EXCLUDED.price_note, delete_backup_id = EXCLUDED.delete_backup_id, startup_state = EXCLUDED.startup_state, startup_error = EXCLUDED.startup_error, updated_at = GREATEST(EXCLUDED.updated_at, core.modules.updated_at + 1)
+RETURNING updated_at`,
 		r.ID, r.Name, r.Version, r.Status, b2i(r.Enabled), r.Source, r.PackageID, r.PendingPackageID, r.TokenID, r.TokenSecret,
 		r.WebhookSecret, r.DBRole, r.DBPassword, r.SchemaState, r.LastError, r.CreatedBy, r.CreatedAt, r.DataQuietSince,
-		price.AmountCents, price.Currency, price.Interval, price.Note, r.DeleteBackupID, at)
-	return err
+		price.AmountCents, price.Currency, price.Interval, price.Note, r.DeleteBackupID, r.StartupState, r.StartupError, at).Scan(&r.UpdatedAt)
 }
 
 type pkgRow struct {
@@ -561,6 +568,8 @@ type View struct {
 	Permissions []PermissionView `json:"permissions"`
 	Replaces    *string          `json:"replaces"`
 	Status      string           `json:"status"`
+	// Startup is the actual bring-up: pending_approval, installed, starting, running, or failed.
+	Startup string `json:"startup"`
 	// Price is the manifest price shown on the install screen (CORE-35). Never charged.
 	Price ManifestPrice `json:"price,omitempty"`
 	// PriceDisplay is the human text of Price for the admin install screen.
@@ -569,9 +578,8 @@ type View struct {
 	PublicPages []string `json:"public_pages,omitempty"`
 	// PublicOperations are manifest public_operations (CORE-32), shown at install.
 	PublicOperations []string `json:"public_operations,omitempty"`
-	// LastError is the last failed bring-up (help, widgets, sidebar or container), for
-	// the admin tab; the contract's Module has no field for it.
-	LastError string `json:"-"`
+	// LastError is the last failed bring-up (help, widgets, sidebar or container).
+	LastError string `json:"last_error"`
 	// BackupPaused is set while the module's latest resume after a backup failed, so
 	// it still holds its writes; the admin tab flags it.
 	BackupPaused *BackupPause `json:"-"`
@@ -583,7 +591,7 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 		return View{}, err
 	}
 	var settingSpecs []SettingSpec
-	v := View{Source: r.Source, ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, LastError: r.LastError,
+	v := View{Source: r.Source, ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, Startup: startupOf(r), LastError: combinedLastError(r),
 		Price: r.Price, PriceDisplay: r.Price.Display(), BackupPaused: s.backupPause(r.ID)}
 	if r.PackageID != "" {
 		pkg, err := s.loadPackage(ctx, r.PackageID)
@@ -683,7 +691,7 @@ func (s *Service) List(ctx context.Context, p domain.Principal) ([]View, error) 
 	if err := requireAdmin(p); err != nil {
 		return nil, err
 	}
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+modCols+` FROM core.modules WHERE status NOT IN ('removed', 'cancelled') ORDER BY id`)
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+modSelect+` FROM core.modules WHERE status NOT IN ('removed', 'cancelled') ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -698,7 +706,12 @@ func (s *Service) List(ctx context.Context, p domain.Principal) ([]View, error) 
 	}
 	rows.Close()
 	out := []View{}
+	// Bound the entire pass, even when every module uses the same stalled
+	// supervisor. Rendering the stored views still uses the caller's context.
+	healthCtx, cancel := context.WithTimeout(ctx, moduleRecoveryTimeout())
+	defer cancel()
 	for _, r := range mods {
+		r = s.reconcile(healthCtx, r)
 		v, err := s.view(ctx, r)
 		if err != nil {
 			return nil, err
@@ -721,7 +734,7 @@ func (s *Service) Get(ctx context.Context, p domain.Principal, id string) (View,
 		// Removed and cancelled are history, not contract Module states.
 		return View{}, domain.NotFound("module")
 	}
-	return s.view(ctx, r)
+	return s.view(ctx, s.reconcile(ctx, r))
 }
 
 // --- install ---
@@ -903,7 +916,7 @@ func (s *Service) install(ctx context.Context, p domain.Principal, v marketplace
 				return err
 			}
 		}
-		r := modRow{ID: m.ID, Name: m.Name, Version: m.Version, Status: StatusAwaiting, Source: source, PackageID: pid,
+		r := modRow{ID: m.ID, Name: m.Name, Version: m.Version, Status: StatusAwaiting, StartupState: StartupPending, Source: source, PackageID: pid,
 			SchemaState: "none", CreatedBy: string(p.UserID), CreatedAt: s.now().UnixMicro(), Price: m.Price}
 		if existing.ID != "" {
 			r.SchemaState, r.DBRole, r.DataQuietSince = existing.SchemaState, existing.DBRole, existing.DataQuietSince
@@ -1113,7 +1126,7 @@ func (s *Service) decidePermissions(ctx context.Context, p domain.Principal, id 
 	if err != nil {
 		return View{}, err
 	}
-	return s.view(ctx, r)
+	return s.view(ctx, s.reconcile(ctx, r))
 }
 
 func (s *Service) approvedScopes(ctx context.Context, module string) ([]string, error) {
@@ -1211,9 +1224,9 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 	if r.DBPassword, err = s.seal(password); err != nil {
 		return err
 	}
-	r.Status, r.Enabled = StatusInstalled, true
+	r.Status, r.Enabled, r.StartupState = StatusInstalled, true, StartupStarting
 	if err := s.commit(ctx, func(ctx context.Context) error {
-		if err := s.saveRow(ctx, r); err != nil {
+		if err := s.saveRowReturningStamp(ctx, &r); err != nil {
 			return err
 		}
 		if err := s.audit(ctx, p, r.ID, "status", StatusAwaiting, StatusInstalled, "installed "+r.Version); err != nil {
@@ -1229,10 +1242,19 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 // bringUp publishes the module's guide and widgets and starts its container. These are
 // live registrations: no core restart (PRD 9.3).
 func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m Manifest) error {
+	s.beginDeploy(r.ID)
+	attemptCtx, cancelAttempt := finishContext(ctx)
+	owned, err := s.markAttemptStart(attemptCtx, &r)
+	cancelAttempt()
+	if err != nil || !owned {
+		s.endDeploy(r.ID)
+		return err
+	}
 	s.setInstalledID(r.ID, true)
-	var errs []string
+	var other []string
+	runtime := ""
 	if err := s.SyncPublicPages(ctx, r.ID, m.PublicPages); err != nil {
-		errs = append(errs, "public_pages: "+err.Error())
+		other = append(other, "public_pages: "+err.Error())
 	}
 	if s.d.Help != nil {
 		pages := make([]help.PageInput, 0, len(m.Help.Pages))
@@ -1240,9 +1262,9 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 			pages = append(pages, help.PageInput{ID: pg.ID, Title: pg.Title, Markdown: pg.Body, Keywords: pg.Keywords, Covers: pg.Covers})
 		}
 		if _, err := s.d.Help.ReplacePages(ctx, p, r.ID, pages); err != nil {
-			errs = append(errs, "help: "+err.Error())
+			other = append(other, "help: "+err.Error())
 		} else if err := s.d.Help.SetModuleEnabled(ctx, r.ID, true); err != nil {
-			errs = append(errs, "help: "+err.Error())
+			other = append(other, "help: "+err.Error())
 		}
 	}
 	if s.d.Widgets != nil {
@@ -1252,22 +1274,21 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 			err = s.d.Widgets.AddModule(r.ID, ws, func(widgetID string) dashboard.Source { return s.widgetSource(r.ID, widgetID) })
 		}
 		if err != nil {
-			errs = append(errs, "widgets: "+err.Error())
+			other = append(other, "widgets: "+err.Error())
 		}
 	}
 	if s.d.Nav != nil {
 		s.d.Nav.RemoveModuleNav(r.ID)
 		if err := s.d.Nav.AddModuleNav(r.ID, NavEntries(m), s.badgeCounter(r.ID, m)); err != nil {
-			errs = append(errs, "sidebar: "+err.Error())
+			other = append(other, "sidebar: "+err.Error())
 		}
 	}
 	if s.d.Pages != nil {
 		if err := s.d.Pages.AddModulePages(r.ID, m.PageLayouts()); err != nil {
-			errs = append(errs, "layout pages: "+err.Error())
+			other = append(other, "layout pages: "+err.Error())
 		}
 	}
 	if s.d.Runtime != nil {
-		s.beginDeploy(r.ID)
 		dep, err := s.deployment(ctx, r, m)
 		if err == nil {
 			dep.RegistryLogin, err = s.deployLogin(ctx, dep.Image)
@@ -1276,21 +1297,30 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 			err = s.deployWhenFree(ctx, dep)
 		}
 		s.deployed(r.ID)
-		s.endDeploy(r.ID)
 		if err != nil {
 			var download *ImageDownloadError
 			if errors.As(err, &download) {
-				errs = append(errs, download.Error())
+				runtime = download.Error()
 			} else {
-				errs = append(errs, "container: "+err.Error())
+				runtime = "container: " + err.Error()
 			}
 		}
 	}
-	if len(errs) == 0 {
-		return nil
+	s.endDeploy(r.ID)
+	warnings := strings.Join(other, "; ")
+	started := r
+	// The health probe can use its entire timeout. Give the outcome write
+	// its own deadline so that even a timed-out probe is recorded.
+	if runtime == "" && s.d.Runtime != nil {
+		s.confirmRunning(ctx, &r)
+	} else if runtime != "" {
+		r.StartupState, r.StartupError = StartupFailed, runtime
+	} else {
+		r.StartupState, r.StartupError = StartupRunning, ""
 	}
-	r.LastError = strings.Join(errs, "; ")
-	return s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
+	persistCtx, cancel := finishContext(ctx)
+	defer cancel()
+	return s.persistBringUp(persistCtx, started, warnings, r.StartupState, r.StartupError)
 }
 
 // deployWhenFree starts the module's container, waiting while a backup or restore
@@ -1371,13 +1401,13 @@ func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deploym
 }
 
 // bringDown removes the module from the screens and stops its container.
-func (s *Service) bringDown(ctx context.Context, module string, remove bool) []string {
+// Only a failed stop or removal leaves the container's writes unconfirmed.
+func (s *Service) bringDown(ctx context.Context, module string, remove bool) (errs []string, containerFailure bool) {
 	s.setInstalledID(module, !remove)
 	s.beginDeploy(module)
 	defer s.endDeploy(module) // runs after deployed, so a held call sees the new count
 	defer s.deployed(module)
 
-	var errs []string
 	if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM core.module_public_pages WHERE module_id = $1`, module); err != nil {
 		errs = append(errs, "public_pages: "+err.Error())
 	}
@@ -1410,15 +1440,17 @@ func (s *Service) bringDown(ctx context.Context, module string, remove bool) []s
 	}
 	if s.d.Runtime != nil {
 		if err := s.stopWhenFree(ctx, module); err != nil {
+			containerFailure = true
 			errs = append(errs, "container: "+err.Error())
 		}
 		if remove {
 			if err := whenFree(module, "remove", func() error { return s.d.Runtime.Remove(ctx, module) }); err != nil {
+				containerFailure = true
 				errs = append(errs, "container: "+err.Error())
 			}
 		}
 	}
-	return errs
+	return errs, containerFailure
 }
 
 // Enable turns an installed, disabled module back on with a fresh token.
@@ -1451,6 +1483,22 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 	if err := s.requireRegistryLogin(ctx, pkg.Manifest); err != nil {
 		return View{}, err
 	}
+	// A paused module can be healthy but unable to save. Keep the redeploy
+	// and explicit resume together so a new backup cannot take a write hold
+	// between them. The supervisor may itself have resumed it while we waited.
+	paused := s.backupPause(id) != nil
+	if paused {
+		var release func()
+		ctx, release, err = s.leaseWhenFree(ctx, id)
+		if err != nil {
+			return View{}, err
+		}
+		defer release()
+		paused = s.backupPause(id) != nil
+	}
+	if !paused && s.alreadyHealthy(ctx, r) {
+		return s.Get(ctx, p, id)
+	}
 	if !r.Enabled {
 		scopes, err := s.approvedScopes(ctx, id)
 		if err != nil {
@@ -1471,9 +1519,9 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 		}
 		r.DataQuietSince = int64(zero)
 	}
-	r.Status, r.Enabled, r.LastError = StatusInstalled, true, ""
+	r.Status, r.Enabled, r.LastError, r.StartupState, r.StartupError = StatusInstalled, true, "", StartupStarting, ""
 	if err := s.commit(ctx, func(ctx context.Context) error {
-		if err := s.saveRow(ctx, r); err != nil {
+		if err := s.saveRowReturningStamp(ctx, &r); err != nil {
 			return err
 		}
 		if err := s.audit(ctx, p, id, "enabled", "false", "true", ""); err != nil {
@@ -1485,6 +1533,20 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 	}
 	if err := s.bringUp(ctx, p, r, pkg.Manifest); err != nil {
 		return View{}, err
+	}
+	if paused {
+		recovery, cancel := finishContext(ctx)
+		defer cancel()
+		outcome, err := s.row(recovery, id)
+		if err != nil {
+			return View{}, err
+		}
+		if outcome.StartupState == StartupFailed {
+			return View{}, domain.Conflict(combinedLastError(outcome))
+		}
+		if err := s.resumePreparation(recovery, id, ""); err != nil {
+			return View{}, domain.Conflict(err.Error())
+		}
 	}
 	return s.Get(ctx, p, id)
 }
@@ -1549,7 +1611,7 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 		r.DataQuietSince = int64(zero)
 	}
 	token := r.TokenID
-	r.Status, r.Enabled, r.TokenID, r.TokenSecret = StatusDisabled, false, "", ""
+	r.Status, r.Enabled, r.TokenID, r.TokenSecret, r.StartupState, r.StartupError = StatusDisabled, false, "", "", StartupInstalled, ""
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), moduleRecoveryTimeout())
 	defer cancel()
 	if err := s.commit(ctx, func(ctx context.Context) error {
@@ -1576,14 +1638,14 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 	// Try both fences even if one fails. Lock first so no new database
 	// sessions can outlive an ambiguous container stop.
 	lockErr := s.schemas.Lock(ctx, id)
-	errs := s.bringDown(ctx, id, false)
+	errs, containerFailure := s.bringDown(ctx, id, false)
 	if len(errs) > 0 {
 		log.Printf("modules: disable %s: %s", id, strings.Join(errs, "; "))
 	}
 	if lockErr != nil {
 		log.Printf("modules: disable %s: lock login: %v", id, lockErr)
 	}
-	if lockErr == nil && !containerFailed(errs) {
+	if lockErr == nil && !containerFailure {
 		if quiet {
 			r.DataQuietSince = s.now().UnixMicro()
 			if err := s.commit(ctx, func(ctx context.Context) error {
@@ -1598,7 +1660,7 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 			return View{}, err
 		}
 	}
-	if containerFailed(errs) {
+	if containerFailure {
 		// Disabled reports a stopped module; one whose container may still run and
 		// write its files isn't, so the admin hears it and can disable it again.
 		return View{}, domain.Conflict("module " + id + " is disabled, but its container couldn't be confirmed stopped, so it may still be running. Disable it again")
@@ -1780,7 +1842,7 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 		}
 		if save {
 			if serr := s.commit(ctx, func(ctx context.Context) error {
-				if err := s.saveRow(ctx, r); err != nil {
+				if err := s.saveRowReturningStamp(ctx, &r); err != nil {
 					return err
 				}
 				if refused {
@@ -1826,9 +1888,12 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 			}
 		}()
 	}
-	r.Version, r.Name, r.PackageID, r.PendingPackageID, r.LastError, r.Price = pkg.Manifest.Version, pkg.Manifest.Name, pid, "", "", pkg.Manifest.Price
+	r.Version, r.Name, r.PackageID, r.PendingPackageID, r.LastError, r.Price, r.StartupState, r.StartupError = pkg.Manifest.Version, pkg.Manifest.Name, pid, "", "", pkg.Manifest.Price, StartupStarting, ""
+	if !r.Enabled {
+		r.StartupState = StartupInstalled
+	}
 	if err := s.commit(ctx, func(ctx context.Context) error {
-		if err := s.saveRow(ctx, r); err != nil {
+		if err := s.saveRowReturningStamp(ctx, &r); err != nil {
 			return err
 		}
 		if err := s.audit(ctx, p, r.ID, "version", prev, r.Version, "updated"); err != nil {
@@ -1843,7 +1908,11 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 			return UpdateResult{}, err
 		}
 	}
-	v, err := s.view(ctx, r)
+	r, err = s.row(ctx, r.ID)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	v, err := s.view(ctx, s.reconcile(ctx, r))
 	return UpdateResult{Module: v, PreviousVersion: prev, Outcome: "updated"}, err
 }
 
@@ -1912,14 +1981,13 @@ func (s *Service) keepPrevious(ctx context.Context, p domain.Principal, r *modRo
 	}
 	old := r.TokenID
 	r.TokenID, r.TokenSecret = tid, sealed
-	rr := *r
 	return func() error {
 		if old != "" {
 			if err := s.d.Tokens.RevokeModuleToken(ctx, p, old); err != nil && !isNotFound(err) {
 				return err
 			}
 		}
-		return s.bringUp(ctx, p, rr, running.Manifest)
+		return s.bringUp(ctx, p, *r, running.Manifest)
 	}, nil
 }
 
@@ -1974,16 +2042,6 @@ func backupHolds(b Backup, quietSince int64) error {
 func (s *Service) keepsData(ctx context.Context, r modRow) bool {
 	pkg, err := s.loadPackage(ctx, r.PackageID)
 	return err != nil || pkg.Manifest.Container.DataDir != ""
-}
-
-// containerFailed reports a bringDown error from stopping or removing the container.
-func containerFailed(errs []string) bool {
-	for _, e := range errs {
-		if strings.HasPrefix(e, "container: ") {
-			return true
-		}
-	}
-	return false
 }
 
 // backupHasFiles reports why b can't stand in for a backup of a module that keeps a
@@ -2318,11 +2376,11 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 			return View{}, err
 		}
 	}
-	if errs := s.bringDown(ctx, id, true); len(errs) > 0 {
+	if errs, containerFailure := s.bringDown(ctx, id, true); len(errs) > 0 {
 		log.Printf("modules: uninstall %s: %s", id, strings.Join(errs, "; "))
 		// Data goes only once the container is gone: one that still runs can write
 		// files the backup doesn't hold, and holds the data volume open.
-		if in.Data == "delete" && containerFailed(errs) {
+		if in.Data == "delete" && containerFailure {
 			return View{}, domain.Conflict("the module's container couldn't be removed, so its data wasn't deleted. Try the uninstall again")
 		}
 	}
@@ -2403,7 +2461,7 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	// contract state, uninstalling, with the module disabled. The record then leaves List
 	// and Get (not_found), and module.removed has gone out with the commit.
 	v, err := s.view(ctx, r)
-	v.Status, v.Enabled = StatusUninstalling, false
+	v.Status, v.Enabled, v.Startup = StatusUninstalling, false, StartupInstalled
 	return v, err
 }
 
@@ -2555,7 +2613,7 @@ func (s *Service) Enabled(ctx context.Context) ([]*Installed, error) {
 // login to what the module's record says (matchLogin). The core does it before it
 // reports healthy; a module a restore stopped stays stopped until an admin starts it.
 func (s *Service) reclaimSchemas(ctx context.Context) error {
-	mods, err := audit.QueryRows(ctx, s.q(ctx), scanMod, `SELECT `+modCols+` FROM core.modules ORDER BY id`)
+	mods, err := audit.QueryRows(ctx, s.q(ctx), scanMod, `SELECT `+modSelect+` FROM core.modules ORDER BY id`)
 	if err != nil {
 		return err
 	}
@@ -2648,6 +2706,18 @@ func (s *Service) Start(ctx context.Context) error {
 		id := in.ID
 		if err := s.d.Widgets.AddModule(id, ws, func(widgetID string) dashboard.Source { return s.widgetSource(id, widgetID) }); err != nil {
 			return err
+		}
+	}
+	// A restart isn't evidence of success. Keep the persisted state until a
+	// health read confirms it, including when the supervisor is unavailable.
+	healthCtx, cancel := context.WithTimeout(ctx, moduleRecoveryTimeout())
+	defer cancel()
+	for _, in := range mods {
+		if healthCtx.Err() != nil {
+			break
+		}
+		if r, err := s.row(healthCtx, in.ID); err == nil {
+			s.reconcile(healthCtx, r)
 		}
 	}
 	return nil

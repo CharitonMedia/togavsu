@@ -45,6 +45,7 @@ type marketListing struct {
 	// browse for a listing a visitor can look at but not install.
 	Action           string
 	InstalledVersion string
+	Startup          string
 }
 
 // modulesPanel is the tab's data.
@@ -103,6 +104,7 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 	}
 	v.Candidates = map[string][]string{}
 	installed := map[string]string{}
+	startup := map[string]string{}
 	for _, mv := range views {
 		row := adminModule{View: mv}
 		if mv.Replaces != nil {
@@ -129,6 +131,7 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 		}
 		if mv.Status != modules.StatusRemoved && mv.Status != modules.StatusCancelled {
 			installed[mv.ID] = mv.Version
+			startup[mv.ID] = mv.Startup
 		}
 		v.Modules = append(v.Modules, row)
 	}
@@ -178,14 +181,19 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 		}
 		if ver, ok := installed[l.ID]; ok {
 			row.InstalledVersion = ver
-			switch {
-			case ver == l.Version:
-				row.Action = "installed"
-			case marketplace.NewerVersion(l.Version, ver):
-				row.Action = "update"
-			default:
-				// Installed version is newer than the listed one: never offer a downgrade.
-				row.Action = "installed_newer"
+			row.Startup = startup[l.ID]
+			if row.Startup == modules.StartupPending {
+				row.Action = "pending_approval"
+			} else {
+				switch {
+				case ver == l.Version:
+					row.Action = "installed"
+				case marketplace.NewerVersion(l.Version, ver):
+					row.Action = "update"
+				default:
+					// Installed version is newer than the listed one: never offer a downgrade.
+					row.Action = "installed_newer"
+				}
 			}
 		}
 		v.Listings = append(v.Listings, row)
@@ -253,7 +261,7 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (n
 	switch action {
 	case "install", "install-listing":
 		return m.install(r, p, action)
-	case "permissions", "enable", "update":
+	case "permissions", "enable", "retry", "update":
 	default:
 		module = ""
 	}
@@ -282,6 +290,9 @@ func (m modulesAdmin) install(r *http.Request, p domain.Principal, action string
 			return "", "", installPlain(name, err, false)
 		}
 	}
+	if v.Startup == modules.StartupPending || v.Status == modules.StatusAwaiting {
+		return v.Name + " is pending approval. Approve or decline its permissions below.", v.ID, nil
+	}
 	return v.Name + " is installed. Approve or decline its permissions below.", v.ID, nil
 }
 
@@ -308,7 +319,37 @@ func (m modulesAdmin) act(r *http.Request, p domain.Principal, action string) (s
 		if v.Status == modules.StatusCancelled {
 			return v.Name + " wasn't installed because a required permission was declined.", nil
 		}
+		if v.Startup == modules.StartupFailed {
+			if v.LastError != "" {
+				return v.Name + " permissions saved, but it didn't start: " + v.LastError, nil
+			}
+			return v.Name + " permissions saved, but it didn't start.", nil
+		}
+		if v.Startup == modules.StartupStarting {
+			return v.Name + " permissions saved. It is starting.", nil
+		}
+		if v.Startup == modules.StartupRunning {
+			return v.Name + " permissions saved. It is running.", nil
+		}
 		return v.Name + " permissions saved.", nil
+	case "retry":
+		v, err := svc.Enable(ctx, p, id)
+		if err != nil {
+			return "", err
+		}
+		if v.Startup == modules.StartupFailed {
+			if v.LastError != "" {
+				return "", domain.Conflict(v.LastError)
+			}
+			return "", domain.Conflict(v.Name + " didn't start.")
+		}
+		if v.Startup == modules.StartupStarting {
+			return v.Name + " is starting.", nil
+		}
+		if v.Startup == modules.StartupRunning {
+			return v.Name + " is running.", nil
+		}
+		return v.Name + " is " + v.Startup + ".", nil
 	case "report":
 		answer, err := svc.Report(ctx, p, id, r.FormValue("reason"))
 		if err != nil {

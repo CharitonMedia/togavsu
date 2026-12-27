@@ -685,7 +685,94 @@ func (d *DockerRuntime) StartModule(ctx context.Context, name string) error {
 	if err := d.clearHeld(ctx, name); err != nil {
 		slog.Warn("module started; its stopped mark stays until the supervisor's next start", "module", name, "err", err)
 	}
+	h, err := d.ModuleHealth(ctx, name)
+	if err != nil {
+		return err
+	}
+	if h.State != "running" && h.State != "healthy" && h.State != "starting" {
+		if h.Error != "" {
+			return fmt.Errorf("%w: %s", ErrHealth, h.Error)
+		}
+		return fmt.Errorf("%w: module %s is %s", ErrHealth, name, h.State)
+	}
 	return nil
+}
+
+// ModuleHealth reports the owned container for name: missing, starting,
+// running, healthy, unhealthy, failed, exited, or dead. A container Docker still
+// lists as created has not been started and cannot become healthy on its own.
+func (d *DockerRuntime) ModuleHealth(ctx context.Context, name string) (ModuleHealth, error) {
+	if err := safeModule(name); err != nil {
+		return ModuleHealth{}, err
+	}
+	found, err := d.list(ctx, map[string][]string{"label": {"togavsu.module=" + name}}, false)
+	if err != nil {
+		return ModuleHealth{}, err
+	}
+	// list already limits module lookups to this installation. An inspect
+	// can race a removal after the list succeeded.
+	if len(found) == 0 {
+		return ModuleHealth{Module: name, State: "missing", Error: "no container"}, nil
+	}
+	if len(found) > 1 {
+		return ModuleHealth{Module: name, State: "failed", Error: "multiple containers for this module"}, nil
+	}
+	inspected, err := d.inspectModuleHealth(ctx, found[0].ID)
+	if errors.Is(err, ErrNotFound) {
+		return ModuleHealth{Module: name, State: "missing", Error: "no container"}, nil
+	}
+	return inspected, err
+}
+
+func (d *DockerRuntime) inspectModuleHealth(ctx context.Context, id string) (ModuleHealth, error) {
+	var inspected struct {
+		State struct {
+			Status string `json:"Status"`
+			Health *struct {
+				Status string `json:"Status"`
+			} `json:"Health"`
+		} `json:"State"`
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"Config"`
+	}
+	if err := d.call(ctx, http.MethodGet, dockerAPI+"/containers/"+url.PathEscape(id)+"/json", nil, &inspected); err != nil {
+		return ModuleHealth{}, err
+	}
+	module := inspected.Config.Labels["togavsu.module"]
+	state := strings.ToLower(strings.TrimSpace(inspected.State.Status))
+	health := ""
+	if inspected.State.Health != nil {
+		health = strings.ToLower(strings.TrimSpace(inspected.State.Health.Status))
+	}
+	out := ModuleHealth{Module: module, State: state, Version: inspected.Config.Labels["togavsu.module.version"]}
+	switch {
+	case state == "running" && health == "unhealthy":
+		out.State, out.Error = "unhealthy", "container reported unhealthy"
+	case health == "starting" && state == "running":
+		out.State = "starting"
+	case health == "healthy" && state == "running":
+		out.State = "healthy"
+	case (health == "" || health == "none") && state == "running":
+		out.State = "running"
+	case state == "created":
+		out.State, out.Error = "failed", "container was created but never started"
+	case state == "restarting":
+		out.State = "starting"
+	case state == "paused":
+		out.State, out.Error = "failed", "container is paused"
+	case state == "removing":
+		out.State, out.Error = "failed", "container is being removed"
+	case state == "exited":
+		out.State = "exited"
+	case state == "dead":
+		out.State, out.Error = "dead", "container is dead"
+	case state == "":
+		out.State, out.Error = "missing", "no container"
+	default:
+		out.State, out.Error = "failed", "container is "+state
+	}
+	return out, nil
 }
 
 func (d *DockerRuntime) StopModule(ctx context.Context, name string) error {
