@@ -121,7 +121,7 @@ def _trust_check_details(*, read: bool) -> dict:
         "effective_on": {
             "type": "string",
             "format": "date",
-            "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone.",
+            "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries.",
         },
     }
 
@@ -1247,7 +1247,7 @@ SCHEMAS = _register(
         "TrustReversalRequest": _obj(
             {
                 "reason": {"type": "string", "minLength": 1},
-                "effective_on": _date("Optional historical effective date (YYYY-MM-DD) on or after the original entry's effective_on. Defaults to today in the firm's time zone."),
+                "effective_on": _date("Optional historical effective date (YYYY-MM-DD) on or after the original entry's effective_on. Defaults to today in the firm's time zone. A date after today is refused unless it undoes a leftover future original."),
             },
             ["reason"],
             "Reversal reason and optional historical effective date.",

@@ -235,13 +235,18 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 				}
 			}
 			back := -orig.Signed
-			e, err := s.newEntry(who, orig.TrustAccountID, orig.ClientID, orig.MatterID, orig.StoredType, back, orig.Method, trimmed(in.Reason))
+			e, err := s.newEntry(who, orig.TrustAccountID, orig.ClientID, orig.MatterID, TypeReversal, back, orig.Method, trimmed(in.Reason))
 			if err != nil {
 				return PostResult{}, err
 			}
 			e.ReversesEntryID = &orig.ID
 			// A reversal undoes the same check and invoice link, so it carries both.
 			e.CheckNumber = orig.CheckNumber
+			if effective == "" && orig.EffectiveOn != "" && orig.EffectiveOn > dateIn(s.now(), s.zone(ctx)) {
+				// A leftover future original cannot be undone on today's date: that
+				// would debit spendable funds the original never entered.
+				effective = orig.EffectiveOn
+			}
 			e.EffectiveOn = effective
 			if orig.InvoiceID != nil {
 				invID := *orig.InvoiceID
@@ -442,6 +447,9 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 	}
 	if e.EffectiveOn == "" {
 		e.EffectiveOn = dateIn(e.CreatedAt, s.zone(ctx))
+	}
+	if err := s.refuseUnsupportedSchedule(ctx, e); err != nil {
+		return PostResult{}, err
 	}
 	if err := s.requireAvailable(ctx, e); err != nil {
 		return PostResult{}, err

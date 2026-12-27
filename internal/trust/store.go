@@ -49,6 +49,9 @@ func scanEntry(sc scanner) (Entry, error) {
 		e.ReversesEntryID = &id
 		e.EntryType = TypeReversal
 		e.Direction = direction(amount)
+	case e.StoredType == TypeReversal:
+		e.EntryType = TypeReversal
+		e.Direction = direction(amount)
 	case e.StoredType == TypeAdjustment:
 		e.AdjustmentDirection = direction(amount)
 	case negative(amount):
@@ -108,6 +111,9 @@ type balanceSum struct {
 // the only source; each group's matter is checked by the caller.
 func (s *Service) balanceSums(ctx context.Context, f EntryFilter) ([]balanceSum, error) {
 	where, args := entryWhere(f, s.zone(ctx))
+	today := s.spendableToday(ctx)
+	args = append(args, today)
+	where = append(where, spendableSQL("")+`$`+strconv.Itoa(len(args))+`)`)
 	q := `SELECT trust_account_id, client_id, matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger`
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, " AND ")
@@ -277,14 +283,23 @@ func (s *Service) lookupInvoice(ctx context.Context, id domain.ID) (matterID dom
 	return "", "", err
 }
 
-// requireAvailable refuses a debit that would take this client's balance on this matter
-// in this account below zero, and refuses any posting whose matter, client or account
-// aggregate would not fit in int64 cents. The check reads the ledger inside the locked
-// posting transaction, so two concurrent payouts cannot both spend the same funds, and
-// one matter or client cannot draw on another.
+// requireAvailable refuses a debit that would take this client's spendable balance on
+// this matter in this account below zero, and refuses any posting whose matter, client
+// or account aggregate would not fit in int64 cents. Spendable funds leave out a
+// leftover receipt whose check or slip date is still after today in the firm's time
+// zone. The check reads the ledger inside the locked posting transaction, so two
+// concurrent payouts cannot both spend the same funds, and one matter or client cannot
+// draw on another.
 func (s *Service) requireAvailable(ctx context.Context, e Entry) error {
 	signed := int64(e.Signed)
-	matter, err := s.sumBig(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
+	today := s.spendableToday(ctx)
+	asOf := today
+	if e.EffectiveOn > today {
+		// A leftover future reversal is checked on its own date, so it can undo a
+		// receipt that is not yet spendable. Ordinary posts use today's funds.
+		asOf = e.EffectiveOn
+	}
+	matter, err := s.sumAsOfBig(ctx, asOf, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
 		string(e.TrustAccountID), string(e.ClientID), string(e.MatterID))
 	if err != nil {
 		return err
@@ -304,6 +319,41 @@ func (s *Service) requireAvailable(ctx context.Context, e Entry) error {
 		return err
 	}
 	return refuseAggregateOverflow("account", account, signed)
+}
+
+// refuseUnsupportedSchedule refuses a check or slip date after today in the firm's
+// time zone. Togavsu does not schedule trust entries. A reversal may keep a leftover
+// future original's date so the pair stays out of spendable funds together.
+func (s *Service) refuseUnsupportedSchedule(ctx context.Context, e Entry) error {
+	today := dateIn(s.now(), s.zone(ctx))
+	if e.EffectiveOn == "" || e.EffectiveOn <= today {
+		return nil
+	}
+	if e.ReversesEntryID != nil {
+		orig, err := s.entry(ctx, *e.ReversesEntryID)
+		if err != nil {
+			return err
+		}
+		if orig.EffectiveOn != "" && e.EffectiveOn >= orig.EffectiveOn {
+			return nil
+		}
+	}
+	return domain.Invalid("effective_on", "The check or slip date cannot be after today in the firm's time zone. Togavsu does not schedule trust entries.")
+}
+
+// spendableSQL is true for a ledger row whose check or slip date is today or earlier
+// in the firm's time zone, or that has no details row. alias is the trust_ledger
+// alias, or empty for the bare table.
+func spendableSQL(alias string) string {
+	id := "trust_ledger.id"
+	if alias != "" {
+		id = alias + ".id"
+	}
+	return `NOT EXISTS (SELECT 1 FROM trust_ledger_details d WHERE d.ledger_id = ` + id + ` AND d.effective_on > `
+}
+
+func (s *Service) spendableToday(ctx context.Context) string {
+	return dateIn(s.now(), s.zone(ctx))
 }
 
 // refuseMatterPost refuses a posting whose new matter balance would overflow int64 or
@@ -395,6 +445,32 @@ func (s *Service) sumBig(ctx context.Context, where string, args ...any) (*big.I
 	return parseLedgerSum(v)
 }
 
+func (s *Service) sumSpendable(ctx context.Context, where string, args ...any) (int64, error) {
+	n, err := s.sumSpendableBig(ctx, where, args...)
+	if err != nil {
+		return 0, err
+	}
+	return ledgerBigInt64(n)
+}
+
+// sumSpendableBig sums current spendable cents: ledger rows whose check or slip date
+// is today or earlier in the firm's time zone.
+func (s *Service) sumSpendableBig(ctx context.Context, where string, args ...any) (*big.Int, error) {
+	return s.sumAsOfBig(ctx, s.spendableToday(ctx), where, args...)
+}
+
+// sumAsOfBig sums ledger rows whose check or slip date is on or before asOf.
+func (s *Service) sumAsOfBig(ctx context.Context, asOf, where string, args ...any) (*big.Int, error) {
+	args = append(append([]any{}, args...), asOf)
+	var v sql.NullString
+	q := `SELECT CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE ` + where + ` AND ` + spendableSQL("") + `$` + strconv.Itoa(len(args)) + `)`
+	err := s.q(ctx).QueryRowContext(ctx, q, args...).Scan(&v)
+	if err != nil {
+		return nil, err
+	}
+	return parseLedgerSum(v)
+}
+
 // parseLedgerSum reads a CAST(SUM(...) AS TEXT) value. A missing sum is zero.
 func parseLedgerSum(raw sql.NullString) (*big.Int, error) {
 	if !raw.Valid || raw.String == "" {
@@ -441,7 +517,10 @@ func balanceOutOfRange(err error) bool {
 type scopeParts map[domain.ID]int64
 
 func (s *Service) parts(ctx context.Context, where string, args ...any) (scopeParts, error) {
-	return s.partsQuery(ctx, `SELECT matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE `+where+` GROUP BY matter_id`, args...)
+	today := s.spendableToday(ctx)
+	args = append(append([]any{}, args...), today)
+	q := `SELECT matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE ` + where + ` AND ` + spendableSQL("") + `$` + strconv.Itoa(len(args)) + `) GROUP BY matter_id`
+	return s.partsQuery(ctx, q, args...)
 }
 
 func (p scopeParts) total() (int64, error) {
@@ -473,15 +552,15 @@ func flagCents(n *big.Int) int64 {
 // that is below zero.
 func (s *Service) flagSnapshot(ctx context.Context, account, client, matter domain.ID) (snapshot, error) {
 	var b snapshot
-	matterSum, err := s.sumBig(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`, string(account), string(client), string(matter))
+	matterSum, err := s.sumSpendableBig(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`, string(account), string(client), string(matter))
 	if err != nil {
 		return b, err
 	}
-	clientSum, err := s.sumBig(ctx, `client_id = $1`, string(client))
+	clientSum, err := s.sumSpendableBig(ctx, `client_id = $1`, string(client))
 	if err != nil {
 		return b, err
 	}
-	accountSum, err := s.sumBig(ctx, `trust_account_id = $1`, string(account))
+	accountSum, err := s.sumSpendableBig(ctx, `trust_account_id = $1`, string(account))
 	if err != nil {
 		return b, err
 	}
@@ -515,7 +594,7 @@ type snapshot struct {
 func (s *Service) balances(ctx context.Context, account, client, matter domain.ID) (snapshot, error) {
 	var b snapshot
 	var err error
-	if b.MatterCents, err = s.sum(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`, string(account), string(client), string(matter)); err != nil {
+	if b.MatterCents, err = s.sumSpendable(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`, string(account), string(client), string(matter)); err != nil {
 		return b, err
 	}
 	if b.client, err = s.parts(ctx, `client_id = $1`, string(client)); err != nil {
@@ -535,7 +614,7 @@ func (s *Service) balances(ctx context.Context, account, client, matter domain.I
 
 // clientMatterCents is the client's balance on a matter across every account.
 func (s *Service) clientMatterCents(ctx context.Context, client, matter domain.ID) (int64, error) {
-	return s.sum(ctx, `client_id = $1 AND matter_id = $2`, string(client), string(matter))
+	return s.sumSpendable(ctx, `client_id = $1 AND matter_id = $2`, string(client), string(matter))
 }
 
 // PartyHolds names each trust account where client holds money on matter. It checks no

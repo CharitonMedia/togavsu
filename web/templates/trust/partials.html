@@ -289,6 +289,6 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 {{/* The check number and check or slip date on both new-entry forms (PRD batch 3 section 7.3). */}}
 {{define "check-fields"}}
   <label>Check number <input name="check_number" autocomplete="off" value="{{.Prefill.CheckNumber}}"></label>
-  <label>Check or slip date <input type="date" name="effective_on" required value="{{if .Prefill.EffectiveOn}}{{.Prefill.EffectiveOn}}{{else}}{{.Today}}{{end}}"></label>
-  <p class="hint wide">A withdrawal or refund paid by check needs the check number. A check deposit can have one too. Leave it blank for other methods. The date is the one on the check or deposit slip.</p>
+  <label>Check or slip date <input type="date" name="effective_on" required max="{{.Today}}" value="{{if .Prefill.EffectiveOn}}{{.Prefill.EffectiveOn}}{{else}}{{.Today}}{{end}}"></label>
+  <p class="hint wide">A withdrawal or refund paid by check needs the check number. A check deposit can have one too. Leave it blank for other methods. The date is the one on the check or deposit slip. A date after today is refused.</p>
 {{end}}

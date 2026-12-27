@@ -113827,7 +113827,7 @@
           "effective_on": {
             "type": "string",
             "format": "date",
-            "description": "Optional historical effective date (YYYY-MM-DD) on or after the original entry's effective_on. Defaults to today in the firm's time zone."
+            "description": "Optional historical effective date (YYYY-MM-DD) on or after the original entry's effective_on. Defaults to today in the firm's time zone. A date after today is refused unless it undoes a leftover future original."
           }
         },
         "required": [
@@ -115516,7 +115516,7 @@
               "effective_on": {
                 "type": "string",
                 "format": "date",
-                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries."
               },
               "entry_type": {
                 "type": "string",
@@ -115608,7 +115608,7 @@
               "effective_on": {
                 "type": "string",
                 "format": "date",
-                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries."
               },
               "entry_type": {
                 "const": "adjustment"
@@ -132556,7 +132556,7 @@
               "effective_on": {
                 "type": "string",
                 "format": "date",
-                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries."
               },
               "entry_type": {
                 "type": "string",
@@ -132648,7 +132648,7 @@
               "effective_on": {
                 "type": "string",
                 "format": "date",
-                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone. A date after today is refused: Togavsu does not schedule trust entries."
               },
               "entry_type": {
                 "const": "adjustment"

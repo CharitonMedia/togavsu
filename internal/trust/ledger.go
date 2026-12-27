@@ -247,12 +247,14 @@ func (s *Service) MatterBalance(ctx context.Context, who domain.Principal, matte
 }
 
 // VerifyBalances checks the cache invariant: every cached per-matter balance equals the
-// ledger sum for that client, matter and account, and every ledger owner has a cache row.
+// spendable ledger sum for that client, matter and account, and every ledger owner has a
+// cache row. A leftover future receipt stays on the ledger and out of that sum.
 func (s *Service) VerifyBalances(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT l.trust_account_id, l.client_id, l.matter_id, CAST(SUM(l.amount_cents) AS TEXT), MAX(c.balance_cents), COUNT(c.id)
+	today := s.spendableToday(ctx)
+	rows, err := s.db.QueryContext(ctx, `SELECT l.trust_account_id, l.client_id, l.matter_id, CAST(SUM(CASE WHEN `+spendableSQL("l")+`$1) THEN l.amount_cents ELSE 0 END) AS TEXT), MAX(c.balance_cents), COUNT(c.id)
 		FROM trust_ledger l LEFT JOIN trust_balance_cache c
 		  ON c.trust_account_id = l.trust_account_id AND c.client_id = l.client_id AND c.matter_id = l.matter_id
-		GROUP BY l.trust_account_id, l.client_id, l.matter_id`)
+		GROUP BY l.trust_account_id, l.client_id, l.matter_id`, today)
 	if err != nil {
 		return err
 	}
@@ -293,7 +295,8 @@ func (s *Service) RebuildBalances(ctx context.Context) error {
 		if err := s.lock(ctx); err != nil {
 			return err
 		}
-		rows, err := s.q(ctx).QueryContext(ctx, `SELECT trust_account_id, client_id, matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger GROUP BY trust_account_id, client_id, matter_id`)
+		today := s.spendableToday(ctx)
+		rows, err := s.q(ctx).QueryContext(ctx, `SELECT trust_account_id, client_id, matter_id, CAST(SUM(CASE WHEN `+spendableSQL("")+`$1) THEN amount_cents ELSE 0 END) AS TEXT) FROM trust_ledger GROUP BY trust_account_id, client_id, matter_id`, today)
 		if err != nil {
 			return err
 		}

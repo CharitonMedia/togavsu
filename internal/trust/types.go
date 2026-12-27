@@ -6,8 +6,9 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// Entry types stored in trust_ledger.entry_type. A reversal keeps the original row's type
-// and sets reverses_id; the API shows it as TypeReversal.
+// Entry types stored in trust_ledger.entry_type. A new reversal stores TypeReversal
+// and sets reverses_id. Older reversal rows kept the original type and set
+// reverses_id; reads still show those as TypeReversal. Prior rows are never rewritten.
 const (
 	TypeDeposit    = "deposit"
 	TypeWithdrawal = "withdrawal"
@@ -135,7 +136,8 @@ type PostInput struct {
 	// other entry paid by check, and refused otherwise (PRD batch 3 section 7.3).
 	CheckNumber string `json:"check_number,omitempty"`
 	// EffectiveOn is the date on the check or deposit slip, YYYY-MM-DD. Blank means today
-	// in the firm's time zone.
+	// in the firm's time zone. A date after today is refused: Togavsu does not schedule
+	// trust entries.
 	EffectiveOn string `json:"effective_on,omitempty"`
 	// InvoiceID links a transfer_to_operating entry to a valid invoice on the same matter.
 	InvoiceID *domain.ID `json:"invoice_id,omitempty"`
