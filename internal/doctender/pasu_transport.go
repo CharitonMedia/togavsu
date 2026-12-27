@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -155,19 +156,21 @@ func (p PasuTransport) client(ctx context.Context, c inference.Connection, expec
 }
 
 type pasuRoundTripper struct {
-	transport *http.Transport
-	authorize func(context.Context) (string, error)
-	intent    func(context.Context) error
-	provider  string
-	model     string
-	expectKey bool
-	rootCAs   *x509.CertPool
-	status    int
-	key       string
-	started   bool
-	written   atomic.Bool
-	capture   bool
-	reply     pasuWireReply
+	transport  *http.Transport
+	authorize  func(context.Context) (string, error)
+	intent     func(context.Context) error
+	provider   string
+	model      string
+	expectKey  bool
+	rootCAs    *x509.CertPool
+	status     int
+	key        string
+	started    bool
+	written    atomic.Bool
+	capture    bool
+	reply      pasuWireReply
+	intentOnce sync.Once
+	intentErr  error
 }
 
 type pasuWireReply struct {
@@ -245,8 +248,11 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	// any HTTP bytes; recheck live scope, evidence and credentials after the
 	// intent commit, on the same already-connected peer.
 	if p.intent != nil {
-		if err := p.intent(ctx); err != nil {
-			return nil, err
+		p.intentOnce.Do(func() {
+			p.intentErr = p.intent(ctx)
+		})
+		if p.intentErr != nil {
+			return nil, p.intentErr
 		}
 	}
 	key, err := p.authorize(ctx)
