@@ -15,11 +15,12 @@ import (
 func TestTRC01TrustEntryOverMCP(t *testing.T) {
 	f := newFin(t)
 	matter, clientID := f.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
-	f.admin.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{
+	dep := f.admin.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{
 		"trust_account_id": f.account, "client_id": clientID, "matter_id": matter,
 		"entry_type": "deposit", "amount_cents": 300_00, "method": "check",
 		"description": "synthetic deposit", "effective_on": "2026-12-02",
 	})
+	_ = str(t, dep.json, "entry", "id")
 	body := map[string]any{"trust_account_id": f.account, "client_id": clientID, "matter_id": matter,
 		"entry_type": "withdrawal", "amount_cents": 45_00, "method": "check", "description": "Testcounty filing fee"}
 	r := mcpCall(f.atty, "postTrustEntry", map[string]any{"body": body})
