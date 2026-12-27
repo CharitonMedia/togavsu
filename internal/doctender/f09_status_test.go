@@ -1211,3 +1211,163 @@ func TestF09XLSXOverflowScientificCurrencyKeepsLimit(t *testing.T) {
 		t.Fatalf("unstyled overflow scientific limit %q, want %q", sheets[0].CurrencyLimit, storedNumberLimit)
 	}
 }
+
+func TestF09XLSXPaddedNumericValuesKeepConversionLimits(t *testing.T) {
+	currencyLimit := "conversion limit: currency formatting was stored with the workbook but not applied"
+	centsFmt := `"$"#,##0.00`
+	negCurrencyFmt := `0.00;[Red]("NZ$"#,##0.00)`
+
+	for _, raw := range []string{" 1e1000000 ", " -230 ", " 2.30E+2 "} {
+		if !sheetNumericValue(raw) {
+			t.Fatalf("sheetNumericValue(%q) = false, want true for a padded sheet number", raw)
+		}
+	}
+	if sheetNumericValue(" Inf ") || sheetNumericValue(" NaN ") || sheetNumericValue(" +Inf ") || sheetNumericValue(" -nan ") {
+		t.Fatal("padded Inf/NaN words were treated as sheet numbers")
+	}
+
+	if got := formatSheetNumber(" 1e1000000 ", centsFmt); got != " 1e1000000 " {
+		t.Fatalf("padded overflow scientific formatted as %q, want raw padded value", got)
+	}
+	overflow := currencyXLSXOneCell(t, " 1e1000000 ", currencyFormatStylesXML(centsFmt), ` s="1"`)
+	sheets, err := readXLSX(overflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "1e1000000") {
+		t.Fatalf("padded overflow scientific lost stored number: %q", got)
+	}
+	if strings.Contains(got, "$") {
+		t.Fatalf("padded overflow scientific invented currency: %q", got)
+	}
+	if sheets[0].CurrencyLimit != currencyLimit {
+		t.Fatalf("padded overflow scientific limit %q, want %q", sheets[0].CurrencyLimit, currencyLimit)
+	}
+
+	if got := formatSheetNumber(" -230 ", negCurrencyFmt); got != " -230 " {
+		t.Fatalf("padded negative multi-section currency formatted as %q, want raw padded value", got)
+	}
+	if !sheetFormatHasCurrency(negCurrencyFmt) {
+		t.Fatalf("sheetFormatHasCurrency(%q) = false, want true", negCurrencyFmt)
+	}
+	neg := currencyXLSXOneCell(t, " -230 ", currencyFormatStylesXML(negCurrencyFmt), ` s="1"`)
+	sheets, err = readXLSX(neg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "-230") {
+		t.Fatalf("padded negative currency lost stored number: %q", got)
+	}
+	if strings.Contains(got, "NZ$") || strings.Contains(got, "$230") {
+		t.Fatalf("padded negative currency applied formatting: %q", got)
+	}
+	if sheets[0].CurrencyLimit != currencyLimit {
+		t.Fatalf("padded negative currency limit %q, want %q", sheets[0].CurrencyLimit, currencyLimit)
+	}
+
+	general := currencyXLSXOneCell(t, " 2.30E+2 ", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="1"><xf numFmtId="0"/></cellXfs></styleSheet>`, "")
+	sheets, err = readXLSX(general)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "2.30E+2") {
+		t.Fatalf("padded General scientific lost stored number: %q", got)
+	}
+	if sheets[0].CurrencyLimit != storedNumberLimit {
+		t.Fatalf("padded General scientific limit %q, want %q", sheets[0].CurrencyLimit, storedNumberLimit)
+	}
+}
+
+func TestF09XLSXFourthTextSectionIsNotCurrency(t *testing.T) {
+	format := `0.00;-0.00;0;"USD "@`
+	if sheetFormatHasCurrency(format) {
+		t.Fatalf("sheetFormatHasCurrency(%q) = true, want false because the fourth section is text-only", format)
+	}
+	if got := formatSheetNumber("230", format); got != "230" {
+		t.Fatalf("formatSheetNumber(230, %q) = %q, want 230", format, got)
+	}
+	if !sheetFormatHasCurrency(`0.00;[Red]("NZ$"#,##0.00)`) {
+		t.Fatal(`sheetFormatHasCurrency("0.00;[Red](\"NZ$\"#,##0.00)") = false, want true for currency in the second numeric section`)
+	}
+
+	sheet := currencyXLSXOneCell(t, "230", currencyFormatStylesXML(format), ` s="1"`)
+	sheets, err := readXLSX(sheet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "230") {
+		t.Fatalf("text-section format lost stored 230: %q", got)
+	}
+	if strings.Contains(got, "USD") || strings.Contains(got, "$230") {
+		t.Fatalf("text-section format applied currency to a numeric cell: %q", got)
+	}
+	if sheets[0].CurrencyLimit == "conversion limit: currency formatting was stored with the workbook but not applied" || strings.Contains(sheets[0].CurrencyLimit, "currency formatting was stored") {
+		t.Fatalf("text-section format emitted a false currency conversion warning: %q", sheets[0].CurrencyLimit)
+	}
+}
+
+func TestF09XLSXUnrenderedCurrencyLiteralsKeepStoredNumberAndLimit(t *testing.T) {
+	limit := "conversion limit: currency formatting was stored with the workbook but not applied"
+	for _, format := range []string{
+		`("NZ$"#,##0.00)`,
+		`("$"#,##0.00)`,
+		`"NZ$"#,##0.00)`,
+		`"NZ$"#,##0.00" ea"`,
+		`"$"#,##0,`,
+		`"$"#,##0.00%`,
+	} {
+		t.Run(format, func(t *testing.T) {
+			if got := formatSheetNumber("230", format); got != "230" {
+				t.Fatalf("unrendered currency format %q formatted as %q, want stored 230", format, got)
+			}
+			if got := formatSheetNumber("230", format); strings.Contains(got, "NZ$230") || strings.Contains(got, "$230") {
+				t.Fatalf("unrendered currency format %q silently applied currency: %q", format, got)
+			}
+			if !sheetFormatHasCurrency(format) {
+				t.Fatalf("sheetFormatHasCurrency(%q) = false, want true so the conversion limit is recorded", format)
+			}
+			sheet := currencyXLSXOneCell(t, "230", currencyFormatStylesXML(format), ` s="1"`)
+			sheets, err := readXLSX(sheet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := sheetOriginalText(sheets[0].Rows)
+			if !strings.Contains(got, "230") {
+				t.Fatalf("unrendered currency format %q lost stored 230: %q", format, got)
+			}
+			if strings.Contains(got, "NZ$230.00") || strings.Contains(got, "$230.00") || strings.Contains(got, "$230") || strings.Contains(got, "NZ$230") {
+				t.Fatalf("unrendered currency format %q silently became a formatted amount: %q", format, got)
+			}
+			if sheets[0].CurrencyLimit != limit {
+				t.Fatalf("unrendered currency format %q limit %q, want %q", format, sheets[0].CurrencyLimit, limit)
+			}
+		})
+	}
+}
+
+func currencyXLSXOneCell(t *testing.T, value, styles, styleAttr string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	add := func(name, body string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(body))
+	}
+	add("xl/workbook.xml", `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Fees" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+	add("xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`)
+	if styles != "" {
+		add("xl/styles.xml", styles)
+	}
+	add("xl/worksheets/sheet1.xml", `<worksheet><sheetData><row r="1"><c r="A1"`+styleAttr+`><v>`+value+`</v></c></row></sheetData></worksheet>`)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}

@@ -137,7 +137,7 @@ func sheetNumericValue(raw string) bool {
 	if trimmed == "" || isNonNumericFloatWord(trimmed) {
 		return false
 	}
-	_, err := strconv.ParseFloat(raw, floatBits)
+	_, err := strconv.ParseFloat(trimmed, floatBits)
 	return err == nil || errors.Is(err, strconv.ErrRange)
 }
 
@@ -240,6 +240,9 @@ func formatSheetNumber(raw, format string) string {
 	}
 	cur := parseSheetCurrencySection(section)
 	if !cur.supported {
+		return raw
+	}
+	if !sheetCurrencySectionRenderable(section) {
 		return raw
 	}
 	decimals := currencyFormatDecimals(section)
@@ -594,12 +597,143 @@ func formatStoredCurrency(raw string, decimals int) string {
 // [$-409] are not currency. Unsupported currency layouts still count so the reader
 // can keep the stored number and record a conversion limit.
 func sheetFormatHasCurrency(format string) bool {
-	for _, section := range formatSections(format) {
+	sections := formatSections(format)
+	if len(sections) > three {
+		sections = sections[:three]
+	}
+	for _, section := range sections {
 		if parseSheetCurrencySection(section).present {
 			return true
 		}
 	}
 	return false
+}
+
+// sheetCurrencySectionRenderable reports whether a currency format section can be
+// applied without dropping literals. Only a single prefix currency token, optional
+// spaces, non-conditional non-currency brackets, Excel padding/fill, and a plain
+// digit-placeholder run may appear.
+func sheetCurrencySectionRenderable(section string) bool {
+	seenPlaceholder := false
+	endedNumber := false
+	seenDot := false
+	currencyTokens := zero
+	lastNumber := byte(0)
+	prevWasComma := false
+
+	endNumber := func() bool {
+		if lastNumber == ',' {
+			return false
+		}
+		endedNumber = true
+		return true
+	}
+
+	for i := zero; i < len(section); {
+		c := section[i]
+		switch {
+		case (c == '_' || c == '*') && i+one < len(section):
+			if seenPlaceholder && !endedNumber && !endNumber() {
+				return false
+			}
+			i = skipFormatRune(section, i+one)
+		case c == '"':
+			lit, next, ok := readQuotedLiteral(section, i)
+			if !ok || seenPlaceholder {
+				return false
+			}
+			if _, currency := currencyLiteralID(lit); !currency {
+				return false
+			}
+			currencyTokens++
+			if currencyTokens > one {
+				return false
+			}
+			i = next
+		case c == '[':
+			end := strings.IndexByte(section[i:], ']')
+			if end < zero {
+				return false
+			}
+			inner := section[i+one : i+end]
+			trimmed := strings.TrimSpace(inner)
+			if trimmed != "" && (trimmed[zero] == '<' || trimmed[zero] == '>' || trimmed[zero] == '=') {
+				return false
+			}
+			if _, currency := bracketCurrencyID(inner); currency {
+				if seenPlaceholder {
+					return false
+				}
+				currencyTokens++
+				if currencyTokens > one {
+					return false
+				}
+			} else if seenPlaceholder && !endedNumber && !endNumber() {
+				return false
+			}
+			i += end + one
+		case c == '\\' && i+one < len(section):
+			r, size := utf8.DecodeRuneInString(section[i+one:])
+			if seenPlaceholder || !isCurrencySymbol(r) {
+				return false
+			}
+			currencyTokens++
+			if currencyTokens > one {
+				return false
+			}
+			i += one + size
+		default:
+			r, size := utf8.DecodeRuneInString(section[i:])
+			switch {
+			case r == '0' || r == '#' || r == '?':
+				if endedNumber {
+					return false
+				}
+				seenPlaceholder = true
+				lastNumber = byte(r)
+				prevWasComma = false
+				i += size
+			case r == '.' || r == ',':
+				if !seenPlaceholder || endedNumber {
+					return false
+				}
+				if r == '.' {
+					if seenDot || prevWasComma {
+						return false
+					}
+					seenDot = true
+					prevWasComma = false
+				} else {
+					if seenDot || prevWasComma {
+						return false
+					}
+					prevWasComma = true
+				}
+				lastNumber = byte(r)
+				i += size
+			case r == ' ':
+				if seenPlaceholder && !endedNumber && !endNumber() {
+					return false
+				}
+				i += size
+			case isCurrencySymbol(r):
+				if seenPlaceholder {
+					return false
+				}
+				currencyTokens++
+				if currencyTokens > one {
+					return false
+				}
+				i += size
+			default:
+				return false
+			}
+		}
+	}
+	if !seenPlaceholder || lastNumber == ',' || currencyTokens != one {
+		return false
+	}
+	return true
 }
 
 type sheetCurrency struct {
