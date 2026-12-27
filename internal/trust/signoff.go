@@ -163,6 +163,45 @@ func liveSignoffs(rows []signoffRow) []signoffRow {
 	return out
 }
 
+// liveSignoff is the sign-off row for end that no reopen has ended.
+func (s *Service) liveSignoff(ctx context.Context, account domain.ID, end string) (*signoffRow, error) {
+	rows, err := s.signoffRows(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range liveSignoffs(rows) {
+		if row.StatementOn == end {
+			found := row
+			return &found, nil
+		}
+	}
+	return nil, nil
+}
+
+// currentSignedWorksheetTyped is the typed balance the current worksheet uses when
+// the person did not type one. A live sign-off keeps its signed statement balance
+// until a statement for that date is imported after the sign-off. Nil means the
+// worksheet should use the latest imported statement balance, if there is one.
+func (s *Service) currentSignedWorksheetTyped(ctx context.Context, account domain.ID, end string) (*int64, error) {
+	live, err := s.liveSignoff(ctx, account, end)
+	if err != nil || live == nil {
+		return nil, err
+	}
+	latest, err := s.latestImportedStatement(ctx, account, end)
+	if err != nil {
+		return nil, err
+	}
+	if latest != nil && latest.CreatedAt.After(live.CreatedAt) {
+		return nil, nil
+	}
+	rec, err := s.reconciliation(ctx, live.Reconciliation)
+	if err != nil {
+		return nil, err
+	}
+	v := rec.StatementBalanceCents
+	return &v, nil
+}
+
 // signedThrough is the latest statement date signed and not reopened on the account.
 func (s *Service) signedThrough(ctx context.Context, account domain.ID) (string, error) {
 	rows, err := s.signoffRows(ctx, account)
@@ -313,8 +352,9 @@ func (s *Service) personName(ctx context.Context, who domain.Principal) string {
 
 // SignReconciliation signs one stored reconciliation (PRD 7.7): the worksheet on its
 // statement date with its statement balance is frozen with the period's match groups,
-// and the report PDF is saved. A reconciliation that doesn't balance needs an
-// explanation, and is refused when trust.recon_allow_unbalanced_signoff is off.
+// and the report PDF is saved. Every imported bank line in the period must be matched.
+// A reconciliation that doesn't balance needs an explanation, and is refused when
+// trust.recon_allow_unbalanced_signoff is off.
 func (s *Service) SignReconciliation(ctx context.Context, who domain.Principal, id domain.ID, in SignoffInput, key string) (Signoff, error) {
 	if err := s.allowRead(ctx, who); err != nil {
 		return Signoff{}, err
@@ -443,6 +483,9 @@ func (s *Service) signOne(ctx context.Context, who domain.Principal, r Reconcili
 	bal := r.StatementBalanceCents
 	ws, err := s.buildWorksheet(ctx, b, r.StatementOn, &bal)
 	if err != nil {
+		return Signoff{}, err
+	}
+	if err := unresolvedImportedLines(ws); err != nil {
 		return Signoff{}, err
 	}
 	if !ws.Balanced {
