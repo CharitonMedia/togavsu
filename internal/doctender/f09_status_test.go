@@ -856,6 +856,50 @@ func TestF09XLSXCurrencyExpandsScientificNotation(t *testing.T) {
 	}
 }
 
+func TestF09XLSXCurrencyBoundsExponentsAndTrimsWhitespace(t *testing.T) {
+	centsFmt := `"$"#,##0.00`
+
+	if got := formatSheetNumber(" 2.30E+2 ", centsFmt); got != "$230.00" {
+		t.Fatalf("trimmed scientific 2.30E+2 = %q, want $230.00", got)
+	}
+
+	for _, raw := range []string{"1e-10000000", "1e1000000"} {
+		got := formatSheetNumber(raw, centsFmt)
+		if got != raw {
+			t.Fatalf("unbounded exponent %s formatted as %q, want raw fallback", raw, got)
+		}
+		if len(got) > len(raw) {
+			t.Fatalf("unbounded exponent %s expanded to length %d", raw, len(got))
+		}
+	}
+
+	sheet := currencyXLSXWithStylesAmounts(t, "1e-10000000", "1e1000000", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`, ` s="1"`)
+	sheets, err := readXLSX(sheet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "1e-10000000") || !strings.Contains(got, "1e1000000") {
+		t.Fatalf("unbounded exponents were rewritten: %q", got)
+	}
+	if strings.Contains(got, "$0.00") || strings.Contains(got, "$1") && strings.Contains(got, strings.Repeat("0", 64)) {
+		t.Fatalf("unbounded exponents were expanded into a huge currency string: %q", got)
+	}
+	if sheets[0].CurrencyLimit == "" {
+		t.Fatalf("unbounded exponents recorded no conversion limit: %q", got)
+	}
+
+	padded := currencyXLSXWithStylesAmounts(t, " 2.30E+2 ", "45", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`, ` s="1"`)
+	sheets, err = readXLSX(padded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "$230.00") {
+		t.Fatalf("styled workbook padded scientific 2.30E+2 lost $230.00: %q", got)
+	}
+}
+
 func currencyXLSXWithStyles(t *testing.T, styles, styleAttr string) []byte {
 	t.Helper()
 	var buf bytes.Buffer

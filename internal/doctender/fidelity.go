@@ -173,6 +173,11 @@ const (
 	builtinFmtCurrencyCents    = zero + 7
 	builtinFmtCurrencyCentsRed = zero + 8
 	floatBits                  = zero + 64
+	// maxDecimalExponent bounds scientific-notation expansion so strings.Repeat
+	// cannot allocate an unbounded run of zeros from a stored XLSX exponent.
+	maxDecimalExponent = zero + 64
+	// maxExpandedDecimalLen is a tight ceiling on the expanded plain decimal.
+	maxExpandedDecimalLen = maxDecimalExponent + maxDecimalExponent
 )
 
 func formatSheetNumber(raw, format string) string {
@@ -180,10 +185,14 @@ func formatSheetNumber(raw, format string) string {
 	if raw == "" || visible == "" || !strings.Contains(visible, "$") {
 		return raw
 	}
-	if _, err := strconv.ParseFloat(raw, floatBits); err != nil {
+	trimmed := strings.TrimSpace(raw)
+	if _, err := strconv.ParseFloat(trimmed, floatBits); err != nil {
 		return raw
 	}
-	plain := expandSheetDecimal(raw)
+	plain, ok := expandSheetDecimal(trimmed)
+	if !ok {
+		return raw
+	}
 	decimals := currencyFormatDecimals(visible)
 	if storedFractionalDigits(plain) > decimals {
 		if strings.HasPrefix(strings.TrimSpace(plain), "$") {
@@ -196,10 +205,10 @@ func formatSheetNumber(raw, format string) string {
 
 // expandSheetDecimal rewrites a stored XLSX number, including scientific notation
 // such as 2.30E+2, as an exact plain decimal before currency formatting.
-func expandSheetDecimal(raw string) string {
+func expandSheetDecimal(raw string) (string, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return raw
+		return "", false
 	}
 	neg := false
 	switch s[zero] {
@@ -213,30 +222,36 @@ func expandSheetDecimal(raw string) string {
 	if i := strings.IndexAny(s, "eE"); i >= zero {
 		n, err := strconv.Atoi(s[i+one:])
 		if err != nil {
-			return raw
+			return "", false
+		}
+		if n < -maxDecimalExponent || n > maxDecimalExponent {
+			return "", false
 		}
 		exp = n
 		mant = s[:i]
 	}
 	if mant == "" {
-		return raw
+		return "", false
 	}
 	intPart, frac := mant, ""
 	if i := strings.IndexByte(mant, '.'); i >= zero {
 		intPart, frac = mant[:i], mant[i+one:]
 	}
 	if intPart == "" && frac == "" {
-		return raw
+		return "", false
 	}
 	for _, part := range []string{intPart, frac} {
 		for i := zero; i < len(part); i++ {
 			if part[i] < '0' || part[i] > '9' {
-				return raw
+				return "", false
 			}
 		}
 	}
 	digits := intPart + frac
 	point := len(intPart) + exp
+	if expandedSheetDecimalLen(len(digits), point) > maxExpandedDecimalLen {
+		return "", false
+	}
 	var plain string
 	switch {
 	case point <= zero:
@@ -248,9 +263,20 @@ func expandSheetDecimal(raw string) string {
 	}
 	plain = trimExpandedDecimal(plain)
 	if neg && plain != "0" {
-		return "-" + plain
+		return "-" + plain, true
 	}
-	return plain
+	return plain, true
+}
+
+func expandedSheetDecimalLen(digitsLen, point int) int {
+	switch {
+	case point <= zero:
+		return two + (-point) + digitsLen
+	case point >= digitsLen:
+		return point
+	default:
+		return digitsLen + one
+	}
 }
 
 func trimExpandedDecimal(plain string) string {
@@ -351,7 +377,9 @@ func storedFractionalDigits(raw string) int {
 }
 
 func formatStoredCurrency(raw string, decimals int) string {
-	raw = expandSheetDecimal(raw)
+	if expanded, ok := expandSheetDecimal(raw); ok {
+		raw = expanded
+	}
 	neg := strings.HasPrefix(raw, "-")
 	if neg {
 		raw = raw[one:]
