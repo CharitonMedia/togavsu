@@ -130,7 +130,7 @@ func TestTrustBankScreenDrops(t *testing.T) {
 		t.Fatalf("full worksheet drops %v", got)
 	}
 	bv.Sign.Show, bv.Worksheet.UnmatchedBankLines = false, nil
-	if got = worksheetDrops(bv); !slices.Equal(got, []string{pagelayout.PanelTrustWorksheetSign, pagelayout.PanelTrustBankOnly}) {
+	if got = worksheetDrops(bv); !slices.Equal(got, []string{pagelayout.PanelTrustBankOnly, pagelayout.PanelTrustWorksheetSign}) {
 		t.Fatalf("no sign-off, no bank-only lines: %v", got)
 	}
 	bv.Worksheet = nil

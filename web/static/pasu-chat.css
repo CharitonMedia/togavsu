@@ -2,6 +2,9 @@
    beside the thread; phones stack them. Focus visibility comes from the
    shared .area-pasu rule in pasu.css. */
 .pasu-chat { display: grid; gap: .75rem; }
+/* Author display rules such as grid/flex override the browser [hidden] style,
+   so hidden chat panes and forms must be forced off or they stay on screen. */
+.pasu-chat [hidden] { display: none; }
 .pasu-chat-notice { margin: 0; overflow-wrap: anywhere; }
 .pasu-chat-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
 .pasu-chat-pane { min-width: 0; display: grid; gap: .5rem; align-content: start; }

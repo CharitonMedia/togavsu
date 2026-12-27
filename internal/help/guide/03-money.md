@@ -211,7 +211,7 @@ To post, open **New entry**. Pick the account, matter, and type. Type the amount
 
 A withdrawal or refund paid by check needs the check number. A check deposit can have one too, and other methods can't. **Check or slip date** is the date on the check or deposit slip. It starts at today. The ledger and its CSV show both. Entries posted before Togavsu kept check numbers show them blank.
 
-An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the lead attorney.
+An entry that would take this matter's balance below zero is refused. A restored balance below zero still raises a trust flag and emails the admins and the lead attorney.
 
 The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, Bank statements, and Trust notifications.
 
@@ -223,7 +223,7 @@ Trust Balances lists each client's balance on each matter, worked out from the l
 
 ## Trust flags {#trust-flags}
 <!-- template: trust/flags.html | path: /trust/flags | where: Home > Trust alerts | keywords: below zero, resolve -->
-Togavsu raises a flag when an entry takes a balance below zero. The entry still posts. The flag emails the admins and the lead attorney and stays open until someone at the firm resolves it with a note.
+Togavsu raises a flag when a restored balance is below zero. A live entry that would take the matter below zero is refused. The flag emails the admins and the lead attorney and stays open until someone at the firm resolves it with a note.
 
 The links at the top show Open, Resolved, or All flags. Each row shows when it was raised, the matter, the scope, the balance, and the status. Click a flag to open it.
 

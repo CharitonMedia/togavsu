@@ -1,4 +1,8 @@
 // Copy buttons for the available-dates panel and new feed links. No inline script, so the CSP holds.
+document.addEventListener("DOMContentLoaded", function () {
+  var bad = document.querySelector("#panel-new-event [aria-invalid='true']");
+  if (bad && typeof bad.focus === "function") bad.focus();
+});
 document.addEventListener("click", function (ev) {
   var btn = ev.target.closest("[data-copy]");
   if (!btn) return;

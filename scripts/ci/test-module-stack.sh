@@ -24,6 +24,7 @@ project=${TOGAVSU_MODSTACK_PROJECT:-togavsu-modstack}
 # was, and the caddy bind failed.
 port=${TOGAVSU_MODSTACK_HTTPS_PORT:-29443}
 regport=${TOGAVSU_MODSTACK_REGISTRY_PORT:-5057}
+export TOGAVSU_HTTPS_PORT=$port
 base=https://localhost:$port
 reg=togavsu-modstack-registry-$$
 repo=localhost:$regport/togavsu-matter-clock

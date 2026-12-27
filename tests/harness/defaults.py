@@ -94,7 +94,7 @@ DEFAULTS = (
     {"key": "high_tier_categories", "value": "court_filing, court_notice, discovery, agency_notice, police_criminal, estate_planning, contracts_agreements", "tab": "Doc Tender", "setting": True, "anchor": "default `court_filing`, `court_notice`, `discovery`, `agency_notice`, `police_criminal`, `estate_planning`, `contracts_agreements`"},
     {"key": "trust_ledger_append_only", "value": "fixed", "tab": "", "setting": False, "anchor": "the trust ledger is append-only"},
     {"key": "audit_kept_forever", "value": "fixed", "tab": "", "setting": False, "anchor": "the audit log is kept forever"},
-    {"key": "below_zero_always_flags", "value": "fixed", "tab": "", "setting": False, "anchor": "a below-zero trust entry always flags"},
+    {"key": "below_zero_always_flags", "value": "fixed", "tab": "", "setting": False, "anchor": "a restored below-zero balance always flags"},
     {"key": "service_layer_permissions", "value": "fixed", "tab": "", "setting": False, "anchor": "permissions are checked in the service layer"},
     {"key": "s3_and_dropbox_encryption_always_on", "value": "fixed on", "tab": "Files and storage", "setting": False, "anchor": "always on for S3-compatible and Dropbox"},
 )

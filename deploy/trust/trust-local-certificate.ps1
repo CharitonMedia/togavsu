@@ -4,9 +4,10 @@
 # TOGAVSU_TLS=internal. A public domain otherwise gets a public certificate and needs
 # none of this.
 #
-# Run it in PowerShell opened as administrator, with the address staff type and the
-# certificate's SHA-256 fingerprint:
-#   powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address desk -Fingerprint AB:CD:...
+# Run it in PowerShell opened as administrator, with the address staff type, the HTTP
+# host port (80 unless Togavsu publishes HTTP on another port), and the certificate's
+# SHA-256 fingerprint:
+#   powershell -ExecutionPolicy Bypass -File trust-local-certificate.ps1 -Address desk -HttpPort 80 -Fingerprint AB:CD:...
 #
 # The fingerprint comes from the computer that runs Togavsu: Certificates in the
 # install guide says how to get it there. That goes for a Windows computer that runs
@@ -16,8 +17,9 @@
 # tamper with, so this needs the fingerprint: it compares the download with it before
 # Windows reads the certificate at all, and trusts nothing unless they match.
 param(
-    [string]$Address = '',
-    [string]$Fingerprint = ''
+    [string]$Address = 'localhost',
+    [string]$Fingerprint = '',
+    [string]$HttpPort = '80'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -44,7 +46,15 @@ if ($wanted -notmatch '^[0-9A-F]{64}$') {
 try {
     $host_ = $Address -replace '^https?://', '' -replace '/.*$', ''
     if ($host_.Trim() -eq '') {
-        Stop-WithMessage 'Give the address staff type with -Address, and the certificate fingerprint with -Fingerprint. Nothing was trusted.'
+        $host_ = 'localhost'
+    }
+    $port = $HttpPort.Trim()
+    if ($port -eq '') { $port = '80' }
+    if ($port -notmatch '^[1-9][0-9]*$' -or [int]$port -gt 65535) {
+        Stop-WithMessage 'Give the HTTP host port with -HttpPort: a whole number from 1 to 65535, with no leading zeros. Nothing was downloaded or trusted.'
+    }
+    if ($host_ -notmatch ':\d+$' -and $port -ne '80') {
+        $host_ = $host_ + ':' + $port
     }
     # Plain HTTP: this computer doesn't trust the HTTPS certificate yet. The
     # fingerprint check below is what proves it's the right one. A root is about

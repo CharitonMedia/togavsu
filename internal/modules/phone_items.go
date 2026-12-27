@@ -40,6 +40,10 @@ func (s *Service) ContactPhoneItems(ctx context.Context, p domain.Principal, pho
 }
 
 func (h *Handler) phoneItemPage(w http.ResponseWriter, r *http.Request, c Caller) {
+	if ClientOnly(c.Principal) {
+		writeErr(w, domain.NotFound("phone item"))
+		return
+	}
 	phoneID := domain.ID(r.URL.Query().Get("phone_id"))
 	items, err := h.Svc.ContactPhoneItems(r.Context(), c.Principal, phoneID)
 	if err != nil {

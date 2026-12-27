@@ -66,6 +66,14 @@ func (s *Service) reportDoc(ctx context.Context, a Account, so Signoff) ReportDo
 		adjusted = money(*ws.AdjustedBankCents)
 	}
 	amount := []ReportColumn{{Name: "Item", Share: 0.7}, {Name: "Amount", Share: 0.3, Right: true}}
+	raw := ""
+	if ws.StatementBalanceCents != nil {
+		raw = money(rawDifference(*ws.StatementBalanceCents, ws.BookCents))
+	}
+	adjDiff := ""
+	if d := adjustedDifference(ws); d != nil {
+		adjDiff = money(*d)
+	}
 	doc.Sections = append(doc.Sections, ReportSection{key: SectionSummary, Heading: "Three-way reconciliation", Columns: amount, Rows: [][]string{
 		{"Statement balance", statement},
 		{"Plus deposits in transit", money(ws.DepositsInTransitCents)},
@@ -73,6 +81,8 @@ func (s *Service) reportDoc(ctx context.Context, a Account, so Signoff) ReportDo
 		{"Adjusted bank balance", adjusted},
 		{"Trust ledger balance", money(ws.BookCents)},
 		{"Sum of client balances", money(ws.ClientsCents)},
+		{"Raw difference", raw},
+		{"Adjusted difference", adjDiff},
 	}})
 	if !so.Balanced {
 		doc.Sections = append(doc.Sections, ReportSection{key: "explanation", Heading: "Why it doesn't balance", Text: []string{so.Explanation}})

@@ -432,9 +432,16 @@ func TestPGFilePagesShowClientsNoControls(t *testing.T) {
 		if code != http.StatusOK || !strings.Contains(page, "engagement.pdf") {
 			t.Fatalf("client %s = %d", path, code)
 		}
-		for _, not := range []string{"data-api=", "data-bulk-move", "data-pick-file", `class="file-act`, "Sam Staffer", "Move to folder", "Restore"} {
+		for _, not := range []string{"data-api=", "data-bulk-move", "data-pick-file", `class="file-act`, "Sam Staffer", "Move to folder", "Restore", "Move to trash", "Keep as a record"} {
 			if strings.Contains(page, not) {
 				t.Fatalf("client %s shows %q:\n%s", path, not, page)
+			}
+		}
+		if strings.Contains(path, "/practice/matters/") {
+			for _, not := range []string{`id="pick"`, `id="upload"`, `data-panel="upload"`} {
+				if strings.Contains(page, not) {
+					t.Fatalf("client %s shows upload control %q:\n%s", path, not, page)
+				}
 			}
 		}
 	}
@@ -452,6 +459,50 @@ func TestPGFilePagesShowClientsNoControls(t *testing.T) {
 	_, page := e.call(e.screens(e.staff), "GET", "/files/"+string(f.ID), "")
 	if !strings.Contains(page, `id="file-rename"`) || !strings.Contains(page, "/restore") {
 		t.Fatalf("staff file page lacks the controls:\n%s", page)
+	}
+	if code, staffTab := e.call(e.screens(e.staff), "GET", "/practice/matters/"+string(e.open)+"/files", ""); code != http.StatusOK || !strings.Contains(staffTab, `id="pick"`) || !strings.Contains(staffTab, `id="upload"`) {
+		t.Fatalf("staff files tab lost the upload panel: %d\n%s", code, staffTab)
+	}
+}
+
+// Shared text files stay readable for a linked client, with no staff file actions.
+// Staff still see Move to trash, Keep as a record and Edit on the same pages.
+func TestPGSharedTextFileHidesStaffControlsFromClients(t *testing.T) {
+	e := newEnv(t)
+	f := e.create(e.staff, NewFile{Name: "hale-shared.txt", MatterID: e.open, SharedWithClient: true, MediaType: "text/plain"}, "Synthetic shared letter")
+	clientPages := []string{"/files/" + string(f.ID), "/practice/matters/" + string(e.open) + "/files"}
+	for _, path := range clientPages {
+		code, page := e.call(e.screens(e.client), "GET", path, "")
+		if code != http.StatusOK || !strings.Contains(page, "hale-shared.txt") {
+			t.Fatalf("client %s = %d", path, code)
+		}
+		for _, not := range []string{"Move to trash", "Keep as a record", "/files/" + string(f.ID) + "/edit", ">Edit<"} {
+			if strings.Contains(page, not) {
+				t.Fatalf("client %s shows %q:\n%s", path, not, page)
+			}
+		}
+		if strings.Contains(path, "/practice/matters/") {
+			for _, not := range []string{`id="pick"`, `id="upload"`, `data-panel="upload"`} {
+				if strings.Contains(page, not) {
+					t.Fatalf("client %s shows upload control %q:\n%s", path, not, page)
+				}
+			}
+		}
+		if !strings.Contains(page, "Download") {
+			t.Fatalf("client %s lost download:\n%s", path, page)
+		}
+	}
+	staffTab := ""
+	if code, page := e.call(e.screens(e.staff), "GET", "/practice/matters/"+string(e.open)+"/files", ""); code != http.StatusOK {
+		t.Fatalf("staff files tab = %d", code)
+	} else {
+		staffTab = page
+	}
+	if !strings.Contains(staffTab, "Move to trash") || !strings.Contains(staffTab, "Keep as a record") || !strings.Contains(staffTab, `id="pick"`) {
+		t.Fatalf("staff files tab lost staff controls:\n%s", staffTab)
+	}
+	if code, page := e.call(e.screens(e.staff), "GET", "/files/"+string(f.ID), ""); code != http.StatusOK || !strings.Contains(page, "/files/"+string(f.ID)+"/edit") {
+		t.Fatalf("staff file page lost Edit: %d\n%s", code, page)
 	}
 }
 

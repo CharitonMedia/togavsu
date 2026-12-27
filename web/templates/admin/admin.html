@@ -32,10 +32,21 @@
 {{else if not (or (eq .Tab "help") (eq .Tab "users_roles") (eq .Tab "system") (eq .Tab "home_screen") (eq .Tab "appearance") (eq .Tab "modules") (eq .Tab "migration"))}}<p class="hint">This tab has no settings.</p>
 {{end}}
 
-{{if eq .Tab "ai"}}{{template "admin-grid" .Grid}}{{if not .DemoUnavailable}}{{template "pasu-inference-panel" .}}{{end}}{{end}}
+{{if eq .Tab "ai"}}{{template "ai-effective-models" .}}{{template "admin-grid" .Grid}}{{if not .DemoUnavailable}}{{template "pasu-inference-panel" .}}{{end}}{{end}}
 </div>
 </div>
 {{end}}{{template "shell-bottom" .}}{{end}}
+
+{{define "ai-effective-models"}}{{with .EffectiveStages}}
+<section class="card" id="effective-models">
+  <h2>Effective Doc Tender models</h2>
+  <p class="hint">These are the models processing will use now. Inherited choices follow fast, strong and the default labeling model. Changing fast or strong does not rewrite an explicit labeling or categorizing override. Reset restores the inherited choice.</p>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Stage</th><th scope="col">Role</th><th scope="col">Provider</th><th scope="col">Model</th><th scope="col">Choice</th></tr></thead>
+    <tbody>{{range .}}<tr><td>{{.Task}}</td><td>{{if .Check}}check{{else}}model{{end}}</td><td>{{.Provider}}</td><td><code>{{.Model}}</code></td><td>{{.Source}}{{if .Error}} ({{.Error}}){{end}}</td></tr>{{end}}</tbody>
+  </table></div>
+</section>
+{{end}}{{end}}
 
 {{define "settings-fields"}}
 {{$root := .Root}}{{$tab := .Tab}}{{$adv := .Advanced}}

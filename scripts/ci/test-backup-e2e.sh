@@ -29,6 +29,7 @@ project=${TOGAVSU_CI_PROJECT:-bk-e2e-$$}
 case "$project" in bk-*) ;; *) echo "project name must start with bk-" >&2; exit 2 ;; esac
 https_port=${TOGAVSU_BK_HTTPS_PORT:-28443}
 http_port=${TOGAVSU_BK_HTTP_PORT:-28080}
+export TOGAVSU_HTTPS_PORT=$https_port
 core_image=${TOGAVSU_CORE_IMAGE:-togavsu-core:bk}
 expected_id=
 if [ -n "${TOGAVSU_BACKUP_CORE_IMAGE:-}" ]; then

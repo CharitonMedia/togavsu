@@ -12,8 +12,9 @@
 </form>
 {{end}}
 
-{{define "panel-three-way"}}{{with .Bank.Worksheet}}
-<p>On {{.EndOn}}. {{if .Balanced}}<strong>Balanced.</strong> The adjusted bank balance, the trust ledger and the client balances agree.{{else if not .StatementBalanceCents}}No statement balance for this date. Import the statement for this end date or type the balance.{{else}}<strong>Not balanced.</strong> The differences are below.{{end}}</p>
+{{define "panel-three-way"}}{{$b := .Bank}}{{with $b.Worksheet}}
+{{if $b.Sign}}{{with $b.Sign.Signed}}<p><strong>Current figures</strong> for {{$.Bank.Worksheet.EndOn}}. These are the live statement, ledger and client balances, not the signed snapshot.{{if $b.Sign.Changed}} <strong>Review required.</strong> Current figures have changed since signed version {{.Version}}. The signed snapshot stays {{money .Worksheet.BookCents}}. <a href="/trust/reconciliations/{{.ReconciliationID}}">Open signed version {{.Version}}</a>.{{else}} These current figures agree with <a href="/trust/reconciliations/{{.ReconciliationID}}">signed version {{.Version}}</a>.{{end}}</p>{{end}}{{end}}
+<p>On {{.EndOn}}. {{if .Balanced}}<strong>Balanced.</strong> The adjusted bank balance, the trust ledger and the client balances agree.{{else if not .StatementBalanceCents}}No statement balance for this date. Import the statement for this end date or type the balance.{{else if .UnmatchedBankLines}}<strong>Not ready to sign.</strong> An imported bank line in this period is still unmatched. Match each imported bank line or create its ledger entry. An unmatched imported line is not an outstanding book item.{{else}}<strong>Not balanced.</strong> The differences are below.{{end}}</p>
 <div class="table-wrap"><table>
 <tbody>
 <tr><th>Statement balance</th><td class="num">{{if .StatementBalanceCents}}{{money (derefc .StatementBalanceCents)}}{{else}}Missing{{end}}</td></tr>
@@ -22,9 +23,11 @@
 <tr><th>Adjusted bank balance</th><td class="num">{{if .AdjustedBankCents}}{{money (derefc .AdjustedBankCents)}}{{end}}</td></tr>
 <tr><th>Trust ledger balance</th><td class="num">{{money .BookCents}}</td></tr>
 <tr><th>Total of client balances</th><td class="num">{{money .ClientsCents}}</td></tr>
+<tr><th>Raw difference</th><td class="num {{if and .StatementBalanceCents (ne (derefc .StatementBalanceCents) .BookCents)}}debit{{end}}">{{if .StatementBalanceCents}}{{money (rawdiff (derefc .StatementBalanceCents) .BookCents)}}{{else}}Missing{{end}}</td></tr>
+<tr><th>Adjusted difference</th><td class="num {{if and .AdjustedBankCents (ne (derefc .AdjustedBankCents) .BookCents)}}debit{{end}}">{{if .AdjustedBankCents}}{{money (rawdiff (derefc .AdjustedBankCents) .BookCents)}}{{else}}Missing{{end}}</td></tr>
 </tbody>
 </table></div>
-{{if .Differences}}<h3>Differences</h3>
+{{if .Differences}}<h3>Adjusted differences</h3>
 <ul>{{range .Differences}}<li>{{.Label}}: {{money .AmountCents}}</li>{{end}}</ul>{{end}}
 {{end}}{{end}}
 
@@ -53,14 +56,16 @@
 {{end}}{{end}}
 
 {{define "panel-worksheet-sign"}}{{$b := .Bank}}{{with $b.Sign}}
-{{if .Signed}}<p>Signed by {{.Signed.SignerName}}, version {{.Signed.Version}}. <a href="/trust/reconciliations/{{.Signed.ReconciliationID}}">Open the signed reconciliation and its report</a>.</p>
+{{if .Signed}}{{if .Changed}}<p><strong>Review required.</strong> Signed version {{.Signed.Version}} is kept. Current figures have changed since sign-off. An admin must reopen that reconciliation to review and sign a new version. <a href="/trust/reconciliations/{{.Signed.ReconciliationID}}">Open the signed reconciliation and its report</a>.</p>
+{{else}}<p>Signed by {{.Signed.SignerName}}, version {{.Signed.Version}}. <a href="/trust/reconciliations/{{.Signed.ReconciliationID}}">Open the signed reconciliation and its report</a>.</p>{{end}}
 {{else if not .CanSign}}<p class="hint">Your role can't sign trust reconciliations. An admin sets who can sign on the Trust tab of the Administrative page.</p>
+{{else if $b.Worksheet.UnmatchedBankLines}}<p class="hint">This reconciliation still has an imported bank line that isn't matched. Match each imported bank line or create its ledger entry, then sign. An unmatched imported line is not an outstanding book item.</p>
 {{else if and (not $b.Worksheet.Balanced) (not .UnbalancedAllowed)}}<p class="hint">This doesn't balance, and the firm's settings don't allow signing it until it does.</p>
 {{else}}<form method="post" action="/trust/bank/{{$b.Account.ID}}/signoff" class="grid">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <input type="hidden" name="idempotency_key" value="{{$b.Key}}-sign">
   <input type="hidden" name="end" value="{{$b.End}}">
-  <input type="hidden" name="statement_balance" value="{{$b.BalanceText}}">
+  <input type="hidden" name="statement_balance" value="{{$b.SignBalanceText}}">
   <p class="wide">Signing saves this reconciliation and its report with the trust records. After that, matches in the period can't change unless an admin reopens it.</p>
   {{if not $b.Worksheet.Balanced}}<label class="wide">Why it doesn't balance <textarea name="explanation" rows="3" required></textarea></label>
   <p class="hint wide">Required. The explanation prints on the report.</p>{{end}}

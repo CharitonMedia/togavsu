@@ -30511,7 +30511,7 @@
       "post": {
         "operationId": "applyTrustToInvoice",
         "summary": "Apply trust to an invoice",
-        "description": "Posts one trust transfer to operating and a matching payment. The amount is required in the body. An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust handler posts the one ledger row; a time module never posts a second. A below-zero balance still posts and flags.",
+        "description": "Posts one trust transfer to operating and a matching payment. The amount is required in the body. An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust handler posts the one ledger row; a time module never posts a second. An amount above the matter's available trust funds returns 409 conflict.",
         "tags": [
           "Billing"
         ],
@@ -30682,7 +30682,7 @@
               "result": "allowed"
             }
           ],
-          "below_zero": "posts",
+          "below_zero": "blocks",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -30702,7 +30702,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -30776,7 +30776,7 @@
             "append_only": true,
             "exactly_once": true,
             "time_module_also_posts": false,
-            "below_zero": "posts"
+            "below_zero": "blocks"
           }
         },
         "requestBody": {
@@ -31412,8 +31412,8 @@
                 "append_only": true,
                 "exactly_once": true,
                 "time_module_also_posts": false,
-                "below_zero": "posts",
-                "below_zero_blocks": false,
+                "below_zero": "blocks",
+                "below_zero_blocks": true,
                 "original_edited": false,
                 "entry_type": "deposit"
               }
@@ -31433,7 +31433,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -31777,8 +31777,8 @@
                 "append_only": true,
                 "exactly_once": true,
                 "time_module_also_posts": false,
-                "below_zero": "posts",
-                "below_zero_blocks": false,
+                "below_zero": "blocks",
+                "below_zero_blocks": true,
                 "original_edited": false,
                 "entry_type": "deposit"
               }
@@ -31797,7 +31797,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -32150,8 +32150,8 @@
                 "append_only": true,
                 "exactly_once": true,
                 "time_module_also_posts": false,
-                "below_zero": "posts",
-                "below_zero_blocks": false,
+                "below_zero": "blocks",
+                "below_zero_blocks": true,
                 "original_edited": false,
                 "entry_type": "deposit"
               }
@@ -32185,7 +32185,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -32284,7 +32284,7 @@
       "post": {
         "operationId": "reversePayment",
         "summary": "Reverse a payment",
-        "description": "Posts a reversal and leaves the original payment and its trust row as they were. An operating payment, one with no trust entry, needs payments:write. A trust-linked payment also needs trust:withdraw, checked before the status changes and before any ledger write. Missing scopes, the wrong role, or a missing matter write nothing. When the scopes and the role allow it, the trust handler appends exactly one reversal, and a time module never posts another. When the trust entry was already reversed in the trust ledger, the payment takes that reversal and no second one posts. A payment made from trust to pay an invoice returns 409 conflict while a refund on it is completed or pending; a failed refund doesn't count, and a trust deposit still reverses. A reversal that leaves a negative balance still posts and raises trust.flag_raised. Rollback, denial, and replay emit nothing.",
+        "description": "Posts a reversal and leaves the original payment and its trust row as they were. An operating payment, one with no trust entry, needs payments:write. A trust-linked payment also needs trust:withdraw, checked before the status changes and before any ledger write. Missing scopes, the wrong role, or a missing matter write nothing. When the scopes and the role allow it, the trust handler appends exactly one reversal, and a time module never posts another. When the trust entry was already reversed in the trust ledger, the payment takes that reversal and no second one posts. A payment made from trust to pay an invoice returns 409 conflict while a refund on it is completed or pending; a failed refund doesn't count, and a trust deposit still reverses. A reversal that would take this client's matter balance below zero returns 409 conflict. Rollback, denial, and replay emit nothing.",
         "tags": [
           "Billing"
         ],
@@ -32387,8 +32387,8 @@
                 "append_only": true,
                 "exactly_once": true,
                 "time_module_also_posts": false,
-                "below_zero": "posts",
-                "below_zero_blocks": false,
+                "below_zero": "blocks",
+                "below_zero_blocks": true,
                 "original_edited": false,
                 "entry_type": "reversal",
                 "flag": "trust.flag_raised"
@@ -32403,7 +32403,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -32477,7 +32477,7 @@
             "append_only": true,
             "exactly_once": true,
             "time_module_also_posts": false,
-            "below_zero": "posts"
+            "below_zero": "blocks"
           },
           "applies_when": "payment_has_trust_entry"
         },
@@ -32809,7 +32809,7 @@
             "append_only": true,
             "exactly_once": true,
             "time_module_also_posts": false,
-            "below_zero": "posts"
+            "below_zero": "blocks"
           },
           "applies_when": "payment_has_trust_entry"
         },
@@ -32999,7 +32999,7 @@
             "append_only": true,
             "exactly_once": true,
             "time_module_also_posts": false,
-            "below_zero": "posts"
+            "below_zero": "blocks"
           },
           "applies_when": "payment_has_trust_entry"
         },
@@ -33124,7 +33124,7 @@
       "post": {
         "operationId": "applyFlatFee",
         "summary": "Apply a flat fee from trust",
-        "description": "Moves the confirmed amount from trust to operating, and the row can then show Collected. An attorney, staff member, or admin can post it. The trust handler posts the one ledger row; a time module that holds the domain never posts a second. A below-zero balance still posts and flags.",
+        "description": "Moves the confirmed amount from trust to operating, and the row can then show Collected. An attorney, staff member, or admin can post it. The trust handler posts the one ledger row; a time module that holds the domain never posts a second. An amount above the matter's available trust funds returns 409 conflict.",
         "tags": [
           "Billing"
         ],
@@ -33295,7 +33295,7 @@
               "result": "allowed"
             }
           ],
-          "below_zero": "posts",
+          "below_zero": "blocks",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -33315,7 +33315,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -33389,7 +33389,7 @@
             "append_only": true,
             "exactly_once": true,
             "time_module_also_posts": false,
-            "below_zero": "posts"
+            "below_zero": "blocks"
           }
         },
         "requestBody": {
@@ -36051,7 +36051,7 @@
       "post": {
         "operationId": "postTrustEntry",
         "summary": "Post a trust ledger entry",
-        "description": "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need trust:withdraw, so a token with only trust:write is scope_denied on them. Attorneys, staff, and admins can post all five; accountants and clients can't. An adjustment amount is signed, positive to credit the client and negative to debit, with adjustment_direction set to match. An entry that leaves a client balance below zero, on the matter or overall, still posts: the core raises the trust flag trust.flag_raised once the row commits and emails the admins and the lead attorney. The flag is a warning and never a reason to reject the post. Rollback, denial, and replay emit nothing.",
+        "description": "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need trust:withdraw, so a token with only trust:write is scope_denied on them. Attorneys, staff, and admins can post all five; accountants and clients can't. An adjustment amount is signed, positive to credit the client and negative to debit, with adjustment_direction set to match. A debit that would take this client's matter balance below zero returns 409 conflict and writes nothing. Exact available funds post. A restored balance below zero still raises trust.flag_raised and emails the admins and the lead attorney. Rollback, denial, and replay emit nothing.",
         "tags": [
           "Trust"
         ],
@@ -36214,7 +36214,7 @@
               "result": "allowed"
             }
           ],
-          "below_zero": "posts",
+          "below_zero": "blocks",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -36225,7 +36225,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -36446,7 +36446,7 @@
       "post": {
         "operationId": "bulkTrustEntry",
         "summary": "Post trust ledger entries in one batch",
-        "description": "Posts the batch in one transaction; a failed item posts nothing. Items apply in order, and each one sees the balance the item before it left. A below-zero result still posts and raises trust.flag_raised for that item; the balance never rejects the batch. Rollback, denial, and replay emit neither trust.entry_posted nor trust.flag_raised. Each item uses entry_type_scopes, so a trust:write token is scope_denied for a withdrawal, transfer, refund, or adjustment in the batch, and nothing posts. There's no bulk edit or bulk delete.",
+        "description": "Posts the batch in one transaction; a failed item posts nothing. Items apply in order, and each one sees the balance the item before it left. An item that would take a matter below zero rejects the batch. Rollback, denial, and replay emit neither trust.entry_posted nor trust.flag_raised. Each item uses entry_type_scopes, so a trust:write token is scope_denied for a withdrawal, transfer, refund, or adjustment in the batch, and nothing posts. There's no bulk edit or bulk delete.",
         "tags": [
           "Trust"
         ],
@@ -36622,7 +36622,7 @@
               "result": "allowed"
             }
           ],
-          "below_zero": "posts",
+          "below_zero": "blocks",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -36633,7 +36633,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -36732,7 +36732,7 @@
       "post": {
         "operationId": "reverseTrustEntry",
         "summary": "Reverse a trust ledger entry",
-        "description": "Appends a reversal entry and keeps the original row; this ledger has no update or delete. Reversing a deposit subtracts its amount and can leave a negative balance. The reversal still posts, and raises trust.flag_raised when the committed balance is below zero. Rollback, denial, and replay emit nothing. An entry that belongs to a completed payment or refund returns 409 conflict with details.payment_id, and nothing changes: reverse the payment with reversePayment instead. A flat fee application and a built-in LawPay deposit still reverse here, but a flat fee application returns 409 conflict while a refund on its payment is completed or pending.",
+        "description": "Appends a reversal entry and keeps the original row; this ledger has no update or delete. Reversing a deposit subtracts its amount. A reversal that would take this client's matter balance below zero returns 409 conflict. Rollback, denial, and replay emit nothing. An entry that belongs to a completed payment or refund returns 409 conflict with details.payment_id, and nothing changes: reverse the payment with reversePayment instead. A flat fee application and a built-in LawPay deposit still reverse here, but a flat fee application returns 409 conflict while a refund on its payment is completed or pending.",
         "tags": [
           "Trust"
         ],
@@ -36805,7 +36805,7 @@
           ],
           "public": false,
           "client": "deny",
-          "below_zero": "posts",
+          "below_zero": "blocks",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -36816,7 +36816,7 @@
             "flag": "trust.flag_raised",
             "when": "balance_below_zero",
             "blocks": false,
-            "below_zero": "posts",
+            "below_zero": "blocks",
             "warning": true,
             "rollback": "no_event",
             "denied": "no_event",
@@ -47967,7 +47967,7 @@
       "post": {
         "operationId": "proposePasuAssistantPlan",
         "summary": "Propose an assistant plan",
-        "description": "Turns one bounded office objective into a reviewable scoped plan: staged inputs, actions, outputs, checks and dependencies, all inside the firm's already approved inference routes. With no stage list the plan is derived from the objective's keywords; pinning an input also proposes a document_summary stage. A personal API token also needs files:read when a stage pins an input file.",
+        "description": "Turns one bounded office objective into a reviewable scoped plan: staged inputs, actions, outputs, checks and dependencies, all inside the firm's already approved inference routes. With no stage list the plan is derived from the objective: summarize proposes document_summary; schedule, meeting, deadline or calendar proposes scheduling_proposal; draft, prepare or write proposes draft. An ordinary multi-word office objective that matches none of those becomes a draft. Pinning an input also proposes a document_summary stage. A recognized greeting or courtesy phrase is refused unless an input is pinned or a stage list is provided. A personal API token also needs files:read when a stage pins an input file.",
         "tags": [
           "Pasu"
         ],
@@ -80117,7 +80117,7 @@
       "put": {
         "operationId": "putDomainHandler",
         "summary": "Switch a replaceable domain",
-        "description": "Sends that domain's API calls to the module and keeps core data readable; an empty module id hands the domain back to the core. A below-zero trust entry still posts and flags either way. Switching time doesn't let the time module post trust: a billing operation that moves trust posts exactly one append-only row through the trust handler, whether the core or a module holds trust.",
+        "description": "Sends that domain's API calls to the module and keeps core data readable; an empty module id hands the domain back to the core. A debit that would take a matter below zero is refused either way. Switching time doesn't let the time module post trust: a billing operation that moves trust posts exactly one append-only row through the trust handler, whether the core or a module holds trust.",
         "tags": [
           "Modules"
         ],
@@ -92696,6 +92696,30 @@
                               "type": "string"
                             }
                           },
+                          "effective_tools": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "effective_scopes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "effective_read_namespaces": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "effective_write_namespaces": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
                           "background_grant": {
                             "type": "boolean"
                           },
@@ -92756,6 +92780,10 @@
                           "archived",
                           "allowed_tools",
                           "allowed_scopes",
+                          "effective_tools",
+                          "effective_scopes",
+                          "effective_read_namespaces",
+                          "effective_write_namespaces",
                           "background_grant",
                           "max_tokens",
                           "max_run_seconds",
@@ -92946,6 +92974,30 @@
                             "type": "string"
                           }
                         },
+                        "effective_tools": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "effective_scopes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "effective_read_namespaces": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "effective_write_namespaces": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "background_grant": {
                           "type": "boolean"
                         },
@@ -93006,6 +93058,10 @@
                         "archived",
                         "allowed_tools",
                         "allowed_scopes",
+                        "effective_tools",
+                        "effective_scopes",
+                        "effective_read_namespaces",
+                        "effective_write_namespaces",
                         "background_grant",
                         "max_tokens",
                         "max_run_seconds",
@@ -93185,7 +93241,7 @@
       "get": {
         "operationId": "getPasuBot",
         "summary": "Read one bot definition and caller selection",
-        "description": "Returns the bot identity and the caller's saved Model·Effort choice with its live blocked flag.",
+        "description": "Returns the bot identity, the caller's saved Model·Effort choice with its live blocked flag, and the effective tools and ICM namespaces after intersecting bot grants, firm policy, and live caller permission.",
         "tags": [
           "Pasu"
         ],
@@ -93294,6 +93350,30 @@
                         "type": "string"
                       }
                     },
+                    "effective_tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "effective_scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "effective_read_namespaces": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "effective_write_namespaces": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "background_grant": {
                       "type": "boolean"
                     },
@@ -93354,6 +93434,10 @@
                     "archived",
                     "allowed_tools",
                     "allowed_scopes",
+                    "effective_tools",
+                    "effective_scopes",
+                    "effective_read_namespaces",
+                    "effective_write_namespaces",
                     "background_grant",
                     "max_tokens",
                     "max_run_seconds",
@@ -93541,6 +93625,30 @@
                         "type": "string"
                       }
                     },
+                    "effective_tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "effective_scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "effective_read_namespaces": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "effective_write_namespaces": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "background_grant": {
                       "type": "boolean"
                     },
@@ -93601,6 +93709,10 @@
                     "archived",
                     "allowed_tools",
                     "allowed_scopes",
+                    "effective_tools",
+                    "effective_scopes",
+                    "effective_read_namespaces",
+                    "effective_write_namespaces",
                     "background_grant",
                     "max_tokens",
                     "max_run_seconds",
@@ -94255,7 +94367,7 @@
       "get": {
         "operationId": "getPasuBotRuntime",
         "summary": "Read bot runtime budgets, queue counts, and measured footprint",
-        "description": "Reports active/queued job counts, logical identity counts, measured memory and goroutine footprint, and memory pressure warnings.",
+        "description": "Reports active/queued job counts, caller-visible logical identity counts split into published, disabled, and archived, measured memory and goroutine footprint, and memory pressure warnings.",
         "tags": [
           "Pasu"
         ],
@@ -94369,6 +94481,14 @@
                           "type": "integer",
                           "minimum": 0
                         },
+                        "disabled_bots": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "published_bots": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
                         "archived_bots": {
                           "type": "integer",
                           "minimum": 0
@@ -94389,6 +94509,8 @@
                       "required": [
                         "total_bots",
                         "active_bots",
+                        "disabled_bots",
+                        "published_bots",
                         "archived_bots",
                         "active_runs",
                         "queued_runs",
@@ -135314,7 +135436,7 @@
             "items": {
               "$ref": "#/components/schemas/PasuAssistantStageDraft"
             },
-            "description": "Explicit stage list; omitted proposes from the objective."
+            "description": "Explicit stage list; omitted proposes from the objective using the documented keyword and ordinary-draft rules."
           }
         },
         "required": [

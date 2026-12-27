@@ -667,6 +667,10 @@ func (h *Handler) timeRoutes(mux *http.ServeMux,
 				writeErr(w, err)
 				return
 			}
+			if ClientOnly(p) {
+				writeErr(w, domain.NotFound("page"))
+				return
+			}
 			if h.Templates == nil {
 				http.NotFound(w, r)
 				return

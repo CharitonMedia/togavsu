@@ -24,6 +24,14 @@
 {{define "file-panel-details"}}{{with .File}}
   <dl class="file-facts">
     {{with $.Viewer}}<dt>Doc Tender</dt><dd>{{.Label}}</dd>{{end}}
+  {{with $.Viewer}}{{if .Stages}}<dt>Doc Tender stages</dt><dd>
+    <ol class="dt-stages" id="dt-stages">
+    {{range .Stages}}<li data-stage="{{.Name}}" data-status="{{.Status}}">{{.Name}}: {{.Label}}{{if .Detail}} <span class="muted">{{.Detail}}</span>{{end}}</li>{{end}}
+    </ol>
+  </dd>{{end}}{{end}}
+  {{with $.Viewer}}{{if .Conversion}}<dt>Conversion limits</dt><dd>
+    <ul class="dt-conversion" id="dt-conversion">{{range .Conversion}}<li>{{.}}</li>{{end}}</ul>
+  </dd>{{end}}{{end}}
     {{if .Folder}}<dt>Folder</dt><dd>{{.Folder}}</dd>{{end}}
     {{if $.CanType}}<dt><label for="document-type">Document type</label></dt>
     <dd>{{if $.DocumentTypes}}<select id="document-type" autocomplete="off" data-document-type="/api/v1/files/{{.ID}}"><option value="">None</option>{{range $.DocumentTypes}}<option value="{{.Key}}" title="{{.Description}}"{{if $.IsType .Key}} selected{{end}}>{{.Key}}</option>{{end}}</select>{{else}}<span id="document-type">No document types yet. An admin adds them in Doc Tender settings.</span>{{end}}</dd>

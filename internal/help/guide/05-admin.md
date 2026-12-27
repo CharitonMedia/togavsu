@@ -139,9 +139,9 @@ Every AI call in Togavsu gets its model and key from this tab.
 - Keys for OpenAI, Anthropic, an OpenAI-compatible endpoint, and a local model, plus the web addresses for the last two. Keys are stored encrypted and left out of the audit log. Modules never see them.
 - A primary and a secondary provider, each with a fast model and a strong model. If a model hasn't answered in 30 seconds (the default), the call falls back.
 - Per-task overrides and Doc Tender's models.
-- Model prices, in cents per million tokens, for the AI call log. A model with no price logs at 0 cents.
+- Model prices, in cents per million tokens, for the AI call log. A model with no price is unpriced. A listed price of zero is free. Unpriced work is not shown as zero spend.
 
-By default, Doc Tender's labeling and categorizing use gpt-6.1-sol once an OpenAI key is set, and the primary strong model otherwise. Either can run on a local model instead. The **AI call log** at the bottom filters by task and provider.
+By default, Doc Tender's labeling and categorizing use gpt-6.1-sol once an OpenAI key is set, and the primary strong model otherwise. Either can run on a local model instead. The tab lists the effective model for each Doc Tender stage before processing, and marks inherited choices separately from explicit overrides. Changing fast or strong updates inherited stages only. The **AI call log** at the bottom filters by task and provider.
 
 To set up Pasu models, open **Named inference connections** on a desktop. Check discovers model names without sending a prompt. Use **Approve a route** to choose which model Pasu can use and what data it may receive. On a phone, you can review connection status and approvals but cannot change them.
 

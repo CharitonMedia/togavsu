@@ -67,7 +67,7 @@ func TestSparseXLSXRowsKeepTheirPlace(t *testing.T) {
 		`<row r="7">` + inline("A7", "Fees") + `<c r="B7"><v>90</v></c></row>` +
 		`</sheetData></worksheet>`
 	u, md := sheetUnit(t, e, "sparse.xlsx", sheetMIME, xlsxWith(t, ws), true)
-	if u.CheckResult != "rows 7/7 columns 2/2" || u.Status != unitPassed {
+	if u.CheckResult != "rows 7/7 columns 2/2; "+storedNumberLimit || u.Status != unitPassed {
 		t.Fatalf("sparse check %q status %s", u.CheckResult, u.Status)
 	}
 	if !strings.Contains(md, "| Fees | 90 |") || strings.Count(md, "|  |  |") != 4 {
@@ -84,7 +84,7 @@ func TestXLSXThatDisagreesWithItsDimensionIsANote(t *testing.T) {
 		`<row r="2">` + inline("A2", "Rent") + `<c r="B2"><v>1250</v></c></row>` +
 		`</sheetData></worksheet>`
 	u, md := sheetUnit(t, e, "short.xlsx", sheetMIME, xlsxWith(t, ws), true)
-	if u.CheckResult != "rows 2/9 columns 2/3" || u.Status != unitPassed || !strings.Contains(md, "| Rent | 1250 |") {
+	if u.CheckResult != "rows 2/9 columns 2/3; "+storedNumberLimit || u.Status != unitPassed || !strings.Contains(md, "| Rent | 1250 |") {
 		t.Fatalf("mismatched check %q status %s:\n%s", u.CheckResult, u.Status, md)
 	}
 	// A sheet with no dimension is counted from a second, token-by-token read: a row
@@ -104,7 +104,7 @@ func TestXLSXCellsWithoutReferencesAreRead(t *testing.T) {
 		`<row>` + inline("", "Rent") + `<c><v>1250</v></c></row>` +
 		`</sheetData></worksheet>`
 	u, md := sheetUnit(t, e, "norefs.xlsx", sheetMIME, xlsxWith(t, ws), true)
-	if u.CheckResult != "rows 2/2 columns 2/2" || u.Status != unitPassed || !strings.Contains(md, "| Rent | 1250 |") {
+	if u.CheckResult != "rows 2/2 columns 2/2; "+storedNumberLimit || u.Status != unitPassed || !strings.Contains(md, "| Rent | 1250 |") {
 		t.Fatalf("no-ref check %q status %s:\n%s", u.CheckResult, u.Status, md)
 	}
 }
