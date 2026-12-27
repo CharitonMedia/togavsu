@@ -18,6 +18,37 @@
     <thead><tr><th scope="col">Key</th><th scope="col">Covers</th><th scope="col">Tier</th><th scope="col">Folder</th><th scope="col">Active</th></tr></thead>
     <tbody>{{range .Cats}}<tr><td><code>{{.Key}}</code></td><td>{{.Description}}</td><td>{{.Tier}}</td><td>{{.Folder}}</td><td>{{if .Active}}yes{{else}}retired{{end}}</td></tr>{{end}}</tbody>
   </table></div>
+  <details data-decision-setup>
+    <summary>Set up a decision model with your AI</summary>
+    <p>Use generic examples only. Leave out client names, documents and keys. This wizard runs in your browser. You choose what to share with your approved AI. Nothing is installed or sent automatically.</p>
+    <noscript>Enable JavaScript to build a training configuration.</noscript>
+    {{range .Cats}}{{if .Active}}<span hidden data-active-key="{{.Key}}"></span>{{end}}{{end}}
+    <fieldset>
+      <legend>1. Describe your filing practice</legend>
+      <p><label>Practice areas <input data-practice maxlength="300" placeholder="Estate planning and probate"></label></p>
+      <p><label>Common document types <input data-types maxlength="500" placeholder="Wills, trust amendments, letters"></label></p>
+      <p><label>Which mistakes matter most? <textarea data-risks rows="2" maxlength="500" placeholder="Keep hearing notices separate from motions"></textarea></label></p>
+      <button type="button" data-build>Prepare AI prompt</button>
+    </fieldset>
+    <fieldset data-exchange hidden>
+      <legend>2. Ask your AI</legend>
+      <p>Review the prompt, including category keys. Copy it to your approved AI and answer its questions. Paste just the final JSON here.</p>
+      <p><label>Prompt <textarea data-prompt readonly rows="8"></textarea></label></p>
+      <p><label>AI response <textarea data-response rows="6" maxlength="50000" spellcheck="false"></textarea></label></p>
+      <button type="button" data-check>Review proposed categories</button>
+    </fieldset>
+    <p role="status" data-status></p>
+    <fieldset data-review hidden>
+      <legend>3. Review the training question</legend>
+      <p>Compare each definition with the table above. To revise it, edit the response and review again. To adopt a new key, add it through Add a category and start again.</p>
+      <dl data-criteria></dl>
+      <p data-suggestions></p>
+      <p><label><input type="checkbox" data-approve> I approve these definitions for a training trial.</label></p>
+      <button type="button" data-download disabled>Download question.json</button>
+      <p>Place the file in a working copy of the starting Laya model. Follow <a href="/help/topics/doc-tender-category-model">the training guide</a> to train and test before activation. If the trainer skips rows because the list is too long, shorten the definitions. Cloud classification uses the saved Categories table.</p>
+    </fieldset>
+    <button type="button" data-clear>Clear wizard</button>
+  </details>
   <form method="post" action="/admin/doc-tender/categories">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <fieldset><legend>Add a category</legend>

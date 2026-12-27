@@ -747,7 +747,11 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 		http.Error(w, "the page could not be drawn", http.StatusInternalServerError)
 		return
 	}
-	frame.Write(w, r, frame.Page{Title: data.Title, Area: "doctender", Body: template.HTML(buf.String()), Status: code, Notice: data.Notice, Error: data.Error})
+	var scripts []string
+	if name == "admin.html" {
+		scripts = []string{"/ui/static/decision-setup.js"}
+	}
+	frame.Write(w, r, frame.Page{Title: data.Title, Area: "doctender", Scripts: scripts, Body: template.HTML(buf.String()), Status: code, Notice: data.Notice, Error: data.Error})
 }
 
 func (h *Handler) pageErr(w http.ResponseWriter, r *http.Request, err error) {
