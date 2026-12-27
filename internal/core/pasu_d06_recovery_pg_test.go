@@ -2227,3 +2227,215 @@ func TestPGD06LiveRunningStageHidesResume(t *testing.T) {
 		t.Fatalf("live execute: %d %s", got.code, got.body)
 	}
 }
+
+func d06LoadProjectRecord(t *testing.T, d *docs, projectID string) pasuProjectRecord {
+	t.Helper()
+	store, err := d.app.pasuProjectRowsForContext(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, found, err := store.getProject(context.Background(), domain.ID(projectID))
+	if err != nil || !found {
+		t.Fatalf("load project %s: found=%v err=%v", projectID, found, err)
+	}
+	return rec
+}
+
+func d06ProjectRunByKey(t *testing.T, rec pasuProjectRecord, key string) pasuProjectRunRecord {
+	t.Helper()
+	for _, run := range rec.Runs {
+		if run.IdempotencyKey == key {
+			return run
+		}
+	}
+	t.Fatalf("run with idempotency key %q missing: %+v", key, rec.Runs)
+	return pasuProjectRunRecord{}
+}
+
+func d06HoldFirstOfficeCall(t *testing.T) (*docs, string, <-chan struct{}, chan struct{}, *atomic.Int32) {
+	t.Helper()
+	entered := make(chan struct{}, 4)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"d06-office"}]}`))
+			return
+		}
+		n := calls.Add(1)
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		if n == 1 {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-release:
+			}
+		}
+		fmt.Fprintf(w, `{"model":"d06-office","choices":[{"message":{"role":"assistant","content":"Office draft %d"}}]}`, n)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d06EnableBots(t, d)
+	pasuProjectSetupRoutes(t, d, server, "d06-office-conn", 1, "d06-office")
+	runtime := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runtime", nil).json
+	policy := runtime["policy"].(map[string]any)
+	d.admin.must(http.StatusOK, "PUT", "/api/v1/pasu/bots/policy", map[string]any{
+		"expected_version":          policy["version"],
+		"max_concurrent_jobs":       4,
+		"max_cpu_percent":           100,
+		"memory_budget_mb":          policy["memory_budget_mb"],
+		"memory_warn_mb":            policy["memory_warn_mb"],
+		"vram_budget_mb":            policy["vram_budget_mb"],
+		"max_tokens_per_run":        policy["max_tokens_per_run"],
+		"max_run_seconds":           policy["max_run_seconds"],
+		"max_personal_bots_warning": policy["max_personal_bots_warning"],
+		"allowed_tools":             policy["allowed_tools"],
+		"allowed_scopes":            policy["allowed_scopes"],
+		"allow_background":          policy["allow_background"],
+	})
+	office := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/projects", map[string]any{
+		"scope_kind": "office", "title": "D06 concurrent office project", "instructions": "Draft the synthetic office note.",
+	}).json
+	return d, "/api/v1/pasu/projects/" + str(t, office, "id"), entered, release, &calls
+}
+
+func TestPGD06ConcurrentProjectRunKeepsInFlightDraft(t *testing.T) {
+	d, officePath, entered, release, calls := d06HoldFirstOfficeCall(t)
+	projectID := strings.TrimPrefix(officePath, "/api/v1/pasu/projects/")
+	bodyA := map[string]any{
+		"title": "Office note A", "prompt": "Write the synthetic office note A.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	}
+	bodyB := map[string]any{
+		"title": "Office note B", "prompt": "Write the synthetic office note B.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	}
+
+	doneA := make(chan resp, 1)
+	go func() {
+		doneA <- d.staff.do("POST", officePath+"/runs", bodyA, "Idempotency-Key", "d06-run-a")
+	}()
+	select {
+	case <-entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("run A never reached the provider")
+	}
+
+	runB := d.staff.do("POST", officePath+"/runs", bodyB, "Idempotency-Key", "d06-run-b")
+	if runB.code != http.StatusCreated {
+		t.Fatalf("concurrent valid run B: %d %s", runB.code, runB.body)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("provider calls after run B: %d", calls.Load())
+	}
+
+	failed := d.staff.do("POST", officePath+"/runs", map[string]any{
+		"title": "Office note invalid", "prompt": "",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	}, "Idempotency-Key", "d06-run-invalid")
+	if failed.code == http.StatusCreated {
+		t.Fatalf("invalid prompt unexpectedly created a draft: %s", failed.body)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("invalid prompt called the provider: %d", calls.Load())
+	}
+
+	close(release)
+	runA := <-doneA
+	if runA.code != http.StatusCreated {
+		t.Fatalf("run A after concurrent bookkeeping: %d %s", runA.code, runA.body)
+	}
+	if str(t, runA.json, "title") != "Office note A" {
+		t.Fatalf("run A draft title: %v", runA.json)
+	}
+
+	listed := d.staff.must(http.StatusOK, "GET", officePath+"/drafts", nil).json
+	drafts, _ := listed["drafts"].([]any)
+	if len(drafts) != 2 {
+		t.Fatalf("expected drafts from run A and run B, got %v", listed)
+	}
+	titles := map[string]bool{}
+	for _, item := range drafts {
+		draft, _ := item.(map[string]any)
+		titles[str(t, draft, "title")] = true
+	}
+	if !titles["Office note A"] || !titles["Office note B"] {
+		t.Fatalf("concurrent drafts lost: %v", listed)
+	}
+
+	rec := d06LoadProjectRecord(t, d, projectID)
+	gotA := d06ProjectRunByKey(t, rec, "d06-run-a")
+	gotB := d06ProjectRunByKey(t, rec, "d06-run-b")
+	gotInvalid := d06ProjectRunByKey(t, rec, "d06-run-invalid")
+	if gotA.State != "completed" || gotA.DraftID == "" {
+		t.Fatalf("run A bookkeeping: %+v", gotA)
+	}
+	if gotB.State != "completed" || gotB.DraftID == "" || string(gotB.DraftID) != str(t, runB.json, "id") {
+		t.Fatalf("run B bookkeeping: %+v draft=%v", gotB, runB.json)
+	}
+	if gotInvalid.State != "failed" {
+		t.Fatalf("invalid request bookkeeping: %+v", gotInvalid)
+	}
+
+	replayB := d.staff.do("POST", officePath+"/runs", bodyB, "Idempotency-Key", "d06-run-b")
+	if replayB.code != http.StatusCreated || str(t, replayB.json, "id") != str(t, runB.json, "id") {
+		t.Fatalf("run B replay lost the completed draft: %d %s", replayB.code, replayB.body)
+	}
+	replayInvalid := d.staff.do("POST", officePath+"/runs", map[string]any{
+		"title": "Office note invalid", "prompt": "",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	}, "Idempotency-Key", "d06-run-invalid")
+	if replayInvalid.code != http.StatusConflict || d06ProjectRunState(t, replayInvalid) != "failed" {
+		t.Fatalf("invalid request replay lost failed bookkeeping: %d %s", replayInvalid.code, replayInvalid.body)
+	}
+}
+
+func TestPGD06ProjectInstructionEditRejectsInFlightDraft(t *testing.T) {
+	d, officePath, entered, release, _ := d06HoldFirstOfficeCall(t)
+	projectID := strings.TrimPrefix(officePath, "/api/v1/pasu/projects/")
+	body := map[string]any{
+		"title": "Office note C", "prompt": "Write the synthetic office note C.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	}
+
+	doneC := make(chan resp, 1)
+	go func() {
+		doneC <- d.staff.do("POST", officePath+"/runs", body, "Idempotency-Key", "d06-run-c")
+	}()
+	select {
+	case <-entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("run C never reached the provider")
+	}
+
+	cur := d.staff.must(http.StatusOK, "GET", officePath, nil).json
+	d.staff.must(http.StatusOK, "PATCH", officePath, map[string]any{
+		"version": num(t, cur, "version"), "instructions": "Draft a different synthetic office note.",
+	})
+
+	close(release)
+	runC := <-doneC
+	if runC.code == http.StatusCreated {
+		t.Fatalf("stale run C saved a draft after the instructions changed: %s", runC.body)
+	}
+
+	listed := d.staff.must(http.StatusOK, "GET", officePath+"/drafts", nil).json
+	if drafts, _ := listed["drafts"].([]any); len(drafts) != 0 {
+		t.Fatalf("stale run C persisted a draft: %v", listed)
+	}
+	rec := d06LoadProjectRecord(t, d, projectID)
+	gotC := d06ProjectRunByKey(t, rec, "d06-run-c")
+	if gotC.State != "failed" {
+		t.Fatalf("stale run C bookkeeping: %+v", gotC)
+	}
+}

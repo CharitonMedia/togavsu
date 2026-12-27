@@ -40,6 +40,20 @@ func pasuProjectSHA256(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// pasuProjectNormalizeRecord fills ContentRevision on records written before
+// run bookkeeping was separated from the assistant-context revision. Version
+// remains the settings CAS token and still advances on run and draft writes.
+func pasuProjectNormalizeRecord(rec *pasuProjectRecord) {
+	if rec == nil || rec.ContentRevision >= int64(domain.PasuProjectVersionInitial) {
+		return
+	}
+	if rec.Version >= int64(domain.PasuProjectVersionInitial) {
+		rec.ContentRevision = rec.Version
+		return
+	}
+	rec.ContentRevision = int64(domain.PasuProjectVersionInitial)
+}
+
 type pasuProjectEntityGroup struct {
 	ID        domain.ID `json:"id"`
 	Name      string    `json:"name"`
@@ -118,6 +132,7 @@ type pasuProjectManifestSource struct {
 type pasuProjectContextManifest struct {
 	ProjectID           domain.ID                   `json:"project_id"`
 	ProjectVersion      int64                       `json:"project_version"`
+	ContentRevision     int64                       `json:"content_revision,omitempty"`
 	InstructionRevision int64                       `json:"instruction_revision"`
 	InstructionSHA256   string                      `json:"instruction_sha256,omitempty"`
 	Sources             []pasuProjectManifestSource `json:"sources"`
@@ -176,6 +191,7 @@ type pasuProjectDraftRecord struct {
 type pasuProjectRecord struct {
 	ID                   domain.ID                       `json:"id"`
 	Version              int64                           `json:"version"`
+	ContentRevision      int64                           `json:"content_revision,omitempty"`
 	ScopeKind            string                          `json:"scope_kind"`
 	MatterID             string                          `json:"matter_id,omitempty"`
 	Title                string                          `json:"title"`
@@ -321,6 +337,7 @@ func (s *pasuProjectStore) getProject(ctx context.Context, id domain.ID) (pasuPr
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
 		return pasuProjectRecord{}, false, err
 	}
+	pasuProjectNormalizeRecord(&rec)
 	return rec, true, nil
 }
 
@@ -378,6 +395,7 @@ func (s *pasuProjectStore) modifyProject(ctx context.Context, actor, id domain.I
 		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
 			return err
 		}
+		pasuProjectNormalizeRecord(&rec)
 		if checkVersion && rec.Version != expectedVersion {
 			return domain.Conflict("project changed; read the current version and retry")
 		}
@@ -396,6 +414,7 @@ func (s *pasuProjectStore) modifyProject(ctx context.Context, actor, id domain.I
 		rec.UpdatedAt = domain.UnixMicroUTC(now)
 		if checkVersion {
 			rec.Version += int64(oneTask)
+			rec.ContentRevision += int64(oneTask)
 		}
 		doc, err := json.Marshal(&rec)
 		if err != nil {

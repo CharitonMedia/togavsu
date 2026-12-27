@@ -623,16 +623,17 @@ func (a *App) pasuProjectCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	at := domain.UnixMicroUTC(a.now())
 	rec := pasuProjectRecord{
-		ID:          id,
-		Version:     int64(domain.PasuProjectVersionInitial),
-		ScopeKind:   scopeKind,
-		MatterID:    matterRaw,
-		Title:       title,
-		Description: desc,
-		CreatedBy:   p.UserID,
-		UpdatedBy:   p.UserID,
-		CreatedAt:   at,
-		UpdatedAt:   at,
+		ID:              id,
+		Version:         int64(domain.PasuProjectVersionInitial),
+		ContentRevision: int64(domain.PasuProjectVersionInitial),
+		ScopeKind:       scopeKind,
+		MatterID:        matterRaw,
+		Title:           title,
+		Description:     desc,
+		CreatedBy:       p.UserID,
+		UpdatedBy:       p.UserID,
+		CreatedAt:       at,
+		UpdatedAt:       at,
 	}
 	if inst != "" {
 		sum := pasuProjectSHA256(inst)

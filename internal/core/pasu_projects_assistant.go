@@ -50,7 +50,7 @@ func pasuProjectManifestViewOf(m pasuProjectContextManifest) pasuProjectContextM
 }
 
 func pasuProjectManifestsMatch(a, b pasuProjectContextManifest) bool {
-	if a.ProjectID != b.ProjectID || a.ProjectVersion != b.ProjectVersion ||
+	if a.ProjectID != b.ProjectID || a.ContentRevision != b.ContentRevision ||
 		a.InstructionRevision != b.InstructionRevision || a.InstructionSHA256 != b.InstructionSHA256 ||
 		len(a.Sources) != len(b.Sources) {
 		return false
@@ -126,7 +126,7 @@ func (a *App) pasuProjectRevalidateBundle(ctx context.Context, p domain.Principa
 	if err := a.pasuProjectCheckAccess(ctx, p, &rec); err != nil {
 		return err
 	}
-	if rec.Version != bundle.manifest.ProjectVersion ||
+	if rec.ContentRevision != bundle.manifest.ContentRevision ||
 		rec.InstructionRevision != bundle.manifest.InstructionRevision ||
 		rec.InstructionSHA256 != bundle.manifest.InstructionSHA256 {
 		return inference.ErrDenied
@@ -457,6 +457,7 @@ func (a *App) pasuProjectBuildContextWithScope(ctx context.Context, p domain.Pri
 	manifest := pasuProjectContextManifest{
 		ProjectID:           rec.ID,
 		ProjectVersion:      rec.Version,
+		ContentRevision:     rec.ContentRevision,
 		InstructionRevision: rec.InstructionRevision,
 		InstructionSHA256:   rec.InstructionSHA256,
 		Sources:             manifestSources,
