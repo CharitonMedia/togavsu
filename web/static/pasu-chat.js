@@ -709,6 +709,7 @@
 
   async function loadList(keepSelection, append) {
     var seq = append ? listSequence : ++listSequence;
+    var epoch = listEpoch;
     try {
       var path = "/conversations";
       if (append) {
@@ -716,7 +717,10 @@
         path += "?before=" + encodeURIComponent(String(listNextBefore)) + "&cursor=" + encodeURIComponent(listNextCursor);
       }
       var out = await api("GET", path);
-      if (seq !== listSequence) return;
+      // A refresh that started or finished after this request must win. Load
+      // more reuses listSequence, so listEpoch is what discards an append that
+      // began while Refresh list was already in flight.
+      if (seq !== listSequence || epoch !== listEpoch) return;
       var rows = out.conversations || [];
       if (!append) listEl.replaceChildren();
       rows.forEach(function (c) {
@@ -730,7 +734,7 @@
       if (!append) listEpoch++;
       if (!append && keepSelection) await reconcileActiveConversation(seq);
     } catch (e) {
-      if (seq !== listSequence) return;
+      if (seq !== listSequence || epoch !== listEpoch) return;
       notice(e.message);
     }
   }

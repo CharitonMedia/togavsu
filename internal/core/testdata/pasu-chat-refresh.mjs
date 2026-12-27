@@ -542,6 +542,66 @@ async function testLateLoadMoreDoesNotReinsertRevokedRow() {
   assert.equal(nodes.loadMore.hidden, true, "late Load more restored a stale pagination cursor");
 }
 
+async function testLoadMoreDuringInFlightRefreshDoesNotReinsertRevokedRow() {
+  const older = conversation("older-shared", {
+    messages: [{
+      id: "msg-2", seq: 1, role: "user", body: "OLDER_SHARED", state: "complete",
+      created_at: "2026-04-04T00:00:00Z", updated_at: "2026-04-04T00:00:00Z",
+    }],
+  });
+  let releaseRefresh;
+  let releaseMore;
+  const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
+  const moreGate = new Promise((resolve) => { releaseMore = resolve; });
+  let holdRefresh = false;
+  let holdMore = false;
+  const world = {
+    me: "recipient-1",
+    shared: true,
+    page: { next_cursor: "older-shared", next_before: 1 },
+    async delay(url) {
+      const listURL = url === "/api/v1/pasu/chat/conversations" || url.startsWith("/api/v1/pasu/chat/conversations?");
+      if (!listURL) return;
+      if (holdRefresh && !url.includes("cursor=")) await refreshGate;
+      if (holdMore && url.includes("cursor=")) await moreGate;
+    },
+    list(url) {
+      if (url && String(url).includes("cursor=")) return this.shared ? [older, sunflower] : [older];
+      return this.shared ? [sunflower] : [];
+    },
+    detail(id) {
+      if (id === sunflower.id && this.shared) return sunflower;
+      if (id === older.id) return older;
+      return null;
+    },
+  };
+  const { nodes } = await boot(world);
+  await waitFor(() => !nodes.loadMore.hidden, "load more available");
+  holdRefresh = true;
+  nodes.refresh.dispatch("click");
+  await tick();
+  holdMore = true;
+  nodes.loadMore.dispatch("click");
+  await tick();
+  world.shared = false;
+  world.page = { next_cursor: null, next_before: null };
+  holdRefresh = false;
+  releaseRefresh();
+  await waitFor(() => nodes.list.children.length === 0, "in-flight refresh removed revoked rows");
+  // The delayed Load more still carries the pre-refresh page, including the
+  // revoked row and its pagination cursor.
+  world.list = (url) => (url && String(url).includes("cursor=") ? [older, sunflower] : []);
+  world.page = { next_cursor: "stale-more", next_before: 2 };
+  holdMore = false;
+  releaseMore();
+  await waitFor(() => world.listResponses >= 3, "Load more started during refresh finished");
+  await tick();
+  await tick();
+  assert.equal(listIds(nodes).includes(sunflower.id), false, "Load more started during refresh re-inserted a revoked row");
+  assert.equal(nodes.list.children.length, 0, "Load more started during refresh mutated the refreshed list");
+  assert.equal(nodes.loadMore.hidden, true, "Load more started during refresh restored a stale pagination cursor");
+}
+
 const tests = [
   testRevokedRefreshClearsThread,
   testStillSharedAndUnrelatedDraftSurvive,
@@ -550,6 +610,7 @@ const tests = [
   testLateOpenDoesNotRestoreRevokedThread,
   testOpenDuringInFlightRefreshDoesNotRestoreRevokedThread,
   testLateLoadMoreDoesNotReinsertRevokedRow,
+  testLoadMoreDuringInFlightRefreshDoesNotReinsertRevokedRow,
 ];
 
 for (const test of tests) {
