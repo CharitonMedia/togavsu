@@ -1383,6 +1383,7 @@ type adminView struct {
 	HelpPath         string
 	Modules          any
 	AICalls          any
+	EffectiveStages  any
 	// BackupsTab and UpdatesTab are the Backups and Updates tabs' panels (BackupsAdmin).
 	BackupsTab       *BackupsPanel
 	UpdatesTab       *UpdatesPanel
@@ -1508,6 +1509,11 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	case settings.TabAI:
 		if h.AICalls != nil && !demo.Enabled {
 			if v.AICalls, err = h.AICalls(r, p); err != nil {
+				return "", "", nil, err
+			}
+		}
+		if h.EffectiveStages != nil && !demo.Enabled {
+			if v.EffectiveStages, err = h.EffectiveStages(r, p); err != nil {
 				return "", "", nil, err
 			}
 		}

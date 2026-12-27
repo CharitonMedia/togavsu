@@ -307,6 +307,11 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		h.pageError(w, r, err)
 		return
 	}
+	if !data.CanChange {
+		data.Layout.Panels = slices.DeleteFunc(data.Layout.Panels, func(pl pagelayout.Placed) bool {
+			return pl.ID == pagelayout.PanelFilesUpload
+		})
+	}
 	h.render(w, r, "matter_files.html", data)
 }
 
@@ -392,7 +397,7 @@ func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	data := pageData{Title: f.Name, CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Notice: q.Get("notice"), Error: q.Get("error"),
-		Editable: editableExt[strings.TrimPrefix(strings.ToLower(f.Extension), ".")] && f.TrashedAt == nil && !f.Record,
+		Editable: domain.FirmPerson(p) && editableExt[strings.TrimPrefix(strings.ToLower(f.Extension), ".")] && f.TrashedAt == nil && !f.Record,
 		CanShare: domain.FirmPerson(p) && !f.Library}
 	if f.MatterID != nil {
 		data.MatterID = *f.MatterID
@@ -465,6 +470,10 @@ func (h *Handler) storagePage(w http.ResponseWriter, r *http.Request) {
 	p, err := h.Principal(r)
 	if err != nil {
 		h.pageError(w, r, err)
+		return
+	}
+	if practice.ClientOnly(p) {
+		http.NotFound(w, r)
 		return
 	}
 	ctx := r.Context()

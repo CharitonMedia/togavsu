@@ -32,6 +32,9 @@ func TestSetupLinkCurrentCodeAndPage(t *testing.T) {
 	if printLink("::1") != "https://[::1]/setup?code="+code {
 		t.Fatal("IPv6 URL")
 	}
+	if printLink("firm.example:8443") != "https://firm.example:8443/setup?code="+code {
+		t.Fatal("HTTPS host port URL")
+	}
 	var sealed []byte
 	if err := app.Pool.QueryRow(`SELECT code_sealed FROM core_setup_code WHERE singleton=1`).Scan(&sealed); err != nil || len(sealed) == 0 || bytes.Contains(sealed, []byte(code)) {
 		t.Fatal("code not sealed", err)

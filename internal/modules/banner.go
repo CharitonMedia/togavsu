@@ -128,6 +128,10 @@ func BannerHTML(banners []StaffBannerView) template.HTML {
 
 // bannerPage serves GET /modules/{id}/banner as a framed staff banner (for tests / direct open).
 func (h *Handler) bannerPage(w http.ResponseWriter, r *http.Request, c Caller) {
+	if ClientOnly(c.Principal) {
+		writeErr(w, domain.NotFound("banner"))
+		return
+	}
 	id := r.PathValue("module_id")
 	in, err := h.Svc.Installed(r.Context(), id)
 	if err != nil || in.Manifest.StaffBanner == nil {
@@ -146,9 +150,13 @@ func (h *Handler) bannerPage(w http.ResponseWriter, r *http.Request, c Caller) {
 	writeFrame(w, r, false, in.Manifest.Name+" banner", FramePath(in.ID, in.Manifest.StaffBanner.Path, tok.Token, nil), in.ID)
 }
 
-// listBannersJSON is GET /api/v1/modules/banners for the shell.
+// listBannersJSON is GET /api/v1/modules/banners. The contract is admin-only for
+// browser sessions and bearer callers.
 func (h *Handler) listBannersJSON(w http.ResponseWriter, r *http.Request, c Caller) {
-	_ = c
+	if err := requireAdmin(c.Principal); err != nil {
+		writeErr(w, err)
+		return
+	}
 	list, err := h.Svc.ListStaffBanners(r.Context())
 	if err != nil {
 		writeErr(w, err)

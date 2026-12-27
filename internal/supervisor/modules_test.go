@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -74,6 +75,10 @@ type fakeContainer struct {
 	tty  bool
 	// badLogs sends one good frame and then bytes that aren't a frame.
 	badLogs bool
+	// inspectMounts, when set, is the Mounts array Docker inspect returns.
+	// Tests use it for anonymous volumes, bind mounts, and extra named volumes
+	// that HostConfig.Binds cannot represent.
+	inspectMounts []map[string]any
 }
 
 func newFakeEngine() *fakeEngine {
@@ -121,7 +126,7 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		e.next++
-		id := "c" + string(rune('0'+e.next))
+		id := "c" + strconv.Itoa(e.next)
 		labels := map[string]string{}
 		if raw, ok := body["Labels"].(map[string]any); ok {
 			for k, v := range raw {
@@ -131,6 +136,13 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		networks := map[string]any{}
 		if nc, ok := body["NetworkingConfig"].(map[string]any); ok {
 			networks, _ = nc["EndpointsConfig"].(map[string]any)
+		}
+		if host, ok := body["HostConfig"].(map[string]any); ok {
+			if mode, _ := host["NetworkMode"].(string); mode != "" && mode != "none" {
+				if _, exists := networks[mode]; !exists {
+					networks[mode] = map[string]any{}
+				}
+			}
 		}
 		if e.failCreate != nil && e.failCreate(labels) {
 			http.Error(w, "create refused", http.StatusInternalServerError)
@@ -230,6 +242,15 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		id, action, _ := strings.Cut(rest, "/")
 		c := e.containers[id]
 		if c == nil {
+			for _, candidate := range e.containers {
+				if candidate.name == id {
+					c = candidate
+					id = candidate.id
+					break
+				}
+			}
+		}
+		if c == nil {
 			http.Error(w, "no such container", http.StatusNotFound)
 			return
 		}
@@ -305,9 +326,31 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				_, _ = w.Write([]byte("plain text, not a frame\n"))
 			}
 		case r.Method == http.MethodGet && action == "json":
+			mounts := []map[string]any{}
+			if c.inspectMounts != nil {
+				mounts = append(mounts, c.inspectMounts...)
+			} else if hc, _ := c.body["HostConfig"].(map[string]any); hc != nil {
+				if binds, _ := hc["Binds"].([]any); binds != nil {
+					for _, raw := range binds {
+						bind, _ := raw.(string)
+						name, dest, _ := strings.Cut(bind, ":")
+						if strings.HasPrefix(name, "/") {
+							mounts = append(mounts, map[string]any{"Type": "bind", "Name": "", "Source": name, "Destination": dest})
+							continue
+						}
+						mounts = append(mounts, map[string]any{"Type": "volume", "Name": name, "Source": name, "Destination": dest})
+					}
+				}
+			}
+			// Real Docker inspect puts the image ID in top-level Image and the
+			// create-time reference in Config.Image.
+			pinned, _ := c.body["Image"].(string)
 			_ = json.NewEncoder(w).Encode(map[string]any{"Id": c.id, "Name": "/" + c.name,
-				"State": map[string]any{"Status": c.state, "Running": c.state == "running"}, "Config": map[string]any{"Tty": c.tty},
-				"NetworkSettings": map[string]any{"Networks": c.networks}})
+				"Image":           "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+				"State":           map[string]any{"Status": c.state, "Running": c.state == "running"},
+				"Config":          map[string]any{"Tty": c.tty, "Labels": c.labels, "Image": pinned},
+				"NetworkSettings": map[string]any{"Networks": c.networks},
+				"Mounts":          mounts})
 		case r.Method == http.MethodPost && action == "pause":
 			c.state = "paused"
 			w.WriteHeader(http.StatusNoContent)

@@ -102,7 +102,8 @@ func TestPGTrustAccountInactiveNeedsZero(t *testing.T) {
 	}
 	e.post(e.staff, e.in(TypeDeposit, 640_00))
 	refused("640.00")
-	e.post(e.attorney, e.in(TypeWithdrawal, 700_00))
+	e.post(e.attorney, e.in(TypeWithdrawal, 640_00))
+	e.restoreBelowZero(e.matter.ID, -60_00)
 	refused("-60.00")
 	// Its other fields still change.
 	if code, body, _ := admin.do("PATCH", api, map[string]any{"name": "IOLTA main", "active": true}); code != http.StatusOK {

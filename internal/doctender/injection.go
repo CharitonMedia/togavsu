@@ -336,6 +336,9 @@ func xmlCarriers(kind string, body []byte) []carrier {
 		}
 		b.WriteString(s)
 	}
+	appendRun := func(b *strings.Builder, s string) {
+		b.WriteString(s)
+	}
 	hide := func(why, s string) {
 		if hidden[why] == nil {
 			hidden[why] = &strings.Builder{}
@@ -381,6 +384,16 @@ func xmlCarriers(kind string, body []byte) []carrier {
 				}
 			case "t":
 				inT = true
+			case "tab":
+				if inRun {
+					run.WriteByte('\t')
+				}
+			case "br", "cr":
+				if inRun {
+					run.WriteByte('\n')
+				} else if visible.Len() > zero {
+					visible.WriteByte('\n')
+				}
 			case "hidden-text", "hidden-paragraph":
 				odfHidden++
 			case "annotation":
@@ -400,11 +413,15 @@ func xmlCarriers(kind string, body []byte) []carrier {
 					case runSize > float64(zero) && runSize < wire().TinyTextPoints:
 						hide("tiny text", run.String())
 					default:
-						add(&visible, run.String())
+						appendRun(&visible, run.String())
 					}
 				}
 				inRun = false
 				run.Reset()
+			case "p":
+				if visible.Len() > zero && !strings.HasSuffix(visible.String(), "\n") {
+					visible.WriteByte('\n')
+				}
 			case "hidden-text", "hidden-paragraph":
 				odfHidden = max(zero, odfHidden-one)
 			case "annotation":
@@ -412,12 +429,17 @@ func xmlCarriers(kind string, body []byte) []carrier {
 			}
 		case xml.CharData:
 			s := string(t)
-			if strings.TrimSpace(s) == "" {
+			if s == "" {
+				continue
+			}
+			if strings.TrimSpace(s) == "" && !(inT && kind == "text") {
 				continue
 			}
 			switch {
 			case kind != "text":
-				add(&visible, s)
+				if strings.TrimSpace(s) != "" {
+					add(&visible, s)
+				}
 			case odfHidden > zero:
 				hide("hidden text", s)
 			case odfNote > zero:
@@ -425,7 +447,7 @@ func xmlCarriers(kind string, body []byte) []carrier {
 			case inT && inRun:
 				run.WriteString(s)
 			case inT:
-				add(&visible, s)
+				appendRun(&visible, s)
 			}
 		}
 	}

@@ -475,8 +475,8 @@ type WordcraftCLI struct {
 	Path string
 }
 
-// ToMarkdown implements DocConverter: wordcraft-cli convert --to md, then
-// wordcraft-cli stats --json for the document's own word and page counts.
+// ToMarkdown implements DocConverter: wordcraft-cli convert <in> <out.md>, then
+// wordcraft-cli info <in> for the document's own word and page counts.
 func (w WordcraftCLI) ToMarkdown(ctx context.Context, name string, data []byte) (string, int, int, error) {
 	bin := w.Path
 	if bin == "" {
@@ -496,20 +496,24 @@ func (w WordcraftCLI) ToMarkdown(ctx context.Context, name string, data []byte) 
 	if cerr := f.Close(); werr != nil || cerr != nil {
 		return "", zero, zero, errors.Join(werr, cerr)
 	}
-	md, err := exec.CommandContext(ctx, bin, "convert", "--to", "md", in, "-o", "-").Output()
+	out := filepath.Join(dir, "out.md")
+	if msg, err := exec.CommandContext(ctx, bin, "convert", in, out).CombinedOutput(); err != nil {
+		return "", zero, zero, fmt.Errorf("wordcraft-cli convert: %w: %s", err, strings.TrimSpace(string(msg)))
+	}
+	md, err := os.ReadFile(out)
 	if err != nil {
 		return "", zero, zero, fmt.Errorf("wordcraft-cli convert: %w", err)
 	}
-	stats, err := exec.CommandContext(ctx, bin, "stats", "--json", in).Output()
+	stats, err := exec.CommandContext(ctx, bin, "info", in).Output()
 	if err != nil {
-		return "", zero, zero, fmt.Errorf("wordcraft-cli stats: %w", err)
+		return "", zero, zero, fmt.Errorf("wordcraft-cli info: %w", err)
 	}
 	var s struct {
 		Words int `json:"words"`
 		Pages int `json:"pages"`
 	}
 	if err := jsonUnmarshal(stats, &s); err != nil {
-		return "", zero, zero, fmt.Errorf("wordcraft-cli stats: %w", err)
+		return "", zero, zero, fmt.Errorf("wordcraft-cli info: %w", err)
 	}
 	return string(md), s.Words, s.Pages, nil
 }

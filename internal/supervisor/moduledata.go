@@ -36,8 +36,9 @@ const ModuleDataMount = "/togavsu-data"
 // moduleDataRoot is the top folder of every module data tar.
 const moduleDataRoot = "togavsu-data"
 
-// DefaultModuleVolumePrefix names module volumes when TOGAVSU_MODULE_VOLUME_PREFIX
-// is unset; Compose sets it from the project name.
+// DefaultModuleVolumePrefix names module volumes for the default togavsu
+// installation when TOGAVSU_MODULE_VOLUME_PREFIX is unset. Other installations
+// use {project}_mod_ unless Compose or the environment sets an explicit prefix.
 const DefaultModuleVolumePrefix = "togavsu_mod_"
 
 // ModuleVolume is one module's data volume.
@@ -456,14 +457,22 @@ func insideModuleData(p string) bool {
 
 // --- Docker implementation ---
 
-func (d *DockerRuntime) moduleVolumePrefix() string {
+func (d *DockerRuntime) explicitModuleVolumePrefix() string {
 	if p := strings.TrimSpace(d.ModuleVolumePrefix); p != "" {
 		return p
 	}
-	if p := strings.TrimSpace(os.Getenv("TOGAVSU_MODULE_VOLUME_PREFIX")); p != "" {
+	return strings.TrimSpace(os.Getenv("TOGAVSU_MODULE_VOLUME_PREFIX"))
+}
+
+func (d *DockerRuntime) moduleVolumePrefix() string {
+	if p := d.explicitModuleVolumePrefix(); p != "" {
 		return p
 	}
-	return DefaultModuleVolumePrefix
+	project := d.project()
+	if project == "" || project == defaultInstallProject {
+		return DefaultModuleVolumePrefix
+	}
+	return project + "_mod_"
 }
 
 // ModuleVolumeName is the module's data volume on this installation.
@@ -472,6 +481,9 @@ func (d *DockerRuntime) ModuleVolumeName(module string) string {
 }
 
 func (d *DockerRuntime) ensureModuleVolume(ctx context.Context, module string) (string, error) {
+	if err := d.refuseModuleVolumeSwitch(ctx, module, ""); err != nil {
+		return "", err
+	}
 	name := d.ModuleVolumeName(module)
 	body := map[string]any{
 		"Name":   name,
@@ -525,6 +537,9 @@ func (d *DockerRuntime) RunningModules(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		for _, c := range found {
+			if !d.ownsListedModule(c, "") {
+				continue
+			}
 			module := c.Labels["togavsu.module"]
 			if safeModule(module) != nil || seen[module] || !activeState(c) {
 				continue
@@ -560,7 +575,107 @@ func (d *DockerRuntime) ListModuleVolumes(ctx context.Context) ([]ModuleVolume, 
 		}
 		out = append(out, ModuleVolume{Module: module, Volume: v.Name})
 	}
+	if err := d.refuseOwnedModuleVolumeMismatches(ctx); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// refuseOwnedModuleVolumeMismatches stops listing and backups from silently
+// dropping a volume an owned module container still mounts under another name.
+func (d *DockerRuntime) refuseOwnedModuleVolumeMismatches(ctx context.Context) error {
+	seen := map[string]bool{}
+	networks := []string{strings.TrimSpace(d.ModuleNetwork)}
+	if n := strings.TrimSpace(d.Network); n != networks[0] {
+		networks = append(networks, n)
+	}
+	for _, network := range networks {
+		if network == "" {
+			continue
+		}
+		found, err := d.listOnNetwork(ctx, map[string][]string{"label": {"togavsu.module"}}, false, network)
+		if err != nil {
+			return err
+		}
+		for _, c := range found {
+			if !d.ownsListedModule(c, "") {
+				continue
+			}
+			module := c.Labels["togavsu.module"]
+			if safeModule(module) != nil || seen[module] {
+				continue
+			}
+			seen[module] = true
+			if err := d.refuseModuleVolumeSwitch(ctx, module, ""); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// refuseModuleVolumeSwitch leaves an owned module container and its verified
+// data volume in place when this installation would otherwise mount a different
+// volume name. Inferring a project must not create an empty replacement volume.
+// The check looks for the default installation's named module data volume on
+// the existing container, including a mount at a previous data_dir, so a
+// changed incoming path cannot hide it. Anonymous volumes, bind mounts, and
+// unrelated named volumes are not that legacy data volume.
+func (d *DockerRuntime) refuseModuleVolumeSwitch(ctx context.Context, module, dataDir string) error {
+	if err := safeModule(module); err != nil {
+		return err
+	}
+	found, err := d.list(ctx, map[string][]string{"label": {"togavsu.module=" + module}}, false)
+	if err != nil {
+		return err
+	}
+	want := d.ModuleVolumeName(module)
+	for _, c := range found {
+		inspected, err := d.inspectModuleContainer(ctx, c.ID)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !d.ownsInspectedModule(inspected, module) {
+			continue
+		}
+		got, err := d.mismatchedModuleDataVolume(ctx, inspected, module, dataDir, want)
+		if err != nil {
+			return err
+		}
+		if got == "" {
+			continue
+		}
+		return moduleVolumeRecoveryError(module, got, want)
+	}
+	return nil
+}
+
+func (d *DockerRuntime) mismatchedModuleDataVolume(_ context.Context, inspected moduleInspect, module, _ string, want string) (string, error) {
+	legacy := DefaultModuleVolumePrefix + module + "_data"
+	if legacy == want {
+		return "", nil
+	}
+	for _, m := range inspected.Mounts {
+		if strings.TrimSpace(m.Type) != "volume" {
+			continue
+		}
+		if strings.TrimSpace(m.Name) != legacy {
+			continue
+		}
+		return legacy, nil
+	}
+	return "", nil
+}
+
+func moduleVolumeRecoveryError(module, current, want string) error {
+	prefix := strings.TrimSuffix(current, module+"_data")
+	if prefix == current || prefix == "" {
+		return fmt.Errorf("%w: module %s still stores data in volume %s, not %s; migrate the volume before redeploying", ErrVolumeMismatch, module, current, want)
+	}
+	return fmt.Errorf("%w: module %s still stores data in volume %s, not %s; set TOGAVSU_MODULE_VOLUME_PREFIX=%s or migrate the volume before redeploying", ErrVolumeMismatch, module, current, want, prefix)
 }
 
 // helperRestart labels a module data helper with the module containers it stopped,
@@ -937,7 +1052,7 @@ func (d *DockerRuntime) heldMarkers(ctx context.Context) (map[string][]Container
 	out := map[string][]ContainerInfo{}
 	for _, h := range helpers {
 		module := h.Labels["togavsu.helper.module"]
-		if safeModule(module) != nil || h.Labels[helperVolume] != d.ModuleVolumeName(module) || h.Labels[helperHeld] == "" {
+		if !d.ourHelper(h) || safeModule(module) != nil || h.Labels[helperVolume] != d.ModuleVolumeName(module) || h.Labels[helperHeld] == "" {
 			continue
 		}
 		out[module] = append(out[module], h)
@@ -983,7 +1098,7 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keep func(restore
 	var modules []string
 	for _, h := range helpers {
 		module := h.Labels["togavsu.helper.module"]
-		if safeModule(module) != nil || h.Labels[helperVolume] != d.ModuleVolumeName(module) {
+		if !d.ourHelper(h) || safeModule(module) != nil || h.Labels[helperVolume] != d.ModuleVolumeName(module) {
 			continue
 		}
 		_, restart := h.Labels[helperRestart]
@@ -1377,7 +1492,7 @@ func (d *DockerRuntime) recordedStates(ctx context.Context, module string) ([]st
 	}
 	var out []string
 	for _, h := range helpers {
-		if h.Labels["togavsu.role"] != "module-data-helper" || h.Labels[helperVolume] != d.ModuleVolumeName(module) {
+		if !d.ourHelper(h) || h.Labels["togavsu.role"] != "module-data-helper" || h.Labels[helperVolume] != d.ModuleVolumeName(module) {
 			continue
 		}
 		if _, restart := h.Labels[helperRestart]; restart && h.Labels[helperState] != "" {
@@ -1546,7 +1661,7 @@ func (d *DockerRuntime) endVolumeHelpers(ctx context.Context, module string) err
 		return err
 	}
 	for _, h := range helpers {
-		if h.Labels["togavsu.role"] != "module-data-helper" || h.Labels[helperVolume] != name {
+		if !d.ourHelper(h) || h.Labels["togavsu.role"] != "module-data-helper" || h.Labels[helperVolume] != name {
 			continue
 		}
 		_, restart := h.Labels[helperRestart]
@@ -1575,7 +1690,7 @@ func (d *DockerRuntime) RemoveModuleVolume(ctx context.Context, module string) e
 		return err
 	}
 	for _, h := range helpers {
-		if h.Labels["togavsu.helper.module"] == module && h.Labels[helperVolume] == name {
+		if d.ourHelper(h) && h.Labels["togavsu.helper.module"] == module && h.Labels[helperVolume] == name {
 			if err := d.Remove(ctx, h.ID); err != nil && !errors.Is(err, ErrNotFound) {
 				return fmt.Errorf("remove module %s helper: %w", module, err)
 			}
@@ -1635,7 +1750,7 @@ func (d *DockerRuntime) moduleDataHelper(ctx context.Context, module, volume str
 		// names the module's volume name, as every marker's does.
 		label = d.ModuleVolumeName(module)
 	}
-	labels := map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": module, helperVolume: label}
+	labels := map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": module, helperVolume: label, moduleProjectLabel: d.project()}
 	for k, v := range extra {
 		labels[k] = v
 	}

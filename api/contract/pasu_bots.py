@@ -35,13 +35,17 @@ _BOT = _obj({
     "default_effort": _EFFORT,
     "allowed_tools": {"type": "array", "items": {"type": "string"}},
     "allowed_scopes": {"type": "array", "items": {"type": "string"}},
+    "effective_tools": {"type": "array", "items": {"type": "string"}},
+    "effective_scopes": {"type": "array", "items": {"type": "string"}},
+    "effective_read_namespaces": {"type": "array", "items": {"type": "string"}},
+    "effective_write_namespaces": {"type": "array", "items": {"type": "string"}},
     "background_grant": {"type": "boolean"},
     "max_tokens": {"type": "integer", "minimum": 0},
     "max_run_seconds": {"type": "integer", "minimum": 0},
     "selection": _SELECTION,
     "created_at": _STAMP,
     "updated_at": _STAMP,
-}, ["id", "version", "kind", "is_default", "owner_id", "name", "published", "enabled", "archived", "allowed_tools", "allowed_scopes", "background_grant", "max_tokens", "max_run_seconds", "created_at", "updated_at"])
+}, ["id", "version", "kind", "is_default", "owner_id", "name", "published", "enabled", "archived", "allowed_tools", "allowed_scopes", "effective_tools", "effective_scopes", "effective_read_namespaces", "effective_write_namespaces", "background_grant", "max_tokens", "max_run_seconds", "created_at", "updated_at"])
 
 _MODEL = _obj({
     "connection_id": {"type": "string"},
@@ -216,7 +220,7 @@ def add_pasu_bots_routes(api) -> None:
 
     api.add("get", "/api/v1/pasu/bots/{bot_id}", operation_id="getPasuBot",
             summary="Read one bot definition and caller selection",
-            description="Returns the bot identity and the caller's saved Model·Effort choice with its live blocked flag.",
+            description="Returns the bot identity, the caller's saved Model·Effort choice with its live blocked flag, and the effective tools and ICM namespaces after intersecting bot grants, firm policy, and live caller permission.",
             response_schema=_BOT, **read)
 
     api.add("patch", "/api/v1/pasu/bots/{bot_id}", operation_id="updatePasuBot",
@@ -274,17 +278,19 @@ def add_pasu_bots_routes(api) -> None:
 
     api.add("get", "/api/v1/pasu/bots/runtime", operation_id="getPasuBotRuntime",
             summary="Read bot runtime budgets, queue counts, and measured footprint",
-            description="Reports active/queued job counts, logical identity counts, measured memory and goroutine footprint, and memory pressure warnings.",
+            description="Reports active/queued job counts, caller-visible logical identity counts split into published, disabled, and archived, measured memory and goroutine footprint, and memory pressure warnings.",
             response_schema=_obj({
                 "policy": _POLICY,
                 "counts": _obj({
                     "total_bots": {"type": "integer", "minimum": 0},
                     "active_bots": {"type": "integer", "minimum": 0},
+                    "disabled_bots": {"type": "integer", "minimum": 0},
+                    "published_bots": {"type": "integer", "minimum": 0},
                     "archived_bots": {"type": "integer", "minimum": 0},
                     "active_runs": {"type": "integer", "minimum": 0},
                     "queued_runs": {"type": "integer", "minimum": 0},
                     "awaiting_approval": {"type": "integer", "minimum": 0},
-                }, ["total_bots", "active_bots", "archived_bots", "active_runs", "queued_runs", "awaiting_approval"]),
+                }, ["total_bots", "active_bots", "disabled_bots", "published_bots", "archived_bots", "active_runs", "queued_runs", "awaiting_approval"]),
                 "footprint": _obj({
                     "heap_alloc_bytes": {"type": "integer", "minimum": 0},
                     "sys_bytes": {"type": "integer", "minimum": 0},

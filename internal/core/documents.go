@@ -394,9 +394,12 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 		if err != nil {
 			return files.DocViewer{}, err
 		}
-		out := files.DocViewer{Label: t.Status.Label, Action: t.Action, ActionLabel: t.ActionLabel}
+		out := files.DocViewer{Label: t.Status.Label, Action: t.Action, ActionLabel: t.ActionLabel, Conversion: t.Conversion}
 		for _, f := range t.Attention {
 			out.Attention = append(out.Attention, files.DocFlag{Kind: f.Kind, Label: f.Label, Detail: f.Detail, Open: true})
+		}
+		for _, st := range t.Stages {
+			out.Stages = append(out.Stages, files.DocStage{Name: st.Name, Status: st.Status, Label: st.Label, Detail: st.Detail})
 		}
 		return out, nil
 	}

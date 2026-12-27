@@ -25,6 +25,7 @@ const (
 	unitPending         = "pending"
 	unitPassed          = "passed"
 	unitFailed          = "failed"
+	unitSkipped         = "skipped"
 	kindFile            = "file"
 	kindGroup           = "group"
 	stageCheck          = "check"
