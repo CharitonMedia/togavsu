@@ -134,13 +134,17 @@ type App struct {
 	Trust    *trust.Service
 	Billing  *billing.Service
 	// Calendar, Files, Editor and DocTender are the phase 4 services (documents.go).
-	Calendar          *calendar.Service
-	PasuTasks         *pasutasks.Service
-	PasuAssistant     *pasuassist.Service
-	pasuBots          *pasuBotRuntime
-	pasuModelCatalog  inference.Catalog
-	pasuTLSRoots      *x509.CertPool
-	pasuCatalogChecks sync.Map
+	Calendar      *calendar.Service
+	PasuTasks     *pasutasks.Service
+	PasuAssistant *pasuassist.Service
+	pasuBots      *pasuBotRuntime
+	// activeProjectRuns tracks in-process POST /runs handlers. A stored
+	// running row whose id is absent here is stranded and can be settled.
+	activeProjectRunsMu sync.Mutex
+	activeProjectRuns   map[string]struct{}
+	pasuModelCatalog    inference.Catalog
+	pasuTLSRoots        *x509.CertPool
+	pasuCatalogChecks   sync.Map
 	// CalSync is two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6).
 	CalSync   *calsync.Engine
 	Files     *files.Service

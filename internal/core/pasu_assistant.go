@@ -219,6 +219,7 @@ func (a *App) pasuAssistantRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/pasu/assistant/runs/{run_id}", a.pasuAssistantRunGet)
 	m.HandleFunc("GET /api/v1/pasu/assistant/runs/{run_id}/stages/{stage_id}/orientation", a.pasuAssistantOrientation)
 	m.HandleFunc("POST /api/v1/pasu/assistant/stages/{stage_id}/execute", a.pasuAssistantStageExecute)
+	m.HandleFunc("POST /api/v1/pasu/assistant/stages/{stage_id}/resume", a.pasuAssistantStageResume)
 	m.HandleFunc("POST /api/v1/pasu/assistant/stages/{stage_id}/review", a.pasuAssistantStageReview)
 }
 
@@ -383,6 +384,24 @@ func (a *App) pasuAssistantStageExecute(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	v, err := a.PasuAssistant.ExecuteStage(r.Context(), p, pasuID(r, "stage_id"), in)
+	pasuResult(w, v, err)
+}
+
+func (a *App) pasuAssistantStageResume(w http.ResponseWriter, r *http.Request) {
+	if pasuAssistantFenced(w, r) {
+		return
+	}
+	p, err := a.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var in pasuassist.ExecuteInput
+	if _, err := decodePasu(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	v, err := a.PasuAssistant.ResumeStage(r.Context(), p, pasuID(r, "stage_id"), in)
 	pasuResult(w, v, err)
 }
 

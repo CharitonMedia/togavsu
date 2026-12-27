@@ -43,6 +43,12 @@ def add_pasu_assistant_routes(api) -> None:
             scopes=[*write, *read, "pasu_tasks:read", "pasu_tasks:write", "files:read", "files:write"],
             body="PasuAssistantExecute", response="PasuAssistantStageRun",
             events=["pasu_task.updated"], extra_access={"event_read_scopes": ["pasu_tasks:read"]}, **common)
+    api.add("post", "/api/v1/pasu/assistant/stages/{stage_id}/resume", operation_id="resumePasuAssistantStage",
+            summary="Resume an interrupted stage from its unfinished checkpoint",
+            description="Continues the current attempt only when a started checkpoint already exists. Resume is refused when the stage has zero checkpoints; retry with execute instead. The unfinished checkpoint is reused, so a resume never creates a duplicate task, draft, or artifact. The stage state machine fences duplicates, so this operation refuses an Idempotency-Key.",
+            scopes=[*write, *read, "pasu_tasks:read", "pasu_tasks:write", "files:read", "files:write"],
+            body="PasuAssistantExecute", response="PasuAssistantStageRun",
+            events=["pasu_task.updated"], extra_access={"event_read_scopes": ["pasu_tasks:read"]}, **common)
     api.add("post", "/api/v1/pasu/assistant/stages/{stage_id}/review", operation_id="reviewPasuAssistantStage",
             summary="Review a stage that awaits review",
             description="An admin, attorney or staff member decides a stage whose attempt passed its checks and awaits review. Approve completes the stage and, when it carries a linked Kanban task, completes that task; reject fails the stage with a sanitized marker and reopens the run for a corrected attempt. The stage state machine fences duplicates, so this operation refuses an Idempotency-Key. A personal API token also needs pasu_tasks:read and pasu_tasks:write when approving a stage with a linked task.",

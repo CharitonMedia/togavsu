@@ -372,7 +372,18 @@ def add_pasu_bots_routes(api) -> None:
 
     api.add("post", "/api/v1/pasu/bots/runs/{run_id}/resume", operation_id="resumePasuBotRun",
             summary="Resume a bot run from its latest DB-authoritative checkpoint",
-            description="Resumes after a cold restart, failure, or approved model switch while rechecking live actor, bot, matter, and route authorization and never duplicating completed effects.",
+            description="Resumes after a cold restart, failure, or approved model switch while rechecking live actor, bot, matter, and route authorization and never duplicating completed effects. Resume is refused when the run has zero checkpoints; retry the run instead.",
+            body_schema=_obj({
+                "connection_id": {"type": "string"},
+                "connection_revision": {"type": "integer", "minimum": 1},
+                "model": {"type": "string"},
+                "effort": _EFFORT,
+            }),
+            response_schema=_RUN, **write)
+
+    api.add("post", "/api/v1/pasu/bots/runs/{run_id}/retry", operation_id="retryPasuBotRun",
+            summary="Retry a bot run that has no checkpoint",
+            description="Restarts a failed or cancelled run that never wrote a checkpoint. Retry is refused when a real checkpoint exists; resume that run instead. Rechecks live actor, bot, matter, and route authorization.",
             body_schema=_obj({
                 "connection_id": {"type": "string"},
                 "connection_revision": {"type": "integer", "minimum": 1},
