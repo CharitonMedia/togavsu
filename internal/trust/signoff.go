@@ -163,6 +163,45 @@ func liveSignoffs(rows []signoffRow) []signoffRow {
 	return out
 }
 
+// liveSignoff is the sign-off row for end that no reopen has ended.
+func (s *Service) liveSignoff(ctx context.Context, account domain.ID, end string) (*signoffRow, error) {
+	rows, err := s.signoffRows(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range liveSignoffs(rows) {
+		if row.StatementOn == end {
+			found := row
+			return &found, nil
+		}
+	}
+	return nil, nil
+}
+
+// currentSignedWorksheetTyped is the typed balance the current worksheet uses when
+// the person did not type one. A live sign-off keeps its signed statement balance
+// until a statement for that date is imported after the sign-off. Nil means the
+// worksheet should use the latest imported statement balance, if there is one.
+func (s *Service) currentSignedWorksheetTyped(ctx context.Context, account domain.ID, end string) (*int64, error) {
+	live, err := s.liveSignoff(ctx, account, end)
+	if err != nil || live == nil {
+		return nil, err
+	}
+	latest, err := s.latestImportedStatement(ctx, account, end)
+	if err != nil {
+		return nil, err
+	}
+	if latest != nil && latest.CreatedAt.After(live.CreatedAt) {
+		return nil, nil
+	}
+	rec, err := s.reconciliation(ctx, live.Reconciliation)
+	if err != nil {
+		return nil, err
+	}
+	v := rec.StatementBalanceCents
+	return &v, nil
+}
+
 // signedThrough is the latest statement date signed and not reopened on the account.
 func (s *Service) signedThrough(ctx context.Context, account domain.ID) (string, error) {
 	rows, err := s.signoffRows(ctx, account)

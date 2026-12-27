@@ -1500,6 +1500,33 @@ func unresolvedImportedLines(ws Worksheet) error {
 	return domain.Conflict("This reconciliation still has an imported bank line that isn't matched. Match each imported bank line or create its ledger entry, then sign. An unmatched imported line is not an outstanding book item.")
 }
 
+// importedStatementBalance is the ending balance of the latest imported statement
+// for end, or nil when no import for that date recorded a balance.
+func (s *Service) importedStatementBalance(ctx context.Context, account domain.ID, end string) (*int64, error) {
+	latest, err := s.latestImportedStatement(ctx, account, end)
+	if err != nil || latest == nil {
+		return nil, err
+	}
+	return latest.StatementBalanceCents, nil
+}
+
+// latestImportedStatement is the newest import for end that recorded a statement
+// balance, or nil when no such import exists.
+func (s *Service) latestImportedStatement(ctx context.Context, account domain.ID, end string) (*BankImport, error) {
+	imps, err := s.imports(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	var latest *BankImport
+	for i := range imps {
+		if imps[i].StatementEndOn == end && imps[i].StatementBalanceCents != nil {
+			found := imps[i]
+			latest = &found
+		}
+	}
+	return latest, nil
+}
+
 // latestStatementEnd is the end date of the account's newest import that has one.
 func (s *Service) latestStatementEnd(ctx context.Context, account domain.ID) string {
 	imps, err := s.imports(ctx, account)
