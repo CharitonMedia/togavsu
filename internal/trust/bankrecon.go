@@ -648,14 +648,21 @@ type book struct {
 }
 
 func (s *Service) loadBook(ctx context.Context, account domain.ID) (*book, error) {
+	through, err := s.signedThrough(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	return s.loadBookWithSignedThrough(ctx, account, through)
+}
+
+// loadBookWithSignedThrough loads the account book using a signed-through date
+// the caller already holds, so history can reuse its sign-off snapshot.
+func (s *Service) loadBookWithSignedThrough(ctx context.Context, account domain.ID, signedThrough string) (*book, error) {
 	a, err := s.account(ctx, account)
 	if err != nil {
 		return nil, err
 	}
-	b := &book{account: a, zone: s.zone(ctx), groups: map[domain.ID]*Match{}, reversed: map[domain.ID]bool{}}
-	if b.signedThrough, err = s.signedThrough(ctx, account); err != nil {
-		return nil, err
-	}
+	b := &book{account: a, zone: s.zone(ctx), groups: map[domain.ID]*Match{}, reversed: map[domain.ID]bool{}, signedThrough: signedThrough}
 	entries, err := s.entries(ctx, EntryFilter{TrustAccountID: account})
 	if err != nil {
 		return nil, err

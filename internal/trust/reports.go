@@ -152,7 +152,7 @@ func (s *Service) historySignoffView(ctx context.Context, recons []Reconciliatio
 	if err != nil {
 		return historySignoffView{}, err
 	}
-	adjusted, err := s.historyAdjustedDifferencesFrom(ctx, recons, signed)
+	adjusted, err := s.historyAdjustedDifferencesFrom(ctx, recons, signed, reopened)
 	if err != nil {
 		return historySignoffView{}, err
 	}
@@ -190,14 +190,29 @@ func historyDisplayReconsFrom(recons []Reconciliation, signed map[domain.ID]sign
 // Signed and reopened versions keep the frozen worksheet figure. Drafts use the
 // current worksheet for that statement date and stored statement balance.
 func (s *Service) historyAdjustedDifferences(ctx context.Context, recons []Reconciliation) (map[domain.ID]string, error) {
-	signed, _, err := s.signoffByRecon(ctx)
+	signed, reopened, err := s.signoffByRecon(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return s.historyAdjustedDifferencesFrom(ctx, recons, signed)
+	return s.historyAdjustedDifferencesFrom(ctx, recons, signed, reopened)
 }
 
-func (s *Service) historyAdjustedDifferencesFrom(ctx context.Context, recons []Reconciliation, signed map[domain.ID]signoffRow) (map[domain.ID]string, error) {
+// signedThroughFromHistory is the latest live signed statement date on account,
+// taken from the history snapshot rather than a second sign-off read.
+func signedThroughFromHistory(signed map[domain.ID]signoffRow, reopened map[domain.ID]bool, account domain.ID) string {
+	var end string
+	for reconID, row := range signed {
+		if reopened[reconID] || row.Account != account {
+			continue
+		}
+		if row.StatementOn > end {
+			end = row.StatementOn
+		}
+	}
+	return end
+}
+
+func (s *Service) historyAdjustedDifferencesFrom(ctx context.Context, recons []Reconciliation, signed map[domain.ID]signoffRow, reopened map[domain.ID]bool) (map[domain.ID]string, error) {
 	out := map[domain.ID]string{}
 	books := map[domain.ID]*book{}
 	for _, rec := range recons {
@@ -214,7 +229,7 @@ func (s *Service) historyAdjustedDifferencesFrom(ctx context.Context, recons []R
 		b := books[rec.TrustAccountID]
 		if b == nil {
 			var err error
-			b, err = s.loadBook(ctx, rec.TrustAccountID)
+			b, err = s.loadBookWithSignedThrough(ctx, rec.TrustAccountID, signedThroughFromHistory(signed, reopened, rec.TrustAccountID))
 			if err != nil {
 				return nil, err
 			}

@@ -937,4 +937,69 @@ func TestA06HistoryViewUsesOneSignoffSnapshot(t *testing.T) {
 	if draftLabels[rec.ID] != "Draft" || draftDisplay[0].LedgerTotalCents != statement || draftDisplay[0].StatementDifferenceCents != 0 {
 		t.Fatalf("draft snapshot figures %+v %q", draftDisplay[0], draftLabels[rec.ID])
 	}
+	accountSigned := map[domain.ID]signoffRow{rec.ID: {Reconciliation: rec.ID, Account: "acct-a06", StatementOn: "2026-11-30", Action: signoffAction}}
+	if got := signedThroughFromHistory(accountSigned, map[domain.ID]bool{}, "acct-a06"); got != "2026-11-30" {
+		t.Fatalf("live signedThrough %q", got)
+	}
+	if got := signedThroughFromHistory(accountSigned, map[domain.ID]bool{rec.ID: true}, "acct-a06"); got != "" {
+		t.Fatalf("reopened signedThrough %q", got)
+	}
+}
+
+// Draft history computes the adjusted difference from the worksheet without a
+// second trust_reconciliation_signoffs read. HTML and CSV each stay on the one
+// snapshot already loaded for totals and status.
+func TestPGA06DraftHistoryReadsSignoffOnce(t *testing.T) {
+	e := newEnv(t)
+	a06Freeze(e)
+	e.withReports()
+	dep := e.dated(e.staff, TypeDeposit, a06DepositCents, a06DepositOn, "ach", "")
+	imported := a06Import(t, e, "a06-draft-once.ofx", "1250.25",
+		ofxLine{"A06-IN", a06DepositOn, "1250.25", "Synthetic deposit", ""},
+	)
+	if imported.AutoMatched != 1 || dep.ID.IsZero() {
+		t.Fatalf("fixtures auto=%d deposit=%s", imported.AutoMatched, dep.ID)
+	}
+	rec := e.reconcile(e.attorney, a06End, a06DepositCents)
+	wdIn := e.in(TypeWithdrawal, a06OutstandingCents)
+	wdIn.Description, wdIn.EffectiveOn, wdIn.CheckNumber = "Synthetic outstanding check", a06WithdrawalOn, "1001"
+	if wd := e.post(e.attorney, wdIn).Entry; wd.ID.IsZero() {
+		t.Fatal("outstanding check was not stored")
+	}
+
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+	accountant := e.as(t, srv, "accountant")
+	historyPath := "/trust/reconciliation?trust_account_id=" + string(e.account)
+	csvPath := "/api/v1/reports/reconciliations?format=csv&trust_account_id=" + string(e.account)
+
+	signoffReads.Store(0)
+	code, page, _ := attorney.do("GET", historyPath, nil)
+	htmlReads := signoffReads.Load()
+	hist := string(page)
+	cells := a06HistoryCells(hist, string(rec.ID))
+	if code != http.StatusOK || a06HistorySignoff(hist, string(rec.ID)) != "Draft" || len(cells) < 5 ||
+		cells[1] != "1250.25" || cells[3] != "0.00" || cells[4] != "0.00" {
+		t.Fatalf("draft history %d cells=%v %s", code, cells, page)
+	}
+	if htmlReads != 1 {
+		t.Fatalf("draft HTML history sign-off reads %d, want 1", htmlReads)
+	}
+
+	signoffReads.Store(0)
+	code, csvBody, _ := accountant.do("GET", csvPath, nil)
+	csvReads := signoffReads.Load()
+	if code != http.StatusOK {
+		t.Fatalf("draft history CSV %d %s", code, csvBody)
+	}
+	row, err := a06FindCSVRow(csvBody, string(rec.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row["signoff"] != "Draft" || row["ledger_total"] != "1250.25" || row["raw_difference"] != "0.00" || row["adjusted_difference"] != "0.00" {
+		t.Fatalf("draft history CSV %+v", row)
+	}
+	if csvReads != 1 {
+		t.Fatalf("draft CSV history sign-off reads %d, want 1", csvReads)
+	}
 }
