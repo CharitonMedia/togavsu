@@ -141,6 +141,20 @@ type pasuProjectDraftVersion struct {
 	CreatedAt          int64                      `json:"created_at"`
 }
 
+type pasuProjectRunRecord struct {
+	ID             domain.ID `json:"id"`
+	State          string    `json:"state"`
+	ActorID        domain.ID `json:"actor_id"`
+	IdempotencyKey string    `json:"idempotency_key,omitempty"`
+	Fingerprint    string    `json:"fingerprint,omitempty"`
+	DraftID        domain.ID `json:"draft_id,omitempty"`
+	Error          string    `json:"error,omitempty"`
+	Title          string    `json:"title"`
+	OutputName     string    `json:"output_name"`
+	CreatedAt      int64     `json:"created_at"`
+	UpdatedAt      int64     `json:"updated_at"`
+}
+
 type pasuProjectDraftRecord struct {
 	ID                domain.ID                 `json:"id"`
 	Title             string                    `json:"title"`
@@ -178,6 +192,7 @@ type pasuProjectRecord struct {
 	Tasks                []pasuProjectTaskLink           `json:"tasks,omitempty"`
 	Messages             []pasuProjectMessage            `json:"messages,omitempty"`
 	Drafts               []pasuProjectDraftRecord        `json:"drafts,omitempty"`
+	Runs                 []pasuProjectRunRecord          `json:"runs,omitempty"`
 	Archived             bool                            `json:"archived"`
 	CreatedBy            domain.ID                       `json:"created_by"`
 	UpdatedBy            domain.ID                       `json:"updated_by"`

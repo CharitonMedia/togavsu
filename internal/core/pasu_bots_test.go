@@ -385,6 +385,9 @@ func TestPGPasuBotsICMNamespacesResumeModelSwitchAndElevationRefusal(t *testing.
 	if str(t, done, "model") != "model-b" || str(t, done, "output") != "synthetic resumed reply" {
 		t.Fatalf("resumed run did not complete on model-b: %v", done)
 	}
+	if resume := d.staff.do("POST", "/api/v1/pasu/bots/runs/"+runID+"/resume", map[string]any{}); resume.code != http.StatusConflict {
+		t.Fatalf("resume of completed bot run: %d %s", resume.code, resume.body)
+	}
 	mu.Lock()
 	joined := strings.Join(seenPrompts, "\n")
 	mu.Unlock()

@@ -34,6 +34,14 @@ func TestPasuStageRowRecoveryControls(t *testing.T) {
 		t.Fatalf("review stage controls: %+v label=%s", review, review.StateLabel())
 	}
 
+	running := pasuStageRow{Run: &pasuassist.StageRun{
+		State: "running", Attempt: 1,
+		Checkpoint: &pasuassist.Checkpoint{ID: domain.ID("cp"), Outcome: "started"},
+	}}
+	if running.CanResume() || running.CanRetry() || running.CanStart() {
+		t.Fatalf("live running stage offered resume: %+v", running)
+	}
+
 	blocked := pasuStageRow{Run: &pasuassist.StageRun{State: "pending"}, Blocked: true}
 	if blocked.CanStart() {
 		t.Fatal("blocked dependent stage offered start")

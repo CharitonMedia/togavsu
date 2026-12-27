@@ -240,8 +240,9 @@ func (s pasuStageRow) CanRetry() bool {
 }
 
 // CanResume continues an interrupted attempt that already wrote a checkpoint.
+// A live running dispatch is not resumable; the lease still owns that attempt.
 func (s pasuStageRow) CanResume() bool {
-	return s.Run != nil && s.unfinishedCheckpoint() && (s.Run.State == "failed" || s.Run.State == "running")
+	return s.Run != nil && s.unfinishedCheckpoint() && s.Run.State == "failed"
 }
 
 // CanReview is the human gate after a review-required attempt.

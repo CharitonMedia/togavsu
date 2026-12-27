@@ -43,21 +43,27 @@ func scanRun(row audit.RowScanner) (RunView, error) {
 }
 
 // stageState is the fencing row of one stage inside its run's single attempt
-// sequence. Lease freshness is judged from the attempt's started checkpoint.
+// sequence. Lease freshness is judged from the stage row's updated_at, which
+// records when the active lease was acquired.
 type stageState struct {
 	RunID         domain.ID
 	State         string
 	Attempt       int
 	LeaseRevision int
 	ArtifactID    *domain.ID
+	UpdatedAt     int64
 }
 
-const stageStateColumns = `run_id,state,attempt,lease_revision,artifact_file_id`
+const stageStateColumns = `run_id,state,attempt,lease_revision,artifact_file_id,updated_at`
 
 func scanStageState(row audit.RowScanner) (stageState, error) {
 	var ss stageState
-	err := row.Scan(&ss.RunID, &ss.State, &ss.Attempt, &ss.LeaseRevision, &ss.ArtifactID)
+	err := row.Scan(&ss.RunID, &ss.State, &ss.Attempt, &ss.LeaseRevision, &ss.ArtifactID, &ss.UpdatedAt)
 	return ss, err
+}
+
+func (s *Service) stageLeaseFresh(ss stageState) bool {
+	return s.Now().UnixMicro()-ss.UpdatedAt <= int64(domain.PasuAssistantStageLease/time.Microsecond)
 }
 
 const checkpointColumns = `id,stage_id,attempt,actor,created_at,finished_at,outcome,connection_id,model,detail,checks,artifact_file_id,artifact_version_id`
@@ -626,7 +632,7 @@ func (s *Service) completeTask(ctx context.Context, p domain.Principal, runID, s
 func (s *Service) closeOrResumeRun(ctx context.Context, p domain.Principal, runID domain.ID, current string) error {
 	var hasOpen, hasFailed bool
 	err := s.q(ctx).QueryRowContext(ctx, `SELECT
-		EXISTS(SELECT 1 FROM pasu_assistant_stage_states WHERE run_id=$1 AND state NOT IN ('completed','review')),
+		EXISTS(SELECT 1 FROM pasu_assistant_stage_states WHERE run_id=$1 AND state <> 'completed'),
 		EXISTS(SELECT 1 FROM pasu_assistant_stage_states WHERE run_id=$1 AND state='failed')`, runID).Scan(&hasOpen, &hasFailed)
 	if err != nil {
 		return err
@@ -732,8 +738,8 @@ func (s *Service) runStage(ctx context.Context, p domain.Principal, rawStage dom
 		if err := s.q(ctx).QueryRowContext(ctx, `SELECT count(*) FROM pasu_assistant_checkpoints WHERE stage_id=$1`, stageID).Scan(&checkpointCount); err != nil {
 			return err
 		}
+		var noCheckpoints int
 		if resume {
-			var noCheckpoints int
 			if checkpointCount == noCheckpoints {
 				return domain.Conflict("resume needs a real checkpoint; retry the stage instead")
 			}
@@ -748,22 +754,30 @@ func (s *Service) runStage(ctx context.Context, p domain.Principal, rawStage dom
 				return domain.Conflict("this checkpoint is already finished; retry the stage instead")
 			}
 			if ss.State == "running" {
-				var started int64
-				err := s.q(ctx).QueryRowContext(ctx, `SELECT created_at FROM pasu_assistant_checkpoints WHERE stage_id=$1 AND attempt=$2`, stageID, ss.Attempt).Scan(&started)
-				if err == nil && s.Now().UnixMicro()-started <= int64(domain.PasuAssistantStageLease/time.Microsecond) {
+				if s.stageLeaseFresh(ss) {
 					return domain.Conflict("this stage is already running")
 				}
 			} else if ss.State != "failed" {
 				return domain.Conflict("this stage is " + ss.State)
 			}
-		} else if ss.State == "running" {
-			var started int64
-			err := s.q(ctx).QueryRowContext(ctx, `SELECT created_at FROM pasu_assistant_checkpoints WHERE stage_id=$1 AND attempt=$2`, stageID, ss.Attempt).Scan(&started)
-			if err == nil && s.Now().UnixMicro()-started <= int64(domain.PasuAssistantStageLease/time.Microsecond) {
-				return domain.Conflict("this stage is already running")
+		} else {
+			if checkpointCount > noCheckpoints {
+				var outcome string
+				err := s.q(ctx).QueryRowContext(ctx, `SELECT outcome FROM pasu_assistant_checkpoints WHERE stage_id=$1 AND attempt=$2`, stageID, ss.Attempt).Scan(&outcome)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if err == nil && outcome == "started" {
+					return domain.Conflict("this stage has an unfinished checkpoint; resume it instead")
+				}
 			}
-		} else if ss.State != "pending" && ss.State != "failed" {
-			return domain.Conflict("this stage is " + ss.State)
+			if ss.State == "running" {
+				if s.stageLeaseFresh(ss) {
+					return domain.Conflict("this stage is already running")
+				}
+			} else if ss.State != "pending" && ss.State != "failed" {
+				return domain.Conflict("this stage is " + ss.State)
+			}
 		}
 		var deps []domain.ID
 		deps, err = audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (domain.ID, error) {
@@ -787,10 +801,20 @@ func (s *Service) runStage(ctx context.Context, p domain.Principal, rawStage dom
 		now := s.Now().UnixMicro()
 		if resume {
 			leaseRev++
-			if _, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_stage_states
-				SET state='running',lease_owner=$1,lease_revision=$4,last_actor=$1,updated_at=$2 WHERE stage_id=$3`,
-				p.UserID, now, stageID, leaseRev); err != nil {
+			expiredBefore := now - int64(domain.PasuAssistantStageLease/time.Microsecond)
+			res, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_stage_states
+				SET state='running',lease_owner=$1,lease_revision=$4,last_actor=$1,updated_at=$2
+				WHERE stage_id=$3 AND (state='failed' OR (state='running' AND updated_at<=$5))`,
+				p.UserID, now, stageID, leaseRev, expiredBefore)
+			if err != nil {
 				return err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != int64(domain.PasuTaskInitialVersion) {
+				return domain.Conflict("this stage is already running")
 			}
 			if err := s.q(ctx).QueryRowContext(ctx, `SELECT id FROM pasu_assistant_checkpoints WHERE stage_id=$1 AND attempt=$2`, stageID, attempt).Scan(&cpID); err != nil {
 				return err

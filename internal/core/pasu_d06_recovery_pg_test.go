@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -391,5 +392,440 @@ func TestPGD06BotRetryAndResumeControls(t *testing.T) {
 	}
 	if retry := d.staff.do("POST", "/api/v1/pasu/bots/runs/"+runID+"/retry", map[string]any{}); retry.code == http.StatusOK {
 		t.Fatalf("retry succeeded after a checkpoint existed: %s", retry.body)
+	}
+}
+
+func d06HoldAssistant(t *testing.T) (*pasuAssistantFixture, chan struct{}, chan struct{}, *atomic.Int32) {
+	t.Helper()
+	entered := make(chan struct{}, 4)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		n := calls.Add(1)
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-release:
+		}
+		fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"Held assistant answer %d."}}]}`, n)
+	}))
+	t.Cleanup(provider.Close)
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	d := newDocs(t, pasuTestTrust(provider))
+	matter, _ := d.matter("D06 held assistant", "avery@firm.example", nil)
+	file := d.upload(d.admin, matter, "d06-hold.txt", "text/plain", []byte("Synthetic held D06 input."), nil)
+	f := &pasuAssistantFixture{
+		d: d, matterID: matter, fileID: str(t, file, "id"), versionID: str(t, file, "current_version_id"),
+		connID: "assistant-conn", providerURL: provider.URL + "/v1", provider: &calls, lastBody: &atomic.Value{},
+	}
+	f.installRegistry(t)
+	return f, entered, release, &calls
+}
+
+func d06SeedUnfinishedCheckpoint(t *testing.T, d *docs, runID, stageID string) {
+	t.Helper()
+	cpID, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.app.Pool.ExecContext(context.Background(), `UPDATE pasu_assistant_stage_states
+		SET state='running', attempt=attempt+1, lease_revision=lease_revision+1, checkpoint_id=$2, updated_at=$3
+		WHERE stage_id=$1`, stageID, cpID, time.Now().UnixMicro()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.app.Pool.ExecContext(context.Background(), `INSERT INTO pasu_assistant_checkpoints
+		(id,run_id,stage_id,attempt,actor,created_at,outcome) VALUES ($1,$2,$3,
+		(SELECT attempt FROM pasu_assistant_stage_states WHERE stage_id=$3),$4,$5,'started')`,
+		cpID, runID, stageID, d.adminID, time.Now().Add(-11*time.Minute).UnixMicro()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPGD06ConcurrentResumeDispatchesOnce(t *testing.T) {
+	f, entered, release, calls := d06HoldAssistant(t)
+	d := f.d
+	d06EnableBots(t, d)
+	_, run, stage1, _, _ := d06AssistantPlan(t, f)
+	runID := str(t, run, "id")
+	d06SeedUnfinishedCheckpoint(t, d, runID, stage1)
+	d.restart()
+
+	recovered := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+	stage := recovered["stages"].([]any)[0].(map[string]any)
+	if stage["state"] != "failed" {
+		t.Fatalf("interrupted stage was not settled: %v", recovered)
+	}
+
+	var first resp
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		first = d.admin.do("POST", "/api/v1/pasu/assistant/stages/"+stage1+"/resume", map[string]any{
+			"connection_id": f.connID, "connection_revision": 1, "model": pasuAssistantModelA,
+		})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("first resume never reached the provider")
+	}
+
+	live := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+	if live["stages"].([]any)[0].(map[string]any)["state"] != "running" {
+		t.Fatalf("first resume did not lease the stage: %v", live)
+	}
+	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
+	if strings.Contains(page, "Resume from checkpoint") {
+		t.Fatalf("live running stage offered Resume: %s", page)
+	}
+
+	second := d.admin.do("POST", "/api/v1/pasu/assistant/stages/"+stage1+"/resume", map[string]any{
+		"connection_id": f.connID, "connection_revision": 1, "model": pasuAssistantModelA,
+	})
+	if second.code != http.StatusConflict {
+		t.Fatalf("concurrent resume: %d %s", second.code, second.body)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("provider calls during concurrent resume: %d", calls.Load())
+	}
+	close(release)
+	wg.Wait()
+	if first.code != http.StatusOK {
+		t.Fatalf("first resume: %d %s", first.code, first.body)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("provider was invoked more than once: %d", calls.Load())
+	}
+}
+
+func TestPGD06ExecuteRefusesUnfinishedCheckpoint(t *testing.T) {
+	f := pasuAssistantSetup(t)
+	d := f.d
+	d06EnableBots(t, d)
+	_, run, stage1, _, _ := d06AssistantPlan(t, f)
+	runID := str(t, run, "id")
+	d06SeedUnfinishedCheckpoint(t, d, runID, stage1)
+	d.restart()
+
+	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
+	if !strings.Contains(page, "Resume from checkpoint") || strings.Contains(page, "Retry stage") {
+		t.Fatalf("recovered unfinished checkpoint offered the wrong control: %s", page)
+	}
+	before := d.count(`SELECT count(*) FROM pasu_assistant_checkpoints WHERE stage_id=$1`, stage1)
+	exec := pasuAssistantExecute(t, f, d.admin, stage1, pasuAssistantModelA)
+	if exec.code != http.StatusConflict || !strings.Contains(strings.ToLower(fmt.Sprint(exec.json["message"])), "resume") {
+		t.Fatalf("execute with unfinished checkpoint: %d %s", exec.code, exec.body)
+	}
+	if n := d.count(`SELECT count(*) FROM pasu_assistant_checkpoints WHERE stage_id=$1`, stage1); n != before {
+		t.Fatalf("execute opened a duplicate attempt: before=%d after=%d", before, n)
+	}
+
+	resumed := d.admin.do("POST", "/api/v1/pasu/assistant/stages/"+stage1+"/resume", map[string]any{
+		"connection_id": f.connID, "connection_revision": 1, "model": pasuAssistantModelA,
+	})
+	if resumed.code != http.StatusOK {
+		t.Fatalf("resume after refused execute: %d %s", resumed.code, resumed.body)
+	}
+	rows, err := d.app.Pool.QueryContext(context.Background(), `SELECT outcome FROM pasu_assistant_checkpoints WHERE stage_id=$1 ORDER BY attempt`, stage1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var outcomes []string
+	for rows.Next() {
+		var outcome string
+		if err := rows.Scan(&outcome); err != nil {
+			t.Fatal(err)
+		}
+		outcomes = append(outcomes, outcome)
+	}
+	if strings.Join(outcomes, ",") == "started,review" {
+		t.Fatalf("resume left duplicate unfinished outcomes: %v", outcomes)
+	}
+	if resumed.json["state"] != "review" {
+		t.Fatalf("resumed stage: %v", resumed.json)
+	}
+}
+
+func TestPGD06ReviewStageKeepsRunOpen(t *testing.T) {
+	f := pasuAssistantSetup(t)
+	d := f.d
+	d06EnableBots(t, d)
+	body := proposeBody(pasuassist.DraftThenSchedule("Draft the synthetic inventory review and propose the follow-up meeting."))
+	body["matter_id"] = f.matterID
+	stages := body["stages"].([]any)
+	stages[0].(map[string]any)["review_required"] = true
+	stages[1].(map[string]any)["review_required"] = true
+	plan := f.d.admin.must(http.StatusCreated, "POST", "/api/v1/pasu/assistant/plans", body).json
+	accepted := pasuAssistantAccept(t, f, plan)
+	run := pasuAssistantStart(t, f, accepted)
+	var stage1, stage2 string
+	for _, item := range accepted["stages"].([]any) {
+		st := item.(map[string]any)
+		switch st["position"] {
+		case float64(1):
+			stage1 = str(t, st, "id")
+		case float64(2):
+			stage2 = str(t, st, "id")
+		}
+	}
+	runID := str(t, run, "id")
+
+	if exec := pasuAssistantExecute(t, f, d.admin, stage1, pasuAssistantModelA); exec.code != http.StatusOK {
+		t.Fatalf("stage 1 execute: %d %s", exec.code, exec.body)
+	}
+	d.admin.must(http.StatusOK, "POST", "/api/v1/pasu/assistant/stages/"+stage1+"/review", map[string]any{"decision": "approve"})
+	approved := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+	if approved["stages"].([]any)[0].(map[string]any)["state"] != "completed" {
+		t.Fatalf("stage 1 approval: %v", approved)
+	}
+
+	d06SeedUnfinishedCheckpoint(t, d, runID, stage2)
+	d.restart()
+	recovered := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+	if recovered["stages"].([]any)[0].(map[string]any)["state"] != "completed" {
+		t.Fatalf("stage 1 approval did not survive restart: %v", recovered)
+	}
+	if recovered["stages"].([]any)[1].(map[string]any)["state"] != "failed" {
+		t.Fatalf("interrupted stage 2 was not settled: %v", recovered)
+	}
+
+	resumed := d.admin.do("POST", "/api/v1/pasu/assistant/stages/"+stage2+"/resume", map[string]any{
+		"connection_id": f.connID, "connection_revision": 1, "model": pasuAssistantModelA,
+	})
+	if resumed.code != http.StatusOK || resumed.json["state"] != "review" {
+		t.Fatalf("stage 2 resume: %d %s", resumed.code, resumed.body)
+	}
+	after := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+	if after["stages"].([]any)[0].(map[string]any)["state"] != "completed" {
+		t.Fatalf("stage 1 approval lost after stage 2 resume: %v", after)
+	}
+	if after["stages"].([]any)[1].(map[string]any)["state"] != "review" {
+		t.Fatalf("stage 2 not awaiting review: %v", after)
+	}
+	if after["state"] == "completed" {
+		t.Fatalf("run completed while stage 2 still awaited review: %v", after)
+	}
+
+	d.admin.must(http.StatusOK, "POST", "/api/v1/pasu/assistant/stages/"+stage2+"/review", map[string]any{"decision": "approve"})
+	final := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+	if final["state"] != "completed" {
+		t.Fatalf("run after both approvals: %v", final)
+	}
+}
+
+func TestPGD06OfficeProjectIdempotencyAndFailedAttempt(t *testing.T) {
+	var calls atomic.Int32
+	fail := atomic.Bool{}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"d06-office"}]}`))
+			return
+		}
+		calls.Add(1)
+		if fail.Load() {
+			http.Error(w, "synthetic project failure", http.StatusBadGateway)
+			return
+		}
+		fmt.Fprintf(w, `{"model":"d06-office","choices":[{"message":{"role":"assistant","content":"Office draft"}}]}`)
+	}))
+	t.Cleanup(server.Close)
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d06EnableBots(t, d)
+	pasuProjectSetupRoutes(t, d, server, "d06-office-conn", 1, "d06-office")
+	office := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/projects", map[string]any{
+		"scope_kind": "office", "title": "D06 office project", "instructions": "Draft the synthetic office note.",
+	}).json
+	officePath := "/api/v1/pasu/projects/" + str(t, office, "id")
+	body := map[string]any{
+		"title": "Office note", "prompt": "Write the synthetic office note.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	}
+
+	first := d.staff.do("POST", officePath+"/runs", body, "Idempotency-Key", "d06-office-run")
+	if first.code != http.StatusCreated {
+		t.Fatalf("first office run: %d %s", first.code, first.body)
+	}
+	replay := d.staff.do("POST", officePath+"/runs", body, "Idempotency-Key", "d06-office-run")
+	if replay.code != http.StatusCreated || str(t, replay.json, "id") != str(t, first.json, "id") {
+		t.Fatalf("idempotent replay: %d %s", replay.code, replay.body)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("replay called the provider again: %d", calls.Load())
+	}
+	listed := d.staff.must(http.StatusOK, "GET", officePath+"/drafts", nil).json
+	if len(listed["drafts"].([]any)) != 1 {
+		t.Fatalf("replay created a second draft: %v", listed)
+	}
+
+	fail.Store(true)
+	failed := d.staff.do("POST", officePath+"/runs", map[string]any{
+		"title": "Failed office note", "prompt": "Write the synthetic office note.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	})
+	if failed.code == http.StatusInternalServerError || failed.code == http.StatusCreated {
+		t.Fatalf("provider failure: %d %s", failed.code, failed.body)
+	}
+	runID := ""
+	if details, ok := failed.json["details"].(map[string]any); ok {
+		runID = fmt.Sprint(details["run_id"])
+	}
+	if runID == "" || runID == "<nil>" {
+		t.Fatalf("failed project run lost its durable id: %s", failed.body)
+	}
+	listed = d.staff.must(http.StatusOK, "GET", officePath+"/drafts", nil).json
+	if len(listed["drafts"].([]any)) != 1 {
+		t.Fatalf("failed run created a draft: %v", listed)
+	}
+
+	fail.Store(false)
+	retried := d.staff.do("POST", officePath+"/runs", map[string]any{
+		"title": "Failed office note", "prompt": "Write the synthetic office note.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	})
+	if retried.code != http.StatusCreated {
+		t.Fatalf("retry after failed project run: %d %s", retried.code, retried.body)
+	}
+	listed = d.staff.must(http.StatusOK, "GET", officePath+"/drafts", nil).json
+	if len(listed["drafts"].([]any)) != 2 {
+		t.Fatalf("retry produced duplicate drafts: %v", listed)
+	}
+}
+
+func TestPGD06BotResumeRefusesCompletedAndContinuesUnfinished(t *testing.T) {
+	var (
+		hold    atomic.Bool
+		entered = make(chan struct{}, 2)
+		release = make(chan struct{})
+		calls   atomic.Int32
+	)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"d06-bot"}]}`))
+		case "/v1/chat/completions":
+			calls.Add(1)
+			if hold.Load() {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				select {
+				case <-r.Context().Done():
+					return
+				case <-release:
+				}
+			}
+			_, _ = io.WriteString(w, `{"model":"d06-bot","choices":[{"message":{"content":"checkpoint resume"}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		hold.Store(false)
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d06EnableBots(t, d)
+	now := d.app.now().UTC()
+	conn := pasuConnectionView{ID: "d06-bot-conn", Revision: 1, Provider: inference.Local, EndpointID: "d06-bot-ep",
+		BaseURL: server.URL + "/v1", AccountID: "d06-bot-acct", Mode: "local", Enabled: true, HasCredential: true}
+	k := inference.Key{ConnectionID: conn.ID, ConnectionRevision: 1, Model: "d06-bot", Operation: inference.BotStage}
+	d.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{
+		"expected_revision": 1, "revision": 2, "connections": []pasuConnectionView{conn},
+		"approvals": []inference.Approval{{Route: k, Revision: 1, Approved: true, AllowGeneral: true,
+			Evidence: &inference.Evidence{Route: k, EndpointID: conn.EndpointID, AccountID: conn.AccountID, Revision: 1,
+				ReferenceID: "d06-bot-ref", EffectiveAt: now.Add(-time.Hour), ExpiresAt: now.Add(24 * time.Hour),
+				Conditions: inference.Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}}}},
+		"credentials": map[string]string{conn.ID: "synthetic-d06-bot-key"},
+	})
+	d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/models", nil)
+	botID := str(t, d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil).json["bots"].([]any)[0].(map[string]any), "id")
+
+	done := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{
+		"input": "Finish the synthetic D06 turn.", "connection_id": conn.ID, "connection_revision": 1, "model": "d06-bot",
+	}).json
+	doneID := str(t, done, "id")
+	finished := pasuBotWaitState(t, d.staff, doneID, "complete")
+	if len(finished["checkpoints"].([]any)) == 0 {
+		t.Fatalf("completed run wrote no checkpoint: %v", finished)
+	}
+	if resume := d.staff.do("POST", "/api/v1/pasu/bots/runs/"+doneID+"/resume", map[string]any{}); resume.code != http.StatusConflict {
+		t.Fatalf("resume of completed bot run: %d %s", resume.code, resume.body)
+	}
+
+	hold.Store(true)
+	interrupted := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{
+		"input": "Resume the synthetic D06 turn.", "connection_id": conn.ID, "connection_revision": 1, "model": "d06-bot",
+		"requested_action": "icm_write", "action_namespace": "user", "action_path": "outputs/d06-resume.md",
+	}).json
+	runID := str(t, interrupted, "id")
+	select {
+	case <-entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("interrupted bot run never reached the provider")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var live map[string]any
+	for time.Now().Before(deadline) {
+		live = d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runs/"+runID, nil).json
+		if len(live["checkpoints"].([]any)) > 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if live == nil || len(live["checkpoints"].([]any)) == 0 {
+		t.Fatalf("running bot never wrote an unfinished checkpoint: %v", live)
+	}
+	if resume := d.staff.do("POST", "/api/v1/pasu/bots/runs/"+runID+"/resume", map[string]any{}); resume.code != http.StatusConflict {
+		t.Fatalf("resume of running bot: %d %s", resume.code, resume.body)
+	}
+
+	d.restart()
+	settled := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runs/"+runID, nil).json
+	if str(t, settled, "state") != "failed" {
+		t.Fatalf("interrupted bot run was not settled: %v", settled)
+	}
+	if len(settled["checkpoints"].([]any)) == 0 {
+		t.Fatalf("interrupted bot lost its unfinished checkpoint: %v", settled)
+	}
+	hold.Store(false)
+	before := calls.Load()
+	d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/runs/"+runID+"/resume", map[string]any{})
+	awaiting := pasuBotWaitState(t, d.staff, runID, "awaiting_approval")
+	if awaiting["pending_approval"] == nil {
+		t.Fatalf("resumed run skipped approval: %v", awaiting)
+	}
+	approved := d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/runs/"+runID+"/approve", map[string]any{
+		"decision": "approve", "reason": "Verified synthetic resume output",
+	}).json
+	if str(t, approved, "state") != "complete" || int(approved["effect_count"].(float64)) != 1 {
+		t.Fatalf("approval after resume: %v", approved)
+	}
+	if resume := d.staff.do("POST", "/api/v1/pasu/bots/runs/"+runID+"/resume", map[string]any{}); resume.code != http.StatusConflict {
+		t.Fatalf("resume after completed approval: %d %s", resume.code, resume.body)
+	}
+	if calls.Load() != before+1 {
+		t.Fatalf("resume duplicated provider side effects: before=%d after=%d", before, calls.Load())
 	}
 }

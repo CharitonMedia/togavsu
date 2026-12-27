@@ -2,6 +2,10 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -783,9 +787,33 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("output_name", "provide a safe file name without path separators"))
 		return
 	}
-	ver, bundle, err := a.pasuProjectExecuteAssistant(r.Context(), p, projectID, in)
+	in.Title, in.OutputName = title, outName
+	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if len([]rune(idemKey)) > domain.IdempotencyKeyMaxChars {
+		writeErr(w, domain.Invalid("idempotency_key", "idempotency key is too long"))
+		return
+	}
+	fingerprint, err := pasuProjectRunFingerprint(projectID, in)
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	replay, run, err := a.pasuProjectBeginRun(r.Context(), p, projectID, in, idemKey, fingerprint)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if replay != nil {
+		writeJSON(w, http.StatusCreated, *replay)
+		return
+	}
+	ver, bundle, err := a.pasuProjectExecuteAssistant(r.Context(), p, projectID, in)
+	if err != nil {
+		if failErr := a.pasuProjectFinishRun(r.Context(), p, projectID, run.ID, "", err.Error()); failErr != nil {
+			writeErr(w, failErr)
+			return
+		}
+		writeErr(w, pasuProjectRunFailure(err, run.ID))
 		return
 	}
 	draftID, err := domain.NewID()
@@ -822,6 +850,7 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 				UpdatedAt:      ver.CreatedAt,
 			}
 			rec.Drafts = append(rec.Drafts, savedDraft)
+			pasuProjectMarkRun(rec, run.ID, "completed", draftID, "")
 			rec.Version += int64(oneTask)
 			return nil
 		})
@@ -838,10 +867,143 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		writeErr(w, err)
+		_ = a.pasuProjectFinishRun(r.Context(), p, projectID, run.ID, "", err.Error())
+		writeErr(w, pasuProjectRunFailure(err, run.ID))
 		return
 	}
 	writeJSON(w, http.StatusCreated, a.pasuProjectDraftViewFor(r.Context(), p, &savedProj, savedDraft))
+}
+
+func pasuProjectRunFingerprint(projectID domain.ID, in pasuProjectAssistantExecInput) (string, error) {
+	raw, err := json.Marshal(struct {
+		ProjectID domain.ID                     `json:"project_id"`
+		Input     pasuProjectAssistantExecInput `json:"input"`
+	}{projectID, in})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func pasuProjectRunFailure(err error, runID domain.ID) error {
+	var api *domain.APIError
+	if errors.As(err, &api) {
+		clone := *api
+		if clone.Details == nil {
+			clone.Details = map[string]any{}
+		} else {
+			details := make(map[string]any, len(api.Details)+2)
+			for k, v := range api.Details {
+				details[k] = v
+			}
+			clone.Details = details
+		}
+		clone.Details["run_id"] = string(runID)
+		clone.Details["state"] = "failed"
+		return &clone
+	}
+	fail := domain.Conflict("the project assistant run failed and can be retried")
+	fail.Details = map[string]any{"run_id": string(runID), "state": "failed"}
+	return fail
+}
+
+func pasuProjectMarkRun(rec *pasuProjectRecord, runID domain.ID, state string, draftID domain.ID, detail string) {
+	for i := range rec.Runs {
+		if rec.Runs[i].ID == runID {
+			rec.Runs[i].State = state
+			rec.Runs[i].DraftID = draftID
+			rec.Runs[i].Error = detail
+			return
+		}
+	}
+}
+
+func (a *App) pasuProjectBeginRun(ctx context.Context, p domain.Principal, projectID domain.ID, in pasuProjectAssistantExecInput, idemKey, fingerprint string) (*pasuProjectDraftView, pasuProjectRunRecord, error) {
+	runID, err := domain.NewID()
+	if err != nil {
+		return nil, pasuProjectRunRecord{}, err
+	}
+	var replay *pasuProjectDraftView
+	var run pasuProjectRunRecord
+	err = audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
+		store, err := a.pasuProjectRowsForContext(ctx)
+		if err != nil {
+			return err
+		}
+		var noVersion int64
+		saved, err := store.modifyProject(ctx, p.UserID, projectID, noVersion, false, func(rec *pasuProjectRecord) error {
+			if err := a.pasuProjectCheckAccess(ctx, p, rec); err != nil {
+				return err
+			}
+			if idemKey != "" {
+				for _, existing := range rec.Runs {
+					if existing.IdempotencyKey != idemKey || existing.ActorID != p.UserID {
+						continue
+					}
+					if existing.Fingerprint != fingerprint {
+						return &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this Idempotency-Key was used with a different body"}
+					}
+					switch existing.State {
+					case "completed":
+						for _, draft := range rec.Drafts {
+							if draft.ID == existing.DraftID {
+								view := a.pasuProjectDraftViewFor(ctx, p, rec, draft)
+								replay = &view
+								run = existing
+								return nil
+							}
+						}
+						return domain.Conflict("the original project draft is no longer available")
+					case "running":
+						fail := domain.Conflict("this project run is already in progress")
+						fail.Details = map[string]any{"run_id": string(existing.ID), "state": existing.State}
+						return fail
+					case "failed":
+						fail := domain.Conflict("the project assistant run failed and can be retried")
+						fail.Details = map[string]any{"run_id": string(existing.ID), "state": "failed"}
+						return fail
+					}
+				}
+			}
+			now := domain.UnixMicroUTC(a.now())
+			run = pasuProjectRunRecord{
+				ID: runID, State: "running", ActorID: p.UserID, IdempotencyKey: idemKey, Fingerprint: fingerprint,
+				Title: in.Title, OutputName: in.OutputName, CreatedAt: now, UpdatedAt: now,
+			}
+			rec.Runs = append(rec.Runs, run)
+			rec.Version += int64(oneTask)
+			return nil
+		})
+		_ = saved
+		return err
+	})
+	return replay, run, err
+}
+
+func (a *App) pasuProjectFinishRun(ctx context.Context, p domain.Principal, projectID, runID domain.ID, draftID domain.ID, detail string) error {
+	return audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
+		store, err := a.pasuProjectRowsForContext(ctx)
+		if err != nil {
+			return err
+		}
+		var noVersion int64
+		_, err = store.modifyProject(ctx, p.UserID, projectID, noVersion, false, func(rec *pasuProjectRecord) error {
+			state := "failed"
+			if draftID != "" {
+				state = "completed"
+			}
+			pasuProjectMarkRun(rec, runID, state, draftID, detail)
+			for i := range rec.Runs {
+				if rec.Runs[i].ID == runID {
+					rec.Runs[i].UpdatedAt = domain.UnixMicroUTC(a.now())
+				}
+			}
+			rec.Version += int64(oneTask)
+			return nil
+		})
+		return err
+	})
 }
 
 func (a *App) pasuProjectListDrafts(w http.ResponseWriter, r *http.Request) {
