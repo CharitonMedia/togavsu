@@ -271,9 +271,11 @@ func TestPGApplyTrustLegacyReplayDistinctTimestamps(t *testing.T) {
 		name      string
 		requested domain.Cents
 		wantRows  int
+		gap       time.Duration
 	}{
-		{"single split", 540_00, 2},
-		{"separate requests", 500_00, 1},
+		{"single split", 540_00, 2, 6185 * time.Microsecond},
+		{"slow split", 540_00, 2, 1200 * time.Millisecond},
+		{"separate requests", 500_00, 1, 6185 * time.Microsecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := realTrustFx(t)
@@ -297,8 +299,8 @@ func TestPGApplyTrustLegacyReplayDistinctTimestamps(t *testing.T) {
 				cost = post(40_00).Payment
 			}
 			// Before A04 each transfer read the clock independently, even in one
-			// transaction. Give both scenarios the same observed 6.185 ms gap.
-			cost.CreatedAt = fee.CreatedAt.Add(6185 * time.Microsecond)
+			// transaction. Simulate the gap without sleeping.
+			cost.CreatedAt = fee.CreatedAt.Add(tc.gap)
 			cost.UpdatedAt = cost.CreatedAt
 			if err := r.svc.d.Store.Put(r.ctx, kindPayment, string(cost.ID), cost); err != nil {
 				t.Fatal(err)

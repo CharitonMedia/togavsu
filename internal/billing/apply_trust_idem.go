@@ -137,9 +137,9 @@ func (s *Service) applyTrustReplayPayments(ctx context.Context, primary Payment,
 			row.TrustAccountID != primary.TrustAccountID || row.Method != primary.Method {
 			continue
 		}
-		// A04 shares a timestamp. Older writers read the clock again for
-		// costs, so prefer an exact match, then the nearest subsecond one.
-		if row.CreatedAt.Before(primary.CreatedAt) || row.CreatedAt.Sub(primary.CreatedAt).Seconds() >= 1.0 {
+		// A04 shares a timestamp. Legacy claims have no completion time,
+		// so take the earliest matching cost at or after the fee.
+		if row.CreatedAt.Before(primary.CreatedAt) {
 			continue
 		}
 		if cost == nil || row.CreatedAt.Before(cost.CreatedAt) {
