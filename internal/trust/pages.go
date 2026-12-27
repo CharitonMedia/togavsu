@@ -29,10 +29,11 @@ var trustTabs = []struct{ Path, Label string }{
 }
 
 var funcs = template.FuncMap{
-	"tabs":  func() []struct{ Path, Label string } { return trustTabs },
-	"on":    func(path, tab string) bool { return path == tab || strings.HasPrefix(path, tab+"/") },
-	"money": func(c int64) string { return domain.Cents(c).String() },
-	"date":  dateIn,
+	"tabs":    func() []struct{ Path, Label string } { return trustTabs },
+	"on":      func(path, tab string) bool { return path == tab || strings.HasPrefix(path, tab+"/") },
+	"money":   func(c int64) string { return domain.Cents(c).String() },
+	"rawdiff": func(a, b int64) int64 { return a - b },
+	"date":    dateIn,
 	"dateTime": func(t time.Time, loc *time.Location) string {
 		return t.In(zoneOr(loc)).Format("2006-01-02 15:04:05 MST")
 	},
@@ -124,8 +125,10 @@ type view struct {
 	Bank    *bankView
 	Prefill entryPrefill
 	// Signoff is the reconciliation page; SignStates labels the history's sign-offs.
-	Signoff    *signoffScreen
-	SignStates map[domain.ID]string
+	// AdjustedDiffs is each history row's adjusted difference, labeled apart from the raw one.
+	Signoff       *signoffScreen
+	SignStates    map[domain.ID]string
+	AdjustedDiffs map[domain.ID]string
 }
 
 func reportCSV(name string, account domain.ID) string {
@@ -565,10 +568,16 @@ func (h *Handler) reconPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	for i := range recons {
-		v.Recons = append(v.Recons, recons[len(recons)-1-i])
+	view, err := h.Svc.historySignoffView(r.Context(), recons)
+	if err != nil {
+		h.fail(w, r, err)
+		return
 	}
-	v.SignStates = h.signoffStates(r, recons)
+	for i := range view.Recons {
+		v.Recons = append(v.Recons, view.Recons[len(view.Recons)-1-i])
+	}
+	v.SignStates = view.States
+	v.AdjustedDiffs = view.Adjusted
 	for _, a := range v.Accounts {
 		v.Labels[string(a.ID)] = a.Name + " ****" + a.LastFour
 	}

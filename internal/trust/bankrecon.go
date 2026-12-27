@@ -648,14 +648,21 @@ type book struct {
 }
 
 func (s *Service) loadBook(ctx context.Context, account domain.ID) (*book, error) {
+	through, err := s.signedThrough(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	return s.loadBookWithSignedThrough(ctx, account, through)
+}
+
+// loadBookWithSignedThrough loads the account book using a signed-through date
+// the caller already holds, so history can reuse its sign-off snapshot.
+func (s *Service) loadBookWithSignedThrough(ctx context.Context, account domain.ID, signedThrough string) (*book, error) {
 	a, err := s.account(ctx, account)
 	if err != nil {
 		return nil, err
 	}
-	b := &book{account: a, zone: s.zone(ctx), groups: map[domain.ID]*Match{}, reversed: map[domain.ID]bool{}}
-	if b.signedThrough, err = s.signedThrough(ctx, account); err != nil {
-		return nil, err
-	}
+	b := &book{account: a, zone: s.zone(ctx), groups: map[domain.ID]*Match{}, reversed: map[domain.ID]bool{}, signedThrough: signedThrough}
 	entries, err := s.entries(ctx, EntryFilter{TrustAccountID: account})
 	if err != nil {
 		return nil, err
@@ -698,6 +705,7 @@ func (s *Service) loadBook(ctx context.Context, account domain.ID) (*book, error
 	}
 	for _, m := range all {
 		if !m.Unmatched {
+			fillMatchAmountFromBook(b, m)
 			b.groups[m.ID] = m
 		}
 	}
@@ -788,6 +796,55 @@ func (s *Service) fillMatchAmounts(ctx context.Context, ms ...*Match) error {
 		m.AmountCents = total
 	}
 	return nil
+}
+
+// fillMatchAmountFromBook sets a match group's signed amount from the lines and
+// entries already loaded for the account. Bank-line totals keep their signs, so a
+// withdrawal stays negative and a matched pair is never shown as zero.
+func fillMatchAmountFromBook(b *book, m *Match) {
+	var total int64
+	for _, id := range m.BankLineIDs {
+		if l, ok := b.line(id); ok {
+			total += l.AmountCents
+		}
+	}
+	if len(m.BankLineIDs) == 0 {
+		for _, id := range m.LedgerIDs {
+			if e, ok := b.entry(id); ok && positive(int64(e.Signed)) {
+				total += int64(e.Signed)
+			}
+		}
+	}
+	m.AmountCents = total
+}
+
+// adjustedDifference is the adjusted bank balance less the trust ledger, or nil
+// when the worksheet has no statement balance to adjust.
+func adjustedDifference(ws Worksheet) *int64 {
+	if ws.AdjustedBankCents == nil {
+		return nil
+	}
+	v := *ws.AdjustedBankCents - ws.BookCents
+	return &v
+}
+
+// rawDifference is the statement balance less the trust ledger.
+func rawDifference(statement, ledger int64) int64 {
+	return statement - ledger
+}
+
+// signedDisplayRecon copies a stored reconciliation and, for a signed or reopened
+// version, replaces the summary figures with the frozen worksheet. Drafts keep
+// the stored row. The stored row itself is never rewritten.
+func signedDisplayRecon(rec Reconciliation, ws Worksheet) Reconciliation {
+	if ws.StatementBalanceCents != nil {
+		rec.StatementBalanceCents = *ws.StatementBalanceCents
+	}
+	rec.LedgerTotalCents = ws.BookCents
+	rec.ClientBalancesSumCents = ws.ClientsCents
+	rec.StatementDifferenceCents = rawDifference(rec.StatementBalanceCents, rec.LedgerTotalCents)
+	rec.ClientSumDifferenceCents = rec.LedgerTotalCents - rec.ClientBalancesSumCents
+	return rec
 }
 
 func containsID(ids []domain.ID, id domain.ID) bool {
