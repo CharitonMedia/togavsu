@@ -259,6 +259,9 @@ type formClaim struct {
 	id       string
 	legacyID string
 	legacyFP string
+	key      string
+	invoice  domain.ID
+	user     domain.ID
 	rec      idemRecord
 	used     bool
 }
@@ -291,7 +294,7 @@ func withFormClaim(r *http.Request, p domain.Principal, record domain.ID) (conte
 		fp = digest(append(append([]byte{}, sent...), []byte("|"+string(record))...))
 	}
 	claim := &formClaim{id: digest([]byte("form|" + string(p.UserID) + "|" + scope + "|" + key)),
-		legacyID: legacyID, legacyFP: legacyFP,
+		legacyID: legacyID, legacyFP: legacyFP, key: key, invoice: record, user: p.UserID,
 		rec: idemRecord{Fingerprint: fp, Status: http.StatusSeeOther, Body: body}}
 	return context.WithValue(r.Context(), formClaimKey{}, claim), claim
 }
@@ -315,6 +318,11 @@ func (t *txn) claimForm() error {
 		} else if found {
 			return errIdemClaimed
 		}
+		if _, found, err := t.s.otherApplyTrustHTMLLegacy(t.ctx, claim.user, claim.key, string(claim.invoice)); err != nil {
+			return err
+		} else if found {
+			return domain.Conflict("This form was already sent with other details. Check the payment before you send it again.")
+		}
 	}
 	return t.bindKey(claim.id, claim.rec)
 }
@@ -332,8 +340,23 @@ func (s *Service) formRepeat(ctx context.Context, claim *formClaim) (string, err
 			return "", err
 		}
 	}
+	if !found && claim.legacyID != "" {
+		held, found, err = s.otherApplyTrustHTMLLegacy(ctx, claim.user, claim.key, string(claim.invoice))
+		if err != nil {
+			return "", err
+		}
+		if found {
+			return "", domain.Conflict("This form was already sent with other details. Check the payment before you send it again.")
+		}
+	}
 	if !found {
 		return "", ErrNotFound
+	}
+	if stored := storedFormInvoiceID(held.Body); stored != "" && !claim.invoice.IsZero() && stored != string(claim.invoice) {
+		return "", domain.Conflict("This form was already sent with other details. Check the payment before you send it again.")
+	}
+	if stored := storedApplyTrustInvoiceID(held.Body); stored != "" && !claim.invoice.IsZero() && stored != string(claim.invoice) {
+		return "", domain.Conflict("This form was already sent with other details. Check the payment before you send it again.")
 	}
 	if !fingerprintMatches(held.Fingerprint, claim.rec.Fingerprint, claim.legacyFP) {
 		return "", domain.Conflict("This form was already sent with other details. Check the payment before you send it again.")

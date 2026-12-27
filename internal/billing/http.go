@@ -381,6 +381,15 @@ func (h *Handler) writeClaimed(w http.ResponseWriter, r *http.Request, p domain.
 		h.replay(w, r, p, rec, fp, legacyFP)
 		return
 	}
+	if applyTrustAPI(r) {
+		if _, found, err := h.Svc.otherApplyTrustAPILegacy(r.Context(), p, key, applyTrustInvoiceID(r)); err != nil {
+			writeErr(w, err)
+			return
+		} else if found {
+			writeJSON(w, http.StatusConflict, domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different body"})
+			return
+		}
+	}
 	code, body, err := fn(context.WithValue(r.Context(), idemClaimKey{}, &idemClaim{ID: id, Fingerprint: fp}))
 	if errors.Is(err, errIdemClaimed) {
 		held, found, getErr := h.Svc.idemRecord(r.Context(), id)
@@ -392,6 +401,17 @@ func (h *Handler) writeClaimed(w http.ResponseWriter, r *http.Request, p domain.
 			held, found, getErr = h.Svc.idemRecord(r.Context(), legacyID)
 			if getErr != nil {
 				writeErr(w, getErr)
+				return
+			}
+		}
+		if !found && applyTrustAPI(r) {
+			held, found, getErr = h.Svc.otherApplyTrustAPILegacy(r.Context(), p, key, applyTrustInvoiceID(r))
+			if getErr != nil {
+				writeErr(w, getErr)
+				return
+			}
+			if found {
+				writeJSON(w, http.StatusConflict, domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different body"})
 				return
 			}
 		}
@@ -451,6 +471,12 @@ func (h *Handler) replay(w http.ResponseWriter, r *http.Request, p domain.Princi
 	if !fingerprintMatches(rec.Fingerprint, append([]string{fp}, altFP...)...) {
 		writeJSON(w, http.StatusConflict, domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different body"})
 		return
+	}
+	if applyTrustAPI(r) {
+		if stored := storedApplyTrustInvoiceID(rec.Body); stored != "" && stored != applyTrustInvoiceID(r) {
+			writeJSON(w, http.StatusConflict, domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different body"})
+			return
+		}
 	}
 	w.Header().Set("Idempotent-Replay", "true")
 	if !rec.Checkout.IsZero() {

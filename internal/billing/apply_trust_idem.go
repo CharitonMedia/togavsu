@@ -128,7 +128,9 @@ func (s *Service) applyTrustReplayPayments(ctx context.Context, primary Payment)
 		if row.ContactID != primary.ContactID || row.TrustAccountID != primary.TrustAccountID {
 			continue
 		}
-		if row.CreatedAt.Equal(primary.CreatedAt) || splitApplySibling(primary, row) {
+		// A genuine fee+costs split shares the apply-trust transaction timestamp to the
+		// microsecond. Separate requests keep their own created_at, even 200ms apart.
+		if row.CreatedAt.Equal(primary.CreatedAt) {
 			siblings = append(siblings, row)
 		}
 	}
@@ -147,8 +149,111 @@ func (s *Service) applyTrustReplayPayments(ctx context.Context, primary Payment)
 	return out, nil
 }
 
-func splitApplySibling(a, b Payment) bool {
-	return a.MatterFee != b.MatterFee && a.CreatedAt.Unix() == b.CreatedAt.Unix()
+func storedApplyTrustInvoiceID(body json.RawMessage) string {
+	var top struct {
+		InvoiceID string `json:"invoice_id"`
+		Payment   *struct {
+			InvoiceID string `json:"invoice_id"`
+		} `json:"payment"`
+		Payments []struct {
+			InvoiceID string `json:"invoice_id"`
+		} `json:"payments"`
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &top); err != nil {
+		return ""
+	}
+	if top.InvoiceID != "" {
+		return top.InvoiceID
+	}
+	if top.Payment != nil && top.Payment.InvoiceID != "" {
+		return top.Payment.InvoiceID
+	}
+	for _, pay := range top.Payments {
+		if pay.InvoiceID != "" {
+			return pay.InvoiceID
+		}
+	}
+	return ""
+}
+
+func storedFormInvoiceID(body json.RawMessage) string {
+	var top struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &top); err != nil {
+		return ""
+	}
+	return top.ID
+}
+
+func applyTrustAPILegacyPath(invoiceID string) string {
+	return "/api/v1/invoices/" + invoiceID + "/apply-trust"
+}
+
+func applyTrustHTMLLegacyPath(invoiceID string) string {
+	return "/billing/invoices/" + invoiceID + "/apply-trust"
+}
+
+func applyTrustHTMLLegacyID(user domain.ID, invoiceID, key string) string {
+	return digest([]byte("form|" + string(user) + "|" + applyTrustHTMLLegacyPath(invoiceID) + "|" + key))
+}
+
+func (s *Service) applyTrustInvoiceIDs(ctx context.Context) ([]string, error) {
+	invs, err := listOf[Invoice](ctx, s.d.Store, kindInvoice)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(invs))
+	for _, inv := range invs {
+		if !inv.ID.IsZero() {
+			ids = append(ids, string(inv.ID))
+		}
+	}
+	return ids, nil
+}
+
+// otherApplyTrustAPILegacy finds a prior-release apply-trust claim for key on any invoice
+// other than current. The saved id hashes the concrete invoice URL, so lookup has to
+// recompute that hash for every invoice.
+func (s *Service) otherApplyTrustAPILegacy(ctx context.Context, p domain.Principal, key, current string) (idemRecord, bool, error) {
+	ids, err := s.applyTrustInvoiceIDs(ctx)
+	if err != nil {
+		return idemRecord{}, false, err
+	}
+	for _, invoiceID := range ids {
+		if invoiceID == current {
+			continue
+		}
+		rec, found, err := s.idemRecord(ctx, idemID(p.UserID, p.TokenID, p.ModuleID, http.MethodPost, applyTrustAPILegacyPath(invoiceID), key))
+		if err != nil {
+			return idemRecord{}, false, err
+		}
+		if found {
+			return rec, true, nil
+		}
+	}
+	return idemRecord{}, false, nil
+}
+
+func (s *Service) otherApplyTrustHTMLLegacy(ctx context.Context, user domain.ID, key, current string) (idemRecord, bool, error) {
+	ids, err := s.applyTrustInvoiceIDs(ctx)
+	if err != nil {
+		return idemRecord{}, false, err
+	}
+	for _, invoiceID := range ids {
+		if invoiceID == current {
+			continue
+		}
+		rec, found, err := s.idemRecord(ctx, applyTrustHTMLLegacyID(user, invoiceID, key))
+		if err != nil {
+			return idemRecord{}, false, err
+		}
+		if found {
+			return rec, true, nil
+		}
+	}
+	return idemRecord{}, false, nil
 }
 
 func (h *Handler) hydrateApplyTrustReplay(ctx context.Context, body json.RawMessage) (json.RawMessage, error) {

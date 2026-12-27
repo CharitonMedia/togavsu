@@ -804,6 +804,7 @@ func (s *Service) applyTrustResult(ctx context.Context, p domain.Principal, invo
 	overBalance := false
 	err := s.write(ctx, p, func(t *txn) error {
 		defer func() { overBalance = t.overBalance }()
+		t.stamp = s.now()
 		if err := t.beginApplyTrustClaim(); err != nil {
 			return err
 		}
@@ -927,7 +928,7 @@ func (s *Service) transfer(t *txn, inv Invoice, client, account domain.ID, amoun
 	if err := s.lockInvoice(t, inv.ID); err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
-	meta, err := s.meta(t.p)
+	meta, err := t.stampedMeta()
 	if err != nil {
 		return Payment{}, TrustPosted{}, err
 	}

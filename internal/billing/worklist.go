@@ -363,7 +363,7 @@ func (s *Service) applyFlatFee(t *txn, inv Invoice, client, account domain.ID, a
 	if err := s.lockInvoice(t, inv.ID); err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
-	meta, err := s.meta(t.p)
+	meta, err := t.stampedMeta()
 	if err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
