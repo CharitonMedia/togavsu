@@ -41,7 +41,7 @@ func (d *DockerRuntime) project() string {
 	if p := projectFromResourceName(d.Network, "_default"); p != "" {
 		return p
 	}
-	if p := projectFromResourceName(d.moduleVolumePrefix(), "_mod_"); p != "" {
+	if p := projectFromResourceName(d.explicitModuleVolumePrefix(), "_mod_"); p != "" {
 		return p
 	}
 	return defaultInstallProject
@@ -60,8 +60,14 @@ func canonicalInstallProject(name string) bool {
 		return false
 	}
 	for i, c := range name {
-		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || (c == '-' && i > 0)
-		if !ok {
+		alnum := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+		if i == 0 {
+			if !alnum {
+				return false
+			}
+			continue
+		}
+		if !alnum && c != '_' && c != '-' {
 			return false
 		}
 	}
@@ -69,15 +75,17 @@ func canonicalInstallProject(name string) bool {
 }
 
 // dockerProjectPrefix is the container-name prefix for a raw Compose project.
-// Canonical names, including 64-character names, stay intact. Any sanitization
-// or truncation adds a hash of the raw name so two distinct projects never share
-// a prefix. The default project stays togavsu.
+// Canonical names, including 64-character names, stay intact unless they contain
+// the -mod- separator. Any sanitization, truncation, leading non-alphanumeric,
+// or embedded -mod- adds a hash of the raw name so two distinct projects never
+// share a prefix and every Docker container name starts with [a-zA-Z0-9].
+// The default project stays togavsu.
 func dockerProjectPrefix(raw string) string {
 	name := strings.TrimSpace(raw)
 	if name == "" || name == defaultInstallProject {
 		return defaultInstallProject
 	}
-	if canonicalInstallProject(name) {
+	if canonicalInstallProject(name) && !strings.Contains(name, moduleRuntimeInfix) {
 		return name
 	}
 	return hashedProjectPrefix(name)
@@ -95,9 +103,9 @@ func hashedProjectPrefix(raw string) string {
 			b.WriteByte('-')
 		}
 	}
-	base := strings.Trim(b.String(), "-_")
-	if base == "" {
-		base = "p"
+	base := strings.Trim(b.String(), "-_.")
+	if base == "" || !dockerNameStart(base[0]) {
+		base = "p" + strings.TrimLeft(base, "-_.")
 	}
 	sum := sha256.Sum256([]byte(raw))
 	suffix := hex.EncodeToString(sum[:projectHashSuffixLen/2])
@@ -113,7 +121,15 @@ func hashedProjectPrefix(raw string) string {
 	if keep > len(base) {
 		keep = len(base)
 	}
-	return strings.TrimRight(base[:keep], "-_") + "-" + suffix
+	trimmed := strings.TrimRight(base[:keep], "-_.")
+	if trimmed == "" || !dockerNameStart(trimmed[0]) {
+		trimmed = "p"
+	}
+	return trimmed + "-" + suffix
+}
+
+func dockerNameStart(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
 // moduleRuntimeName is the Docker container name of a module on this installation.
@@ -188,7 +204,19 @@ func (d *DockerRuntime) ownsInspectedModule(inspected moduleInspect, module stri
 	if d.onInstallNetwork(inspected) {
 		return true
 	}
+	// A container attached to another installation's network is never ours,
+	// even when a mount or volume name happens to match.
+	if d.attachedOffInstallNetwork(inspected) {
+		return false
+	}
 	return d.mountsModuleVolume(inspected, module)
+}
+
+func (d *DockerRuntime) attachedOffInstallNetwork(inspected moduleInspect) bool {
+	if len(inspected.NetworkSettings.Networks) == 0 {
+		return false
+	}
+	return !d.onInstallNetwork(inspected)
 }
 
 func (d *DockerRuntime) onInstallNetwork(inspected moduleInspect) bool {
@@ -271,6 +299,9 @@ func (d *DockerRuntime) refuseUnownedLegacyName(ctx context.Context, module stri
 		return err
 	}
 	if d.ownsInspectedModule(inspected, module) {
+		return nil
+	}
+	if d.attachedOffInstallNetwork(inspected) {
 		return nil
 	}
 	if d.onInstallNetwork(inspected) || d.mountsModuleVolume(inspected, module) {

@@ -36,8 +36,9 @@ const ModuleDataMount = "/togavsu-data"
 // moduleDataRoot is the top folder of every module data tar.
 const moduleDataRoot = "togavsu-data"
 
-// DefaultModuleVolumePrefix names module volumes when TOGAVSU_MODULE_VOLUME_PREFIX
-// is unset; Compose sets it from the project name.
+// DefaultModuleVolumePrefix names module volumes for the default togavsu
+// installation when TOGAVSU_MODULE_VOLUME_PREFIX is unset. Other installations
+// use {project}_mod_ unless Compose or the environment sets an explicit prefix.
 const DefaultModuleVolumePrefix = "togavsu_mod_"
 
 // ModuleVolume is one module's data volume.
@@ -456,14 +457,22 @@ func insideModuleData(p string) bool {
 
 // --- Docker implementation ---
 
-func (d *DockerRuntime) moduleVolumePrefix() string {
+func (d *DockerRuntime) explicitModuleVolumePrefix() string {
 	if p := strings.TrimSpace(d.ModuleVolumePrefix); p != "" {
 		return p
 	}
-	if p := strings.TrimSpace(os.Getenv("TOGAVSU_MODULE_VOLUME_PREFIX")); p != "" {
+	return strings.TrimSpace(os.Getenv("TOGAVSU_MODULE_VOLUME_PREFIX"))
+}
+
+func (d *DockerRuntime) moduleVolumePrefix() string {
+	if p := d.explicitModuleVolumePrefix(); p != "" {
 		return p
 	}
-	return DefaultModuleVolumePrefix
+	project := d.project()
+	if project == "" || project == defaultInstallProject {
+		return DefaultModuleVolumePrefix
+	}
+	return project + "_mod_"
 }
 
 // ModuleVolumeName is the module's data volume on this installation.

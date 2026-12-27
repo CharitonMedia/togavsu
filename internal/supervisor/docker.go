@@ -70,7 +70,8 @@ type DockerRuntime struct {
 	// container's logs are saved there before the supervisor removes it.
 	LogDir string
 	// ModuleVolumePrefix starts each module data volume's name; empty reads
-	// TOGAVSU_MODULE_VOLUME_PREFIX, then DefaultModuleVolumePrefix.
+	// TOGAVSU_MODULE_VOLUME_PREFIX, then {project}_mod_ (togavsu_mod_ for the
+	// default installation).
 	ModuleVolumePrefix string
 	// HelperImage runs the short-lived containers that copy module data; empty
 	// reads TOGAVSU_HELPER_IMAGE, then uses the supervisor's own image.

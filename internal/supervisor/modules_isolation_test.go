@@ -8,9 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+var dockerContainerName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 // releaseModuleIDs are the 18 module images a signed release ships.
 var releaseModuleIDs = []string{
@@ -301,13 +304,22 @@ func TestUpgradeAndRollbackLegacyPersistedModules(t *testing.T) {
 		t.Fatal("firm-b stop changed firm-a")
 	}
 
-	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	v1Digest := testModuleDigest
+	v2Digest := "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	if v1Digest == v2Digest {
+		t.Fatal("upgrade and rollback must use distinct image digests")
+	}
+	v1Ref := "ghcr.io/example/client-portal@" + v1Digest
+	v2Ref := "ghcr.io/example/client-portal@" + v2Digest
+	engine.images[v1Ref] = true
+	engine.images[v2Ref] = true
 	vol := "firm-a_mod_client-portal_data"
 	engine.volumes = map[string]map[string]string{vol: {"togavsu.role": "module-data", "togavsu.module": "client-portal", "persisted": "client-portal-state"}}
 	legacy := engine.containers["firm-a-client-portal"]
-	legacy.body = map[string]any{"Image": "ghcr.io/example/client-portal@" + testModuleDigest, "HostConfig": map[string]any{"Binds": []any{vol + ":/data"}}}
+	legacy.body = map[string]any{"Image": v1Ref, "HostConfig": map[string]any{"Binds": []any{vol + ":/data"}}}
 	upgrade := moduleDep("client-portal", "tok-upgraded")
 	upgrade.Version = "2.0.0"
+	upgrade.Digest = v2Digest
 	upgrade.DataDir = "/data"
 	if err := a.DeployModule(ctx, upgrade); err != nil {
 		t.Fatalf("upgrade deploy: %v", err)
@@ -315,6 +327,9 @@ func TestUpgradeAndRollbackLegacyPersistedModules(t *testing.T) {
 	upgraded := containerByName(engine, "firm-a-mod-client-portal")
 	if upgraded == nil {
 		t.Fatal("upgrade did not write the project-scoped container")
+	}
+	if got, _ := upgraded.body["Image"].(string); got != v2Ref {
+		t.Fatalf("upgrade image %q, want %q", got, v2Ref)
 	}
 	if engine.volumes[vol]["persisted"] != "client-portal-state" {
 		t.Fatal("upgrade lost persisted module data")
@@ -327,6 +342,7 @@ func TestUpgradeAndRollbackLegacyPersistedModules(t *testing.T) {
 	}
 
 	prior := moduleDep("client-portal", "tok-rollback")
+	prior.Digest = v1Digest
 	prior.DataDir = "/data"
 	if err := a.DeployModule(ctx, prior); err != nil {
 		t.Fatalf("rollback deploy: %v", err)
@@ -334,6 +350,9 @@ func TestUpgradeAndRollbackLegacyPersistedModules(t *testing.T) {
 	rolled := containerByName(engine, "firm-a-mod-client-portal")
 	if rolled == nil || rolled.labels["togavsu.module.version"] != "1.0.0" {
 		t.Fatal("rollback did not redeploy the prior pinned version")
+	}
+	if got, _ := rolled.body["Image"].(string); got != v1Ref {
+		t.Fatalf("rollback image %q, want v1 digest %q", got, v1Ref)
 	}
 	if engine.volumes[vol]["persisted"] != "client-portal-state" {
 		t.Fatal("rollback lost persisted module data")
@@ -569,5 +588,83 @@ func TestRecoverPreparedModuleReadsPinnedImageFromInspectConfig(t *testing.T) {
 	}
 	if engine.containers[c.id] == nil {
 		t.Fatal("recovery removed the matching deployment")
+	}
+}
+
+func TestInferredProjectDoesNotAdoptDefaultLegacyModule(t *testing.T) {
+	t.Setenv("TOGAVSU_PROJECT", "")
+	t.Setenv("COMPOSE_PROJECT_NAME", "")
+	t.Setenv("TOGAVSU_MODULE_VOLUME_PREFIX", "")
+	engine := newFakeEngine()
+	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	legacyVol := "togavsu_mod_client-portal_data"
+	collideVol := "firm-b_mod_client-portal_data"
+	engine.volumes = map[string]map[string]string{
+		legacyVol:  {"togavsu.role": "module-data", "togavsu.module": "client-portal"},
+		collideVol: {"togavsu.role": "module-data", "togavsu.module": "client-portal"},
+	}
+	legacy := emptyModuleContainer("legacy", "togavsu-mod-client-portal", "client-portal", "togavsu_modules", "running")
+	legacy.body = map[string]any{"HostConfig": map[string]any{"Binds": []any{legacyVol + ":/data", collideVol + ":/data"}}}
+	engine.containers["legacy"] = legacy
+
+	docker := httptest.NewServer(engine)
+	t.Cleanup(docker.Close)
+	b := &DockerRuntime{
+		Client:        docker.Client(),
+		BaseURL:       docker.URL,
+		Network:       "firm-b_default",
+		ModuleNetwork: "firm-b_modules",
+		HelperImage:   "helper:synthetic",
+	}
+	if b.project() != "firm-b" {
+		t.Fatalf("inferred project %q", b.project())
+	}
+	if got := b.moduleVolumePrefix(); got != "firm-b_mod_" {
+		t.Fatalf("inferred volume prefix %q, want firm-b_mod_", got)
+	}
+	if got := b.ModuleVolumeName("client-portal"); got != collideVol {
+		t.Fatalf("inferred volume name %q", got)
+	}
+
+	ctx := context.Background()
+	if err := b.DeployModule(ctx, moduleDep("client-portal", "tok-b")); err != nil {
+		t.Fatalf("firm-b deploy beside default legacy module: %v", err)
+	}
+	if engine.containers["legacy"] == nil || engine.containers["legacy"].state != "running" {
+		t.Fatal("firm-b adopted or removed the default installation's legacy module")
+	}
+	created := containerByName(engine, "firm-b-mod-client-portal")
+	if created == nil {
+		t.Fatal("firm-b container missing")
+	}
+	if err := b.RemoveModule(ctx, "client-portal"); err != nil {
+		t.Fatal(err)
+	}
+	if engine.containers["legacy"] == nil || engine.containers["legacy"].state != "running" {
+		t.Fatal("firm-b removal touched the default installation's legacy module")
+	}
+}
+
+func TestModuleRuntimeNamesStayDistinctAndDockerValid(t *testing.T) {
+	plain := &DockerRuntime{Project: "firm-a"}
+	ambiguous := &DockerRuntime{Project: "firm-a-mod-sales"}
+	left := plain.moduleRuntimeName("sales-mod-client-portal")
+	right := ambiguous.moduleRuntimeName("client-portal")
+	if left == right {
+		t.Fatalf("ambiguous -mod- names collided: %s", left)
+	}
+	if left != "firm-a-mod-sales-mod-client-portal" {
+		t.Fatalf("canonical firm-a name %s", left)
+	}
+	for _, name := range []string{left, right, (&DockerRuntime{Project: "_firm"}).moduleRuntimeName("client-portal"), (&DockerRuntime{Project: "togavsu"}).moduleRuntimeName("client-portal")} {
+		if !dockerContainerName.MatchString(name) {
+			t.Fatalf("invalid Docker container name %q", name)
+		}
+	}
+	if got := (&DockerRuntime{Project: "_firm"}).moduleRuntimeName("client-portal"); !dockerContainerName.MatchString(got) {
+		t.Fatalf("_firm name %q does not start with [a-zA-Z0-9]", got)
+	}
+	if got := (&DockerRuntime{Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}).moduleRuntimeName("client-portal"); got != "togavsu-mod-client-portal" {
+		t.Fatalf("default project name %s", got)
 	}
 }
