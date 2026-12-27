@@ -568,20 +568,16 @@ func (h *Handler) reconPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	recons, err = h.Svc.historyDisplayRecons(r.Context(), recons)
+	view, err := h.Svc.historySignoffView(r.Context(), recons)
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	for i := range recons {
-		v.Recons = append(v.Recons, recons[len(recons)-1-i])
+	for i := range view.Recons {
+		v.Recons = append(v.Recons, view.Recons[len(view.Recons)-1-i])
 	}
-	v.SignStates = h.signoffStates(r, recons)
-	v.AdjustedDiffs, err = h.Svc.historyAdjustedDifferences(r.Context(), recons)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
+	v.SignStates = view.States
+	v.AdjustedDiffs = view.Adjusted
 	for _, a := range v.Accounts {
 		v.Labels[string(a.ID)] = a.Name + " ****" + a.LastFour
 	}

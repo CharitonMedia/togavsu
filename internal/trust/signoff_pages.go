@@ -295,12 +295,3 @@ func (h *Handler) worksheetSignCard(r *http.Request, p domain.Principal, account
 	}
 	return out
 }
-
-// signoffStates labels each listed reconciliation's sign-off for the history table.
-func (h *Handler) signoffStates(r *http.Request, recons []Reconciliation) map[domain.ID]string {
-	out, err := h.Svc.signoffLabels(r.Context(), recons)
-	if err != nil {
-		return map[domain.ID]string{}
-	}
-	return out
-}

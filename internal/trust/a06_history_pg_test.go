@@ -3,9 +3,13 @@ package trust
 import (
 	"encoding/base64"
 	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -634,5 +638,303 @@ func TestPGA06ReopenedDetailHeadlinesVersionReopened(t *testing.T) {
 	}
 	if strings.Contains(text, "Signed, version 1") {
 		t.Fatalf("reopened detail still headlines Signed, version 1: %s", page)
+	}
+}
+
+func a06GET(client *http.Client, base, as, path string) (int, []byte, error) {
+	req, err := http.NewRequest(http.MethodGet, base+path, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("X-Test-As", as)
+	res, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	return res.StatusCode, body, err
+}
+
+func a06HistorySignoff(page, recID string) string {
+	needle := `href="/trust/reconciliations/` + recID + `"`
+	for _, row := range regexp.MustCompile(`(?s)<tr>.*?</tr>`).FindAllString(page, -1) {
+		if !strings.Contains(row, needle) {
+			continue
+		}
+		m := regexp.MustCompile(`<a href="/trust/reconciliations/` + regexp.QuoteMeta(recID) + `">([^<]*)</a>`).FindStringSubmatch(row)
+		if m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+func a06FindCSVRow(raw []byte, recID string) (map[string]string, error) {
+	records, err := csv.NewReader(strings.NewReader(string(raw))).ReadAll()
+	if err != nil {
+		return nil, err
+	}
+	if len(records) < 2 {
+		return nil, fmt.Errorf("history CSV has no data rows")
+	}
+	idx := map[string]int{}
+	for i, col := range records[0] {
+		idx[col] = i
+	}
+	for _, rec := range records[1:] {
+		row := map[string]string{}
+		for col, i := range idx {
+			if i < len(rec) {
+				row[col] = rec[i]
+			}
+		}
+		if row["reconciliation_id"] == recID {
+			return row, nil
+		}
+	}
+	return nil, fmt.Errorf("history CSV has no row for %s", recID)
+}
+
+func a06AssertHistoryRowConsistent(t *testing.T, where, status, ledger, raw string) {
+	t.Helper()
+	switch status {
+	case "Signed, version 1":
+		if ledger != "1000.15" || raw != "250.10" {
+			t.Fatalf("%s labeled %s with draft figures ledger=%s raw=%s", where, status, ledger, raw)
+		}
+	case "Draft":
+		if ledger != "1250.25" || raw != "0.00" {
+			t.Fatalf("%s labeled %s with signed figures ledger=%s raw=%s", where, status, ledger, raw)
+		}
+	default:
+		t.Fatalf("%s unexpected sign-off %q ledger=%s raw=%s", where, status, ledger, raw)
+	}
+}
+
+// A concurrent sign-off must not let History or its CSV label a row Signed,
+// version 1 while still showing the saved draft totals.
+func TestPGA06HistorySignoffReadStaysConsistent(t *testing.T) {
+	e := newEnv(t)
+	a06Freeze(e)
+	e.withReports()
+	dep := e.dated(e.staff, TypeDeposit, a06DepositCents, a06DepositOn, "ach", "")
+	imported := a06Import(t, e, "a06-history-race.ofx", "1250.25",
+		ofxLine{"A06-IN", a06DepositOn, "1250.25", "Synthetic deposit", ""},
+	)
+	if imported.AutoMatched != 1 || dep.ID.IsZero() {
+		t.Fatalf("fixtures auto=%d deposit=%s", imported.AutoMatched, dep.ID)
+	}
+	rec := e.reconcile(e.attorney, a06End, a06DepositCents)
+	if rec.LedgerTotalCents != a06DepositCents || rec.StatementDifferenceCents != 0 {
+		t.Fatalf("draft saved before the outstanding check %+v", rec)
+	}
+	wdIn := e.in(TypeWithdrawal, a06OutstandingCents)
+	wdIn.Description, wdIn.EffectiveOn, wdIn.CheckNumber = "Synthetic outstanding check", a06WithdrawalOn, "1001"
+	if wd := e.post(e.attorney, wdIn).Entry; wd.ID.IsZero() {
+		t.Fatal("outstanding check was not stored")
+	}
+
+	srv := e.server(t)
+	client := srv.Client()
+	historyPath := "/trust/reconciliation?trust_account_id=" + string(e.account)
+	csvPath := "/api/v1/reports/reconciliations?format=csv&trust_account_id=" + string(e.account)
+
+	const readers = 12
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errCh := make(chan string, readers*80)
+	checkPage := func(page string) {
+		status := a06HistorySignoff(page, string(rec.ID))
+		cells := a06HistoryCells(page, string(rec.ID))
+		if status == "" || len(cells) < 4 {
+			errCh <- "history page missing row: " + page
+			return
+		}
+		if status == "Signed, version 1" && (cells[1] != "1000.15" || cells[3] != "250.10") {
+			errCh <- "history page labeled Signed, version 1 with ledger=" + cells[1] + " raw=" + cells[3]
+			return
+		}
+		if status == "Draft" && (cells[1] != "1250.25" || cells[3] != "0.00") {
+			errCh <- "history page labeled Draft with ledger=" + cells[1] + " raw=" + cells[3]
+		}
+	}
+	checkCSV := func(raw []byte) {
+		row, err := a06FindCSVRow(raw, string(rec.ID))
+		if err != nil {
+			errCh <- err.Error()
+			return
+		}
+		if row["signoff"] == "Signed, version 1" && (row["ledger_total"] != "1000.15" || row["raw_difference"] != "250.10") {
+			errCh <- "history CSV labeled Signed, version 1 with ledger=" + row["ledger_total"] + " raw=" + row["raw_difference"]
+			return
+		}
+		if row["signoff"] == "Draft" && (row["ledger_total"] != "1250.25" || row["raw_difference"] != "0.00") {
+			errCh <- "history CSV labeled Draft with ledger=" + row["ledger_total"] + " raw=" + row["raw_difference"]
+		}
+	}
+
+	for i := 0; i < readers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for n := 0; n < 40; n++ {
+				code, page, err := a06GET(client, srv.URL, "attorney", historyPath)
+				if err != nil || code != http.StatusOK {
+					errCh <- "history page read failed"
+					return
+				}
+				checkPage(string(page))
+				code, csvBody, err := a06GET(client, srv.URL, "accountant", csvPath)
+				if err != nil || code != http.StatusOK {
+					errCh <- "history CSV read failed"
+					return
+				}
+				checkCSV(csvBody)
+				rep, err := e.svc.ReconciliationReport(e.ctx, e.accountant, e.account)
+				if err != nil {
+					errCh <- "history report read failed: " + err.Error()
+					return
+				}
+				var row map[string]string
+				for _, candidate := range rep.Rows {
+					if candidate["reconciliation_id"] == string(rec.ID) {
+						row = candidate
+						break
+					}
+				}
+				if row == nil {
+					errCh <- "history report missing row"
+					return
+				}
+				if row["signoff"] == "Signed, version 1" && (row["ledger_total"] != "1000.15" || row["raw_difference"] != "250.10") {
+					errCh <- "history report labeled Signed, version 1 with ledger=" + row["ledger_total"] + " raw=" + row["raw_difference"]
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	time.Sleep(20 * time.Millisecond)
+	so, err := e.sign(e.attorney, rec.ID, "")
+	if err != nil || so.Version != 1 || so.Worksheet.BookCents != a06OutstandingBook {
+		t.Fatalf("concurrent sign %+v %v", so, err)
+	}
+	wg.Wait()
+	close(errCh)
+	for msg := range errCh {
+		t.Fatal(msg)
+	}
+
+	code, page, _ := e.as(t, srv, "attorney").do("GET", historyPath, nil)
+	if code != http.StatusOK {
+		t.Fatalf("signed history %d %s", code, page)
+	}
+	a06AssertHistoryRowConsistent(t, "history page", a06HistorySignoff(string(page), string(rec.ID)),
+		a06HistoryCells(string(page), string(rec.ID))[1], a06HistoryCells(string(page), string(rec.ID))[3])
+	row := a06CSVRow(t, a06HistoryCSV(t, e), string(rec.ID))
+	a06AssertHistoryRowConsistent(t, "history CSV", row["signoff"], row["ledger_total"], row["raw_difference"])
+}
+
+// The signed detail page reads the account's sign-off rows once and uses that
+// list for both the headline and the frozen figures.
+func TestPGA06SignedDetailReadsSignoffOnce(t *testing.T) {
+	e := newEnv(t)
+	a06Freeze(e)
+	e.withReports()
+	dep := e.dated(e.staff, TypeDeposit, a06DepositCents, a06DepositOn, "ach", "")
+	imported := a06Import(t, e, "a06-detail-once.ofx", "1250.25",
+		ofxLine{"A06-IN", a06DepositOn, "1250.25", "Synthetic deposit", ""},
+	)
+	if imported.AutoMatched != 1 || dep.ID.IsZero() {
+		t.Fatalf("fixtures auto=%d deposit=%s", imported.AutoMatched, dep.ID)
+	}
+	rec := e.reconcile(e.attorney, a06End, a06DepositCents)
+	wdIn := e.in(TypeWithdrawal, a06OutstandingCents)
+	wdIn.Description, wdIn.EffectiveOn, wdIn.CheckNumber = "Synthetic outstanding check", a06WithdrawalOn, "1001"
+	if wd := e.post(e.attorney, wdIn).Entry; wd.ID.IsZero() {
+		t.Fatal("outstanding check was not stored")
+	}
+
+	srv := e.server(t)
+	client := srv.Client()
+	detailPath := "/trust/reconciliations/" + string(rec.ID)
+	const readers = 8
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errCh := make(chan string, readers*40)
+	for i := 0; i < readers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for n := 0; n < 30; n++ {
+				code, page, err := a06GET(client, srv.URL, "attorney", detailPath)
+				if err != nil || code != http.StatusOK {
+					errCh <- "detail page read failed"
+					return
+				}
+				text := string(page)
+				ledger, raw := a06Fact(text, "Trust ledger total"), a06Fact(text, "Raw difference")
+				switch {
+				case strings.Contains(text, "Signed, version 1"):
+					if ledger != "1000.15" || raw != "250.10" {
+						errCh <- "detail labeled Signed, version 1 with ledger=" + ledger + " raw=" + raw
+						return
+					}
+				case strings.Contains(text, "Draft"):
+					if ledger != "1250.25" || raw != "0.00" {
+						errCh <- "detail labeled Draft with ledger=" + ledger + " raw=" + raw
+						return
+					}
+				default:
+					errCh <- "detail missing Draft or Signed headline"
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	time.Sleep(15 * time.Millisecond)
+	if so, err := e.sign(e.attorney, rec.ID, ""); err != nil || so.Version != 1 {
+		t.Fatalf("concurrent detail sign %+v %v", so, err)
+	}
+	wg.Wait()
+	close(errCh)
+	for msg := range errCh {
+		t.Fatal(msg)
+	}
+}
+
+// One sign-off snapshot drives history totals, status, and adjusted difference.
+func TestA06HistoryViewUsesOneSignoffSnapshot(t *testing.T) {
+	statement, book, adjustedBank := a06DepositCents, a06OutstandingBook, a06OutstandingBook
+	rec := Reconciliation{ID: "rec-a06", StatementBalanceCents: statement, LedgerTotalCents: statement, StatementDifferenceCents: 0}
+	raw, err := json.Marshal(signoffSnapshot{Worksheet: Worksheet{
+		StatementBalanceCents: &statement, BookCents: book, AdjustedBankCents: &adjustedBank, ClientsCents: book,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := map[domain.ID]signoffRow{rec.ID: {Reconciliation: rec.ID, Action: signoffAction, Version: 1, Snapshot: string(raw)}}
+	display, err := historyDisplayReconsFrom([]Reconciliation{rec}, signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := signoffLabelsFrom([]Reconciliation{rec}, signed, map[domain.ID]bool{})
+	if labels[rec.ID] != "Signed, version 1" {
+		t.Fatalf("label %q", labels[rec.ID])
+	}
+	if display[0].LedgerTotalCents != a06OutstandingBook || display[0].StatementDifferenceCents != a06RawWithOutstanding {
+		t.Fatalf("signed snapshot figures %+v", display[0])
+	}
+	draftLabels := signoffLabelsFrom([]Reconciliation{rec}, map[domain.ID]signoffRow{}, map[domain.ID]bool{})
+	draftDisplay, err := historyDisplayReconsFrom([]Reconciliation{rec}, map[domain.ID]signoffRow{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draftLabels[rec.ID] != "Draft" || draftDisplay[0].LedgerTotalCents != statement || draftDisplay[0].StatementDifferenceCents != 0 {
+		t.Fatalf("draft snapshot figures %+v %q", draftDisplay[0], draftLabels[rec.ID])
 	}
 }

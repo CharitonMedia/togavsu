@@ -114,31 +114,49 @@ func (s *Service) ReconciliationReport(ctx context.Context, who domain.Principal
 	if err != nil {
 		return Report{}, err
 	}
-	all, err = s.historyDisplayRecons(ctx, all)
+	view, err := s.historySignoffView(ctx, all)
 	if err != nil {
 		return Report{}, err
 	}
 	rep := Report{Report: "reconciliations", Columns: []string{"statement_on", "trust_account_id", "statement_balance", "ledger_total", "client_balances_sum", "statement_difference", "raw_difference", "adjusted_difference", "client_sum_difference", "reconciled_by", "reconciliation_id", "signoff"}, Rows: []map[string]string{}}
 	// The sign-off state (PRD batch 3 section 7.7), as the history screen shows it.
-	signed, err := s.signoffLabels(ctx, all)
-	if err != nil {
-		return Report{}, err
-	}
-	adjusted, err := s.historyAdjustedDifferences(ctx, all)
-	if err != nil {
-		return Report{}, err
-	}
-	for _, r := range all {
+	for _, r := range view.Recons {
 		rep.Rows = append(rep.Rows, map[string]string{
 			"statement_on": r.StatementOn, "trust_account_id": string(r.TrustAccountID),
 			"statement_balance": domain.Cents(r.StatementBalanceCents).String(), "ledger_total": domain.Cents(r.LedgerTotalCents).String(),
 			"client_balances_sum": domain.Cents(r.ClientBalancesSumCents).String(), "statement_difference": domain.Cents(r.StatementDifferenceCents).String(),
-			"raw_difference": domain.Cents(r.StatementDifferenceCents).String(), "adjusted_difference": adjusted[r.ID],
+			"raw_difference": domain.Cents(r.StatementDifferenceCents).String(), "adjusted_difference": view.Adjusted[r.ID],
 			"client_sum_difference": domain.Cents(r.ClientSumDifferenceCents).String(), "reconciled_by": string(r.CreatedBy), "reconciliation_id": string(r.ID),
-			"signoff": signed[r.ID],
+			"signoff": view.States[r.ID],
 		})
 	}
 	return rep, nil
+}
+
+// historySignoffView is one request's history figures, labels, and adjusted
+// differences. Totals, status, and adjusted difference all come from the same
+// sign-off read, so a concurrent sign-off cannot mix draft totals with a signed
+// label.
+type historySignoffView struct {
+	Recons   []Reconciliation
+	States   map[domain.ID]string
+	Adjusted map[domain.ID]string
+}
+
+func (s *Service) historySignoffView(ctx context.Context, recons []Reconciliation) (historySignoffView, error) {
+	signed, reopened, err := s.signoffByRecon(ctx)
+	if err != nil {
+		return historySignoffView{}, err
+	}
+	display, err := historyDisplayReconsFrom(recons, signed)
+	if err != nil {
+		return historySignoffView{}, err
+	}
+	adjusted, err := s.historyAdjustedDifferencesFrom(ctx, recons, signed)
+	if err != nil {
+		return historySignoffView{}, err
+	}
+	return historySignoffView{Recons: display, States: signoffLabelsFrom(recons, signed, reopened), Adjusted: adjusted}, nil
 }
 
 // historyDisplayRecons answers the figures history and its CSV show. Signed and
@@ -148,6 +166,10 @@ func (s *Service) historyDisplayRecons(ctx context.Context, recons []Reconciliat
 	if err != nil {
 		return nil, err
 	}
+	return historyDisplayReconsFrom(recons, signed)
+}
+
+func historyDisplayReconsFrom(recons []Reconciliation, signed map[domain.ID]signoffRow) ([]Reconciliation, error) {
 	out := make([]Reconciliation, len(recons))
 	for i, rec := range recons {
 		out[i] = rec
@@ -168,11 +190,15 @@ func (s *Service) historyDisplayRecons(ctx context.Context, recons []Reconciliat
 // Signed and reopened versions keep the frozen worksheet figure. Drafts use the
 // current worksheet for that statement date and stored statement balance.
 func (s *Service) historyAdjustedDifferences(ctx context.Context, recons []Reconciliation) (map[domain.ID]string, error) {
-	out := map[domain.ID]string{}
 	signed, _, err := s.signoffByRecon(ctx)
 	if err != nil {
 		return nil, err
 	}
+	return s.historyAdjustedDifferencesFrom(ctx, recons, signed)
+}
+
+func (s *Service) historyAdjustedDifferencesFrom(ctx context.Context, recons []Reconciliation, signed map[domain.ID]signoffRow) (map[domain.ID]string, error) {
+	out := map[domain.ID]string{}
 	books := map[domain.ID]*book{}
 	for _, rec := range recons {
 		if row, ok := signed[rec.ID]; ok {
@@ -187,6 +213,7 @@ func (s *Service) historyAdjustedDifferences(ctx context.Context, recons []Recon
 		}
 		b := books[rec.TrustAccountID]
 		if b == nil {
+			var err error
 			b, err = s.loadBook(ctx, rec.TrustAccountID)
 			if err != nil {
 				return nil, err

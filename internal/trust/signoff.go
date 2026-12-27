@@ -811,11 +811,15 @@ func (s *Service) ReportCSV(ctx context.Context, who domain.Principal, id domain
 // signoffLabels says, for each reconciliation, whether it is signed, which version, and
 // whether that version was reopened. The history screen and its CSV show the same words.
 func (s *Service) signoffLabels(ctx context.Context, recons []Reconciliation) (map[domain.ID]string, error) {
-	out := map[domain.ID]string{}
 	signed, reopened, err := s.signoffByRecon(ctx)
 	if err != nil {
 		return nil, err
 	}
+	return signoffLabelsFrom(recons, signed, reopened), nil
+}
+
+func signoffLabelsFrom(recons []Reconciliation, signed map[domain.ID]signoffRow, reopened map[domain.ID]bool) map[domain.ID]string {
+	out := map[domain.ID]string{}
 	for _, rec := range recons {
 		row, ok := signed[rec.ID]
 		switch {
@@ -827,5 +831,5 @@ func (s *Service) signoffLabels(ctx context.Context, recons []Reconciliation) (m
 			out[rec.ID] = "Draft"
 		}
 	}
-	return out, nil
+	return out
 }
