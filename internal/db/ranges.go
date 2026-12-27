@@ -75,6 +75,10 @@ func MigrationRanges() []MigrationRange {
 		{Task: "billing-time-rows", Min: 2560, Max: 2569},
 		{Task: "audit-log-paging", Min: 2570, Max: 2579},
 		{Task: "firm-only-files-not-shared", Min: 2580, Max: 2589},
+		{Task: "d08-ai-call-pricing", Min: 2590, Max: 2599},
+		// 2600 continues Doc Tender. 2004 is below installs that have already applied
+		// 2590, and goose refuses a lower version that arrives later.
+		{Task: "f09-doc-tender-skipped", Min: 2600, Max: 2609},
 	}
 }
 

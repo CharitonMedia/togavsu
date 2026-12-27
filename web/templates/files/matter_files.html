@@ -5,18 +5,20 @@
 {{end}}
 
 {{define "files-upload"}}
+  {{if .CanChange}}
   <p class="hint">Drag files here, or click below to pick them. Each file goes up in {{bytes .ChunkBytes}} pieces; if the connection drops, the upload picks up where it stopped. Largest file: {{bytes .MaxBytes}}.</p>
   <label class="drop" for="pick">Drop files or <span class="link">choose files</span></label>
   <input id="pick" type="file" multiple>
   <p><label><input id="keep-record" type="checkbox"> Keep as a record. Nobody can replace or delete a record file later, admins included.</label></p>
   <ul id="progress" aria-live="polite"></ul>
+  {{end}}
 {{end}}
 
 {{define "files-folders"}}
   <ul class="folders">
     <li><a href="?"{{if not .FolderID}} aria-current="page"{{end}}>All files</a></li>
     {{range .Folders}}<li><a href="?folder_id={{.ID}}"{{if eq .ID $.FolderID}} aria-current="page"{{end}}>{{.Name}}</a></li>{{end}}
-    <li><a href="?trashed=true"{{if .Trashed}} aria-current="page"{{end}}>Trash</a></li>
+    {{if .CanChange}}<li><a href="?trashed=true"{{if .Trashed}} aria-current="page"{{end}}>Trash</a></li>{{end}}
   </ul>
   <form method="get" class="filter"><label for="q">Search files</label> <input id="q" name="q" value="{{.Query}}"> <button type="submit">Search</button></form>
   {{if .CanChange}}
@@ -62,7 +64,7 @@
         <a href="/api/v1/files/{{.ID}}/versions/{{.VersionID}}/download?disposition=inline{{if .Quarantined}}&amp;confirm=true{{end}}"{{if .Quarantined}} data-confirm="A scanner quarantined this version. Open it anyway?"{{end}}>Open</a>
         <a href="/api/v1/files/{{.ID}}/versions/{{.VersionID}}/download{{if .Quarantined}}?confirm=true{{end}}"{{if .Quarantined}} data-confirm="A scanner quarantined this version. Download it anyway?"{{end}}>Download</a>
         {{if .Markdown}}<a href="/api/v1/files/{{.ID}}/renditions/{{.Markdown}}">{{.MarkdownName}}</a>{{end}}
-        {{if $.Trashed}}<button type="button" data-post="/api/v1/files/{{.ID}}/restore">Restore</button>{{else if not .Record}}<button type="button" data-post="/api/v1/files/{{.ID}}/trash">Move to trash</button>{{end}}
+        {{if $.CanChange}}{{if $.Trashed}}<button type="button" data-post="/api/v1/files/{{.ID}}/restore">Restore</button>{{else if not .Record}}<button type="button" data-post="/api/v1/files/{{.ID}}/trash">Move to trash</button>{{end}}{{end}}
       </div></td>
     </tr>{{end}}
     </tbody>

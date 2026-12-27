@@ -291,6 +291,44 @@ func (s *Service) CreateArea(ctx context.Context, p domain.Principal, name, matt
 	return row, nil
 }
 
+// EnsureArea stores a practice area unless one with the same trimmed name already
+// exists under Unicode case folding. The UI form uses this so concurrent submits
+// share one row. Admin only.
+func (s *Service) EnsureArea(ctx context.Context, p domain.Principal, name, matterTypes string, stages []string) (_ domain.PracticeArea, err error) {
+	ctx, done := s.unit(ctx)
+	defer func() { err = done(err) }()
+	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResSettings, Action: domain.ActionWrite}); err != nil {
+		return domain.PracticeArea{}, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return domain.PracticeArea{}, domain.Invalid("name", "name is required")
+	}
+	meta, err := s.meta(p)
+	if err != nil {
+		return domain.PracticeArea{}, err
+	}
+	raw, err := marshalStrings(stages)
+	if err != nil {
+		return domain.PracticeArea{}, err
+	}
+	row := domain.PracticeArea{Meta: meta, Name: name, MatterTypes: matterTypes, Stages: raw, Active: true}
+	stored, created, err := s.db.InsertAreaIfAbsent(ctx, row)
+	if err != nil {
+		return domain.PracticeArea{}, err
+	}
+	if !created {
+		return stored, nil
+	}
+	if err := s.record(ctx, p, []change{{
+		Entity: "practice_area", EntityID: stored.ID, Field: "name", New: stored.Name, Kind: "create",
+		Action: "practice_area.created", Summary: "Added practice area " + stored.Name,
+	}}); err != nil {
+		return domain.PracticeArea{}, err
+	}
+	return stored, nil
+}
+
 // CreateCounty stores a county.
 func (s *Service) CreateCounty(ctx context.Context, p domain.Principal, name, state string) (_ domain.County, err error) {
 	ctx, done := s.unit(ctx)

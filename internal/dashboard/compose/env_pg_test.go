@@ -453,6 +453,35 @@ func firmToday() string {
 	return time.Now().In(loc).Format("2006-01-02")
 }
 
+// restoreBelowZero writes a carried-over withdrawal and rebuilds balances, which is how
+// a restored ledger can still leave a balance below zero and raise flags. Live posts
+// that would draw more than the matter holds are refused.
+func (e *env) restoreBelowZero(matter, clientID string, signed int64) {
+	e.t.Helper()
+	time.Sleep(3 * time.Millisecond)
+	id, err := domain.NewID()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.app.Pool.Exec(`INSERT INTO trust_ledger (id, created_at, updated_at, created_by, trust_account_id, client_id, matter_id, entry_type, amount_cents, method, description)
+		VALUES ($1,$2,$2,$3,$4,$5,$6,'withdrawal',$7,'check','Brought back from a backup')`,
+		string(id), time.Now().UTC().UnixMicro(), e.admin.id, e.account, clientID, matter, signed); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.app.Trust.RebuildBalances(context.Background()); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// resolveOpenTrustFlags closes every open below-zero flag so a later restore can raise
+// a new flag. A rebuild leaves an already-open scope unflagged.
+func (e *env) resolveOpenTrustFlags() {
+	e.t.Helper()
+	for _, f := range items(e.t, e.admin.must(http.StatusOK, "GET", "/api/v1/trust-flags?status=open", nil)) {
+		e.admin.must(http.StatusOK, "POST", "/api/v1/trust-flags/"+f["id"].(string)+"/resolve", map[string]any{"note": "synthetic resolution"})
+	}
+}
+
 func csrfCookie(t *testing.T, c *client) string {
 	u, _ := url.Parse(c.base)
 	for _, ck := range c.http.Jar.Cookies(u) {

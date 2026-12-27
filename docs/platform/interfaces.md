@@ -28,7 +28,7 @@ The core image serves the product on port 8080 and defines a Docker health check
 
 ## Modules
 
-`POST /v1/modules/{name}/start` and `/stop`. `{name}` matches `[a-z0-9][a-z0-9-]{0,62}`. The supervisor starts or stops the container labeled `togavsu.module=<name>`. It does not create module containers; the modules assignment owns that. While a backup or restore runs, these routes and the module deploy and delete routes answer 409 `operation_in_progress`.
+`POST /v1/modules/{name}/start` and `/stop`. `{name}` matches `[a-z0-9][a-z0-9-]{0,62}`. The supervisor starts or stops the container labeled `togavsu.module=<name>`. It does not create module containers; the modules assignment owns that. While a backup or restore runs, these routes and the module deploy and delete routes answer 409 `operation_in_progress`. `PUT /v1/modules/{name}` answers 409 `module_volume_mismatch` when an owned container still mounts a data volume this installation would replace; the core does not retry that conflict, and the message names `TOGAVSU_MODULE_VOLUME_PREFIX` or a volume migration.
 
 `GET /v1/modules/capabilities` returns `{"data_dir":true,"registry_login":true}`. `data_dir` means the supervisor supports module data mounts; the core checks it before provisioning or migrating a data-bearing module. `registry_login` means `PUT /v1/modules/{name}` takes the optional `registry_login` object (`host`, `username`, `password`), which signs that one image pull in when the image is on that host; the core checks it before it installs or updates a module that needs the login. A missing route or capability requires a supervisor update. When Docker can't download the image, the deploy answers 502 `module_image_unavailable` and the running container stays.
 

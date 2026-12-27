@@ -443,7 +443,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-005
 
-A trust withdrawal that takes a client below zero posts, raises a flag, and sends email to the admins and the responsible attorney.
+A trust withdrawal that would take a client below zero is refused. A restored below-zero balance raises a flag and sends email to the admins and the responsible attorney.
 
 Phases in scope: 3, 7.
 Full behavior phase: 3.
@@ -454,33 +454,33 @@ Pending dependencies: integrate-practice, trust, integrate-finance, integrate-do
 Legacy Doc Tender failures: none.
 Status: pending.
 
-A below-zero withdrawal posts. It raises a flag and emails every admin and the responsible attorney. It does not block the post.
+A live withdrawal that would take a matter below zero is refused. A restored below-zero balance raises a flag and emails every admin and the responsible attorney.
 
 ### Positive
 
-#### AC-005-P1 Below-zero withdrawal posts, flags, and emails
+#### AC-005-P1 Overdraft withdrawal is refused; a restored below-zero balance flags and emails
 
 Phase 3. Kind: integration. Status: pending. Expected exit code: 0.
 
 Arrange: Synthetic client balance 100 cents. Withdrawal 250 cents. Two admins and one responsible attorney.
 
-Action: Post the withdrawal through the service, the UI, and /api/v1.
+Action: Post the withdrawal through the service, the UI, and /api/v1. Then restore a below-zero ledger row.
 
-Expect: The ledger has the withdrawal.; A trust flag is open.; Email goes to both admins and the responsible attorney.
+Expect: The live withdrawal is refused and the ledger is unchanged.; After the restore, a trust flag is open.; Email goes to both admins and the responsible attorney.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
 ### Failure
 
-#### AC-005-F1 Blocked below-zero withdrawal
+#### AC-005-F1 Overdraft withdrawal posts
 
 Phase 3. Kind: integration. Status: pending. Expected exit code: 0.
 
 Arrange: Same balances.
 
-Action: Post a withdrawal the service rejects as negative.
+Action: Post a withdrawal one cent over the available balance.
 
-Expect: A rejection fails the criterion. The entry has to post.
+Expect: A posted overdraft fails the criterion. The entry has to be refused.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -490,17 +490,17 @@ Phase 3. Kind: integration. Status: pending. Expected exit code: 0.
 
 Arrange: Two admins and one responsible attorney.
 
-Action: Inspect the recipients after the post.
+Action: Inspect the recipients after a restored below-zero balance.
 
 Expect: A missing admin or a missing responsible attorney fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
-#### AC-005-F3 No flag after a negative balance
+#### AC-005-F3 No flag after a restored negative balance
 
 Phase 3. Kind: integration. Status: pending. Expected exit code: 0.
 
-Arrange: Withdrawal that crosses zero.
+Arrange: Restored withdrawal that crosses zero.
 
 Action: Read trust flags.
 

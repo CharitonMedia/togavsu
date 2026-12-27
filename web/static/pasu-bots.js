@@ -35,7 +35,9 @@
   var runMatterEl = root.querySelector("[data-bot-run-matter]");
   var runInputEl = root.querySelector("[data-bot-run-input]");
   var runActionEl = root.querySelector("[data-bot-run-action]");
+  var runNamespaceEl = root.querySelector("[data-bot-run-namespace]");
   var runActionPathEl = root.querySelector("[data-bot-run-action-path]");
+  var effectiveEl = root.querySelector("[data-bot-effective]");
   var runSubmitBtn = root.querySelector("[data-bot-run-submit]");
   var runsListEl = root.querySelector("[data-bot-runs]");
   var runsEmptyEl = root.querySelector("[data-bot-runs-empty]");
@@ -133,7 +135,7 @@
       policyVersion = pol.version || 1;
       var heapMB = Math.round((fp.heap_alloc_bytes || 0) / (1024 * 1024));
       var parts = [
-        "Identities: " + (c.active_bots || 0) + " active (" + (c.archived_bots || 0) + " archived)",
+        "Identities: " + (c.active_bots || 0) + " active, " + (c.disabled_bots || 0) + " disabled, " + (c.published_bots || 0) + " published, " + (c.archived_bots || 0) + " archived",
         "Queue: " + (c.active_runs || 0) + "/" + (pol.max_concurrent_jobs || 2) + " active · " + (c.queued_runs || 0) + " queued",
         "Heap: " + heapMB + " MiB · idle per-bot workers: 0"
       ];
@@ -162,9 +164,11 @@
       btn.dataset.botId = b.id;
       if (currentBot && currentBot.id === b.id) btn.setAttribute("aria-current", "true");
       var tags = [b.kind === "firm" ? "Firm worker" : (b.is_default ? "Default assistant" : "Personal")];
-      if (b.kind === "firm") tags.push(b.published ? "published" : "draft");
       if (b.archived) tags.push("archived");
-      else if (!b.enabled) tags.push("disabled");
+      else {
+        if (b.kind === "firm") tags.push(b.published ? "published" : "draft");
+        if (!b.enabled) tags.push("disabled");
+      }
       btn.textContent = b.name + " · " + tags.join(" · ");
       btn.addEventListener("click", function () { openBot(b.id); });
       li.appendChild(btn);
@@ -208,11 +212,34 @@
     else parts.push("Active");
     parts.push("tools: " + (currentBot.allowed_tools || []).join(", "));
     metaEl.textContent = parts.join(" · ");
+    renderEffective();
     var editable = canEditCurrent();
     toggleEnabledBtn.hidden = !editable || currentBot.archived;
     toggleEnabledBtn.textContent = currentBot.enabled ? "Disable" : "Enable";
     archiveBtn.hidden = !editable || currentBot.archived;
     updateRunButton();
+  }
+
+  function renderEffective() {
+    if (!effectiveEl || !currentBot) return;
+    var tools = currentBot.effective_tools || [];
+    var read = currentBot.effective_read_namespaces || [];
+    var write = currentBot.effective_write_namespaces || [];
+    effectiveEl.textContent = "Effective tools: " + (tools.join(", ") || "none") +
+      " · read: " + (read.join(", ") || "none") +
+      " · write: " + (write.join(", ") || "none") +
+      " · writes still need human approval";
+    if (!runNamespaceEl) return;
+    var selected = runNamespaceEl.value;
+    runNamespaceEl.replaceChildren(new Option("Choose an allowed namespace", ""));
+    write.forEach(function (ns) {
+      runNamespaceEl.add(new Option(ns, ns));
+    });
+    if (write.indexOf(selected) >= 0) runNamespaceEl.value = selected;
+    else if (write.length === 1) runNamespaceEl.value = write[0];
+    var writeOption = runActionEl ? runActionEl.querySelector('option[value="icm_write"]') : null;
+    if (writeOption) writeOption.disabled = write.length === 0;
+    if (runActionEl && write.length === 0) runActionEl.value = "";
   }
 
   async function hydrateSelection(bot, seq) {
@@ -486,7 +513,7 @@
         enabled: !currentBot.enabled
       });
       renderBotHeader();
-      await loadBots(true);
+      await Promise.all([loadBots(true), loadRuntime()]);
     } catch (err) { notice(err.message); }
   });
 
@@ -517,8 +544,19 @@
       model: sel.model,
       effort: sel.effort,
       requested_action: runActionEl.value || "",
+      action_namespace: runActionEl.value === "icm_write" && runNamespaceEl ? (runNamespaceEl.value || "") : "",
       action_path: runActionPathEl.value || ""
     };
+    if (body.requested_action === "icm_write") {
+      if (!body.action_namespace) {
+        notice("Choose an allowed write namespace before starting.");
+        return;
+      }
+      if (body.action_namespace === "matter" && !body.matter_id) {
+        notice("Choose a matter before writing to the matter namespace.");
+        return;
+      }
+    }
     runSubmitBtn.disabled = true;
     try {
       var run = await api("POST", "/" + encodeURIComponent(currentBot.id) + "/runs", body);

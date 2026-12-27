@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"strconv"
+	"sync"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
@@ -39,6 +40,9 @@ type Handler struct {
 	// ReadAllIdem stores a replay-only receipt through the core's expiring
 	// request-key transaction. The response remains 204, never the receipt.
 	ReadAllIdem func(context.Context, domain.Principal, string, func(context.Context) ([]domain.ID, error)) error
+
+	draftsMu      sync.Mutex
+	pendingDrafts map[string]entryPrefill
 }
 
 // EntryTypeScopes is the contract's entry_type_scopes for postTrustEntry and

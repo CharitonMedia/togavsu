@@ -57,6 +57,9 @@ type DockerRuntime struct {
 	ModuleNetwork        string
 	CategoryModelNetwork string
 	Network              string
+	// Project is this installation's Compose project. Empty reads TOGAVSU_PROJECT,
+	// then COMPOSE_PROJECT_NAME, then the project encoded in the stack network names.
+	Project string
 	// Volumes are the installer volumes a replacement core and the update migrator
 	// mount (CoreBinds, MigrateBinds); empty names take the togavsu project defaults.
 	Volumes CoreVolumes
@@ -67,7 +70,8 @@ type DockerRuntime struct {
 	// container's logs are saved there before the supervisor removes it.
 	LogDir string
 	// ModuleVolumePrefix starts each module data volume's name; empty reads
-	// TOGAVSU_MODULE_VOLUME_PREFIX, then DefaultModuleVolumePrefix.
+	// TOGAVSU_MODULE_VOLUME_PREFIX, then {project}_mod_ (togavsu_mod_ for the
+	// default installation).
 	ModuleVolumePrefix string
 	// HelperImage runs the short-lived containers that copy module data; empty
 	// reads TOGAVSU_HELPER_IMAGE, then uses the supervisor's own image.
@@ -89,6 +93,9 @@ func CoreEnv() []string {
 	env := []string{"SUPERVISOR_URL=http://supervisor:8081"}
 	if domain := strings.TrimSpace(os.Getenv("TOGAVSU_DOMAIN")); domain != "" {
 		env = append(env, "TOGAVSU_DOMAIN="+domain)
+	}
+	if port := strings.TrimSpace(os.Getenv("TOGAVSU_HTTPS_PORT")); port != "" {
+		env = append(env, "TOGAVSU_HTTPS_PORT="+port)
 	}
 	return env
 }
@@ -274,23 +281,37 @@ func (d *DockerRuntime) list(ctx context.Context, filters map[string][]string, r
 		}
 	}
 	found, err := d.listOnNetwork(ctx, filters, runningOnly, network)
-	if err != nil || !module || network == strings.TrimSpace(d.Network) {
-		return found, err
-	}
-	// Pre-upgrade modules ran only on default. Keep them manageable until the
-	// next deployment replaces them on modules; both lookups remain project-scoped.
-	legacy, err := d.listOnNetwork(ctx, filters, runningOnly, strings.TrimSpace(d.Network))
 	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
-	for _, c := range found {
-		seen[c.ID] = true
-	}
-	for _, c := range legacy {
-		if !seen[c.ID] {
-			found = append(found, c)
+	if module && network != strings.TrimSpace(d.Network) {
+		// Pre-upgrade modules ran only on default. Keep them manageable until the
+		// next deployment replaces them on modules; both lookups remain project-scoped.
+		legacy, err := d.listOnNetwork(ctx, filters, runningOnly, strings.TrimSpace(d.Network))
+		if err != nil {
+			return nil, err
 		}
+		seen := map[string]bool{}
+		for _, c := range found {
+			seen[c.ID] = true
+		}
+		for _, c := range legacy {
+			if !seen[c.ID] {
+				found = append(found, c)
+			}
+		}
+	}
+	if !module {
+		return found, nil
+	}
+	moduleName := moduleFilterName(filters)
+	found = d.filterOwnedModules(found, moduleName)
+	if moduleName != "" {
+		extra, err := d.namedModuleContainers(ctx, moduleName, found)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, extra...)
 	}
 	return found, nil
 }
@@ -678,7 +699,7 @@ func (d *DockerRuntime) StopModule(ctx context.Context, name string) error {
 		return err
 	}
 	for _, h := range helpers {
-		if h.Labels["togavsu.role"] == "module-data-helper" && h.Labels[helperVolume] == d.ModuleVolumeName(name) &&
+		if d.ourHelper(h) && h.Labels["togavsu.role"] == "module-data-helper" && h.Labels[helperVolume] == d.ModuleVolumeName(name) &&
 			h.Labels[helperBackupStop] == "true" {
 			if err := d.Remove(ctx, h.ID); err != nil && !errors.Is(err, ErrNotFound) {
 				return err

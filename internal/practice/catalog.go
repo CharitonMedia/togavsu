@@ -22,6 +22,12 @@ func (s *Service) ListAreas(ctx context.Context, p domain.Principal) ([]domain.P
 	return s.db.Areas(), nil
 }
 
+// CanManageAreas reports whether p may add or edit practice areas.
+func (s *Service) CanManageAreas(ctx context.Context, p domain.Principal) bool {
+	_, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResSettings, Action: domain.ActionWrite})
+	return err == nil
+}
+
 func (s *Service) GetArea(ctx context.Context, p domain.Principal, id domain.ID) (domain.PracticeArea, error) {
 	if err := s.canReadCatalog(ctx, p); err != nil {
 		return domain.PracticeArea{}, err

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -128,8 +129,15 @@ func scanSignoff(sc scanner) (signoffRow, error) {
 	return r, err
 }
 
+// signoffReads counts completed trust_reconciliation_signoffs queries. History
+// tests use it to keep one request on a single snapshot read.
+var signoffReads atomic.Uint64
+
+func noteSignoffRead() { signoffReads.Add(uint64(len("x"))) }
+
 // signoffRows reads an account's sign-off and reopen rows, oldest first.
 func (s *Service) signoffRows(ctx context.Context, account domain.ID) ([]signoffRow, error) {
+	noteSignoffRead()
 	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+signoffCols+` FROM trust_reconciliation_signoffs WHERE trust_account_id = $1 ORDER BY created_at, id`, string(account))
 	if err != nil {
 		return nil, err
@@ -161,6 +169,45 @@ func liveSignoffs(rows []signoffRow) []signoffRow {
 		}
 	}
 	return out
+}
+
+// liveSignoff is the sign-off row for end that no reopen has ended.
+func (s *Service) liveSignoff(ctx context.Context, account domain.ID, end string) (*signoffRow, error) {
+	rows, err := s.signoffRows(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range liveSignoffs(rows) {
+		if row.StatementOn == end {
+			found := row
+			return &found, nil
+		}
+	}
+	return nil, nil
+}
+
+// currentSignedWorksheetTyped is the typed balance the current worksheet uses when
+// the person did not type one. A live sign-off keeps its signed statement balance
+// until a statement for that date is imported after the sign-off. Nil means the
+// worksheet should use the latest imported statement balance, if there is one.
+func (s *Service) currentSignedWorksheetTyped(ctx context.Context, account domain.ID, end string) (*int64, error) {
+	live, err := s.liveSignoff(ctx, account, end)
+	if err != nil || live == nil {
+		return nil, err
+	}
+	latest, err := s.latestImportedStatement(ctx, account, end)
+	if err != nil {
+		return nil, err
+	}
+	if latest != nil && latest.CreatedAt.After(live.CreatedAt) {
+		return nil, nil
+	}
+	rec, err := s.reconciliation(ctx, live.Reconciliation)
+	if err != nil {
+		return nil, err
+	}
+	v := rec.StatementBalanceCents
+	return &v, nil
 }
 
 // signedThrough is the latest statement date signed and not reopened on the account.
@@ -313,8 +360,9 @@ func (s *Service) personName(ctx context.Context, who domain.Principal) string {
 
 // SignReconciliation signs one stored reconciliation (PRD 7.7): the worksheet on its
 // statement date with its statement balance is frozen with the period's match groups,
-// and the report PDF is saved. A reconciliation that doesn't balance needs an
-// explanation, and is refused when trust.recon_allow_unbalanced_signoff is off.
+// and the report PDF is saved. Every imported bank line in the period must be matched.
+// A reconciliation that doesn't balance needs an explanation, and is refused when
+// trust.recon_allow_unbalanced_signoff is off.
 func (s *Service) SignReconciliation(ctx context.Context, who domain.Principal, id domain.ID, in SignoffInput, key string) (Signoff, error) {
 	if err := s.allowRead(ctx, who); err != nil {
 		return Signoff{}, err
@@ -443,6 +491,9 @@ func (s *Service) signOne(ctx context.Context, who domain.Principal, r Reconcili
 	bal := r.StatementBalanceCents
 	ws, err := s.buildWorksheet(ctx, b, r.StatementOn, &bal)
 	if err != nil {
+		return Signoff{}, err
+	}
+	if err := unresolvedImportedLines(ws); err != nil {
 		return Signoff{}, err
 	}
 	if !ws.Balanced {
@@ -683,6 +734,7 @@ func (s *Service) AccountSignoffs(ctx context.Context, who domain.Principal, acc
 // signoffByRecon maps each signed reconciliation id to its sign-off row, for history
 // lists. It reads no access; the caller has filtered the reconciliations.
 func (s *Service) signoffByRecon(ctx context.Context) (map[domain.ID]signoffRow, map[domain.ID]bool, error) {
+	noteSignoffRead()
 	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+signoffCols+` FROM trust_reconciliation_signoffs ORDER BY created_at, id`)
 	if err != nil {
 		return nil, nil, err
@@ -768,11 +820,15 @@ func (s *Service) ReportCSV(ctx context.Context, who domain.Principal, id domain
 // signoffLabels says, for each reconciliation, whether it is signed, which version, and
 // whether that version was reopened. The history screen and its CSV show the same words.
 func (s *Service) signoffLabels(ctx context.Context, recons []Reconciliation) (map[domain.ID]string, error) {
-	out := map[domain.ID]string{}
 	signed, reopened, err := s.signoffByRecon(ctx)
 	if err != nil {
 		return nil, err
 	}
+	return signoffLabelsFrom(recons, signed, reopened), nil
+}
+
+func signoffLabelsFrom(recons []Reconciliation, signed map[domain.ID]signoffRow, reopened map[domain.ID]bool) map[domain.ID]string {
+	out := map[domain.ID]string{}
 	for _, rec := range recons {
 		row, ok := signed[rec.ID]
 		switch {
@@ -781,8 +837,8 @@ func (s *Service) signoffLabels(ctx context.Context, recons []Reconciliation) (m
 		case ok:
 			out[rec.ID] = fmt.Sprintf("Signed, version %d", row.Version)
 		default:
-			out[rec.ID] = "Not signed"
+			out[rec.ID] = "Draft"
 		}
 	}
-	return out, nil
+	return out
 }

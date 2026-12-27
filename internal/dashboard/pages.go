@@ -1366,6 +1366,7 @@ type adminView struct {
 	Advanced         []settingRow
 	AdvancedOpen     bool
 	Error            string
+	TabNotice        string
 	Appearance       Appearance
 	Presets          []Preset
 	Fonts            []string
@@ -1383,6 +1384,7 @@ type adminView struct {
 	HelpPath         string
 	Modules          any
 	AICalls          any
+	EffectiveStages  any
 	// BackupsTab and UpdatesTab are the Backups and Updates tabs' panels (BackupsAdmin).
 	BackupsTab       *BackupsPanel
 	UpdatesTab       *UpdatesPanel
@@ -1413,6 +1415,9 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 		tab = adminTabs[0].ID
 	}
 	v := adminView{Tabs: adminTabs, TabGroups: adminTabGroups(), Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
+	if h.AdminNotice != nil {
+		v.TabNotice = h.AdminNotice(ctx, tab)
+	}
 	if demo.Enabled {
 		switch tab {
 		case settings.TabAI, settings.TabUpdates, settings.TabBackups:
@@ -1508,6 +1513,11 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	case settings.TabAI:
 		if h.AICalls != nil && !demo.Enabled {
 			if v.AICalls, err = h.AICalls(r, p); err != nil {
+				return "", "", nil, err
+			}
+		}
+		if h.EffectiveStages != nil && !demo.Enabled {
+			if v.EffectiveStages, err = h.EffectiveStages(r, p); err != nil {
 				return "", "", nil, err
 			}
 		}

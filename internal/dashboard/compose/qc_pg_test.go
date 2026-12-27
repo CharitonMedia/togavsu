@@ -105,7 +105,9 @@ func TestUIVisualQC(t *testing.T) {
 	}
 	e.staff.must(http.StatusCreated, "POST", "/api/v1/timers", map[string]any{"matter_id": harlow})
 	e.admin.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{"trust_account_id": e.account, "client_id": morenoClient, "matter_id": moreno, "entry_type": "deposit", "amount_cents": 100_00, "method": "check", "description": "Retainer"})
-	e.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{"trust_account_id": e.account, "client_id": morenoClient, "matter_id": moreno, "entry_type": "withdrawal", "amount_cents": 140_00, "method": "check", "check_number": "1042", "description": "Filing fee"})
+	// Live overdrafts are refused, so a restored withdrawal leaves Moreno at -40.00 and
+	// raises the trust flag the visual QC screens inspect.
+	e.restoreBelowZero(moreno, morenoClient, -140_00)
 	e.admin.form("/admin/help/sections", url.Values{"title": {"Firm procedures"}})
 	sec := items(t, e.admin.must(http.StatusOK, "GET", "/api/v1/help/sections", nil))[0]["id"].(string)
 	e.admin.form("/admin/help/items", url.Values{"section_id": {sec}, "title": {"Opening a new file"}, "kind": {"text"}, "body": {"Run the **conflict check** before the engagement letter goes out.\n\n- Add every party\n- Record the decision"}})

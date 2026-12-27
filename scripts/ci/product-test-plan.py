@@ -12,11 +12,15 @@ lists them as PACKAGE:PATTERN words for `test-core.sh only`.
 The Postgres image has its own job, "postgres": its files under deploy/postgres/ select it
 beside the other image jobs, and its test script selects it alone.
 """
+import runpy
+from pathlib import Path
 import os
 import posixpath
 import re
 import subprocess
 import sys
+
+POLICY = runpy.run_path(str(Path(__file__).with_name("repair_scope.py")))
 
 GO_TREES = ("api/", "cmd/", "examples/", "internal/", "marketplace/", "pkg/", "web/")
 CI = ("scripts/ci/", ".github/workflows/product-ci.yml")
@@ -52,12 +56,13 @@ def plan(paths):
         return any(p.startswith(prefixes) for p in among)
 
     ci = hit(CI)
+    database = any(POLICY["database_change"](p) for p in paths)
     return {
         "go": hit(CI + GO_TREES + ("go.mod", "go.sum"), code),
         "suite": hit(SUPERVISOR, code),
         "api": ci or hit(("api/", "go.mod", "go.sum")) or any(
             p.startswith("internal/") and p.endswith(".go") and not p.endswith("_test.go") for p in paths),
-        "backup": ci or hit(BACKUP),
+        "backup": ci or database or hit(BACKUP),
         "qa": hit(QA),
         "supervisor": hit(SUPERVISOR),
         "ui": hit(UI),
@@ -120,6 +125,8 @@ def main():
     paths = [p for p in diff.split("\0") if p]
     print("\n".join(paths), file=sys.stderr)
     selected = plan(paths)
+    broad = POLICY["recursive"](paths)
+    print(f"recursive={str(broad).lower()}")
     for name, value in selected.items():
         print(f"{name}={str(value).lower()}")
     # With "go" selected the shards already run every package a deploy/ file or Dockerfile can affect.
