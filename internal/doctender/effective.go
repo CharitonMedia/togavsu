@@ -131,12 +131,8 @@ func (r *Router) layaCategorizing(ctx context.Context) (string, string, bool) {
 }
 
 func (r *Router) peekLayaModel(ctx context.Context, base string) string {
-	rawWait, err := r.get(ctx, "ai.timeout")
-	if err != nil {
-		return ""
-	}
-	wait, err := time.ParseDuration(rawWait)
-	if err != nil {
+	wait := layaHealthWait()
+	if wait <= zeroDuration {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
@@ -168,4 +164,16 @@ func (r *Router) peekLayaModel(ctx context.Context, base string) string {
 		return ""
 	}
 	return layaModel(layaAnswer{Model: health.Model})
+}
+
+// layaHealthWait is the optional display probe deadline. It uses the shortest
+// allowed AI wait so a stalled category service cannot hold admin pages for
+// ai.timeout, which defaults to 30 seconds and may be as long as 10 minutes.
+func layaHealthWait() time.Duration {
+	for _, def := range settings.Definitions() {
+		if def.Key == "ai.timeout" && def.HasMin {
+			return time.Duration(def.Min)
+		}
+	}
+	return zeroDuration
 }

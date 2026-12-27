@@ -1,7 +1,6 @@
 package core
 
 import (
-	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -55,15 +54,7 @@ func aiCallPanel(r *http.Request, p domain.Principal, svc *modules.Service, reg 
 	v.Calls = make([]aiCallRow, 0, len(calls))
 	for _, c := range calls {
 		kind := doctender.ResolveCallPricing(c.Pricing, c.CostMicroUSD)
-		label := kind
-		if kind == doctender.PricingPriced {
-			label = fmt.Sprint(c.CostMicroUSD)
-		} else if kind == doctender.PricingFree {
-			label = "free"
-		} else {
-			label = "unpriced"
-		}
-		v.Calls = append(v.Calls, aiCallRow{AICall: c, Pricing: kind, CostLabel: label})
+		v.Calls = append(v.Calls, aiCallRow{AICall: c, Pricing: kind, CostLabel: doctender.CallCostLabel(kind, c.CostMicroUSD)})
 	}
 	if next != "" {
 		older := url.Values{"tab": {settings.TabAI}, "cursor": {next}}

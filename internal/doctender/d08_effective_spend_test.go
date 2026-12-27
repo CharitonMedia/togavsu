@@ -3,10 +3,12 @@ package doctender
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -280,6 +282,22 @@ func TestD08ResolveCallPricing(t *testing.T) {
 	}
 }
 
+func TestD08CallCostLabel(t *testing.T) {
+	const sevenCentsMicroUSD = 70000
+	if got := CallCostLabel(PricingPriced, sevenCentsMicroUSD); got != "7 cents" {
+		t.Fatalf("priced 7-cent call label %q, want 7 cents", got)
+	}
+	if got := CallCostLabel(PricingPriced, sevenCentsMicroUSD); got == "70000" {
+		t.Fatal("priced call label still shows the raw micro-dollar integer")
+	}
+	if got := CallCostLabel(PricingFree, 0); got != "free" {
+		t.Fatalf("free call label %q", got)
+	}
+	if got := CallCostLabel(PricingUnpriced, 0); got != "unpriced" {
+		t.Fatalf("unpriced call label %q", got)
+	}
+}
+
 func TestD08PriceCallKinds(t *testing.T) {
 	cost, kind, err := PriceCall(`{}`, "m", 1000, 2000)
 	if err != nil || cost != 0 || kind != PricingUnpriced {
@@ -377,6 +395,69 @@ func insertLegacyCall(t *testing.T, e *env, model string, cost int64) {
 	if _, err := e.pool.ExecContext(e.ctx, `INSERT INTO ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens, cost_cents, pricing, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id)
 VALUES ($1,$2,$2,$3,'labeling','openai',$4,10,20,$5,'',0,'','',NULL,'',$6,NULL)`, string(id(t)), at, string(e.admin.UserID), model, cost, string(e.open)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestD08StalledLayaHealthProbeReturnsPromptly(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := make(chan struct{})
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				<-hold
+				_ = c.Close()
+			}(conn)
+		}
+	}()
+	t.Cleanup(func() {
+		close(hold)
+		_ = ln.Close()
+	})
+
+	reg, err := settings.New(settings.NewMemory(), quiet{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	admin := newAdmin(t)
+	set := func(k, v string) {
+		t.Helper()
+		if _, err := reg.Set(ctx, k, v, admin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("ai.openai_api_key", "k")
+	set("ai.primary_provider", "openai")
+	set("ai.primary_fast_model", "fix-fast")
+	set("ai.primary_strong_model", "fix-strong")
+	set("ai.categorizing_model", "review-categorizing-fallback")
+	set("ai.timeout", "30s")
+	set("doctender.laya_url", "http://"+ln.Addr().String())
+
+	started := time.Now()
+	stages, err := (&Router{Settings: reg}).EffectiveStages(ctx)
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("effective stages waited %s for a stalled Laya health probe", elapsed)
+	}
+	var cat StageChoice
+	for _, s := range stages {
+		if s.Task == TaskCategorizing && !s.Check {
+			cat = s
+		}
+	}
+	if cat.Provider != "laya" || cat.Model != "laya" {
+		t.Fatalf("stalled Laya health: %+v, want laya fallback", cat)
 	}
 }
 

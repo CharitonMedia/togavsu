@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -111,6 +112,62 @@ func TestD08LegacyPricingAgreesOnSpendAndCallLog(t *testing.T) {
 	assertLegacyPricingPages(t, d)
 }
 
+func TestD08StalledLayaHealthDoesNotBlockAdminPages(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := make(chan struct{})
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				<-hold
+				_ = c.Close()
+			}(conn)
+		}
+	}()
+	t.Cleanup(func() {
+		close(hold)
+		_ = ln.Close()
+	})
+
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.timeout", map[string]any{"value": "30s"})
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/doctender.laya_url", map[string]any{"value": "http://" + ln.Addr().String()})
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.categorizing_model", map[string]any{"value": "review-categorizing-fallback"})
+
+	started := time.Now()
+	tab := d.admin.must(http.StatusOK, "GET", "/admin?tab=ai", nil).body
+	spend := d.admin.must(http.StatusOK, "GET", "/admin/doc-tender", nil).body
+	elapsed := time.Since(started)
+	if elapsed > 8*time.Second {
+		t.Fatalf("admin pages waited %s for a stalled Laya health probe", elapsed)
+	}
+	if !strings.Contains(tab, "<code>laya</code>") {
+		t.Fatalf("AI tab did not fall back to laya after a stalled health probe:\n%s", tab)
+	}
+	if !strings.Contains(spend, "<code>laya</code>") {
+		t.Fatalf("Doc Tender admin page did not fall back to laya after a stalled health probe:\n%s", spend)
+	}
+}
+
+func TestD08CallLogKeepsFreeAndUnpricedCostLabels(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	insertAICall(t, d, "call-free", 0, "free")
+	insertAICall(t, d, "call-unpriced", 0, "unpriced")
+	tab := d.admin.must(http.StatusOK, "GET", "/admin?tab=ai&task=labeling", nil).body
+	if !callLogRowHas(tab, "call-free", "free") {
+		t.Fatalf("AI call log did not keep the free call labeled free:\n%s", tab)
+	}
+	if !callLogRowHas(tab, "call-unpriced", "unpriced") || callLogRowHas(tab, "call-unpriced", "free") {
+		t.Fatalf("AI call log did not keep the unpriced call labeled unpriced:\n%s", tab)
+	}
+}
+
 func TestD08AdminPagesShowLoadedLayaModelFromHealth(t *testing.T) {
 	const loaded = "laya/doc-categories-v4"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -148,13 +205,18 @@ func TestD08AdminPagesShowLoadedLayaModelFromHealth(t *testing.T) {
 
 func insertLegacyAICall(t *testing.T, d *docs, model string, cost int64) {
 	t.Helper()
+	insertAICall(t, d, model, cost, "")
+}
+
+func insertAICall(t *testing.T, d *docs, model string, cost int64, pricing string) {
+	t.Helper()
 	id, err := domain.NewID()
 	if err != nil {
 		t.Fatal(err)
 	}
 	at := time.Now().UnixMicro()
 	if _, err := d.app.Pool.Exec(`INSERT INTO ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens, cost_cents, pricing, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id)
-VALUES ($1,$2,$2,$3,'labeling','openai',$4,10,20,$5,'',0,'','',NULL,'',NULL,NULL)`, string(id), at, d.adminID, model, cost); err != nil {
+VALUES ($1,$2,$2,$3,'labeling','openai',$4,10,20,$5,$6,0,'','',NULL,'',NULL,NULL)`, string(id), at, d.adminID, model, cost, pricing); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -164,6 +226,9 @@ func assertLegacyPricingPages(t *testing.T, d *docs) {
 	tab := d.admin.must(http.StatusOK, "GET", "/admin?tab=ai&task=labeling", nil).body
 	if !callLogRowHas(tab, "legacy-priced", "priced") {
 		t.Fatalf("AI call log did not mark the legacy 7-cent row priced:\n%s", tab)
+	}
+	if !callLogRowHas(tab, "legacy-priced", "7 cents") || callLogRowHas(tab, "legacy-priced", "70000") {
+		t.Fatalf("AI call log did not label the legacy 7-cent cost in cents:\n%s", tab)
 	}
 	if !callLogRowHas(tab, "legacy-zero", "unpriced") || callLogRowHas(tab, "legacy-zero", "free") {
 		t.Fatalf("AI call log did not keep the legacy zero-cost row unpriced:\n%s", tab)

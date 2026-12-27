@@ -3,6 +3,7 @@ package doctender
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -78,6 +79,27 @@ func ResolveCallPricing(storedPricing string, costCents int64) string {
 		return storedPricing
 	}
 	return LegacyCallPricing(costCents)
+}
+
+// microUSDPerCent converts the API's cost_micro_usd to cents: a dollar is a million
+// micro-dollars and a hundred cents. Not a setting.
+const microUSDPerCent = drawingSizeUnit * drawingSizeUnit
+
+// CallCostLabel is the HTML call-log cost cell. Priced amounts are labeled in cents
+// so they reconcile with the Doc Tender spend page's Cost (cents) column.
+func CallCostLabel(kind string, costMicroUSD int64) string {
+	switch kind {
+	case PricingPriced:
+		cents := costMicroUSD / int64(microUSDPerCent)
+		if cents == int64(one) {
+			return "1 cent"
+		}
+		return fmt.Sprintf("%d cents", cents)
+	case PricingFree:
+		return PricingFree
+	default:
+		return PricingUnpriced
+	}
 }
 
 // prices reads the price table. A registry without the setting (a test's) reads empty.
