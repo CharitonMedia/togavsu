@@ -730,7 +730,7 @@
   },
   {
     "id": "AC-005",
-    "requirement": "A trust withdrawal that takes a client below zero posts, raises a flag, and sends email to the admins and the responsible attorney.",
+    "requirement": "A trust withdrawal that would take a client below zero is refused. A restored below-zero balance raises a flag and sends email to the admins and the responsible attorney.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -765,18 +765,18 @@
       "integrate-documents",
       "integrate-extensions"
     ],
-    "note": "A below-zero withdrawal posts. It raises a flag and emails every admin and the responsible attorney. It does not block the post.",
+    "note": "A live withdrawal that would take a matter below zero is refused. A restored below-zero balance raises a flag and emails every admin and the responsible attorney.",
     "legacy_failures": [],
     "positive": [
       {
         "phase": 3,
         "kind": "integration",
-        "title": "Below-zero withdrawal posts, flags, and emails",
+        "title": "Overdraft withdrawal is refused; a restored below-zero balance flags and emails",
         "arrange": "Synthetic client balance 100 cents. Withdrawal 250 cents. Two admins and one responsible attorney.",
-        "action": "Post the withdrawal through the service, the UI, and /api/v1.",
+        "action": "Post the withdrawal through the service, the UI, and /api/v1. Then restore a below-zero ledger row.",
         "expect": [
-          "The ledger has the withdrawal.",
-          "A trust flag is open.",
+          "The live withdrawal is refused and the ledger is unchanged.",
+          "After the restore, a trust flag is open.",
           "Email goes to both admins and the responsible attorney."
         ],
         "evidence": [
@@ -794,11 +794,11 @@
       {
         "phase": 3,
         "kind": "integration",
-        "title": "Blocked below-zero withdrawal",
+        "title": "Overdraft withdrawal posts",
         "arrange": "Same balances.",
-        "action": "Post a withdrawal the service rejects as negative.",
+        "action": "Post a withdrawal one cent over the available balance.",
         "expect": [
-          "A rejection fails the criterion. The entry has to post."
+          "A posted overdraft fails the criterion. The entry has to be refused."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -815,7 +815,7 @@
         "kind": "integration",
         "title": "Email misses an admin or the attorney",
         "arrange": "Two admins and one responsible attorney.",
-        "action": "Inspect the recipients after the post.",
+        "action": "Inspect the recipients after a restored below-zero balance.",
         "expect": [
           "A missing admin or a missing responsible attorney fails the criterion."
         ],
@@ -832,8 +832,8 @@
       {
         "phase": 3,
         "kind": "integration",
-        "title": "No flag after a negative balance",
-        "arrange": "Withdrawal that crosses zero.",
+        "title": "No flag after a restored negative balance",
+        "arrange": "Restored withdrawal that crosses zero.",
         "action": "Read trust flags.",
         "expect": [
           "No open flag fails the criterion."

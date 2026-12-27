@@ -21,7 +21,7 @@ Out of core scope (modules, interface only): document templates and assembly, di
 - **No end-user restarts:** settings changes, module installs and core updates all apply while the system runs. Core updates apply themselves overnight.
 - **Replaceable domains:** time/invoicing, trust and calendar can each be replaced by a module.
 - **Roles:** admin, attorney, staff, accountant, client.
-- **Trust below zero:** never blocked; always flagged; the flag emails the admin and the responsible attorney.
+- **Trust below zero:** a live debit that would take a matter below zero is refused; a restored below-zero balance is flagged; the flag emails the admin and the responsible attorney.
 - **Marketplace:** modules must be signed. The operator does not review, test or vouch for modules; automated safety scans gate marketplace versions (section 10). The operator can flag a module and can pull it from the marketplace. Firms that already run it keep it; the firm admin decides what to do.
 - **Every feature has an API endpoint agents can use.** The UI calls the same endpoints.
 - **Everything adjustable is on the admin page.** No tunable value lives only in code or in env files (section 8.7).
@@ -249,7 +249,7 @@ Model calls and their cost go to the AI call log (section 8.7).
 ### 8.4 Trust
 
 - Deposits, withdrawals, transfers to operating, refunds and adjustments, each written to the ledger.
-- **Below-zero rule:** any entry that takes a client's balance (per matter or overall) below zero posts normally. It's never blocked; a firm may be making an adjustment on paper offline. The core raises a trust flag, emails the firm's admins and the matter's responsible attorney, and shows the flag on the trust alerts widget until an attorney, staff member or admin resolves it with a note.
+- **Below-zero rule:** a live debit that would take this client's matter balance below zero is refused. Exact available funds post. Restored records can still leave a balance below zero; the core then raises a trust flag, emails the firm's admins and the matter's responsible attorney, and shows the flag on the trust alerts widget until an attorney, staff member or admin resolves it with a note.
 - Replenishment requests trigger at the matter's evergreen minimum and appear on the dashboard.
 - Monthly reconciliation: enter the statement balance; the core shows ledger total, sum of client balances, and the difference, and stores the result.
 - Reports: trust balances by client, client ledger, account ledger, reconciliation history.
@@ -274,7 +274,7 @@ Model calls and their cost go to the AI call log (section 8.7).
 
 Every value in Togavsu that a firm might want to change is set on the admin page (the admin dashboard, at /admin), never hard-coded. The page is organized in tabs, listed in a sidebar under five groups (Firm, Practice, Documents, Look and screens, System). Each setting shows its current value as a labeled field with a one-line explanation; once its value differs from the default, it also shows the default and a Reset to default button (docs/decisions/2026-12-07-admin-settings-layout.md). Labels are a few words in sentence case; the explanation line carries the detail. Every field on a tab lines up in one column at one width, and money fields show a $ sign. Each tab has one Save changes button at the bottom: it saves only the settings whose value changed, checks every changed value first and saves none if any is refused, showing the reason next to that field. Reset to default stays a per-setting action. A change applies on the next request with no restart and goes to the audit log with the old and new values.
 
-**No hard-coded tunables:** every setting is declared once in the core's settings registry (key, type, default, allowed range, tab and help text) and stored in the settings table. Code reads settings only through the registry. Every default named anywhere in this PRD is the value its setting starts with, and the admin can change it. Env files and Docker secrets hold only what the core needs before it can read the database: the database connection, the encryption key, the domain caddy serves and the supervisor's local API secret. The Togavsu release signing key ships in the image and is not a setting, because changing it would switch off the update signature check. Fixed rules are not settings either: the trust ledger is append-only, the audit log is kept forever, a below-zero trust entry always flags, and permissions are checked in the service layer.
+**No hard-coded tunables:** every setting is declared once in the core's settings registry (key, type, default, allowed range, tab and help text) and stored in the settings table. Code reads settings only through the registry. Every default named anywhere in this PRD is the value its setting starts with, and the admin can change it. Env files and Docker secrets hold only what the core needs before it can read the database: the database connection, the encryption key, the domain caddy serves and the supervisor's local API secret. The Togavsu release signing key ships in the image and is not a setting, because changing it would switch off the update signature check. Fixed rules are not settings either: the trust ledger is append-only, the audit log is kept forever, a live debit that would take a matter below zero is refused, a restored below-zero balance always flags, and permissions are checked in the service layer.
 
 Tabs:
 
@@ -810,7 +810,7 @@ The build is done when a tagged release with signed images installs on a clean D
 - Every core feature is reachable through /api/v1 and through /mcp, and the OpenAPI spec validates.
 - Every signed-in staff, attorney and admin user sees every matter on every surface: list, search, widget, report and API; a client user sees only their own matters' shared items.
 - An accountant can read billing and trust and can't write anything.
-- A trust withdrawal that takes a client below zero posts, raises a flag, and sends email to the admins and the responsible attorney.
+- A trust withdrawal that would take a client below zero is refused. A restored below-zero balance raises a flag and sends email to the admins and the responsible attorney.
 - Trust ledger entries can't be edited or deleted through any path; reversals work.
 - Reconciliation shows a zero difference on seeded data and the right difference when the statement balance is off.
 - Invoices draft from unbilled time, approve, send by system mail, accept payment, and void back to unbilled.
