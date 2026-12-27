@@ -205,6 +205,8 @@ type sheet struct {
 	Rows [][]string
 	// DeclaredRows and DeclaredCols are the file's own counts, read independently.
 	DeclaredRows, DeclaredCols int
+	// CurrencyLimit lists distinct number display limits in a stable order.
+	CurrencyLimit string
 }
 
 func (s *Service) sheetUnits(w *work) ([]unitSpec, *precheck, error) {
@@ -245,9 +247,18 @@ func (s *Service) sheetUnits(w *work) ([]unitSpec, *precheck, error) {
 			// A sheet that reads always passes; the row and column counts are only a note.
 			table := markdownTable(sh.Rows)
 			gotRows, gotCols := tableShape(table)
+			text := "## " + sh.Name + "\n\n" + table
+			result := fmt.Sprintf("rows %d/%d columns %d/%d", gotRows, sh.DeclaredRows, gotCols, sh.DeclaredCols)
+			result = withConversionLimit(result, sheetOriginalText(sh.Rows), text)
+			if sh.CurrencyLimit != "" {
+				if result != "" {
+					result += "; "
+				}
+				result += sh.CurrencyLimit
+			}
 			return unitWork{
-				Text: "## " + sh.Name + "\n\n" + table, Method: "sheet_table", CheckMethod: "row_column_counts",
-				CheckResult: fmt.Sprintf("rows %d/%d columns %d/%d", gotRows, sh.DeclaredRows, gotCols, sh.DeclaredCols), Passed: true,
+				Text: text, Method: "sheet_table", CheckMethod: "row_column_counts",
+				CheckResult: result, Passed: true,
 			}, nil
 		}})
 	}
@@ -317,6 +328,7 @@ func readXLSX(data []byte) ([]sheet, error) {
 		defer f.Close()
 		return readCapped(f)
 	}
+	formats := readXLSXFormats(zr)
 	var shared []string
 	if raw, err := read("xl/sharedStrings.xml"); err == nil {
 		var sst struct {
@@ -385,6 +397,7 @@ func readXLSX(data []byte) ([]sheet, error) {
 				Cells []struct {
 					Ref    string `xml:"r,attr"`
 					Type   string `xml:"t,attr"`
+					Style  string `xml:"s,attr"`
 					V      string `xml:"v"`
 					Inline string `xml:"is>t"`
 				} `xml:"c"`
@@ -394,6 +407,7 @@ func readXLSX(data []byte) ([]sheet, error) {
 			return nil, err
 		}
 		cur := sheet{Name: sh.Name}
+		var unappliedCurrency, storedNumbers bool
 		if cur.DeclaredRows, cur.DeclaredCols, err = sheetExtent(raw, ws.Dim.Ref); err != nil {
 			return nil, err
 		}
@@ -439,6 +453,17 @@ func readXLSX(data []byte) ([]sheet, error) {
 					}
 				case "inlineStr":
 					v = c.Inline
+				default:
+					if (c.Type == "" || c.Type == "n") && sheetNumericValue(c.V) {
+						code := formats.code(c.Style)
+						v = formatSheetNumber(c.V, code)
+						if sheetNumberFormatUnresolved(formats, c.Style) {
+							storedNumbers = true
+						} else if sheetNumericValue(v) && sheetFormatHasCurrency(code) {
+							// An expanded exponent can still be a bare number.
+							unappliedCurrency = true
+						}
+					}
 				}
 				if col < len(row) {
 					row[col] = v
@@ -456,6 +481,14 @@ func readXLSX(data []byte) ([]sheet, error) {
 		if grid(len(cur.Rows), widest) > budget {
 			return nil, fmt.Errorf("%w: sheet %q is %d rows by %d columns", errDecodeLimit, sh.Name, len(cur.Rows), widest)
 		}
+		var limits []string
+		if unappliedCurrency {
+			limits = append(limits, "conversion limit: currency formatting was stored with the workbook but not applied")
+		}
+		if storedNumbers {
+			limits = append(limits, storedNumberLimit)
+		}
+		cur.CurrencyLimit = strings.Join(limits, "; ")
 		out = append(out, cur)
 	}
 	return out, nil
@@ -614,12 +647,14 @@ func (s *Service) wordUnits(w *work) ([]unitSpec, *precheck, error) {
 			return unitWork{Method: "wordcraft-cli"}, err
 		}
 		// A conversion that succeeds passes. The word and page counts are kept as a
-		// note on the unit; they never pass or fail it.
+		// note on the unit; they never pass or fail it. The original bytes stay as
+		// stored; conversion limits are reported beside the extracted text.
 		gotWords := len(strings.Fields(stripMarkdown(md)))
 		result := fmt.Sprintf("converted: words %d (converter says %d) pages %d", gotWords, words, pages)
 		if ownWords, ownPages, known := documentCounts(ext, w.data); known {
 			result += fmt.Sprintf("; the document says %d words, %d pages", ownWords, ownPages)
 		}
+		result = withConversionLimit(result, officeVisibleText(w.data), md)
 		return unitWork{Text: md, Method: "wordcraft-cli", CheckMethod: "converted", CheckResult: result, Passed: true}, nil
 	}}}, nil, nil
 }
