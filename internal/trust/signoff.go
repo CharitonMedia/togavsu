@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -128,8 +129,15 @@ func scanSignoff(sc scanner) (signoffRow, error) {
 	return r, err
 }
 
+// signoffReads counts completed trust_reconciliation_signoffs queries. History
+// tests use it to keep one request on a single snapshot read.
+var signoffReads atomic.Uint64
+
+func noteSignoffRead() { signoffReads.Add(uint64(len("x"))) }
+
 // signoffRows reads an account's sign-off and reopen rows, oldest first.
 func (s *Service) signoffRows(ctx context.Context, account domain.ID) ([]signoffRow, error) {
+	noteSignoffRead()
 	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+signoffCols+` FROM trust_reconciliation_signoffs WHERE trust_account_id = $1 ORDER BY created_at, id`, string(account))
 	if err != nil {
 		return nil, err
@@ -726,6 +734,7 @@ func (s *Service) AccountSignoffs(ctx context.Context, who domain.Principal, acc
 // signoffByRecon maps each signed reconciliation id to its sign-off row, for history
 // lists. It reads no access; the caller has filtered the reconciliations.
 func (s *Service) signoffByRecon(ctx context.Context) (map[domain.ID]signoffRow, map[domain.ID]bool, error) {
+	noteSignoffRead()
 	rows, err := s.q(ctx).QueryContext(ctx, `SELECT `+signoffCols+` FROM trust_reconciliation_signoffs ORDER BY created_at, id`)
 	if err != nil {
 		return nil, nil, err
@@ -811,11 +820,15 @@ func (s *Service) ReportCSV(ctx context.Context, who domain.Principal, id domain
 // signoffLabels says, for each reconciliation, whether it is signed, which version, and
 // whether that version was reopened. The history screen and its CSV show the same words.
 func (s *Service) signoffLabels(ctx context.Context, recons []Reconciliation) (map[domain.ID]string, error) {
-	out := map[domain.ID]string{}
 	signed, reopened, err := s.signoffByRecon(ctx)
 	if err != nil {
 		return nil, err
 	}
+	return signoffLabelsFrom(recons, signed, reopened), nil
+}
+
+func signoffLabelsFrom(recons []Reconciliation, signed map[domain.ID]signoffRow, reopened map[domain.ID]bool) map[domain.ID]string {
+	out := map[domain.ID]string{}
 	for _, rec := range recons {
 		row, ok := signed[rec.ID]
 		switch {
@@ -824,8 +837,8 @@ func (s *Service) signoffLabels(ctx context.Context, recons []Reconciliation) (m
 		case ok:
 			out[rec.ID] = fmt.Sprintf("Signed, version %d", row.Version)
 		default:
-			out[rec.ID] = "Not signed"
+			out[rec.ID] = "Draft"
 		}
 	}
-	return out, nil
+	return out
 }

@@ -103,11 +103,21 @@ class TrustLedger:
 
 
 def withdraw_below_zero(ledger: TrustLedger, balance_cents: int, amount_cents: int, admins: list[str], attorney: str) -> dict:
-    """Post the withdrawal even when the client balance goes negative."""
+    """Refuse a withdrawal that would take the client balance below zero."""
     if amount_cents <= 0:
         raise ValueError("withdrawal amount must be positive cents")
     if not admins or not attorney:
         raise ValueError("admins and the responsible attorney are required")
+    new_balance = balance_cents - amount_cents
+    if new_balance < 0:
+        return {
+            "posted": False,
+            "blocked": True,
+            "entry_id": None,
+            "balance_cents": balance_cents,
+            "flag": False,
+            "emails": [],
+        }
     entry = ledger.post({
         "type": "withdrawal",
         "client": "example",
@@ -116,18 +126,13 @@ def withdraw_below_zero(ledger: TrustLedger, balance_cents: int, amount_cents: i
         "user": attorney,
         "description": "synthetic withdrawal",
     })
-    new_balance = balance_cents - amount_cents
-    flagged = new_balance < 0
-    # Flag mail goes out only when the resulting balance is below zero.
-    # Zero and any positive balance post with no flag-email recipients.
-    emails = list(admins) + [attorney] if flagged else []
     return {
         "posted": True,
         "blocked": False,
         "entry_id": entry["id"],
         "balance_cents": new_balance,
-        "flag": flagged,
-        "emails": emails,
+        "flag": False,
+        "emails": [],
     }
 
 

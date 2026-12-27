@@ -135,23 +135,33 @@ type calendarData struct {
 
 func (h *Handler) pageRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /calendar/static/calendar.js", h.static("calendar.js", "text/javascript; charset=utf-8"))
-	m.HandleFunc("GET /calendar", h.calendarPage)
+	m.HandleFunc("GET /calendar", h.staffPage(h.calendarPage))
 	m.HandleFunc("POST /calendar/events", h.createEventPost)
-	m.HandleFunc("GET /calendar/events/{id}", h.eventPage)
+	m.HandleFunc("GET /calendar/events/{id}", h.staffPage(h.eventPage))
 	m.HandleFunc("POST /calendar/events/{id}/edit", h.editEventPost)
 	m.HandleFunc("POST /calendar/events/{id}/delete", h.deleteEventPost)
-	m.HandleFunc("GET /calendar/deadlines", h.deadlinesPage)
+	m.HandleFunc("GET /calendar/deadlines", h.staffPage(h.deadlinesPage))
 	m.HandleFunc("POST /calendar/deadlines", h.createDeadlinePost)
-	m.HandleFunc("GET /calendar/deadlines/{id}", h.deadlinePage)
+	m.HandleFunc("GET /calendar/deadlines/{id}", h.staffPage(h.deadlinePage))
 	m.HandleFunc("POST /calendar/deadlines/{id}/edit", h.editDeadlinePost)
 	m.HandleFunc("POST /calendar/deadlines/{id}/status", h.deadlineStatusPost)
 	m.HandleFunc("POST /calendar/deadlines/{id}/delete", h.deleteDeadlinePost)
-	m.HandleFunc("GET /calendar/available-dates", h.availablePage)
+	m.HandleFunc("GET /calendar/available-dates", h.staffPage(h.availablePage))
 	m.HandleFunc("POST /calendar/available-dates", h.availablePost)
 	m.HandleFunc("POST /calendar/available-dates/download", h.availableDownload)
-	m.HandleFunc("GET /calendar/feeds", h.feedsPage)
+	m.HandleFunc("GET /calendar/feeds", h.staffPage(h.feedsPage))
 	m.HandleFunc("POST /calendar/feeds", h.createFeedPost)
 	m.HandleFunc("POST /calendar/feeds/{id}/revoke", h.revokeFeedPost)
+}
+
+func (h *Handler) staffPage(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if p, err := h.principal(r); err == nil && practice.ClientOnly(p) {
+			http.NotFound(w, r)
+			return
+		}
+		next(w, r)
+	}
 }
 
 func (h *Handler) static(name, ctype string) http.HandlerFunc {

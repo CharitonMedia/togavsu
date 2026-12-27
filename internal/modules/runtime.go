@@ -191,7 +191,7 @@ type Supervisor struct {
 	Secret string
 	HTTP   *http.Client
 	// ModuleURL formats the in-stack address of a module from its id and port, for
-	// example "http://togavsu-mod-%s:%d"; the platform's Compose network names it.
+	// example "http://togavsu-mod-%s:%d"; the stack network alias names it.
 	ModuleURL string
 	Ports     func(module string) int
 }
@@ -247,6 +247,8 @@ func (s *Supervisor) call(ctx context.Context, method, path string, body, out an
 			switch code.Error {
 			case "operation_in_progress":
 				err = fmt.Errorf("%w: %w", ErrSupervisorBusy, err)
+			case "module_volume_mismatch":
+				err = fmt.Errorf("%w: %w", ErrModuleVolumeMismatch, err)
 			case "backup_lacks_module_data":
 				err = fmt.Errorf("%w: %w", ErrBackupLacksModuleData, err)
 			case "backup_unreadable":
@@ -358,6 +360,11 @@ var errSupervisorNotFound = errors.New("not found")
 // backup or restore holds the modules, so installs, updates, starts, stops and
 // removals wait.
 var ErrSupervisorBusy = errors.New("a backup or restore is running")
+
+// ErrModuleVolumeMismatch marks a supervisor answer of 409 module_volume_mismatch:
+// an owned module container still mounts a data volume this installation would
+// replace. Retrying will not settle it; the recovery message names the prefix.
+var ErrModuleVolumeMismatch = errors.New("module data volume does not match this installation")
 
 // ErrSupervisorTooOld is a call to a route the running supervisor doesn't have yet:
 // the core was updated and the supervisor wasn't.

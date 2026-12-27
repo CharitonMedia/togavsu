@@ -570,23 +570,16 @@ func TestApplyTrustAndReverse(t *testing.T) {
 	}
 	wantCode(t, mustErr2(f.svc.ApplyTrust(f.ctx, f.accountant, inv.ID, client, f.account, 100_00)), domain.CodeForbidden)
 	wantCode(t, mustErr2(f.svc.ApplyTrust(f.ctx, f.attorney, inv.ID, client, f.account, 600_00)), domain.CodeValidation)
-	// Below zero is never blocked: the trust service posts and flags.
-	pay, _, err := f.svc.ApplyTrust(f.ctx, f.attorney, inv.ID, client, f.account, 300_00)
+	wantCode(t, mustErr2(f.svc.ApplyTrust(f.ctx, f.attorney, inv.ID, client, f.account, 200_01)), domain.CodeConflict)
+	pay, _, err := f.svc.ApplyTrust(f.ctx, f.attorney, inv.ID, client, f.account, 200_00)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.trust.balance(f.ctx, m.ID, client) != -100_00 {
+	if f.trust.balance(f.ctx, m.ID, client) != 0 {
 		t.Fatal("transfer amount")
 	}
-	flagged := false
-	for _, e := range f.trust.entries(f.ctx) {
-		flagged = flagged || e.Flagged
-	}
-	if !flagged {
-		t.Fatal("below-zero transfer should be flagged by trust")
-	}
 	after, _ := f.svc.invoice(f.ctx, inv.ID)
-	if after.BalanceDueCents != 200_00 || after.AmountPaidCents != 300_00 {
+	if after.BalanceDueCents != 300_00 || after.AmountPaidCents != 200_00 {
 		t.Fatalf("invoice: %+v", after.Invoice)
 	}
 	if _, err := f.svc.ReversePayment(f.ctx, f.attorney, pay.ID, "applied to the wrong invoice"); err != nil {

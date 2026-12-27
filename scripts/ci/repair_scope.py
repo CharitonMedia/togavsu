@@ -49,9 +49,11 @@ _SQL_OR_GO = re.compile(
     rb"(?i)(?:\b(?:where|select|insert|update|delete|from|join|and|or|into|values|set)\b"
     rb"|:=|==|!=|<=|>=|\{|\}|\b(?:func|if|return|package|import)\b)"
 )
-_HTML_ATTR_CONTINUATION = re.compile(
-    rb"""(?i)^[ \t]*(?:[A-Za-z_:][\w:.-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?[ \t]*)+/?>?[ \t]*$"""
-)
+# Match a single attribute at a time. Never retry a shorter prefix of a
+# name as another attribute when a later character is not markup.
+_ATTR_NAME = re.compile(rb"[A-Za-z_:][\w:.-]*")
+_ATTR_VALUE = re.compile(rb"""(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)""")
+_SPACE = re.compile(rb"[ \t]*")
 
 
 def _diff_new_path(header):
@@ -64,9 +66,28 @@ def _diff_new_path(header):
 
 
 def _html_attr_continuation(payload):
-    return bool(payload) and b"<" not in payload and not _SQL_OR_GO.search(payload) and bool(
-        _HTML_ATTR_CONTINUATION.match(payload)
-    )
+    if b"<" in payload or _SQL_OR_GO.search(payload):
+        return False
+    pos = _SPACE.match(payload).end()
+    while True:
+        name = _ATTR_NAME.match(payload, pos)
+        if not name:
+            return False
+        end = name.end()
+        pos = _SPACE.match(payload, end).end()
+        if payload.startswith(b"=", pos):
+            pos = _SPACE.match(payload, pos + 1).end()
+            value = _ATTR_VALUE.match(payload, pos)
+            if not value:
+                return False
+            end = value.end()
+            pos = _SPACE.match(payload, end).end()
+        if pos == len(payload):
+            return True
+        if payload[pos] in b"/>":
+            return payload[pos:].rstrip(b" \t") in (b">", b"/>")
+        if pos == end:  # Adjacent tokens without whitespace are ambiguous.
+            return False
 
 
 def _strip_html_role_attrs(patch):
@@ -83,6 +104,11 @@ def _strip_html_role_attrs(patch):
             continue
         if raw.startswith(b"+++ "):
             html_file = bool(_HTML_TEMPLATE_FILE.search(_diff_new_path(raw)))
+            stripped.append(line)
+            continue
+        # Preserve every line for POLICY. Only markup with a literal ARIA
+        # attribute needs the HTML pass, including when the role is mixed case.
+        if not _ARIA_ROLE_ATTR.search(line):
             stripped.append(line)
             continue
         tagged = _HTML_OPEN_TAG.sub(strip_tag, line)

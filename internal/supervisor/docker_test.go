@@ -477,6 +477,7 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 		}
 		text := string(out)
 		for _, want := range []string{
+			"TOGAVSU_PROJECT: " + project,
 			"TOGAVSU_DOCKER_NETWORK: " + project + "_default",
 			"TOGAVSU_MODULE_NETWORK: " + project + "_modules",
 			"TOGAVSU_CATEGORY_MODEL_NETWORK: " + project + "_decision_private",
@@ -497,6 +498,8 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 			switch k {
 			case "SUPERVISOR_TOKEN":
 				return "token"
+			case "TOGAVSU_PROJECT":
+				return project
 			case "TOGAVSU_MODULE_NETWORK":
 				return project + "_modules"
 			case "TOGAVSU_CATEGORY_MODEL_NETWORK":
@@ -514,7 +517,7 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.ModuleNetwork != project+"_modules" || cfg.CategoryModelNetwork != project+"_decision_private" || cfg.DockerNetwork != project+"_default" || cfg.AppSecretsVolume != project+"_appsecrets" {
+		if cfg.Project != project || cfg.ModuleNetwork != project+"_modules" || cfg.CategoryModelNetwork != project+"_decision_private" || cfg.DockerNetwork != project+"_default" || cfg.AppSecretsVolume != project+"_appsecrets" {
 			t.Fatalf("config %+v", cfg)
 		}
 		if got := CoreBinds(CoreVolumes{AppSecrets: cfg.AppSecretsVolume, Data: cfg.CoreDataVolume, MailOutbox: project + "_mail_outbox"}); len(got) != 4 || got[0] != project+"_appsecrets:/appsecrets:ro" ||
@@ -628,6 +631,10 @@ func TestBackupSettlementRejectsUnrecordedState(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			var rt *DockerRuntime
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1.44/containers/") && strings.HasSuffix(r.URL.Path, "/json") && r.URL.Path != "/v1.44/containers/json" {
+					http.NotFound(w, r)
+					return
+				}
 				if r.Method != http.MethodGet || r.URL.Path != "/v1.44/containers/json" {
 					t.Errorf("unexpected mutating request: %s %s", r.Method, r.URL.Path)
 					http.Error(w, "unexpected", 500)

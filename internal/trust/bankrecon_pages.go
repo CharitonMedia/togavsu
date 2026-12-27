@@ -89,12 +89,15 @@ type suggestionRow struct {
 	Entries []ReconEntry
 }
 
-// entryPrefill fills the ledger's new-entry form from a bank line (Create ledger entry).
+// entryPrefill fills the ledger's new-entry form from a bank line (Create ledger entry)
+// or from a refused post so the typed draft stays on the page.
 type entryPrefill struct {
 	On                                     bool
 	TrustAccountID                         domain.ID
+	MatterID                               domain.ID
 	EntryType, Amount, Method, Description string
 	CheckNumber, EffectiveOn, BankLineID   string
+	IdempotencyKey, AdjustmentDirection    string
 }
 
 func (h *Handler) bankPageRoutes(mux *http.ServeMux) {

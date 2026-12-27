@@ -453,6 +453,7 @@ jobs:
           echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
       - name: Run this shard
         env:
+          TOGAVSU_PR_RECURSIVE: ${{ needs.scope.outputs.recursive }}
           TOGAVSU_GO_ONLY: ${{ needs.scope.outputs.go_only }}
         run: sh scripts/ci/test-core.sh ${{ needs.scope.outputs.full == 'true' && 'go' || needs.scope.outputs.go == 'true' && 'affected' || 'only' }} ${{ matrix.shard }} ${{ matrix.total }}
       - name: Clean up this job's leftovers

@@ -46,6 +46,10 @@ func (s *Service) QuickCreates(ctx context.Context, p domain.Principal) []dashbo
 	return out
 }
 func (h *Handler) quickPage(w http.ResponseWriter, r *http.Request, c Caller) {
+	if ClientOnly(c.Principal) {
+		writeErr(w, domain.NotFound("page"))
+		return
+	}
 	in, err := h.Svc.Installed(r.Context(), r.PathValue("module_id"))
 	if err != nil || !in.Enabled {
 		writeErr(w, domain.NotFound("module"))

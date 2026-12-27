@@ -25,6 +25,7 @@ required = [
     "FIELD_KEY_FILE",
     "deploy/core.Dockerfile",
     "togavsu.role: core",
+    "TOGAVSU_PROJECT: ${COMPOSE_PROJECT_NAME:-togavsu}",
     "TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules",
     "TOGAVSU_CATEGORY_MODEL_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_decision_private",
     "networks:\n  modules:\n    internal: true",
