@@ -26,7 +26,6 @@ func (a *App) refuseClientStaffScreen(w http.ResponseWriter, r *http.Request) bo
 	if !clientStaffScreenPath(r.URL.Path) {
 		return false
 	}
-	r = memoCaller(r)
 	c, err := a.caller(r)
 	if err != nil || !modules.ClientOnly(c.Principal) {
 		return false

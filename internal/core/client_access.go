@@ -51,7 +51,6 @@ func (a *App) holdPasswordChange(w http.ResponseWriter, r *http.Request) bool {
 		(r.Method == http.MethodGet && passivePath(path)) {
 		return false
 	}
-	r = memoCaller(r)
 	c, err := a.caller(r)
 	if err != nil || !c.Principal.MustChangePassword || !modules.ClientOnly(c.Principal) {
 		return false
