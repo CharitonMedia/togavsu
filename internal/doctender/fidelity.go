@@ -5,6 +5,8 @@ import (
 	"encoding/xml"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // conversionLimitNote compares original visible text with extracted text and names
@@ -139,19 +141,45 @@ func sheetNumericValue(raw string) bool {
 
 func currencyDisplayAmounts(s string) []string {
 	var out []string
-	for i := zero; i < len(s); i++ {
-		if s[i] != '$' {
+	for i := zero; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == '$' {
+			j := i + size
+			if j >= len(s) || s[j] < '0' || s[j] > '9' {
+				i += size
+				continue
+			}
+			for j < len(s) && ((s[j] >= '0' && s[j] <= '9') || s[j] == ',' || s[j] == '.') {
+				j++
+			}
+			start := i
+			for start > zero {
+				prev, prevSize := utf8.DecodeLastRuneInString(s[:start])
+				if prev == utf8.RuneError && prevSize == one {
+					break
+				}
+				if unicode.IsLetter(prev) {
+					start -= prevSize
+					continue
+				}
+				break
+			}
+			out = append(out, s[start:j])
+			i = j
 			continue
 		}
-		j := i + one
-		if j >= len(s) || s[j] < '0' || s[j] > '9' {
-			continue
+		if isCurrencySymbol(r) {
+			j := i + size
+			if j < len(s) && s[j] >= '0' && s[j] <= '9' {
+				for j < len(s) && ((s[j] >= '0' && s[j] <= '9') || s[j] == ',' || s[j] == '.') {
+					j++
+				}
+				out = append(out, s[i:j])
+				i = j
+				continue
+			}
 		}
-		for j < len(s) && ((s[j] >= '0' && s[j] <= '9') || s[j] == ',' || s[j] == '.') {
-			j++
-		}
-		out = append(out, s[i:j])
-		i = j - one
+		i += size
 	}
 	return out
 }
@@ -181,8 +209,8 @@ const (
 )
 
 func formatSheetNumber(raw, format string) string {
-	visible := excelFormatForCurrency(format)
-	if raw == "" || visible == "" || !strings.Contains(visible, "$") {
+	cur := parseSheetCurrency(format)
+	if raw == "" || !cur.supported {
 		return raw
 	}
 	trimmed := strings.TrimSpace(raw)
@@ -193,14 +221,14 @@ func formatSheetNumber(raw, format string) string {
 	if !ok {
 		return raw
 	}
-	decimals := currencyFormatDecimals(visible)
+	decimals := currencyFormatDecimals(format)
 	if storedFractionalDigits(plain) > decimals {
-		if strings.HasPrefix(strings.TrimSpace(plain), "$") {
+		if strings.HasPrefix(strings.TrimSpace(plain), cur.id) {
 			return plain
 		}
-		return "$" + plain
+		return cur.id + plain
 	}
-	return "$" + formatStoredCurrency(plain, decimals)
+	return cur.id + formatStoredCurrency(plain, decimals)
 }
 
 // expandSheetDecimal rewrites a stored XLSX number, including scientific notation
@@ -413,36 +441,169 @@ func formatStoredCurrency(raw string, decimals int) string {
 	return out
 }
 
-// sheetFormatHasCurrency reports a stored currency format after locale, color and
-// condition brackets are removed. [$-409] is a locale tag, not a dollar sign.
+// sheetFormatHasCurrency reports a stored currency format. Locale-only tags such as
+// [$-409] are not currency. Unsupported currency layouts still count so the reader
+// can keep the stored number and record a conversion limit.
 func sheetFormatHasCurrency(format string) bool {
-	return strings.Contains(excelFormatForCurrency(format), "$")
+	return parseSheetCurrency(format).present
 }
 
-// excelFormatForCurrency drops OOXML bracket tags that are not currency. Locale tags
-// look like [$-409]; currency locale tags look like [$$-409] and stay.
-func excelFormatForCurrency(format string) string {
-	var b strings.Builder
-	for i := zero; i < len(format); {
-		if format[i] != '[' {
-			b.WriteByte(format[i])
-			i++
-			continue
+type sheetCurrency struct {
+	id        string
+	supported bool
+	present   bool
+}
+
+// parseSheetCurrency reads the positive OOXML format section and names the currency
+// identifier when it can be applied as a prefix. Suffix currency, mixed prefix text
+// and more than one currency token stay unsupported.
+func parseSheetCurrency(format string) sheetCurrency {
+	section := positiveFormatSection(format)
+	var ids []string
+	seenPlaceholder := false
+	extraPrefix := false
+	for i := zero; i < len(section); {
+		c := section[i]
+		switch {
+		case c == '"':
+			lit, next, ok := readQuotedLiteral(section, i)
+			if !ok {
+				return sheetCurrency{}
+			}
+			if id, currency := currencyLiteralID(lit); currency {
+				ids = append(ids, id)
+				if seenPlaceholder {
+					return sheetCurrency{present: true}
+				}
+			} else if !seenPlaceholder && strings.TrimSpace(lit) != "" {
+				extraPrefix = true
+			}
+			i = next
+		case c == '[':
+			end := strings.IndexByte(section[i:], ']')
+			if end < zero {
+				i++
+				continue
+			}
+			inner := section[i+one : i+end]
+			if id, currency := bracketCurrencyID(inner); currency {
+				ids = append(ids, id)
+				if seenPlaceholder {
+					return sheetCurrency{present: true}
+				}
+			}
+			i += end + one
+		case c == '\\' && i+one < len(section):
+			r, size := utf8.DecodeRuneInString(section[i+one:])
+			if isCurrencySymbol(r) {
+				ids = append(ids, string(r))
+				if seenPlaceholder {
+					return sheetCurrency{present: true}
+				}
+			} else if !seenPlaceholder && !unicode.IsSpace(r) {
+				extraPrefix = true
+			}
+			i += one + size
+		default:
+			r, size := utf8.DecodeRuneInString(section[i:])
+			if r == '0' || r == '#' || r == '?' {
+				seenPlaceholder = true
+				i += size
+				continue
+			}
+			if isCurrencySymbol(r) {
+				ids = append(ids, string(r))
+				if seenPlaceholder {
+					return sheetCurrency{present: true}
+				}
+				i += size
+				continue
+			}
+			if !seenPlaceholder && r != '.' && r != ',' && r != '_' && r != '*' && r != ' ' && r != '(' && r != ')' && r != '+' && r != '-' {
+				extraPrefix = true
+			}
+			i += size
 		}
-		end := strings.IndexByte(format[i:], ']')
-		if end < zero {
-			b.WriteByte(format[i])
-			i++
-			continue
-		}
-		tag := format[i : i+end+one]
-		inner := tag[one : len(tag)-one]
-		if strings.HasPrefix(inner, "$$") {
-			b.WriteString(tag)
-		}
-		i += end + one
 	}
-	return b.String()
+	if len(ids) == zero {
+		return sheetCurrency{}
+	}
+	if extraPrefix || len(ids) != one || !seenPlaceholder {
+		return sheetCurrency{present: true}
+	}
+	return sheetCurrency{id: ids[zero], supported: true, present: true}
+}
+
+func readQuotedLiteral(section string, start int) (string, int, bool) {
+	if start >= len(section) || section[start] != '"' {
+		return "", start, false
+	}
+	i := start + one
+	var b strings.Builder
+	for i < len(section) {
+		if section[i] == '"' {
+			if i+one < len(section) && section[i+one] == '"' {
+				b.WriteByte('"')
+				i += two
+				continue
+			}
+			return b.String(), i + one, true
+		}
+		b.WriteByte(section[i])
+		i++
+	}
+	return "", start, false
+}
+
+func currencyLiteralID(lit string) (string, bool) {
+	if lit == "" {
+		return "", false
+	}
+	for _, r := range lit {
+		if isCurrencySymbol(r) {
+			return lit, true
+		}
+	}
+	if isCurrencyCodeLiteral(lit) {
+		return lit, true
+	}
+	return "", false
+}
+
+func isCurrencyCodeLiteral(lit string) bool {
+	trimmed := strings.TrimSpace(lit)
+	if utf8.RuneCountInString(trimmed) != three {
+		return false
+	}
+	for _, r := range trimmed {
+		if r < 'A' || r > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+func bracketCurrencyID(inner string) (string, bool) {
+	if !strings.HasPrefix(inner, "$") {
+		return "", false
+	}
+	rest := inner[one:]
+	symbol := rest
+	if i := strings.IndexByte(rest, '-'); i >= zero {
+		symbol = rest[:i]
+	}
+	if symbol == "" {
+		return "", false
+	}
+	return symbol, true
+}
+
+func isCurrencySymbol(r rune) bool {
+	switch r {
+	case '$', '¢', '£', '¤', '¥', '€', '₩', '₪', '₫', '₹', '₽':
+		return true
+	}
+	return unicode.Is(unicode.Sc, r)
 }
 
 func sheetOriginalText(rows [][]string) string {
