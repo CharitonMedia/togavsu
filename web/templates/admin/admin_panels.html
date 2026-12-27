@@ -142,7 +142,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 </details>
 {{if eq .Action "install"}}<form method="post" action="/admin/modules/install-listing" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="listing_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit">Install</button></form>
 {{else if eq .Action "update"}}<form method="post" action="/admin/modules/update" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit">Update to {{.Version}}</button></form>
-{{else if eq .Action "installed"}}<span class="muted">{{if eq .Startup "failed"}}Failed to start{{else if eq .Startup "starting"}}Starting{{else if eq .Startup "running"}}Running{{else}}Installed{{end}}</span>
+{{else if eq .Action "installed"}}<span class="muted">{{if eq .Startup "pending_approval"}}Pending approval{{else if eq .Startup "failed"}}Failed to start{{else if eq .Startup "starting"}}Starting{{else if eq .Startup "running"}}Running{{else if eq .Startup "installed"}}Installed{{else}}{{.Startup}}{{end}}</span>
 {{else if eq .Action "installed_newer"}}<span class="muted">Installed {{.InstalledVersion}}</span>
 {{else if eq .Action "browse"}}<span class="muted">Browse only in the public demo</span>{{end}}
 </article>{{else}}<p class="hint">No marketplace listings to show.</p>{{end}}{{end}}

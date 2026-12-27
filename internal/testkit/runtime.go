@@ -201,13 +201,20 @@ func (f *Runtime) RecoverPrepared(ctx context.Context, d modules.Deployment) err
 func (f *Runtime) Health(_ context.Context, module string) (modules.ModuleHealth, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	version := ""
+	for i := len(f.deployments) - 1; i >= 0; i-- {
+		if f.deployments[i].Module == module {
+			version = f.deployments[i].Version
+			break
+		}
+	}
 	if state := f.HealthFail[module]; state != "" {
-		return modules.ModuleHealth{Module: module, State: state, Error: "container is " + state}, nil
+		return modules.ModuleHealth{Module: module, State: state, Error: "container is " + state, Version: version}, nil
 	}
 	if f.servers[module] != nil {
-		return modules.ModuleHealth{Module: module, State: "running"}, nil
+		return modules.ModuleHealth{Module: module, State: "running", Version: version}, nil
 	}
-	return modules.ModuleHealth{Module: module, State: "missing", Error: "no container"}, nil
+	return modules.ModuleHealth{Module: module, State: "missing", Error: "no container", Version: version}, nil
 }
 
 // Lease implements modules.Leaser: one lease at a time, as the supervisor's lock.

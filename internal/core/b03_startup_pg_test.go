@@ -8,8 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
-	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
 func TestModulesTabShowsStartupFailureAndRetry(t *testing.T) {
@@ -23,9 +22,9 @@ func TestModulesTabShowsStartupFailureAndRetry(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("<html><body><h1>Phone screen</h1></body></html>"))
 	}))
-	installNamedOnTab(t, x, "phone", "Phone")
+	installReleaseOnTab(t, x, "phone")
 	x.approveOnTab("phone")
-	installNamedOnTab(t, x, "client-portal", "Client Portal")
+	installReleaseOnTab(t, x, "client-portal")
 	x.rt.DeployFail = errString("portal container refused to start")
 	notice, problem := approveNamedOnTab(t, x, "client-portal")
 	if problem != "" {
@@ -78,20 +77,89 @@ func TestModulesTabShowsStartupFailureAndRetry(t *testing.T) {
 	}
 }
 
-func installNamedOnTab(t *testing.T, x *ext, id, name string) {
+func TestInstallNoticeAndMarketplaceBadgeStayPendingApproval(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Synthetic startup key", x.priv.Public().(ed25519.PublicKey))
+	notice, problem := x.tabForm(x.admin, "install", nil, releasePackageOnTab(t, x, "phone"))
+	if problem != "" {
+		t.Fatalf("install: %s", problem)
+	}
+	if strings.Contains(strings.ToLower(notice), "is installed") {
+		t.Fatalf("pending install notice claimed installed: %s", notice)
+	}
+	if !strings.Contains(strings.ToLower(notice), "pending") {
+		t.Fatalf("pending install notice: %s", notice)
+	}
+	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	if !strings.Contains(tab.body, `id="startup-phone">pending_approval`) {
+		t.Fatal("installed card did not show pending_approval")
+	}
+}
+
+func TestDuplicateAdminRetryDeploysOnce(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Synthetic startup key", x.priv.Public().(ed25519.PublicKey))
+	installReleaseOnTab(t, x, "phone")
+	x.rt.DeployFail = errString("phone refused to start")
+	if _, problem := approveNamedOnTab(t, x, "phone"); problem != "" {
+		t.Fatalf("approve: %s", problem)
+	}
+	x.rt.DeployFail = nil
+	if _, problem := x.tabForm(x.admin, "retry", mapValues("module_id", "phone"), nil); problem != "" {
+		t.Fatalf("first retry: %s", problem)
+	}
+	if _, problem := x.tabForm(x.admin, "retry", mapValues("module_id", "phone"), nil); problem != "" {
+		t.Fatalf("second retry: %s", problem)
+	}
+	n := 0
+	for _, d := range x.rt.Deployments() {
+		if d.Module == "phone" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("duplicate retry deployed %d times, want 1", n)
+	}
+}
+
+func installReleaseOnTab(t *testing.T, x *ext, id string) {
 	t.Helper()
-	raw, err := matterclock.Build(x.priv, func(f map[string][]byte) {
-		man := string(f[modules.ManifestFile])
-		man = strings.ReplaceAll(man, "matter-clock", id)
-		man = strings.Replace(man, "name: Matter Clock", "name: "+name, 1)
-		f[modules.ManifestFile] = []byte(man)
-	})
+	if _, problem := x.tabForm(x.admin, "install", nil, releasePackageOnTab(t, x, id)); problem != "" {
+		t.Fatalf("install %s: %s", id, problem)
+	}
+}
+
+func releasePackageOnTab(t *testing.T, x *ext, id string) []byte {
+	t.Helper()
+	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, problem := x.tabForm(x.admin, "install", nil, raw); problem != "" {
-		t.Fatalf("install %s: %s", id, problem)
+	var root string
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "scripts", "release", "lib-release.sh")); err == nil {
+			root = dir
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("repository root not found")
+		}
+		dir = parent
 	}
+	files, err := modulekit.ReadDir(filepath.Join(root, "scripts", "ci", "testdata", "release-modules", id, "package"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := modulekit.Archive(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := modulekit.SignFile(x.priv, pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 func approveNamedOnTab(t *testing.T, x *ext, module string) (string, string) {

@@ -1234,7 +1234,7 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 // live registrations: no core restart (PRD 9.3).
 func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m Manifest) error {
 	s.setInstalledID(r.ID, true)
-	_ = s.markStartup(ctx, &r, StartupStarting, "")
+	_ = s.markStartup(ctx, &r, StartupStarting, keepNonRuntime(r.LastError))
 	var errs []string
 	if err := s.SyncPublicPages(ctx, r.ID, m.PublicPages); err != nil {
 		errs = append(errs, "public_pages: "+err.Error())
@@ -1291,15 +1291,46 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 			}
 		}
 	}
-	if len(errs) == 0 {
-		if err := s.confirmRunning(ctx, &r); err != nil {
-			return s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
+	persistCtx, cancel := finishContext(ctx)
+	defer cancel()
+	kept := keepNonRuntime(joinAlerts(r.LastError, strings.Join(errs, "; ")))
+	runtimeFailed := false
+	for _, err := range errs {
+		if runtimeAlertPart(err) || strings.HasPrefix(err, "container:") {
+			runtimeFailed = true
+			break
+		}
+	}
+	if !runtimeFailed && s.d.Runtime != nil {
+		r.LastError = joinAlerts(kept, strings.Join(errs, "; "))
+		if err := s.confirmRunning(persistCtx, &r); err != nil {
+			return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
+		}
+		if kept != "" || len(errs) > 0 {
+			r.LastError = joinAlerts(kept, strings.Join(filterNonRuntime(errs), "; "))
+			r.StartupState = StartupRunning
+			return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
 		}
 		return nil
 	}
-	r.LastError = strings.Join(errs, "; ")
+	if !runtimeFailed && s.d.Runtime == nil {
+		r.LastError = joinAlerts(kept, strings.Join(filterNonRuntime(errs), "; "))
+		r.StartupState = StartupRunning
+		return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
+	}
+	r.LastError = joinAlerts(kept, strings.Join(errs, "; "))
 	r.StartupState = StartupFailed
-	return s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
+	return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
+}
+
+func filterNonRuntime(errs []string) []string {
+	var out []string
+	for _, err := range errs {
+		if !runtimeAlertPart(err) && !strings.HasPrefix(err, "container:") {
+			out = append(out, err)
+		}
+	}
+	return out
 }
 
 // deployWhenFree starts the module's container, waiting while a backup or restore
@@ -1459,6 +1490,9 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 	}
 	if err := s.requireRegistryLogin(ctx, pkg.Manifest); err != nil {
 		return View{}, err
+	}
+	if s.alreadyHealthy(ctx, r) {
+		return s.Get(ctx, p, id)
 	}
 	if !r.Enabled {
 		scopes, err := s.approvedScopes(ctx, id)
@@ -1852,7 +1886,11 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 			return UpdateResult{}, err
 		}
 	}
-	v, err := s.view(ctx, r)
+	r, err = s.row(ctx, r.ID)
+	if err != nil {
+		return UpdateResult{}, err
+	}
+	v, err := s.view(ctx, s.reconcile(ctx, r))
 	return UpdateResult{Module: v, PreviousVersion: prev, Outcome: "updated"}, err
 }
 

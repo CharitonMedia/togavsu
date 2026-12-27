@@ -689,7 +689,7 @@ func (d *DockerRuntime) StartModule(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if h.State != "running" && h.State != "healthy" {
+	if h.State != "running" && h.State != "healthy" && h.State != "starting" {
 		if h.Error != "" {
 			return fmt.Errorf("%w: %s", ErrHealth, h.Error)
 		}
@@ -745,12 +745,16 @@ func (d *DockerRuntime) inspectModuleHealth(ctx context.Context, id string) (Mod
 	if inspected.State.Health != nil {
 		health = strings.ToLower(strings.TrimSpace(inspected.State.Health.Status))
 	}
-	out := ModuleHealth{Module: module, State: state}
+	out := ModuleHealth{Module: module, State: state, Version: inspected.Config.Labels["togavsu.module.version"]}
 	switch {
 	case health == "unhealthy":
 		out.State, out.Error = "unhealthy", "container reported unhealthy"
+	case health == "starting" && state == "running":
+		out.State = "starting"
 	case health == "healthy" && state == "running":
 		out.State = "healthy"
+	case (health == "" || health == "none") && state == "running":
+		out.State = "running"
 	case state == "created":
 		out.State = "starting"
 	case state == "restarting":

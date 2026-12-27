@@ -4,6 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 )
 
@@ -30,6 +35,9 @@ func TestModuleHealthReportsStartingRunningAndFailed(t *testing.T) {
 	if err != nil || (h.State != "running" && h.State != "healthy") {
 		t.Fatalf("started: %+v %v", h, err)
 	}
+	if h.Version != "1.0.0" {
+		t.Fatalf("started version %q, want 1.0.0", h.Version)
+	}
 	c := containerByName(engine, rt.moduleRuntimeName("phone"))
 	c.state = "exited"
 	h, err = rt.ModuleHealth(ctx, "phone")
@@ -38,21 +46,123 @@ func TestModuleHealthReportsStartingRunningAndFailed(t *testing.T) {
 	}
 }
 
-// catalogModuleIDs are the 18 alpha modules named by scripts/release/lib-release.sh.
-var catalogModuleIDs = []string{
-	"documents", "email", "client-portal", "quickbooks", "lawpay-docuseal", "intake",
-	"discovery", "phone", "phone-zoom", "phone-google", "workflows", "matter-wiki",
-	"quick-notes", "todays-docket", "mileage-log", "pdf", "texting", "texting-telnyx",
+func TestModuleHealthReportsDockerHealthStartingAndUnhealthy(t *testing.T) {
+	mux := http.NewServeMux()
+	health := "starting"
+	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("filters"), "togavsu.helper.module=phone") {
+			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"Id": "mod1", "Names": []string{"/togavsu-mod-phone"}, "Image": "phone:1", "State": "running",
+			"Labels":          map[string]string{"togavsu.module": "phone", "togavsu.module.version": "1.0.0", "togavsu.role": "module"},
+			"NetworkSettings": map[string]any{"Networks": map[string]any{"togavsu_modules": map[string]any{}}},
+		}})
+	})
+	mux.HandleFunc("/v1.44/containers/mod1/json", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"State":  map[string]any{"Status": "running", "Health": map[string]any{"Status": health}},
+			"Config": map[string]any{"Labels": map[string]string{"togavsu.module": "phone", "togavsu.module.version": "1.0.0"}},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
+	h, err := rt.ModuleHealth(context.Background(), "phone")
+	if err != nil || h.State != "starting" {
+		t.Fatalf("health starting: %+v %v", h, err)
+	}
+	if h.Version != "1.0.0" {
+		t.Fatalf("version %q", h.Version)
+	}
+	health = "unhealthy"
+	h, err = rt.ModuleHealth(context.Background(), "phone")
+	if err != nil || (h.State != "unhealthy" && h.State != "failed") {
+		t.Fatalf("health unhealthy: %+v %v", h, err)
+	}
+	health = "healthy"
+	h, err = rt.ModuleHealth(context.Background(), "phone")
+	if err != nil || h.State != "healthy" {
+		t.Fatalf("health healthy: %+v %v", h, err)
+	}
+}
+
+func releaseCatalogIDs(t *testing.T) []string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root string
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "scripts", "release", "lib-release.sh")); err == nil {
+			root = dir
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("repository root not found")
+		}
+		dir = parent
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "scripts", "release", "lib-release.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "IDS = '") {
+			want = strings.Fields(strings.TrimSuffix(strings.TrimPrefix(line, "IDS = '"), "'.split()"))
+			break
+		}
+	}
+	if len(want) != 18 {
+		t.Fatalf("lib-release.sh lists %d modules, want 18", len(want))
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "scripts", "ci", "testdata", "release-modules"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		man := filepath.Join(root, "scripts", "ci", "testdata", "release-modules", entry.Name(), "package", "togavsu-module.yaml")
+		body, err := os.ReadFile(man)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := ""
+		for _, line := range strings.Split(string(body), "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "id:") {
+				id = strings.TrimSpace(strings.TrimPrefix(line, "id:"))
+				break
+			}
+		}
+		if id == "" {
+			t.Fatalf("manifest %s has no id", man)
+		}
+		got = append(got, id)
+	}
+	sort.Strings(got)
+	sortedWant := append([]string(nil), want...)
+	sort.Strings(sortedWant)
+	if strings.Join(got, ",") != strings.Join(sortedWant, ",") {
+		t.Fatalf("release manifests %v, lib-release.sh %v", got, want)
+	}
+	return want
 }
 
 func TestEighteenModulesReportIndependentHealth(t *testing.T) {
-	if len(catalogModuleIDs) != 18 {
-		t.Fatalf("module count %d", len(catalogModuleIDs))
-	}
+	ids := releaseCatalogIDs(t)
 	engine := newFakeEngine()
 	rt := projectRuntime(t, engine, "firm-b03")
 	ctx := context.Background()
-	for _, module := range catalogModuleIDs {
+	for _, module := range ids {
 		engine.images["ghcr.io/example/"+module+"@"+testModuleDigest] = true
 		if err := rt.DeployModule(ctx, moduleDep(module, "tok-"+module)); err != nil {
 			t.Fatalf("deploy %s: %v", module, err)

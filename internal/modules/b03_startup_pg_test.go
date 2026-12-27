@@ -1,21 +1,134 @@
 package modules_test
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
-// releaseModuleIDs are the 18 alpha modules named by scripts/release/lib-release.sh.
-var releaseModuleIDs = []string{
-	"documents", "email", "client-portal", "quickbooks", "lawpay-docuseal", "intake",
-	"discovery", "phone", "phone-zoom", "phone-google", "workflows", "matter-wiki",
-	"quick-notes", "todays-docket", "mileage-log", "pdf", "texting", "texting-telnyx",
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "scripts", "release", "lib-release.sh")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("repository root not found")
+		}
+		dir = parent
+	}
+}
+
+func releaseScriptIDs(t *testing.T, root string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(root, "scripts", "release", "lib-release.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "IDS = '") {
+			continue
+		}
+		inner := strings.TrimSuffix(strings.TrimPrefix(line, "IDS = '"), "'.split()")
+		ids := strings.Fields(inner)
+		if len(ids) == 0 {
+			t.Fatal("lib-release.sh IDS is empty")
+		}
+		return ids
+	}
+	t.Fatal("lib-release.sh has no IDS list")
+	return nil
+}
+
+func manifestID(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "id:") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "id:"))
+		}
+	}
+	t.Fatalf("manifest %s has no id", path)
+	return ""
+}
+
+func releaseModuleIDs(t *testing.T) []string {
+	t.Helper()
+	root := repoRoot(t)
+	want := releaseScriptIDs(t, root)
+	entries, err := os.ReadDir(filepath.Join(root, "scripts", "ci", "testdata", "release-modules"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		man := filepath.Join(root, "scripts", "ci", "testdata", "release-modules", entry.Name(), "package", "togavsu-module.yaml")
+		id := manifestID(t, man)
+		if id != entry.Name() {
+			t.Fatalf("manifest id %s does not match directory %s", id, entry.Name())
+		}
+		got = append(got, id)
+	}
+	sort.Strings(got)
+	sortedWant := append([]string(nil), want...)
+	sort.Strings(sortedWant)
+	if strings.Join(got, ",") != strings.Join(sortedWant, ",") {
+		t.Fatalf("release manifests %v, lib-release.sh %v", got, want)
+	}
+	if len(got) != 18 {
+		t.Fatalf("release catalog has %d modules, want 18", len(got))
+	}
+	return want
+}
+
+func (e *env) releasePackage(id string) []byte {
+	e.t.Helper()
+	dir := filepath.Join(repoRoot(e.t), "scripts", "ci", "testdata", "release-modules", id, "package")
+	files, err := modulekit.ReadDir(dir)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	pkg, err := modulekit.Archive(files)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	raw, err := modulekit.SignFile(e.priv, pkg)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return raw
+}
+
+func (e *env) installRelease(id string) {
+	e.t.Helper()
+	r := e.do("POST", "/api/v1/modules", e.releasePackage(id), e.as("admin")...)
+	if r.code != http.StatusAccepted || r.json["status"] != modules.StatusAwaiting || r.json["startup"] != modules.StartupPending {
+		e.t.Fatalf("install %s: %d %s", id, r.code, r.body)
+	}
 }
 
 func withModuleID(f map[string][]byte, id, name string) {
@@ -35,22 +148,16 @@ func (e *env) installNamed(id, name string) {
 }
 
 func TestPGReleaseCatalogHasEighteenModules(t *testing.T) {
-	if len(releaseModuleIDs) != 18 {
-		t.Fatalf("release catalog has %d modules, want 18", len(releaseModuleIDs))
-	}
-	root := filepath.Join("..", "..")
-	script, err := os.ReadFile(filepath.Join(root, "scripts", "release", "lib-release.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range releaseModuleIDs {
-		if !strings.Contains(string(script), id) {
-			t.Fatalf("release catalog script lacks %s", id)
-		}
+	ids := releaseModuleIDs(t)
+	root := repoRoot(t)
+	for _, id := range ids {
 		man := filepath.Join(root, "scripts", "ci", "testdata", "release-modules", id, "package", "togavsu-module.yaml")
 		raw, err := os.ReadFile(man)
 		if err != nil {
 			t.Fatalf("manifest for %s: %v", id, err)
+		}
+		if manifestID(t, man) != id {
+			t.Fatalf("manifest %s does not name id %s", man, id)
 		}
 		if !strings.Contains(string(raw), "id: "+id) {
 			t.Fatalf("manifest %s does not name id %s", man, id)
@@ -62,7 +169,7 @@ func TestPGDelayedPullKeepsStartingAndSavedPermissions(t *testing.T) {
 	e := newEnv(t)
 	hold := make(chan struct{})
 	e.rt.DeployHold = hold
-	e.installNamed("phone", "Phone")
+	e.installRelease("phone")
 	done := make(chan resp, 1)
 	go func() {
 		v, err := e.svc.Get(e.ctx, e.admin, "phone")
@@ -113,8 +220,8 @@ func TestPGDelayedPullKeepsStartingAndSavedPermissions(t *testing.T) {
 
 func TestPGConsecutiveApprovalsKeepEachConfirmation(t *testing.T) {
 	e := newEnv(t)
-	e.installNamed("phone", "Phone")
-	e.installNamed("client-portal", "Client Portal")
+	e.installRelease("phone")
+	e.installRelease("client-portal")
 	phone := e.approveAll("phone")
 	portal := e.approveAll("client-portal")
 	if phone.json["startup"] != modules.StartupRunning || portal.json["startup"] != modules.StartupRunning {
@@ -146,9 +253,9 @@ func TestPGFailedPortalStartAlertsAndRetryMakesOneInstance(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("<html><body><h1>Phone screen</h1></body></html>"))
 	}))
-	e.installNamed("phone", "Phone")
+	e.installRelease("phone")
 	e.approveAll("phone")
-	e.installNamed("client-portal", "Client Portal")
+	e.installRelease("client-portal")
 	e.rt.DeployFail = errString("portal image pull failed")
 	r := e.approveAllAllowFail("client-portal")
 	if r.code != http.StatusOK {
@@ -161,7 +268,7 @@ func TestPGFailedPortalStartAlertsAndRetryMakesOneInstance(t *testing.T) {
 	if v.Status != modules.StatusInstalled || v.Startup != modules.StartupFailed || !strings.Contains(v.LastError, "portal image pull failed") {
 		t.Fatalf("failed portal: %+v", v)
 	}
-	if again := e.do("POST", "/api/v1/modules", e.build(func(f map[string][]byte) { withModuleID(f, "client-portal", "Client Portal") }), e.as("admin")...); again.code != http.StatusConflict {
+	if again := e.do("POST", "/api/v1/modules", e.releasePackage("client-portal"), e.as("admin")...); again.code != http.StatusConflict {
 		t.Fatalf("retry must not install a second copy: %d %s", again.code, again.body)
 	}
 	e.rt.DeployFail = nil
@@ -202,8 +309,9 @@ func TestPGReconnectReconcilesHealthAndClearsStaleAlerts(t *testing.T) {
 
 func TestPGEachReleaseModuleStartsIndependently(t *testing.T) {
 	e := newEnv(t)
-	for _, id := range releaseModuleIDs {
-		e.installNamed(id, id)
+	ids := releaseModuleIDs(t)
+	for _, id := range ids {
+		e.installRelease(id)
 		r := e.approveAll(id)
 		if r.json["startup"] != modules.StartupRunning {
 			t.Fatalf("%s startup %s", id, r.body)
@@ -219,6 +327,265 @@ func TestPGEachReleaseModuleStartsIndependently(t *testing.T) {
 	listed, err := e.svc.List(e.ctx, e.admin)
 	if err != nil || len(listed) != 18 {
 		t.Fatalf("listed %d %v", len(listed), err)
+	}
+}
+
+func TestPGFailedUpdateDoesNotReportOldContainerAsNewVersionRunning(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	if e.rt.Last("matter-clock").Version != "1.0.0" {
+		t.Fatalf("installed version %s", e.rt.Last("matter-clock").Version)
+	}
+	e.rt.DeployFail = errString("1.1.0 image pull failed")
+	updated := e.build(func(f map[string][]byte) { withVersion(f, "1.1.0") })
+	r := e.do("POST", "/api/v1/modules/matter-clock/update", updated, e.as("admin")...)
+	if r.code != http.StatusOK && r.code != http.StatusAccepted {
+		t.Fatalf("failed update: %d %s", r.code, r.body)
+	}
+	if e.rt.Last("matter-clock").Version != "1.0.0" {
+		t.Fatalf("old container was replaced: %s", e.rt.Last("matter-clock").Version)
+	}
+	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Version != "1.1.0" {
+		t.Fatalf("persisted version %s, want 1.1.0", v.Version)
+	}
+	if v.Startup != modules.StartupFailed {
+		t.Fatalf("failed update reported startup %s: %+v", v.Startup, v)
+	}
+	if v.LastError == "" || !strings.Contains(v.LastError, "1.1.0 image pull failed") {
+		t.Fatalf("failed update lost the deployment error: %+v", v)
+	}
+}
+
+func TestPGCancelledRequestDoesNotStrandStarting(t *testing.T) {
+	e := newEnv(t)
+	hold := make(chan struct{})
+	e.rt.DeployHold = hold
+	e.installRelease("phone")
+	v, err := e.svc.Get(e.ctx, e.admin, "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ds []modules.Decision
+	for _, p := range v.Permissions {
+		if !p.Approved {
+			ds = append(ds, modules.Decision{Scope: p.Scope, Decision: "approve"})
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		raw, _ := json.Marshal(map[string]any{"decisions": ds})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.srv.URL+"/api/v1/modules/phone/permissions", bytes.NewReader(raw))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Test-User", "admin")
+		res, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_ = res.Body.Close()
+		}
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	started := false
+	for time.Now().Before(deadline) {
+		got, err := e.svc.Get(e.ctx, e.admin, "phone")
+		if err == nil && got.Startup == modules.StartupStarting {
+			started = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !started {
+		cancel()
+		close(hold)
+		t.Fatal("approval never persisted starting")
+	}
+	cancel()
+	close(hold)
+	<-done
+	deadline = time.Now().Add(10 * time.Second)
+	var after modules.View
+	for time.Now().Before(deadline) {
+		after, err = e.svc.Get(e.ctx, e.admin, "phone")
+		if err == nil && after.Startup == modules.StartupRunning {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if after.Startup != modules.StartupRunning {
+		t.Fatalf("cancelled request stranded startup %s: %+v", after.Startup, after)
+	}
+}
+
+func TestPGRetryAndConcurrentEnableAreIdempotentWhenHealthy(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	if n := countDeployments(e, "matter-clock"); n != 1 {
+		t.Fatalf("initial deployments %d", n)
+	}
+	if _, err := e.svc.Enable(e.ctx, e.admin, "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Enable(e.ctx, e.admin, "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countDeployments(e, "matter-clock"); n != 1 {
+		t.Fatalf("duplicate Enable deployed %d times, want 1", n)
+	}
+
+	if r := e.do("POST", "/api/v1/modules/matter-clock/disable", nil, e.as("admin")...); r.json["enabled"] != false {
+		t.Fatalf("disable: %s", r.body)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	wg.Add(2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			defer wg.Done()
+			_, err := e.svc.Enable(e.ctx, e.admin, "matter-clock")
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := countDeployments(e, "matter-clock"); n != 2 {
+		t.Fatalf("concurrent Enable deployments %d, want 2 total (one new)", n)
+	}
+	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil || v.Startup != modules.StartupRunning {
+		t.Fatalf("after concurrent Enable: %+v %v", v, err)
+	}
+}
+
+func TestPGFailedMigrationPreservedAcrossPermissionRedeploy(t *testing.T) {
+	e := newEnv(t)
+	r := e.do("POST", "/api/v1/modules", e.build(func(f map[string][]byte) { makeOptional(f, "events:read", eventsReason) }), e.as("admin")...)
+	if r.code != http.StatusAccepted {
+		t.Fatalf("install: %d %s", r.code, r.body)
+	}
+	e.approveAll("matter-clock")
+	failing := e.build(func(f map[string][]byte) {
+		withVersion(f, "1.1.0")
+		makeOptional(f, "events:read", eventsReason)
+		addScope(f, "notes:read")
+		f["migrations/0002_failing.sql"] = []byte(failingMigration)
+	})
+	if r := e.do("POST", "/api/v1/modules/matter-clock/update", failing, e.as("admin")...); r.json["outcome"] != "awaiting_approval" {
+		t.Fatalf("update with a new scope: %d %s", r.code, r.body)
+	}
+	r = e.do("POST", "/api/v1/modules/matter-clock/permissions", map[string]any{"decisions": []map[string]string{
+		{"scope": "notes:read", "decision": "approve"},
+		{"scope": "events:read", "decision": "decline"},
+	}}, e.as("admin")...)
+	if r.code != http.StatusOK || r.json["version"] != "1.0.0" {
+		t.Fatalf("decisions for a failing update: %d %s", r.code, r.body)
+	}
+	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.LastError == "" {
+		t.Fatalf("failed migration error was erased: %+v", v)
+	}
+	if !strings.Contains(strings.ToLower(v.LastError), "no_such_table") && !strings.Contains(strings.ToLower(v.LastError), "migration") && !strings.Contains(v.LastError, "missing_idx") {
+		t.Fatalf("last_error is not the migration failure: %q", v.LastError)
+	}
+}
+
+func TestPGHealthyReconcileClearsOnlyContainerError(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET startup_state = $1, last_error = $2 WHERE id = $3`,
+		modules.StartupFailed, "help: covers refused; container: portal image pull failed", "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Startup != modules.StartupRunning {
+		t.Fatalf("healthy container startup %s, want running: %+v", v.Startup, v)
+	}
+	if !strings.Contains(v.LastError, "help:") {
+		t.Fatalf("help alert was erased: %+v", v)
+	}
+	if strings.Contains(v.LastError, "container:") || strings.Contains(v.LastError, "image pull failed") {
+		t.Fatalf("container error remained after healthy reconcile: %+v", v)
+	}
+}
+
+func TestPGHelpOrWidgetAlertDoesNotMarkHealthyContainerFailed(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	for _, alert := range []string{"help: covers refused", "widgets: catalog refused"} {
+		if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET startup_state = $1, last_error = $2 WHERE id = $3`,
+			modules.StartupFailed, alert, "matter-clock"); err != nil {
+			t.Fatal(err)
+		}
+		v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Startup != modules.StartupRunning {
+			t.Fatalf("%s forced startup %s: %+v", alert, v.Startup, v)
+		}
+		if v.LastError != alert {
+			t.Fatalf("%s alert lost: %+v", alert, v)
+		}
+	}
+}
+
+func TestPGHelpBringUpKeepsAlertWithoutFailingHealthyRuntime(t *testing.T) {
+	e := newEnv(t)
+	raw := e.build(func(f map[string][]byte) {
+		man := string(f[modules.ManifestFile])
+		man = strings.Replace(man, "covers: [matter-clock.hours, /modules/matter-clock/tabs/hours]", "covers: [other-module.hours]", 1)
+		f[modules.ManifestFile] = []byte(man)
+	})
+	r := e.do("POST", "/api/v1/modules", raw, e.as("admin")...)
+	if r.code != http.StatusAccepted {
+		t.Fatalf("install: %d %s", r.code, r.body)
+	}
+	got := e.approveAllAllowFail("matter-clock")
+	if got.code != http.StatusOK {
+		t.Fatalf("approve: %d %s", got.code, got.body)
+	}
+	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Startup != modules.StartupRunning {
+		t.Fatalf("help-only bring-up startup %s: %+v", v.Startup, v)
+	}
+	if !strings.Contains(v.LastError, "help:") {
+		t.Fatalf("help alert missing: %+v", v)
+	}
+}
+
+func TestPGSuccessfulUpdateReturnsRunningStartup(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	updated := e.build(func(f map[string][]byte) { withVersion(f, "1.1.0") })
+	res, err := e.svc.Update(e.ctx, e.admin, "matter-clock", updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != "updated" || res.Module.Version != "1.1.0" {
+		t.Fatalf("update: %+v", res)
+	}
+	if res.Module.Startup != modules.StartupRunning {
+		t.Fatalf("successful update returned startup %s, want running", res.Module.Startup)
 	}
 }
 

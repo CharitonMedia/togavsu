@@ -286,6 +286,9 @@ func (m modulesAdmin) install(r *http.Request, p domain.Principal, action string
 			return "", "", installPlain(name, err, false)
 		}
 	}
+	if v.Startup == modules.StartupPending || v.Status == modules.StatusAwaiting {
+		return v.Name + " is pending approval. Approve or decline its permissions below.", v.ID, nil
+	}
 	return v.Name + " is installed. Approve or decline its permissions below.", v.ID, nil
 }
 
