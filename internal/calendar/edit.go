@@ -64,6 +64,8 @@ type eventForm struct {
 	External bool
 	// Now is, by field, the saved value where it differs from what was typed.
 	Now map[string]string
+	// Focus is the field a refused save should put the cursor in.
+	Focus string
 }
 
 // savedEventForm is e as the form shows it before any change. An all-day event is stored

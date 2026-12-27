@@ -25,6 +25,9 @@ var funcs = template.FuncMap{
 	"kindLabel": kindLabel,
 	"list":      func(v ...string) []string { return v },
 	"on":        func(path, tab string) bool { return path == tab || strings.HasPrefix(path, tab+"/") },
+	"focused": func(d *eventForm, field string) bool {
+		return d != nil && d.Focus == field
+	},
 }
 
 func kindLabel(k string) string {
@@ -111,6 +114,10 @@ type calendarData struct {
 	// cannot be listed, and the form takes user ids.
 	Colleagues []AttorneyChoice
 	HasRoster  bool
+	// Zone is the firm time zone the Starts and Ends fields use.
+	Zone string
+	// Draft is a refused New event form to show again; nil leaves the form empty.
+	Draft *eventForm
 }
 
 func (h *Handler) pageRoutes(m *http.ServeMux) {
@@ -307,6 +314,11 @@ func calLink(view, date, user, matter, kind, origin string) string {
 // filtered by matter and kind. It reads through ListEvents and ListDeadlines, so it
 // shows exactly what the API shows the same caller.
 func (h *Handler) calendarPage(w http.ResponseWriter, r *http.Request) {
+	h.showCalendar(w, r, nil, http.StatusOK, "")
+}
+
+// showCalendar draws the calendar. draft is a refused New event form to keep filled in.
+func (h *Handler) showCalendar(w http.ResponseWriter, r *http.Request, draft *eventForm, status int, problem string) {
 	p, err := h.principal(r)
 	if err != nil {
 		h.pageErr(w, r, err)
@@ -419,14 +431,22 @@ func (h *Handler) calendarPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	v := view{Title: "Calendar", Data: data}
+	data.Zone = loc.String()
+	if draft != nil {
+		h.people(r, p, draft, nil)
+		data.Draft = draft
+	}
+	v := view{Title: "Calendar", Error: problem, Data: data}
 	h.chrome(r, p, &v)
 	h.matterPicker(r, p, &v)
+	if draft != nil {
+		h.keepMatter(r, p, &v, draft.MatterID)
+	}
 	if err := h.arrange(r, p, &v, PageCalendar); err != nil {
 		h.pageErr(w, r, err)
 		return
 	}
-	h.render(w, r, http.StatusOK, "calendar.html", v)
+	h.render(w, r, status, "calendar.html", v)
 }
 
 func (h *Handler) formTime(r *http.Request, field string, allDay bool) (time.Time, error) {
@@ -501,17 +521,23 @@ func (h *Handler) createEventPost(w http.ResponseWriter, r *http.Request) {
 		h.pageErr(w, r, err)
 		return
 	}
+	draft := typedEventForm(r, p, eventForm{})
 	in, err := h.eventInput(r, p)
-	if err != nil {
+	if err == nil {
+		var e Event
+		e, err = h.Svc.CreateEvent(r.Context(), p, in)
+		if err == nil {
+			http.Redirect(w, r, "/calendar/events/"+string(e.ID), http.StatusSeeOther)
+			return
+		}
+	}
+	status, problem, field, ok := createRefusal(err)
+	if !ok {
 		h.pageErr(w, r, err)
 		return
 	}
-	e, err := h.Svc.CreateEvent(r.Context(), p, in)
-	if err != nil {
-		h.pageErr(w, r, err)
-		return
-	}
-	http.Redirect(w, r, "/calendar/events/"+string(e.ID), http.StatusSeeOther)
+	draft.Focus = field
+	h.showCalendar(w, calendarDraftRequest(r, draft), &draft, status, problem)
 }
 
 func (h *Handler) eventPage(w http.ResponseWriter, r *http.Request) {
