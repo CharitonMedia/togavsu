@@ -1051,6 +1051,189 @@ func TestPGConcurrentGetAndListKeepActualDeployFailure(t *testing.T) {
 	}
 }
 
+func waitForBlockedModuleWrite(t *testing.T, e *env, locker int, done <-chan resp) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var blocked bool
+		if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity
+			WHERE $1 = ANY(pg_blocking_pids(pid))
+			  AND query ILIKE '%UPDATE core.modules%')`, locker).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			return
+		}
+		select {
+		case approved := <-done:
+			t.Fatalf("bring-up finished before the deploy-failure write waited on the row lock: %d %s", approved.code, approved.body)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("deploy-failure write never waited on the module row lock")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+func waitForStoredDeployFailure(t *testing.T, e *env, id, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		startup, startupErr, lastErr := storedStartup(t, e, id)
+		if startup == modules.StartupFailed && strings.Contains(startupErr, want) {
+			if !strings.Contains(lastErr, "help:") {
+				t.Fatalf("committed last_error lost the registration warning: %q", lastErr)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("deploy failure never committed: startup=%q startup_error=%q last_error=%q", startup, startupErr, lastErr)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+func TestPGStaleGetAndListDoNotOverwriteCommittedDeployFailure(t *testing.T) {
+	for _, read := range []string{"Get", "List"} {
+		t.Run(read, func(t *testing.T) {
+			e := newEnv(t)
+			raw := helpWarningPackage(e)
+			r := e.do("POST", "/api/v1/modules", raw, e.as("admin")...)
+			if r.code != http.StatusAccepted {
+				t.Fatalf("install: %d %s", r.code, r.body)
+			}
+			e.rt.DeployFail = errString("injected image-pull failed")
+			hold, entered := holdBringUpCommit(t)
+			done := make(chan resp, 1)
+			go func() {
+				done <- e.approveAllAllowFail("matter-clock")
+			}()
+			waitBringUpCommit(t, hold, entered)
+
+			tx, err := e.app.Pool.BeginTx(e.ctx, nil)
+			if err != nil {
+				close(hold)
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback() }()
+			var locker int
+			if err := tx.QueryRowContext(e.ctx, `SELECT pg_backend_pid()`).Scan(&locker); err != nil {
+				close(hold)
+				t.Fatal(err)
+			}
+			var locked string
+			if err := tx.QueryRowContext(e.ctx, `SELECT id FROM core.modules WHERE id = $1 FOR UPDATE`, "matter-clock").Scan(&locked); err != nil {
+				close(hold)
+				t.Fatal(err)
+			}
+
+			healthHold := make(chan struct{})
+			healthEntered := make(chan struct{})
+			e.rt.HealthHold = healthHold
+			e.rt.HealthEntered = healthEntered
+			t.Cleanup(func() {
+				e.rt.HealthHold = nil
+				select {
+				case <-healthHold:
+				default:
+					close(healthHold)
+				}
+			})
+
+			type readResult struct {
+				view modules.View
+				err  error
+			}
+			got := make(chan readResult, 1)
+			go func() {
+				if read == "Get" {
+					v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+					got <- readResult{view: v, err: err}
+					return
+				}
+				listed, err := e.svc.List(e.ctx, e.admin)
+				if err != nil {
+					got <- readResult{err: err}
+					return
+				}
+				for _, v := range listed {
+					if v.ID == "matter-clock" {
+						got <- readResult{view: v}
+						return
+					}
+				}
+				got <- readResult{err: errors.New("LIST omitted matter-clock")}
+			}()
+			select {
+			case <-healthEntered:
+			case <-time.After(10 * time.Second):
+				close(hold)
+				t.Fatal(read + " never observed missing health")
+			}
+
+			close(hold)
+			waitForBlockedModuleWrite(t, e, locker, done)
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			waitForStoredDeployFailure(t, e, "matter-clock", "injected image-pull failed")
+
+			close(healthHold)
+			e.rt.HealthHold = nil
+			var observed modules.View
+			select {
+			case res := <-got:
+				if res.err != nil {
+					t.Fatal(res.err)
+				}
+				observed = res.view
+			case <-time.After(15 * time.Second):
+				t.Fatal(read + " did not finish after the committed deploy failure")
+			}
+			select {
+			case approved := <-done:
+				if approved.code != http.StatusOK {
+					t.Fatalf("approve: %d %s", approved.code, approved.body)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("bring-up did not finish after the stale reader resumed")
+			}
+
+			startup, startupErr, lastErr := storedStartup(t, e, "matter-clock")
+			if startup != modules.StartupFailed {
+				t.Fatalf("stored startup=%q, want failed", startup)
+			}
+			if !strings.Contains(startupErr, "injected image-pull failed") {
+				t.Fatalf("stale %s overwrote the committed deploy failure: %q", read, startupErr)
+			}
+			if strings.Contains(startupErr, "container is missing") {
+				t.Fatalf("stale %s replaced startup_error with the missing-container reconcile: %q", read, startupErr)
+			}
+			if !strings.Contains(lastErr, "help:") {
+				t.Fatalf("stored last_error lost the registration warning: %q", lastErr)
+			}
+			if observed.Startup != modules.StartupFailed || !strings.Contains(observed.LastError, "injected image-pull failed") || !strings.Contains(observed.LastError, "help:") {
+				t.Fatalf("stale %s returned %+v, want the committed deploy failure and registration warnings", read, observed)
+			}
+			if strings.Contains(observed.LastError, "container is missing") {
+				t.Fatalf("stale %s reported the missing container instead of the deploy failure: %+v", read, observed)
+			}
+			v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.Startup != modules.StartupFailed || !strings.Contains(v.LastError, "injected image-pull failed") || !strings.Contains(v.LastError, "help:") {
+				t.Fatalf("GET after stale %s: %+v", read, v)
+			}
+			if strings.Contains(v.LastError, "container is missing") {
+				t.Fatalf("GET after stale %s reported the missing container instead of the deploy failure: %+v", read, v)
+			}
+		})
+	}
+}
+
 func TestPGOlderEnableDoesNotWriteNewerRetry(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

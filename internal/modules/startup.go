@@ -140,11 +140,13 @@ func laterStamp(now, prev int64) int64 {
 }
 
 // persistReconcile writes startup_state and startup_error from a health read.
-// It leaves updated_at unchanged so Get and List cannot steal a bring-up epoch.
+// It leaves updated_at unchanged so Get and List cannot steal a bring-up epoch,
+// and it matches the startup fields it read so a stale reader cannot overwrite
+// a deploy outcome that committed after that read.
 func (s *Service) persistReconcile(ctx context.Context, r modRow, startup, startupError string) (modRow, error) {
 	kept := r.LastError
-	res, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = $1, startup_error = $2 WHERE id = $3 AND updated_at = $4 AND status = $5 AND enabled = 1`,
-		startup, startupError, r.ID, r.UpdatedAt, StatusInstalled)
+	res, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = $1, startup_error = $2 WHERE id = $3 AND updated_at = $4 AND status = $5 AND enabled = 1 AND startup_state = $6 AND startup_error = $7`,
+		startup, startupError, r.ID, r.UpdatedAt, StatusInstalled, r.StartupState, r.StartupError)
 	if err != nil {
 		return r, err
 	}
@@ -197,8 +199,9 @@ func (s *Service) markAttemptStart(ctx context.Context, r *modRow) (bool, error)
 var HoldBringUpCommit func()
 
 // persistBringUp stores the bring-up outcome and registration warnings in one
-// write. The compare-and-swap is the attempt epoch, so a concurrent Get or List
-// cannot drop the deploy error and an older Enable cannot touch a newer retry.
+// write and advances updated_at. The compare-and-swap is the attempt epoch, so a
+// concurrent Get or List cannot drop the deploy error and an older Enable cannot
+// touch a newer retry.
 func (s *Service) persistBringUp(ctx context.Context, started modRow, warnings, startup, startupError string) error {
 	return s.commit(ctx, func(ctx context.Context) error {
 		if HoldBringUpCommit != nil {
@@ -215,8 +218,9 @@ func (s *Service) persistBringUp(ctx context.Context, started modRow, warnings, 
 			return nil
 		}
 		joined := joinAlerts(fresh.LastError, warnings)
-		res, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = $1, startup_error = $2, last_error = $3 WHERE id = $4 AND updated_at = $5 AND status = $6 AND enabled = 1`,
-			startup, startupError, joined, started.ID, started.UpdatedAt, StatusInstalled)
+		at := laterStamp(s.now().UnixMicro(), started.UpdatedAt)
+		res, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = $1, startup_error = $2, last_error = $3, updated_at = $4 WHERE id = $5 AND updated_at = $6 AND status = $7 AND enabled = 1`,
+			startup, startupError, joined, at, started.ID, started.UpdatedAt, StatusInstalled)
 		if err != nil {
 			return err
 		}
