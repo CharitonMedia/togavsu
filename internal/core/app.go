@@ -464,8 +464,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		if c.Key == settingTimeZone {
 			app.keepLogZone(ctx)
 			if app.Trust != nil {
-				app.Trust.ResetBalanceDay()
-				if err := app.Trust.RefreshBalances(ctx); err != nil {
+				if err := app.Trust.RefreshBalanceZone(ctx); err != nil {
 					// The setting has committed. The next live read retries.
 					log.Printf("core: refresh trust after time zone change: %v", err)
 				}

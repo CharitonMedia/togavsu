@@ -1195,11 +1195,12 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 		return name
 	}
 	// Writes go parents first, so an added child finds its parent.
+	_, datedBalances := rels["core.trust_balance_cache"].column("balance_day")
 	for _, name := range order {
 		tw := work[name]
 		for _, g := range tw.upserts {
 			s.mark(name)
-			if err := carryUpsert(s, tw.rel, g, temp(g.items), role); err != nil {
+			if err := carryUpsert(s, tw.rel, g, temp(g.items), role, datedBalances); err != nil {
 				return plan, err
 			}
 		}
@@ -1682,7 +1683,7 @@ func carryLiteral(v string) string {
 // carryAsSQL): the rows go into a temp table typed like the live columns, so even that load
 // runs a module's domain checks with the module's rights; then the insert and what
 // follows it, and the role is reset.
-func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string, role carryRole) error {
+func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string, role carryRole, datedBalances bool) error {
 	list := carryColumnList(g.cols, "")
 	s.add(role.as(r))
 	s.add(fmt.Sprintf("%s AS SELECT %s FROM %s WITH NO DATA;\n", s.createAs(tmp), list, r.quoted()))
@@ -1727,6 +1728,21 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string, rol
 			stmt += " DO NOTHING"
 		} else {
 			stmt += " DO UPDATE SET " + strings.Join(set, ", ")
+		}
+	}
+	// Core usually starts after the bring-back commits. Mark only owners
+	// whose ledger changed for startup rebuild, keeping the old amount for
+	// below-zero checks. ON CONFLICT skips do not invalidate a balance.
+	if datedBalances {
+		switch r.full() {
+		case "core.trust_ledger":
+			stmt = "WITH added AS (" + stmt + ` RETURNING trust_account_id, client_id, matter_id)
+UPDATE ONLY core.trust_balance_cache c SET balance_day='' FROM added l
+WHERE (c.trust_account_id,c.client_id,c.matter_id)=(l.trust_account_id,l.client_id,l.matter_id)`
+		case "core.trust_ledger_details":
+			stmt = "WITH added AS (" + stmt + ` RETURNING ledger_id)
+UPDATE ONLY core.trust_balance_cache c SET balance_day='' FROM added d JOIN core.trust_ledger l ON l.id=d.ledger_id
+WHERE (c.trust_account_id,c.client_id,c.matter_id)=(l.trust_account_id,l.client_id,l.matter_id)`
 		}
 	}
 	s.add(stmt + ";\n")

@@ -83,6 +83,7 @@ type Deps struct {
 // Service is the trust application service.
 type Service struct {
 	rolloverMu                sync.Mutex
+	checkedZone               string
 	checkedFrom, checkedUntil time.Time
 
 	db       *sql.DB

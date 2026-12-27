@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
@@ -76,6 +77,19 @@ func TestA05UpgradeFromOriginMainAllowsReversalType(t *testing.T) {
 	if strings.Contains(beforeDef, "reversal") {
 		t.Fatalf("origin/main already allows reversal: %s", beforeDef)
 	}
+	// A cache carried through 2600 has no record of its cutoff day.
+	for _, stmt := range []string{
+		`INSERT INTO trust_accounts (id,created_at,updated_at,created_by,bank,name,iolta,last_four,active)
+		 VALUES ('account',1,1,'actor','Bank','Trust',1,'4242',1)`,
+		`INSERT INTO trust_ledger (id,created_at,updated_at,created_by,trust_account_id,client_id,matter_id,entry_type,amount_cents,method,description)
+		 VALUES ('receipt',1,1,'actor','account','client','matter','deposit',40000,'ach','Legacy deposit')`,
+		`INSERT INTO trust_balance_cache (id,created_at,updated_at,created_by,trust_account_id,client_id,matter_id,balance_cents)
+		 VALUES ('balance',1,1,'actor','account','client','matter',40000)`,
+	} {
+		if _, err := pool.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
 	applied, err := db.ApplySealedVersions(ctx, plain, role, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms})
 	if err != nil {
 		t.Fatalf("upgrade from origin/main applied %v: %v", applied, err)
@@ -98,5 +112,24 @@ func TestA05UpgradeFromOriginMainAllowsReversalType(t *testing.T) {
 	}
 	if !strings.Contains(def, "reversal") {
 		t.Fatalf("entry type check after upgrade: %s", def)
+	}
+	var day string
+	if err := pool.QueryRowContext(ctx, "SELECT balance_day FROM trust_balance_cache WHERE id='balance'").Scan(&day); err != nil || day != "" {
+		t.Fatalf("legacy balance day %q: %v", day, err)
+	}
+	app, err := Open(ctx, Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", MailEvery: -1, DataDir: t.TempDir(),
+		Now: func() time.Time { return time.Date(2026, 6, 16, 17, 0, 0, 0, time.UTC) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	if err := pool.QueryRowContext(ctx, "SELECT balance_day FROM trust_balance_cache WHERE id='balance' AND balance_cents=40000").Scan(&day); err != nil || day != "2026-06-16" {
+		t.Fatalf("backfilled balance day %q: %v", day, err)
+	}
+	if rows := app.Store.TrustBalances(); len(rows) != 1 || rows[0].BalanceCents != 40000 {
+		t.Fatalf("upgraded practice balances: %v", rows)
+	}
+	if err := app.Trust.VerifyBalances(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

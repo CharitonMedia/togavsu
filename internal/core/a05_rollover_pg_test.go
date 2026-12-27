@@ -15,7 +15,7 @@ import (
 )
 
 func TestA05LiveTrustRollover(t *testing.T) {
-	for _, first := range []string{"balances", "glance", "preview", "close", "status", "retry", "queued", "zone", "zone-restart", "zone-corrupt"} {
+	for _, first := range []string{"balances", "glance", "preview", "close", "status", "retry", "queued", "zone", "zone-restart", "zone-corrupt", "queued-zone"} {
 		t.Run(first, func(t *testing.T) {
 			midnight := time.Date(2026, 6, 16, 5, 0, 0, 0, time.UTC)
 			var clock atomic.Int64
@@ -110,10 +110,33 @@ func TestA05LiveTrustRollover(t *testing.T) {
 				if f.app.Store.TrustBalances()[0].BalanceCents != 0 {
 					t.Fatal("published corrupt cache")
 				}
+				f.restart()
+				if err := f.app.Trust.VerifyBalances(ctx); err == nil || !strings.Contains(err.Error(), "does not match") {
+					t.Fatalf("restart hid corrupt cache: %v", err)
+				}
+				if f.count("SELECT count(*) FROM trust_balance_cache WHERE balance_day='2026-06-15' AND balance_cents=40000 AND updated_at=$1", stamp) != 1 {
+					t.Fatal("restart overwrote corrupt row")
+				}
+				if f.app.Store.TrustBalances()[0].BalanceCents != 0 {
+					t.Fatal("restart published corrupt cache")
+				}
 				return
 			}
 			clock.Store(midnight.Unix())
 			switch first {
+			case "queued-zone":
+				queuedZoneClose(t, f, matter)
+				copies(0)
+				if f.count("SELECT count(*) FROM trust_balance_cache WHERE balance_day='2026-06-15'") != 1 {
+					t.Fatal("queued close used the wrong firm day")
+				}
+				glance(0)
+				balances(0)
+				clock.Store(midnight.Add(2 * time.Hour).Unix())
+				glance(40000)
+				copies(40000)
+				balances(40000)
+				return
 			case "zone", "zone-restart":
 				balances(40000)
 				copies(40000)
@@ -177,6 +200,67 @@ func TestA05LiveTrustRollover(t *testing.T) {
 			glance(40000)
 			preview(true)
 		})
+	}
+}
+
+// Queue the close first. The setting commits while both requests are still
+// waiting for the account. Neither request may finish using Chicago's day.
+func queuedZoneClose(t *testing.T, f *fin, matter string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tx, err := f.app.Pool.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "SELECT id FROM trust_accounts ORDER BY id FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	closed, saved := make(chan resp, 1), make(chan resp, 1)
+	go func() {
+		closed <- f.atty.do("POST", "/api/v1/matters/"+matter+"/close", map[string]any{"reason": "settled", "acknowledge": true})
+	}()
+	for want := 1; want <= 2; want++ {
+		if want == 2 {
+			go func() {
+				saved <- f.admin.do("PATCH", "/api/v1/settings/firm.time_zone", map[string]any{"value": "America/Los_Angeles"})
+			}()
+		}
+		for {
+			var waiting int
+			if err := f.app.Pool.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity
+				WHERE datname=current_database() AND wait_event_type='Lock'
+				AND query LIKE 'SELECT id FROM trust_accounts%FOR UPDATE%'`).Scan(&waiting); err != nil {
+				t.Fatalf("waiting for %d blocked trust writers: %v", want, err)
+			}
+			if waiting == want {
+				break
+			}
+			select {
+			case r := <-saved:
+				t.Fatalf("settings returned before acquiring the account lock: %d %s", r.code, r.body)
+			case r := <-closed:
+				t.Fatalf("close returned before acquiring the account lock: %d %s", r.code, r.body)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}
+	if zone, err := f.app.Settings.Get(ctx, "firm.time_zone"); err != nil || zone != "America/Los_Angeles" {
+		t.Fatalf("committed zone %q: %v", zone, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for name, done := range map[string]chan resp{"close": closed, "settings": saved} {
+		select {
+		case r := <-done:
+			if r.code != http.StatusOK || strings.Contains(r.body, "nonzero_trust") {
+				t.Fatalf("%s: %d %s", name, r.code, r.body)
+			}
+		case <-ctx.Done():
+			t.Fatalf("%s blocked: %v", name, ctx.Err())
+		}
 	}
 }
 
