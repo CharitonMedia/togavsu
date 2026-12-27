@@ -127,7 +127,11 @@ type page struct {
 	Invoice     Invoice
 	Collections Collections
 	Clients     map[domain.ID]string
-	Payments    []Payment
+	// TrustAccountLabels names each trust account shown as a funding source, receipt, or history row.
+	TrustAccountLabels map[domain.ID]string
+	// ApplyTrustKey is the invoice Apply trust form's idempotency key, new on each render.
+	ApplyTrustKey string
+	Payments      []Payment
 	// Pay is the payment page's payment and actions, and SplitPays the listed payments whose
 	// trust entry is reversed though they are still completed.
 	Pay       paymentScreen
@@ -193,6 +197,7 @@ var reportTitles = map[string]string{"unbilled-time": "Unbilled time", "time-by-
 func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	screen := func(pattern string, fn func(http.ResponseWriter, *http.Request, domain.Principal, *page) (string, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			r = r.WithContext(withTrustAccountLabelCache(r.Context()))
 			p, err := h.principal(r)
 			if err != nil {
 				writeErr(w, err)
@@ -225,6 +230,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	}
 	post := func(pattern string, fn func(*http.Request, domain.Principal) (string, string, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			r = r.WithContext(withTrustAccountLabelCache(r.Context()))
 			fail := func(err error) { formFail(w, err) }
 			defer func() {
 				if r.MultipartForm != nil {
@@ -277,6 +283,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	screen("GET /billing/reports/{report}", h.reportPage)
 	screen("GET /billing/types", h.typesPage)
 	mux.HandleFunc("GET /billing/invoices/{invoice_id}/pdf", func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(withTrustAccountLabelCache(r.Context()))
 		p, err := h.principal(r)
 		if err != nil {
 			writeErr(w, err)
@@ -360,6 +367,7 @@ func (h *Handler) basePage(w http.ResponseWriter, r *http.Request, p domain.Prin
 		CanWrite: can(domain.ResInvoice, domain.ActionWrite), CanApprove: can(domain.ResInvoice, domain.ActionApproveInvoice),
 		CanTrust: can(domain.ResTrust, domain.ActionTrustWithdraw), Today: h.Svc.today(ctx), Reports: reportNames, ReportTitles: reportTitles,
 		Clients: map[domain.ID]string{}, MatterNames: map[domain.ID]string{}, TypeNames: map[string]string{},
+		TrustAccountLabels: map[domain.ID]string{},
 	}
 }
 
@@ -409,6 +417,39 @@ func checkCSRF(r *http.Request) error {
 	c, err := r.Cookie(practice.CSRFCookie)
 	if err != nil || c.Value == "" || c.Value != r.FormValue("csrf") {
 		return domain.Forbidden("csrf")
+	}
+	return nil
+}
+
+func (h *Handler) fillTrustAccountLabels(ctx context.Context, pg *page, pays []Payment) error {
+	need := false
+	for _, pay := range pays {
+		if !pay.TrustAccountID.IsZero() {
+			need = true
+			break
+		}
+	}
+	if need {
+		labels, err := h.Svc.trustAccountLabels(ctx)
+		if err != nil {
+			return err
+		}
+		for id, label := range labels {
+			pg.TrustAccountLabels[id] = label
+		}
+		for _, pay := range pays {
+			if pay.TrustAccountID.IsZero() {
+				continue
+			}
+			if pg.TrustAccountLabels[pay.TrustAccountID] == "" {
+				pg.TrustAccountLabels[pay.TrustAccountID] = trustPaymentLabel(labels, nil, pay.TrustAccountID)
+			}
+		}
+	}
+	for _, src := range pg.Collections.Funded {
+		if src.AccountLabel != "" {
+			pg.TrustAccountLabels[src.AccountID] = src.AccountLabel
+		}
 	}
 	return nil
 }
@@ -468,6 +509,9 @@ func (h *Handler) invoicePage(_ http.ResponseWriter, r *http.Request, p domain.P
 		return "invoice.html", nil
 	}
 	pg.Title, pg.Invoice, pg.Staff = "Invoice "+inv.Number, inv, true
+	if key, err := domain.NewID(); err == nil {
+		pg.ApplyTrustKey = string(key)
+	}
 	if pg.Collections, err = h.Svc.CollectionsFor(ctx, p, inv); err != nil {
 		return "", err
 	}
@@ -476,6 +520,9 @@ func (h *Handler) invoicePage(_ http.ResponseWriter, r *http.Request, p domain.P
 	}
 	if pays, err := h.Svc.Payments(ctx, p, PaymentFilter{InvoiceID: inv.ID}); err == nil {
 		pg.Payments = pays
+	}
+	if err := h.fillTrustAccountLabels(ctx, pg, pg.Payments); err != nil {
+		return "", err
 	}
 	if pg.History, err = h.historyRows(ctx, p, "invoice", inv.ID); err != nil {
 		return "", err
@@ -506,6 +553,9 @@ func (h *Handler) paymentsPage(_ http.ResponseWriter, r *http.Request, p domain.
 	}
 	for _, pay := range pays {
 		h.names(r, pg, pay.MatterID)
+	}
+	if err := h.fillTrustAccountLabels(r.Context(), pg, pays); err != nil {
+		return "", err
 	}
 	return "payments.html", nil
 }
@@ -600,7 +650,15 @@ func (h *Handler) invoiceAction(r *http.Request, p domain.Principal) (string, st
 			return back, "", err
 		}
 		client, acct, _ := strings.Cut(r.FormValue("funds"), "|")
+		if strings.TrimSpace(client) == "" || strings.TrimSpace(acct) == "" {
+			return back, "", domain.Invalid("funds", "Choose a funding account.")
+		}
+		ctx, claim := withFormClaim(r, p, id)
 		_, _, err = h.Svc.ApplyTrust(ctx, p, id, domain.ID(client), domain.ID(acct), amount)
+		if errors.Is(err, errIdemClaimed) {
+			notice, repeatErr := h.Svc.formRepeat(ctx, claim)
+			return back, notice, repeatErr
+		}
 		return back, "Trust funds applied to this invoice.", err
 	case "payment":
 		amount, err := formCents(r, "amount")

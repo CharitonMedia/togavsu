@@ -100,11 +100,14 @@
 {{define "bp-invoice-collections"}}{{$inv := .Invoice}}{{if .CanTrust}}
 <form method="post" action="/billing/invoices/{{$inv.ID}}/apply-trust">
   {{template "csrf" .CSRF}}
+  <input type="hidden" name="idempotency_key" value="{{$.ApplyTrustKey}}">
   <h3>Apply trust</h3>
   {{if .Collections.Funded}}
-  <label>Client holding funds
+  <p class="muted">Each choice names the client, trust account, matter, and available funds.{{if .Collections.NeedChoice}} Pick the funding account before you apply.{{end}}</p>
+  <label>Funding account
   <select name="funds" required>
-  {{range .Collections.Funded}}<option value="{{.ClientID}}|{{.AccountID}}" {{if eq .ClientID $.Collections.DefaultClient}}selected{{end}}>{{index $.Clients .ClientID}} ({{money .BalanceCents}})</option>{{end}}
+  {{if .Collections.NeedChoice}}<option value="">Choose a funding account</option>{{end}}
+  {{range .Collections.Funded}}<option value="{{.ClientID}}|{{.AccountID}}" {{if and (eq .ClientID $.Collections.DefaultClient) (eq .AccountID $.Collections.DefaultAcct)}}selected{{end}}>{{.ClientName}} · {{.AccountLabel}} · {{.MatterLabel}} · {{money .BalanceCents}} available</option>{{end}}
   </select></label>
   <label>Amount <input name="amount" value="{{money .Collections.Suggested}}" inputmode="decimal" size="9" required></label>
   <button type="submit">Apply trust</button>
@@ -150,8 +153,8 @@
 {{end}}
 {{end}}
 
-{{define "bp-invoice-payments"}}<div class="scroll"><table><thead><tr><th>Received</th><th>Method</th><th>Reference</th><th>Status</th><th class="num">Amount</th></tr></thead>
-<tbody>{{range .Payments}}<tr><td data-label="Received"><a href="/billing/payments/{{.ID}}">{{if .ReceivedOnUnknown}}Unknown{{else}}{{.ReceivedOn}}{{end}}</a></td><td data-label="Method">{{.Method}}</td><td data-label="Reference">{{.ReferenceNumber}}</td><td data-label="Status">{{.Status}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td></tr>{{end}}</tbody></table></div>
+{{define "bp-invoice-payments"}}<div class="scroll"><table><thead><tr><th>Received</th><th>Method</th><th>Funding account</th><th>Reference</th><th>Status</th><th class="num">Amount</th></tr></thead>
+<tbody>{{range .Payments}}<tr><td data-label="Received"><a href="/billing/payments/{{.ID}}">{{if .ReceivedOnUnknown}}Unknown{{else}}{{.ReceivedOn}}{{end}}</a></td><td data-label="Method">{{.Method}}</td><td data-label="Funding account">{{if .TrustAccountID}}{{index $.TrustAccountLabels .TrustAccountID}}{{end}}</td><td data-label="Reference">{{.ReferenceNumber}}</td><td data-label="Status">{{.Status}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td></tr>{{end}}</tbody></table></div>
 {{end}}
 
 {{define "bp-invoice-void"}}{{$inv := .Invoice}}<form method="post" action="/billing/invoices/{{$inv.ID}}/void">

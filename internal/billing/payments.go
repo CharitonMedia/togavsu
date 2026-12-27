@@ -710,6 +710,15 @@ func (s *Service) ReversePaymentOn(ctx context.Context, p domain.Principal, id d
 	return out, err
 }
 
+// ApplyTrustResult is one Apply trust posting: the primary payment (the fee payment when
+// the amount settled a flat fee), every payment the amount wrote, and the cents applied.
+type ApplyTrustResult struct {
+	Payment      Payment
+	Payments     []Payment
+	AppliedCents domain.Cents
+	Posted       TrustPosted
+}
+
 // ApplyTrust moves an explicit amount from a client's trust funds to operating and applies it
 // to an open invoice: one trust transfer entry and one internal-transfer payment, together.
 // On a flat matter's fee invoice the amount settles the unpaid fee first, through the trust
@@ -718,6 +727,23 @@ func (s *Service) ReversePaymentOn(ctx context.Context, p domain.Principal, id d
 // is returned when there is one.
 func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents) (Payment, TrustPosted, error) {
 	return s.applyTrustOn(ctx, p, invoiceID, client, account, amount, "", "", "", nil, nil)
+}
+
+// ApplyTrustResultOn is ApplyTrustOn with every payment the amount wrote.
+func (s *Service) ApplyTrustResultOn(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents, effectiveOn, paidAt string) (ApplyTrustResult, error) {
+	effectiveOn = strings.TrimSpace(effectiveOn)
+	if effectiveOn != "" {
+		if _, err := parseDate("effective_on", effectiveOn); err != nil {
+			return ApplyTrustResult{}, err
+		}
+	}
+	paidAt = strings.TrimSpace(paidAt)
+	if paidAt != "" {
+		if _, err := parseImportTime("paid_at", paidAt); err != nil {
+			return ApplyTrustResult{}, err
+		}
+	}
+	return s.applyTrustResult(ctx, p, invoiceID, client, account, amount, effectiveOn, paidAt, "", nil, nil)
 }
 
 // ApplyTrustOn is ApplyTrust with an optional historical effective date (YYYY-MM-DD)
@@ -754,24 +780,34 @@ func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID,
 }
 
 func (s *Service) applyTrustOn(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents, effectiveOn, paidAtRaw, desc string, fit trustFit, after func(t *txn, applied Payment) error) (Payment, TrustPosted, error) {
+	res, err := s.applyTrustResult(ctx, p, invoiceID, client, account, amount, effectiveOn, paidAtRaw, desc, fit, after)
+	return res.Payment, res.Posted, err
+}
+
+func (s *Service) applyTrustResult(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents, effectiveOn, paidAtRaw, desc string, fit trustFit, after func(t *txn, applied Payment) error) (ApplyTrustResult, error) {
 	if err := amountField("amount_cents", amount); err != nil {
-		return Payment{}, TrustPosted{}, err
+		return ApplyTrustResult{}, err
 	}
 	if account.IsZero() {
-		return Payment{}, TrustPosted{}, domain.Invalid("trust_account_id", "Pick a trust account.")
+		return ApplyTrustResult{}, domain.Invalid("trust_account_id", "Pick a trust account.")
 	}
 	var paidMicro int64
 	if paidAtRaw != "" {
 		var err error
 		if paidMicro, err = parseImportTime("paid_at", paidAtRaw); err != nil {
-			return Payment{}, TrustPosted{}, err
+			return ApplyTrustResult{}, err
 		}
 	}
 	var out Payment
 	var posted TrustPosted
+	var pays []Payment
 	overBalance := false
 	err := s.write(ctx, p, func(t *txn) error {
 		defer func() { overBalance = t.overBalance }()
+		t.stamp = s.now()
+		if err := t.beginApplyTrustClaim(); err != nil {
+			return err
+		}
 		// The row lock holds the invoice from this read to the commit, so fit sizes the
 		// application from a balance no other core can change before it is applied.
 		inv, err := s.lockedInvoice(t, invoiceID)
@@ -838,6 +874,7 @@ func (s *Service) applyTrustOn(ctx context.Context, p domain.Principal, invoiceI
 				if out, posted, err = s.applyFlatFee(t, inv, client, account, fee, "Flat fee applied to invoice "+inv.Number, effectiveOn); err != nil {
 					return err
 				}
+				pays = append(pays, out)
 				rest -= fee
 			}
 		}
@@ -849,19 +886,30 @@ func (s *Service) applyTrustOn(ctx context.Context, p domain.Principal, invoiceI
 			if err != nil {
 				return err
 			}
+			pays = append(pays, other)
 			if out.ID.IsZero() {
 				out, posted = other, otherPosted
 			}
 		}
 		if after != nil {
-			return after(t, out)
+			if err := after(t, out); err != nil {
+				return err
+			}
 		}
-		return nil
+		applied := noCents
+		for _, pay := range pays {
+			applied += pay.AmountCents
+		}
+		return t.finishApplyTrustClaim(ApplyTrustResult{Payment: out, Payments: pays, AppliedCents: applied, Posted: posted})
 	})
 	if err != nil && fit != nil && overBalance {
 		err = &staleFit{err: err}
 	}
-	return out, posted, err
+	applied := noCents
+	for _, pay := range pays {
+		applied += pay.AmountCents
+	}
+	return ApplyTrustResult{Payment: out, Payments: pays, AppliedCents: applied, Posted: posted}, err
 }
 
 // staleFit is applyTrust's error when fit sized the application and applyToInvoice then
@@ -880,7 +928,7 @@ func (s *Service) transfer(t *txn, inv Invoice, client, account domain.ID, amoun
 	if err := s.lockInvoice(t, inv.ID); err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
-	meta, err := s.meta(t.p)
+	meta, err := t.stampedMeta()
 	if err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
