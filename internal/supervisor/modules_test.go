@@ -332,9 +332,13 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
+			// Real Docker inspect puts the image ID in top-level Image and the
+			// create-time reference in Config.Image.
+			pinned, _ := c.body["Image"].(string)
 			_ = json.NewEncoder(w).Encode(map[string]any{"Id": c.id, "Name": "/" + c.name,
+				"Image":           "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
 				"State":           map[string]any{"Status": c.state, "Running": c.state == "running"},
-				"Config":          map[string]any{"Tty": c.tty, "Labels": c.labels},
+				"Config":          map[string]any{"Tty": c.tty, "Labels": c.labels, "Image": pinned},
 				"NetworkSettings": map[string]any{"Networks": c.networks},
 				"Mounts":          mounts})
 		case r.Method == http.MethodPost && action == "pause":

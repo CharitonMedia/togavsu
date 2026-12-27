@@ -190,10 +190,13 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 	if err := d.ensureImage(ctx, ref, dep.RegistryLogin); err != nil {
 		return err
 	}
+	if err := d.refuseBusyModuleTargets(ctx, dep.Module); err != nil {
+		return err
+	}
 	if err := d.RemoveModule(ctx, dep.Module); err != nil {
 		return err
 	}
-	if err := d.refuseForeignModuleName(ctx, dep.Module); err != nil {
+	if err := d.refuseBusyModuleTargets(ctx, dep.Module); err != nil {
 		return err
 	}
 	name := d.moduleRuntimeName(dep.Module)

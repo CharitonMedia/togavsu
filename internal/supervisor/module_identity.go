@@ -2,6 +2,8 @@ package supervisor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,41 +15,48 @@ import (
 const (
 	defaultInstallProject = "togavsu"
 	moduleProjectLabel    = "togavsu.project"
+	moduleManagedLabel    = "togavsu.managed"
 	moduleRuntimeInfix    = "-mod-"
+	maxCanonicalProject   = 64
+	maxDockerName         = 255
+	maxModuleName         = 63
+	projectHashSuffixLen  = 8
 )
 
 // project is this installation's Compose project. Container names, labels and
 // cleanup stay inside it so two stacks on one engine never share a module.
 func (d *DockerRuntime) project() string {
-	if p := strings.TrimSpace(d.Project); safeProject(p) {
+	if p := strings.TrimSpace(d.Project); p != "" {
 		return p
 	}
-	if p := strings.TrimSpace(os.Getenv("TOGAVSU_PROJECT")); safeProject(p) {
+	if p := strings.TrimSpace(os.Getenv("TOGAVSU_PROJECT")); p != "" {
 		return p
 	}
-	if p := strings.TrimSpace(os.Getenv("COMPOSE_PROJECT_NAME")); safeProject(p) {
+	if p := strings.TrimSpace(os.Getenv("COMPOSE_PROJECT_NAME")); p != "" {
 		return p
 	}
-	if n := strings.TrimSpace(d.ModuleNetwork); strings.HasSuffix(n, "_modules") {
-		if p := strings.TrimSuffix(n, "_modules"); safeProject(p) {
-			return p
-		}
+	if p := projectFromResourceName(d.ModuleNetwork, "_modules"); p != "" {
+		return p
 	}
-	if n := strings.TrimSpace(d.Network); strings.HasSuffix(n, "_default") {
-		if p := strings.TrimSuffix(n, "_default"); safeProject(p) {
-			return p
-		}
+	if p := projectFromResourceName(d.Network, "_default"); p != "" {
+		return p
 	}
-	if prefix := d.moduleVolumePrefix(); strings.HasSuffix(prefix, "_mod_") {
-		if p := strings.TrimSuffix(prefix, "_mod_"); safeProject(p) {
-			return p
-		}
+	if p := projectFromResourceName(d.moduleVolumePrefix(), "_mod_"); p != "" {
+		return p
 	}
 	return defaultInstallProject
 }
 
-func safeProject(name string) bool {
-	if name == "" || len(name) > 63 {
+func projectFromResourceName(name, suffix string) string {
+	n := strings.TrimSpace(name)
+	if n == "" || !strings.HasSuffix(n, suffix) {
+		return ""
+	}
+	return strings.TrimSuffix(n, suffix)
+}
+
+func canonicalInstallProject(name string) bool {
+	if name == "" || len(name) > maxCanonicalProject {
 		return false
 	}
 	for i, c := range name {
@@ -59,10 +68,58 @@ func safeProject(name string) bool {
 	return true
 }
 
+// dockerProjectPrefix is the container-name prefix for a raw Compose project.
+// Canonical names, including 64-character names, stay intact. Any sanitization
+// or truncation adds a hash of the raw name so two distinct projects never share
+// a prefix. The default project stays togavsu.
+func dockerProjectPrefix(raw string) string {
+	name := strings.TrimSpace(raw)
+	if name == "" || name == defaultInstallProject {
+		return defaultInstallProject
+	}
+	if canonicalInstallProject(name) {
+		return name
+	}
+	return hashedProjectPrefix(name)
+}
+
+func hashedProjectPrefix(raw string) string {
+	var b strings.Builder
+	for i, c := range raw {
+		switch {
+		case c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_':
+			b.WriteRune(c)
+		case c == '-' && i > 0:
+			b.WriteByte('-')
+		default:
+			b.WriteByte('-')
+		}
+	}
+	base := strings.Trim(b.String(), "-_")
+	if base == "" {
+		base = "p"
+	}
+	sum := sha256.Sum256([]byte(raw))
+	suffix := hex.EncodeToString(sum[:projectHashSuffixLen/2])
+	maxPrefix := maxDockerName - len(moduleRuntimeInfix) - maxModuleName
+	prefix := base + "-" + suffix
+	if len(prefix) <= maxPrefix {
+		return prefix
+	}
+	keep := maxPrefix - 1 - len(suffix)
+	if keep < 1 {
+		keep = 1
+	}
+	if keep > len(base) {
+		keep = len(base)
+	}
+	return strings.TrimRight(base[:keep], "-_") + "-" + suffix
+}
+
 // moduleRuntimeName is the Docker container name of a module on this installation.
 // The default project keeps the historical togavsu-mod-{id} name.
 func (d *DockerRuntime) moduleRuntimeName(module string) string {
-	return d.project() + moduleRuntimeInfix + module
+	return dockerProjectPrefix(d.project()) + moduleRuntimeInfix + module
 }
 
 func moduleFilterName(filters map[string][]string) string {
@@ -84,9 +141,27 @@ func (d *DockerRuntime) filterOwnedModules(found []ContainerInfo, module string)
 	return out
 }
 
+func togavsuLabeledModule(labels map[string]string, module string) bool {
+	if labels == nil {
+		return false
+	}
+	if role := labels["togavsu.role"]; role != "" && role != "module" {
+		return false
+	}
+	got := labels["togavsu.module"]
+	if module != "" && got != "" && got != module {
+		return false
+	}
+	if module != "" && got == module {
+		return true
+	}
+	return labels[moduleManagedLabel] == "true" && (got == "" || got == module)
+}
+
 // ownsListedModule reports a container the network-scoped list already returned.
-// A project label from another installation is never ours. Legacy containers on
-// this installation's networks with no project label stay manageable.
+// A project label from another installation is never ours. The engine list is
+// already filtered by togavsu.module, so unlabeled name inspection is checked
+// separately in ownsInspectedModule.
 func (d *DockerRuntime) ownsListedModule(c ContainerInfo, module string) bool {
 	if role := c.Labels["togavsu.role"]; role != "" && role != "module" {
 		return false
@@ -107,8 +182,11 @@ func (d *DockerRuntime) ownsInspectedModule(inspected moduleInspect, module stri
 	if p := inspected.Labels[moduleProjectLabel]; p != "" {
 		return p == d.project()
 	}
+	if !togavsuLabeledModule(inspected.Labels, module) {
+		return false
+	}
 	if d.onInstallNetwork(inspected) {
-		return inspected.Labels["togavsu.module"] == module || inspected.Labels["togavsu.module"] == ""
+		return true
 	}
 	return d.mountsModuleVolume(inspected, module)
 }
@@ -158,6 +236,13 @@ func (d *DockerRuntime) namedModuleContainers(ctx context.Context, module string
 	return extra, nil
 }
 
+func (d *DockerRuntime) refuseBusyModuleTargets(ctx context.Context, module string) error {
+	if err := d.refuseForeignModuleName(ctx, module); err != nil {
+		return err
+	}
+	return d.refuseUnownedLegacyName(ctx, module)
+}
+
 func (d *DockerRuntime) refuseForeignModuleName(ctx context.Context, module string) error {
 	name := d.moduleRuntimeName(module)
 	inspected, err := d.inspectModuleContainer(ctx, name)
@@ -171,6 +256,27 @@ func (d *DockerRuntime) refuseForeignModuleName(ctx context.Context, module stri
 		return nil
 	}
 	return fmt.Errorf("%w: container name %s is in use by another container", ErrBusy, name)
+}
+
+func (d *DockerRuntime) refuseUnownedLegacyName(ctx context.Context, module string) error {
+	name := ModuleContainerName(module)
+	if name == d.moduleRuntimeName(module) {
+		return nil
+	}
+	inspected, err := d.inspectModuleContainer(ctx, name)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if d.ownsInspectedModule(inspected, module) {
+		return nil
+	}
+	if d.onInstallNetwork(inspected) || d.mountsModuleVolume(inspected, module) {
+		return fmt.Errorf("%w: container name %s is in use by another container", ErrBusy, name)
+	}
+	return nil
 }
 
 func (d *DockerRuntime) moduleContainerNameOK(got, module string) bool {
@@ -210,18 +316,21 @@ type moduleInspect struct {
 	} `json:"Mounts"`
 }
 
+func inspectImageRef(inspected moduleInspect) string {
+	if inspected.Config.Image != "" {
+		return inspected.Config.Image
+	}
+	return inspected.Image
+}
+
 func (m moduleInspect) info() ContainerInfo {
 	name := strings.TrimPrefix(m.Name, "/")
 	state := m.State.Status
-	image := m.Image
-	if image == "" {
-		image = m.Config.Image
-	}
 	labels := m.Labels
 	if labels == nil {
 		labels = m.Config.Labels
 	}
-	return ContainerInfo{ID: m.ID, Name: name, Image: image, Labels: labels, State: state, Running: m.State.Running || state == "running"}
+	return ContainerInfo{ID: m.ID, Name: name, Image: inspectImageRef(m), Labels: labels, State: state, Running: m.State.Running || state == "running"}
 }
 
 func (d *DockerRuntime) inspectModuleContainer(ctx context.Context, idOrName string) (moduleInspect, error) {
@@ -232,9 +341,7 @@ func (d *DockerRuntime) inspectModuleContainer(ctx context.Context, idOrName str
 	if inspected.Labels == nil {
 		inspected.Labels = inspected.Config.Labels
 	}
-	if inspected.Image == "" {
-		inspected.Image = inspected.Config.Image
-	}
+	inspected.Image = inspectImageRef(inspected)
 	if inspected.ID == "" {
 		inspected.ID = idOrName
 	}

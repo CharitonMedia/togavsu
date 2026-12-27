@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -301,22 +302,44 @@ func TestUpgradeAndRollbackLegacyPersistedModules(t *testing.T) {
 	}
 
 	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
-	if err := a.DeployModule(ctx, moduleDep("client-portal", "tok-upgraded")); err != nil {
+	vol := "firm-a_mod_client-portal_data"
+	engine.volumes = map[string]map[string]string{vol: {"togavsu.role": "module-data", "togavsu.module": "client-portal", "persisted": "client-portal-state"}}
+	legacy := engine.containers["firm-a-client-portal"]
+	legacy.body = map[string]any{"Image": "ghcr.io/example/client-portal@" + testModuleDigest, "HostConfig": map[string]any{"Binds": []any{vol + ":/data"}}}
+	upgrade := moduleDep("client-portal", "tok-upgraded")
+	upgrade.Version = "2.0.0"
+	upgrade.DataDir = "/data"
+	if err := a.DeployModule(ctx, upgrade); err != nil {
 		t.Fatalf("upgrade deploy: %v", err)
 	}
 	upgraded := containerByName(engine, "firm-a-mod-client-portal")
 	if upgraded == nil {
 		t.Fatal("upgrade did not write the project-scoped container")
 	}
+	if engine.volumes[vol]["persisted"] != "client-portal-state" {
+		t.Fatal("upgrade lost persisted module data")
+	}
+	if binds, _ := upgraded.body["HostConfig"].(map[string]any)["Binds"].([]any); len(binds) != 1 || binds[0] != vol+":/data" {
+		t.Fatalf("upgrade binds %v", upgraded.body["HostConfig"])
+	}
 	if err := a.StartModule(ctx, "client-portal"); err != nil {
 		t.Fatalf("upgrade start: %v", err)
 	}
 
-	if err := a.StopModule(ctx, "client-portal"); err != nil {
-		t.Fatal(err)
+	prior := moduleDep("client-portal", "tok-rollback")
+	prior.DataDir = "/data"
+	if err := a.DeployModule(ctx, prior); err != nil {
+		t.Fatalf("rollback deploy: %v", err)
 	}
-	if upgraded.state != "exited" {
-		t.Fatalf("rollback stop %s", upgraded.state)
+	rolled := containerByName(engine, "firm-a-mod-client-portal")
+	if rolled == nil || rolled.labels["togavsu.module.version"] != "1.0.0" {
+		t.Fatal("rollback did not redeploy the prior pinned version")
+	}
+	if engine.volumes[vol]["persisted"] != "client-portal-state" {
+		t.Fatal("rollback lost persisted module data")
+	}
+	if binds, _ := rolled.body["HostConfig"].(map[string]any)["Binds"].([]any); len(binds) != 1 || binds[0] != vol+":/data" {
+		t.Fatalf("rollback binds %v", rolled.body["HostConfig"])
 	}
 	if engine.containers["firm-b-client-portal"].state != "exited" {
 		t.Fatal("rollback changed firm-b")
@@ -405,5 +428,146 @@ func TestNameConflictWithUnrelatedContainerIsRefused(t *testing.T) {
 	}
 	if engine.containers["taken"] == nil || engine.containers["taken"].state != "running" {
 		t.Fatal("deploy removed the unrelated container")
+	}
+}
+
+func TestUnlabeledManualContainerIsNeverAdopted(t *testing.T) {
+	for _, project := range []string{"togavsu", "firm-b"} {
+		t.Run(project, func(t *testing.T) {
+			engine := newFakeEngine()
+			engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+			network := project + "_modules"
+			engine.containers["manual"] = &fakeContainer{
+				id: "manual", name: "togavsu-mod-client-portal",
+				labels: map[string]string{}, state: "exited",
+				networks: map[string]any{network: map[string]any{}},
+				files:    map[string]*tar.Header{}, data: map[string]string{},
+			}
+			var rt *DockerRuntime
+			if project == "togavsu" {
+				docker := httptest.NewServer(engine)
+				t.Cleanup(docker.Close)
+				rt = &DockerRuntime{Client: docker.Client(), BaseURL: docker.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
+			} else {
+				rt = projectRuntime(t, engine, project)
+			}
+			err := rt.DeployModule(context.Background(), moduleDep("client-portal", "tok"))
+			if !errors.Is(err, ErrBusy) {
+				t.Fatalf("deploy of unlabeled manual container: %v", err)
+			}
+			manual := engine.containers["manual"]
+			if manual == nil || manual.name != "togavsu-mod-client-portal" || manual.state != "exited" {
+				t.Fatal("deploy modified or removed the unlabeled manual container")
+			}
+			if project != "togavsu" && containerByName(engine, project+"-mod-client-portal") != nil {
+				t.Fatal("deploy created a replacement beside the unlabeled container")
+			}
+		})
+	}
+}
+
+func TestDistinctProjectNamesNeverShareModuleIdentity(t *testing.T) {
+	longA := strings.Repeat("a", 64)
+	longB := strings.Repeat("b", 63) + "c"
+	engine := newFakeEngine()
+	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	a := projectRuntime(t, engine, longA)
+	b := projectRuntime(t, engine, longB)
+	if a.project() != longA || b.project() != longB {
+		t.Fatalf("64-char projects resolved to %q %q", a.project(), b.project())
+	}
+	if a.moduleRuntimeName("client-portal") == b.moduleRuntimeName("client-portal") {
+		t.Fatal("distinct 64-char projects shared a container name")
+	}
+	if a.moduleRuntimeName("client-portal") == "togavsu-mod-client-portal" {
+		t.Fatal("64-char project fell back to togavsu")
+	}
+	ctx := context.Background()
+	if err := a.DeployModule(ctx, moduleDep("client-portal", "tok-a")); err != nil {
+		t.Fatalf("long-a deploy: %v", err)
+	}
+	if err := b.DeployModule(ctx, moduleDep("client-portal", "tok-b")); err != nil {
+		t.Fatalf("long-b deploy: %v", err)
+	}
+	if containerByName(engine, a.moduleRuntimeName("client-portal")) == nil || containerByName(engine, b.moduleRuntimeName("client-portal")) == nil {
+		t.Fatal("64-char projects replaced each other's containers")
+	}
+
+	bang := &DockerRuntime{Project: "firm-a!", Network: "firm-a_default", ModuleNetwork: "firm-a_modules"}
+	at := &DockerRuntime{Project: "firm-a@", Network: "firm-a_default", ModuleNetwork: "firm-a_modules"}
+	if bang.moduleRuntimeName("client-portal") == at.moduleRuntimeName("client-portal") {
+		t.Fatalf("sanitized names collided: %s", bang.moduleRuntimeName("client-portal"))
+	}
+	if bang.project() == "togavsu" || at.project() == "togavsu" {
+		t.Fatal("unsanitized project names fell back to togavsu")
+	}
+	if bang.moduleRuntimeName("client-portal") == "firm-a-mod-client-portal" || at.moduleRuntimeName("client-portal") == "firm-a-mod-client-portal" {
+		t.Fatal("sanitized project reused the canonical firm-a container name")
+	}
+
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("local-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFrom(func(k string) string {
+		switch k {
+		case "SUPERVISOR_TOKEN_FILE":
+			return token
+		case "TOGAVSU_MODULE_NETWORK":
+			return "firm-b_modules"
+		case "TOGAVSU_DOCKER_NETWORK":
+			return "firm-b_default"
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Project != "firm-b" {
+		t.Fatalf("unset project env inferred %q", cfg.Project)
+	}
+}
+
+func TestBlockedUpgradeLeavesRunningLegacyContainer(t *testing.T) {
+	engine := newFakeEngine()
+	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	legacy := emptyModuleContainer("legacy", "togavsu-mod-client-portal", "client-portal", "firm-a_modules", "running")
+	engine.containers["legacy"] = legacy
+	engine.containers["foreign"] = &fakeContainer{
+		id: "foreign", name: "firm-a-mod-client-portal",
+		labels: map[string]string{"app": "unrelated"},
+		state:  "running", networks: map[string]any{"bridge": map[string]any{}},
+		files: map[string]*tar.Header{}, data: map[string]string{},
+	}
+	a := projectRuntime(t, engine, "firm-a")
+	err := a.DeployModule(context.Background(), moduleDep("client-portal", "tok-a"))
+	if !errors.Is(err, ErrBusy) {
+		t.Fatalf("blocked upgrade: %v", err)
+	}
+	if engine.containers["legacy"] == nil || engine.containers["legacy"].state != "running" {
+		t.Fatal("blocked upgrade removed or stopped the running legacy module")
+	}
+	if engine.containers["foreign"] == nil || engine.containers["foreign"].state != "running" {
+		t.Fatal("blocked upgrade changed the foreign container")
+	}
+}
+
+func TestRecoverPreparedModuleReadsPinnedImageFromInspectConfig(t *testing.T) {
+	rt, engine, c := preparedModuleEngine()
+	dep := ModuleDeployment{Module: "matter-clock", Version: "1", Image: "clock", Digest: "sha256:" + strings.Repeat("a", 64), Port: 8080, Egress: "proxy", DataDir: "/var/lib/clock"}
+	c.body = map[string]any{"Image": ModuleImageRef(dep.Image, dep.Digest)}
+	c.labels["togavsu.role"] = "module"
+	c.labels["togavsu.module.version"] = dep.Version
+	c.labels[moduleDeploymentLabel] = deploymentFingerprint(dep.Secrets)
+	c.labels["togavsu.module.data_dir"] = dep.DataDir
+	c.labels[moduleProjectLabel] = "togavsu"
+	c.state = "exited"
+	c.networks = map[string]any{}
+	if err := rt.RecoverPreparedModule(context.Background(), dep); err != nil || c.state != "running" {
+		t.Fatalf("recovery from inspect Config.Image: %v, %s", err, c.state)
+	}
+	if engine.containers[c.id] == nil {
+		t.Fatal("recovery removed the matching deployment")
 	}
 }
