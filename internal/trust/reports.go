@@ -46,7 +46,24 @@ func (s *Service) ClientLedger(ctx context.Context, who domain.Principal, client
 	if err != nil {
 		return Report{}, err
 	}
-	return ledgerReport("trust-client-ledger", entries, s.zone(ctx)), nil
+	return ledgerReport("trust-client-ledger", entriesOnOrBefore(entries, s.spendableToday(ctx), s.zone(ctx)), s.zone(ctx)), nil
+}
+
+func entryBookOn(e Entry, loc *time.Location) string {
+	if e.EffectiveOn != "" {
+		return e.EffectiveOn
+	}
+	return dateIn(e.CreatedAt, loc)
+}
+
+func entriesOnOrBefore(entries []Entry, cutoff string, loc *time.Location) []Entry {
+	var out []Entry
+	for _, e := range entries {
+		if entryBookOn(e, loc) <= cutoff {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // AccountLedger is one account's entries with a running balance between two dates. The
@@ -58,7 +75,11 @@ func (s *Service) AccountLedger(ctx context.Context, who domain.Principal, accou
 	if account.IsZero() {
 		return Report{}, domain.Invalid("trust_account_id", "trust_account_id is required")
 	}
-	entries, err := s.visibleEntries(ctx, who, EntryFilter{TrustAccountID: account, ToDate: to})
+	cutoff := to
+	if cutoff == "" {
+		cutoff = s.spendableToday(ctx)
+	}
+	entries, err := s.visibleEntries(ctx, who, EntryFilter{TrustAccountID: account, ToDate: cutoff})
 	if err != nil {
 		return Report{}, err
 	}
@@ -66,6 +87,7 @@ func (s *Service) AccountLedger(ctx context.Context, who domain.Principal, accou
 		return Report{}, domain.Invalid("from_date", "use YYYY-MM-DD")
 	}
 	loc := s.zone(ctx)
+	entries = entriesOnOrBefore(entries, cutoff, loc)
 	var opening int64
 	var in []Entry
 	for _, e := range entries {

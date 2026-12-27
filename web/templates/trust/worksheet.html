@@ -33,17 +33,17 @@
 
 {{define "panel-in-transit"}}{{with .Bank.Worksheet}}
 <div class="table-wrap"><table>
-<thead><tr><th>Date</th><th>Matter</th><th>Client</th><th>Description</th><th class="num">Amount</th></tr></thead>
-<tbody>{{range .DepositsInTransit}}<tr><td>{{.BookOn}}</td><td>{{.MatterLabel}}</td><td>{{.ClientName}}</td><td>{{.Description}}</td><td class="num">{{money .AmountCents}}</td></tr>
-{{else}}<tr><td colspan="5">None.</td></tr>{{end}}</tbody>
+<thead><tr><th>Date</th><th>Type</th><th>Reverses</th><th>Matter</th><th>Client</th><th>Description</th><th class="num">Amount</th></tr></thead>
+<tbody>{{range .DepositsInTransit}}<tr><td>{{.BookOn}}</td><td>{{if .EntryType}}{{.EntryType}}{{else if .ReversesEntryID}}reversal{{end}}</td><td>{{if .ReversesEntryID}}{{.ReversesEntryID}}{{end}}</td><td>{{.MatterLabel}}</td><td>{{.ClientName}}</td><td>{{.Description}}</td><td class="num">{{money .AmountCents}}</td></tr>
+{{else}}<tr><td colspan="7">None.</td></tr>{{end}}</tbody>
 </table></div>
 {{end}}{{end}}
 
 {{define "panel-outstanding"}}{{with .Bank.Worksheet}}
 <div class="table-wrap"><table>
-<thead><tr><th>Date</th><th>Check number</th><th>Matter</th><th>Client</th><th>Description</th><th class="num">Amount</th></tr></thead>
-<tbody>{{range .OutstandingOut}}<tr><td>{{.BookOn}}</td><td>{{.CheckNumber}}</td><td>{{.MatterLabel}}</td><td>{{.ClientName}}</td><td>{{.Description}}</td><td class="num">{{money .AmountCents}}</td></tr>
-{{else}}<tr><td colspan="6">None.</td></tr>{{end}}</tbody>
+<thead><tr><th>Date</th><th>Check number</th><th>Type</th><th>Reverses</th><th>Matter</th><th>Client</th><th>Description</th><th class="num">Amount</th></tr></thead>
+<tbody>{{range .OutstandingOut}}<tr><td>{{.BookOn}}</td><td>{{.CheckNumber}}</td><td>{{if .EntryType}}{{.EntryType}}{{else if .ReversesEntryID}}reversal{{end}}</td><td>{{if .ReversesEntryID}}{{.ReversesEntryID}}{{end}}</td><td>{{.MatterLabel}}</td><td>{{.ClientName}}</td><td>{{.Description}}</td><td class="num">{{money .AmountCents}}</td></tr>
+{{else}}<tr><td colspan="8">None.</td></tr>{{end}}</tbody>
 </table></div>
 {{end}}{{end}}
 

@@ -1,6 +1,7 @@
 -- +goose Up
--- A05 range 2610-2619. This version sits above origin/main 2600 so Goose can apply
+-- A05 range 2620-2629. This version sits above origin/main 2600 so Goose can apply
 -- it on an existing install; a trust-range 400-499 version would arrive out of order.
+-- 2610-2619 stays free for other work that reserved that block.
 --
 -- New reversals store entry_type reversal. Older reversal rows kept the original
 -- type and set reverses_id; those rows stay as they are. The ledger is append-only,

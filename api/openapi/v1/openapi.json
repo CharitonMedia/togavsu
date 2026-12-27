@@ -113827,7 +113827,7 @@
           "effective_on": {
             "type": "string",
             "format": "date",
-            "description": "Optional historical effective date (YYYY-MM-DD) on or after the original entry's effective_on. Defaults to today in the firm's time zone. A date after today is refused unless it undoes a leftover future original."
+            "description": "Optional effective date (YYYY-MM-DD) on or after the original entry's effective_on. Omitting it defaults to today in the firm's time zone, or inherits the original entry's future effective date when reversing a leftover future-dated entry. A date after today is refused when the original is not future-dated. A date later than a leftover future original's effective_on is refused."
           }
         },
         "required": [
@@ -117354,6 +117354,15 @@
             "type": "integer",
             "minimum": 0,
             "description": "Positive, also for money out."
+          },
+          "entry_type": {
+            "type": "string",
+            "description": "reversal when this row undoes an earlier entry, including a legacy reversal that kept the original type in storage."
+          },
+          "reverses_entry_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The original ledger entry this reversal undoes."
           }
         },
         "required": [

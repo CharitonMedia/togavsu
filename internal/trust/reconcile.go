@@ -96,14 +96,14 @@ func (s *Service) ReconcileBulk(ctx context.Context, who domain.Principal, items
 
 func (s *Service) reconcileOne(ctx context.Context, who domain.Principal, in ReconcileInput) (Reconciliation, error) {
 	end := dayEnd(in.StatementOn, s.zone(ctx))
-	ledger, err := s.sum(ctx, `trust_account_id = $1 AND created_at < $2`, string(in.TrustAccountID), end)
+	ledger, err := s.sum(ctx, `trust_account_id = $1 AND created_at < $2 AND `+asOfSQL("", "$3"), string(in.TrustAccountID), end, in.StatementOn)
 	if err != nil {
 		return Reconciliation{}, err
 	}
 	// The client side: each client's balance in this account on the statement date,
 	// summed client by client.
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT client_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE trust_account_id = $1 AND created_at < $2 GROUP BY client_id`,
-		string(in.TrustAccountID), end)
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT client_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE trust_account_id = $1 AND created_at < $2 AND `+asOfSQL("", "$3")+` GROUP BY client_id`,
+		string(in.TrustAccountID), end, in.StatementOn)
 	if err != nil {
 		return Reconciliation{}, err
 	}

@@ -96,6 +96,8 @@ func entryWhere(f EntryFilter, loc *time.Location) ([]string, []any) {
 	}
 	if f.ToDate != "" {
 		add("created_at <", dayEnd(f.ToDate, loc))
+		args = append(args, f.ToDate)
+		where = append(where, asOfSQL("", "$"+strconv.Itoa(len(args))))
 	}
 	return where, args
 }
@@ -113,7 +115,7 @@ func (s *Service) balanceSums(ctx context.Context, f EntryFilter) ([]balanceSum,
 	where, args := entryWhere(f, s.zone(ctx))
 	today := s.spendableToday(ctx)
 	args = append(args, today)
-	where = append(where, spendableSQL("")+`$`+strconv.Itoa(len(args))+`)`)
+	where = append(where, liveSpendableSQL("", "$"+strconv.Itoa(len(args))))
 	q := `SELECT trust_account_id, client_id, matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger`
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, " AND ")
@@ -293,14 +295,17 @@ func (s *Service) lookupInvoice(ctx context.Context, id domain.ID) (matterID dom
 func (s *Service) requireAvailable(ctx context.Context, e Entry) error {
 	signed := int64(e.Signed)
 	today := s.spendableToday(ctx)
-	asOf := today
+	var matter *big.Int
+	var err error
 	if e.EffectiveOn > today {
 		// A leftover future reversal is checked on its own date, so it can undo a
 		// receipt that is not yet spendable. Ordinary posts use today's funds.
-		asOf = e.EffectiveOn
+		matter, err = s.sumAsOfBig(ctx, e.EffectiveOn, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
+			string(e.TrustAccountID), string(e.ClientID), string(e.MatterID))
+	} else {
+		matter, err = s.sumSpendableBig(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
+			string(e.TrustAccountID), string(e.ClientID), string(e.MatterID))
 	}
-	matter, err := s.sumAsOfBig(ctx, asOf, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
-		string(e.TrustAccountID), string(e.ClientID), string(e.MatterID))
 	if err != nil {
 		return err
 	}
@@ -326,30 +331,56 @@ func (s *Service) requireAvailable(ctx context.Context, e Entry) error {
 // future original's date so the pair stays out of spendable funds together.
 func (s *Service) refuseUnsupportedSchedule(ctx context.Context, e Entry) error {
 	today := dateIn(s.now(), s.zone(ctx))
-	if e.EffectiveOn == "" || e.EffectiveOn <= today {
-		return nil
-	}
 	if e.ReversesEntryID != nil {
 		orig, err := s.entry(ctx, *e.ReversesEntryID)
 		if err != nil {
 			return err
 		}
-		if orig.EffectiveOn != "" && e.EffectiveOn >= orig.EffectiveOn {
+		origOn := orig.EffectiveOn
+		if origOn == "" {
+			origOn = dateIn(orig.CreatedAt, s.zone(ctx))
+		}
+		if origOn > today {
+			// A leftover future original may be reversed on its own date or earlier,
+			// never later than that original date.
+			if e.EffectiveOn > origOn {
+				return domain.Invalid("effective_on", "reversal effective_on cannot be after the original entry's effective_on")
+			}
 			return nil
 		}
+		if e.EffectiveOn > today {
+			return domain.Invalid("effective_on", "The check or slip date cannot be after today in the firm's time zone. Togavsu does not schedule trust entries.")
+		}
+		return nil
+	}
+	if e.EffectiveOn == "" || e.EffectiveOn <= today {
+		return nil
 	}
 	return domain.Invalid("effective_on", "The check or slip date cannot be after today in the firm's time zone. Togavsu does not schedule trust entries.")
 }
 
-// spendableSQL is true for a ledger row whose check or slip date is today or earlier
-// in the firm's time zone, or that has no details row. alias is the trust_ledger
-// alias, or empty for the bare table.
-func spendableSQL(alias string) string {
-	id := "trust_ledger.id"
+func ledgerCol(alias, col string) string {
 	if alias != "" {
-		id = alias + ".id"
+		return alias + "." + col
 	}
-	return `NOT EXISTS (SELECT 1 FROM trust_ledger_details d WHERE d.ledger_id = ` + id + ` AND d.effective_on > `
+	return "trust_ledger." + col
+}
+
+// asOfSQL is true for a ledger row whose check or slip date is asOf or earlier, or
+// that has no details row. today is the SQL placeholder, such as $1.
+func asOfSQL(alias, today string) string {
+	id := ledgerCol(alias, "id")
+	return `NOT EXISTS (SELECT 1 FROM trust_ledger_details d WHERE d.ledger_id = ` + id + ` AND d.effective_on > ` + today + `)`
+}
+
+// liveSpendableSQL is true for a row that counts toward current spendable funds:
+// every row effective today or earlier, plus a future-dated debit, except a future
+// reversal of a future credit that was already left out of spendable funds.
+func liveSpendableSQL(alias, today string) string {
+	id := ledgerCol(alias, "id")
+	amount := ledgerCol(alias, "amount_cents")
+	reverses := ledgerCol(alias, "reverses_id")
+	return `(` + asOfSQL(alias, today) + ` OR (` + amount + ` < 0 AND EXISTS (SELECT 1 FROM trust_ledger_details fd WHERE fd.ledger_id = ` + id + ` AND fd.effective_on > ` + today + `) AND NOT (` + reverses + ` IS NOT NULL AND EXISTS (SELECT 1 FROM trust_ledger orig JOIN trust_ledger_details od ON od.ledger_id = orig.id WHERE orig.id = ` + reverses + ` AND orig.amount_cents > 0 AND od.effective_on > ` + today + `))))`
 }
 
 func (s *Service) spendableToday(ctx context.Context) string {
@@ -453,17 +484,25 @@ func (s *Service) sumSpendable(ctx context.Context, where string, args ...any) (
 	return ledgerBigInt64(n)
 }
 
-// sumSpendableBig sums current spendable cents: ledger rows whose check or slip date
-// is today or earlier in the firm's time zone.
+// sumSpendableBig sums current spendable cents: rows effective today or earlier,
+// plus booked future-dated debits that are not reversals of excluded future credits.
 func (s *Service) sumSpendableBig(ctx context.Context, where string, args ...any) (*big.Int, error) {
-	return s.sumAsOfBig(ctx, s.spendableToday(ctx), where, args...)
+	today := s.spendableToday(ctx)
+	args = append(append([]any{}, args...), today)
+	var v sql.NullString
+	q := `SELECT CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE ` + where + ` AND ` + liveSpendableSQL("", "$"+strconv.Itoa(len(args)))
+	err := s.q(ctx).QueryRowContext(ctx, q, args...).Scan(&v)
+	if err != nil {
+		return nil, err
+	}
+	return parseLedgerSum(v)
 }
 
 // sumAsOfBig sums ledger rows whose check or slip date is on or before asOf.
 func (s *Service) sumAsOfBig(ctx context.Context, asOf, where string, args ...any) (*big.Int, error) {
 	args = append(append([]any{}, args...), asOf)
 	var v sql.NullString
-	q := `SELECT CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE ` + where + ` AND ` + spendableSQL("") + `$` + strconv.Itoa(len(args)) + `)`
+	q := `SELECT CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE ` + where + ` AND ` + asOfSQL("", "$"+strconv.Itoa(len(args)))
 	err := s.q(ctx).QueryRowContext(ctx, q, args...).Scan(&v)
 	if err != nil {
 		return nil, err
@@ -519,7 +558,7 @@ type scopeParts map[domain.ID]int64
 func (s *Service) parts(ctx context.Context, where string, args ...any) (scopeParts, error) {
 	today := s.spendableToday(ctx)
 	args = append(append([]any{}, args...), today)
-	q := `SELECT matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE ` + where + ` AND ` + spendableSQL("") + `$` + strconv.Itoa(len(args)) + `) GROUP BY matter_id`
+	q := `SELECT matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE ` + where + ` AND ` + liveSpendableSQL("", "$"+strconv.Itoa(len(args))) + ` GROUP BY matter_id`
 	return s.partsQuery(ctx, q, args...)
 }
 

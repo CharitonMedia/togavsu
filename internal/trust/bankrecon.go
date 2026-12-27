@@ -198,14 +198,16 @@ type BankLineFilter struct {
 
 // WorksheetEntry is a ledger entry on the worksheet's bank side.
 type WorksheetEntry struct {
-	EntryID     domain.ID `json:"entry_id"`
-	BookOn      string    `json:"book_on"`
-	MatterID    domain.ID `json:"matter_id"`
-	MatterLabel string    `json:"matter_label"`
-	ClientName  string    `json:"client_name"`
-	Description string    `json:"description"`
-	CheckNumber string    `json:"check_number,omitempty"`
-	AmountCents int64     `json:"amount_cents"`
+	EntryID         domain.ID  `json:"entry_id"`
+	BookOn          string     `json:"book_on"`
+	MatterID        domain.ID  `json:"matter_id"`
+	MatterLabel     string     `json:"matter_label"`
+	ClientName      string     `json:"client_name"`
+	Description     string     `json:"description"`
+	CheckNumber     string     `json:"check_number,omitempty"`
+	AmountCents     int64      `json:"amount_cents"`
+	EntryType       string     `json:"entry_type,omitempty"`
+	ReversesEntryID *domain.ID `json:"reverses_entry_id,omitempty"`
 }
 
 // ClientBalance is one client and matter's balance in the account on the end date.
@@ -1502,7 +1504,10 @@ func (s *Service) buildWorksheet(ctx context.Context, b *book, end string, typed
 			continue
 		}
 		we := WorksheetEntry{EntryID: e.ID, BookOn: e.BookOn, MatterID: e.MatterID, MatterLabel: s.matterLabel(ctx, e.MatterID), ClientName: s.clientName(ctx, e.ClientID),
-			Description: e.Description, CheckNumber: e.CheckNumber, AmountCents: int64(e.Signed)}
+			Description: e.Description, CheckNumber: e.CheckNumber, AmountCents: int64(e.Signed), EntryType: e.EntryType, ReversesEntryID: e.ReversesEntryID}
+		if e.ReversesEntryID != nil || e.EntryType == TypeReversal || e.StoredType == TypeReversal {
+			we.EntryType = TypeReversal
+		}
 		if positive(int64(e.Signed)) {
 			w.DepositsInTransit = append(w.DepositsInTransit, we)
 			w.DepositsInTransitCents += we.AmountCents
