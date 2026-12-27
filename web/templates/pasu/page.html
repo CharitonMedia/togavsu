@@ -264,7 +264,6 @@
 {{if .Selection.Receipt}}<input type="hidden" name="focus_receipt" value="{{.Selection.Receipt}}">{{end}}
 {{if .Selection.UseFilters}}<input type="hidden" name="filters" value="1">{{end}}
 {{if .Selection.Member}}<input type="hidden" name="member" value="{{.Selection.Member}}">{{end}}
-{{if .Selection.Card}}<input type="hidden" name="card" value="{{.Selection.Card}}">{{end}}
 {{if .ReturnPath}}<input type="hidden" name="return" value="{{.ReturnPath}}">{{end}}
 {{end}}
 
@@ -345,18 +344,18 @@
     <p><span class="pasu-tag">{{.Lane}}</span> <span class="pasu-tag">{{.Priority}} priority</span>{{if .DueOn}} <time datetime="{{.DueOn}}">{{.DueOn}}</time>{{end}}</p>
     {{if $v.CanChange}}
     <form class="pasu-card-action" method="post" action="/pasu/actions/move" aria-label="Move {{.Title}}">
-      {{template "pasu-form-base" $v}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
+      {{template "pasu-form-base" $v}}{{if $v.Selection.Card}}<input type="hidden" name="card" value="{{.ID}}">{{end}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
       <label>Move to <select name="new_state">{{range $v.Columns}}<option value="{{.State}}"{{if eq $task.State .State}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
       <button type="submit">Move task</button>
     </form>
     <details class="pasu-card-actions"><summary>Assignment and handoff</summary>
       <form class="pasu-card-action" method="post" action="/pasu/actions/assign">
-        {{template "pasu-form-base" $v}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
+        {{template "pasu-form-base" $v}}{{if $v.Selection.Card}}<input type="hidden" name="card" value="{{.ID}}">{{end}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
         <label>Assign to <select name="assignee_id"><option value="">Unassigned</option>{{if .AssigneeUnavailable}}<option value="{{.AssigneeID}}" selected>Keep current assignee (unavailable)</option>{{end}}{{range $v.Staff}}<option value="{{.ID}}"{{if $v.AssignedTo $task .ID}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
         <button type="submit">Save assignment</button>
       </form>
       {{if eq .State "open"}}<form class="pasu-card-action" method="post" action="/pasu/actions/send">
-        {{template "pasu-form-base" $v}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="request_key" value="{{.ActionKey}}">
+        {{template "pasu-form-base" $v}}{{if $v.Selection.Card}}<input type="hidden" name="card" value="{{.ID}}">{{end}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="request_key" value="{{.ActionKey}}">
         <label>Send to inbox <select name="recipient_id" required><option value="">Choose a recipient</option>{{range $v.Staff}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
         <button type="submit">Send handoff</button>
       </form>{{end}}

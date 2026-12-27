@@ -744,3 +744,105 @@ func TestPGPasuF02MovedFilteredCardKeepsUnavailableAssignee(t *testing.T) {
 		t.Fatalf("moved injected card omitted the unavailable-assignee option: %s", assign)
 	}
 }
+
+func f02CreateForm(t *testing.T, body string) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?s)<form class="pasu-filter" method="post" action="/pasu/actions/create">.*?</form>`)
+	got := re.FindString(body)
+	if got == "" {
+		t.Fatal("board page omitted the New task form")
+	}
+	return got
+}
+
+func TestPGPasuF02NewTaskAfterDeletedLinkedCardDoesNotKeepMissingCard(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	orig := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "F02 linked card deleted before create", "assignee_id": d.staffID,
+	}).json, "id")
+	live := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "F02 live card beside deleted highlight", "assignee_id": d.staffID,
+	}).json, "id")
+	created := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json
+	returnTo := "/pasu?view=chat&conversation=" + str(t, created, "id")
+	boardPath := "/pasu?view=my&card=" + url.QueryEscape(orig) + "&return=" + url.QueryEscape(returnTo)
+
+	code, ctype, body := f02HTML(t, d.staff, boardPath)
+	if code != http.StatusOK || !strings.Contains(ctype, "text/html") {
+		t.Fatalf("linked my-board card page: %d %s", code, ctype)
+	}
+	createForm := f02CreateForm(t, body)
+	if f02Hidden(createForm, "card") != "" {
+		t.Fatalf("New task form carried the highlighted card: %s", createForm)
+	}
+	if f02Hidden(createForm, "return") != returnTo {
+		t.Fatalf("New task form omitted the conversation return path: %s", createForm)
+	}
+	origArticle := f02CardArticle(t, body, orig)
+	for _, action := range []string{"/pasu/actions/move", "/pasu/actions/assign"} {
+		form := f02Form(t, origArticle, action)
+		if f02Hidden(form, "card") != orig {
+			t.Fatalf("%s form omitted the highlighted card: %s", action, form)
+		}
+		if f02Hidden(form, "return") != returnTo {
+			t.Fatalf("%s form omitted the conversation return path: %s", action, form)
+		}
+	}
+	liveArticle := f02CardArticle(t, body, live)
+	liveMove := f02Form(t, liveArticle, "/pasu/actions/move")
+	if got := f02Hidden(liveMove, "card"); got != live {
+		t.Fatalf("Move task on the live card carried %q instead of the card being acted upon: %s", got, liveMove)
+	}
+	if f02Hidden(liveMove, "return") != returnTo {
+		t.Fatalf("Move task on the live card omitted the conversation return path: %s", liveMove)
+	}
+
+	if _, err := d.superuser().Exec(`DELETE FROM pasu_tasks WHERE id=$1`, orig); err != nil {
+		t.Fatal(err)
+	}
+
+	createdTask := d.staff.must(http.StatusSeeOther, "POST", "/pasu/actions/create", url.Values{
+		"view": {"my"}, "csrf": {d.staff.csrf},
+		"return":          {f02Hidden(createForm, "return")},
+		"idempotency_key": {f02Hidden(createForm, "idempotency_key")},
+		"title":           {"F02 task created after linked card vanished"},
+		"card":            {orig},
+	})
+	createdQuery := f02RedirectQuery(t, createdTask.loc)
+	if createdQuery.Get("card") != "" {
+		t.Fatalf("New task redirect kept the deleted card: %s", createdTask.loc)
+	}
+	if createdQuery.Get("return") != returnTo {
+		t.Fatalf("New task redirect dropped the conversation return path: %s", createdTask.loc)
+	}
+	followedCode, _, followed := f02HTML(t, d.staff, createdTask.loc)
+	if followedCode != http.StatusOK {
+		t.Fatalf("followed New task redirect status %d: %s", followedCode, followed)
+	}
+	if !strings.Contains(followed, "F02 task created after linked card vanished") {
+		t.Fatal("created task was missing from the followed board page")
+	}
+	if !f02HasReturnLink(followed, returnTo) {
+		t.Fatal("followed New task page lost the conversation return link")
+	}
+
+	moved := d.staff.must(http.StatusSeeOther, "POST", "/pasu/actions/move", url.Values{
+		"view": {"my"}, "csrf": {d.staff.csrf},
+		"card": {f02Hidden(liveMove, "card")}, "return": {f02Hidden(liveMove, "return")},
+		"task_id": {live}, "version": {f02CardVersion(t, liveArticle)}, "new_state": {"done"},
+	})
+	movedQuery := f02RedirectQuery(t, moved.loc)
+	if movedQuery.Get("card") == orig {
+		t.Fatalf("moving the live card redirected to the deleted highlight: %s", moved.loc)
+	}
+	if movedQuery.Get("card") != live || movedQuery.Get("return") != returnTo {
+		t.Fatalf("moving the live card dropped its card or return context: %s", moved.loc)
+	}
+	movedCode, _, movedBody := f02HTML(t, d.staff, moved.loc)
+	if movedCode != http.StatusOK {
+		t.Fatalf("followed live-card move status %d: %s", movedCode, movedBody)
+	}
+	if !strings.Contains(f02CardArticle(t, movedBody, live), `aria-current="true"`) || !f02HasReturnLink(movedBody, returnTo) {
+		t.Fatal("followed live-card move lost the acted-upon card highlight or conversation return")
+	}
+}

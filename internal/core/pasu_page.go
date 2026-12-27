@@ -856,6 +856,16 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PathValue("action")
+	switch action {
+	case "create":
+		// Creating a task is board-scoped, not card-scoped. A leftover highlighted
+		// card must not follow the redirect, especially after that card is gone.
+		sel.Card = ""
+	case "move", "assign", "send":
+		if taskID := strings.TrimSpace(form.Get("task_id")); taskID != "" && sel.Card != "" {
+			sel.Card = taskID
+		}
+	}
 	// The Bots tab owns the assistant plan actions; every other action stays
 	// on the board surfaces.
 	botAction := action == "propose" || action == "decide" || action == "start" || action == "execute" || action == "retry" || action == "resume" || action == "review"
