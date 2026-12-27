@@ -67,6 +67,10 @@
   var taskLinkRender = 0;
   var matterFilingEligible = false;
   var matterFilingReason = "";
+  var folderLoadSeq = 0;
+  var filingConversationID = "";
+  var filingMatterID = "";
+  var selectedFilingFolderID = "";
   var folderSelectionInvalidated = false;
   var taskSearchAbort = null;
 
@@ -132,10 +136,8 @@
     var canMatterFile = hasMatter && matterFilingEligible;
     if (filingMatterMissingEl) filingMatterMissingEl.hidden = hasMatter;
     if (filingMatterIneligibleEl) {
-      filingMatterIneligibleEl.hidden = !hasMatter || matterFilingEligible;
-      if (hasMatter && !matterFilingEligible) {
-        filingMatterIneligibleEl.textContent = matterFilingReason || "This matter is closed or archived. File the transcript to the office library.";
-      }
+      filingMatterIneligibleEl.hidden = !hasMatter || !matterFilingReason;
+      if (matterFilingReason) filingMatterIneligibleEl.textContent = matterFilingReason;
     }
     var matterOpt = filingDestEl.querySelector("[data-chat-filing-matter]");
     if (canMatterFile && !matterOpt) {
@@ -147,65 +149,72 @@
     if (!canMatterFile) filingDestEl.value = "office";
     var matterFiling = canMatterFile && filingDestEl.value === "matter";
     filingFolderField.hidden = !matterFiling;
-    if (!matterFiling) filingFolderEl.replaceChildren();
-    if (filingSubmitEl) filingSubmitEl.disabled = matterFiling && !filingFolderEl.value;
+    if (filingSubmitEl) filingSubmitEl.disabled = matterFiling && !hasSelectedFilingFolder();
   }
 
-  async function refreshMatterFilingEligibility() {
-    var thread = current;
+  function hasSelectedFilingFolder() {
+    return !!selectedFilingFolderID && filingFolderEl.value === selectedFilingFolderID;
+  }
+
+  function resetFilingContext(thread) {
+    folderLoadSeq++;
+    filingConversationID = thread ? thread.id : "";
+    filingMatterID = thread ? thread.matter_id : "";
+    selectedFilingFolderID = "";
+    folderSelectionInvalidated = false;
     matterFilingEligible = false;
     matterFilingReason = "";
-    if (!thread || !thread.matter_id) return;
+    filingDestEl.value = "office";
+    filingFolderEl.replaceChildren();
+    syncFilingDestination();
+  }
+
+  async function matterFilingRestriction(matterID) {
     try {
-      var matter = await api("GET", "/matters/" + encodeURIComponent(thread.matter_id), undefined, "/api/v1");
-      if (!current || current.id !== thread.id) return;
-      if (matter && matter.archived) {
-        matterFilingReason = "This matter is archived. File the transcript to the office library.";
-        return;
-      }
-      if (!matter || matter.status !== "open") {
-        matterFilingReason = "This matter is closed. File the transcript to the office library.";
-        return;
-      }
-      matterFilingEligible = true;
+      var matter = await api("GET", "/matters/" + encodeURIComponent(matterID), undefined, "/api/v1");
+      if (matter && matter.archived) return "This matter is archived. File the transcript to the office library.";
+      if (!matter || matter.status !== "open") return "This matter is closed. File the transcript to the office library.";
+      return "";
     } catch (e) {
-      if (!current || current.id !== thread.id) return;
-      matterFilingReason = "This matter is not available for filing. File the transcript to the office library.";
+      return "This matter is not available for filing. File the transcript to the office library.";
     }
   }
 
   async function loadFilingFolders() {
-    var thread = current;
-    var previousDest = filingDestEl.value;
-    var previousFolder = filingFolderEl.value;
-    await refreshMatterFilingEligibility();
-    if (!current || (thread && current.id !== thread.id)) return;
-    if (previousDest) filingDestEl.value = previousDest;
-    syncFilingDestination();
-    var active = !!thread && !!thread.matter_id && matterFilingEligible && filingDestEl.value === "matter";
-    filingFolderField.hidden = !active;
+    var seq = ++folderLoadSeq;
+    var matterID = filingMatterID;
+    if (!matterID) return;
+    // Clearing the options blocks submission during both requests. Keep the
+    // choice separately so overlapping refreshes cannot forget a deleted folder.
     filingFolderEl.replaceChildren();
-    if (!active) return;
-    var folders = await resourceList("/folders?matter_id=" + encodeURIComponent(thread.matter_id));
-    if (!current || current.id !== thread.id || filingDestEl.value !== "matter") return;
-    var stillThere = false;
-    folders.forEach(function (folder) {
-      filingFolderEl.add(new Option(folder.name, folder.id));
-      if (previousFolder && folder.id === previousFolder) stillThere = true;
-    });
-    if (previousFolder && stillThere) {
-      filingFolderEl.value = previousFolder;
-      folderSelectionInvalidated = false;
-    } else if ((previousFolder && !stillThere) || folderSelectionInvalidated) {
+    syncFilingDestination();
+    var reason = await matterFilingRestriction(matterID);
+    if (seq !== folderLoadSeq) return;
+    matterFilingReason = reason;
+    matterFilingEligible = !reason;
+    syncFilingDestination();
+    if (filingDestEl.value !== "matter") return;
+
+    try {
+      var folders = await resourceList("/folders?matter_id=" + encodeURIComponent(matterID));
+    } catch (e) {
+      if (seq === folderLoadSeq) notice(e.message);
+      return;
+    }
+    if (seq !== folderLoadSeq) return;
+    if (selectedFilingFolderID && !folders.some(function (folder) { return folder.id === selectedFilingFolderID; })) {
+      selectedFilingFolderID = "";
       folderSelectionInvalidated = true;
-      filingFolderEl.replaceChildren();
+    }
+    if (folderSelectionInvalidated) {
       filingFolderEl.add(new Option("Choose a matter folder", ""));
-      folders.forEach(function (folder) {
-        filingFolderEl.add(new Option(folder.name, folder.id));
-      });
-      filingFolderEl.value = "";
       notice("The previously selected folder is no longer available. Choose a folder before filing.");
     }
+    folders.forEach(function (folder) {
+      filingFolderEl.add(new Option(folder.name, folder.id));
+    });
+    if (selectedFilingFolderID) filingFolderEl.value = selectedFilingFolderID;
+    else if (!folderSelectionInvalidated) selectedFilingFolderID = filingFolderEl.value;
     if (!folders.length) notice("This matter has no available folders.");
     syncFilingDestination();
   }
@@ -224,7 +233,7 @@
       notice(e.message);
     }
   });
-  filingDestEl.addEventListener("change", function () { loadFilingFolders().catch(function (e) { notice(e.message); }); });
+  filingDestEl.addEventListener("change", loadFilingFolders);
 
   function notice(message) {
     noticeEl.textContent = message;
@@ -413,12 +422,8 @@
     meta.push("updated " + fmtTime(view.updated_at));
     threadMetaEl.textContent = meta.join(" · ");
     filingStateEl.textContent = view.filing ? "Last filed " + fmtTime(view.filing.created_at) + " to " + (view.filing.destination === "matter" ? "the matter folder" : "the office library") + "." : "";
-    if (view.matter_id) loadFilingFolders().catch(function (e) { notice(e.message); });
-    else {
-      matterFilingEligible = false;
-      matterFilingReason = "";
-      syncFilingDestination();
-    }
+    if (view.id !== filingConversationID || view.matter_id !== filingMatterID) resetFilingContext(view);
+    loadFilingFolders();
     renderShares();
     renderTaskLinks();
     schedulePoll();
@@ -688,16 +693,12 @@
     taskNextCursor = null;
     invalidateTaskSearch();
     taskLinkRender++;
-    matterFilingEligible = false;
-    matterFilingReason = "";
-    folderSelectionInvalidated = false;
+    resetFilingContext(null);
     textEl.value = "";
     sharedEl.checked = false;
     sharesListEl.replaceChildren();
     taskLinksEl.replaceChildren();
     filingStateEl.textContent = "";
-    filingFolderEl.replaceChildren();
-    filingFolderField.hidden = true;
     Array.prototype.forEach.call(listEl.querySelectorAll("button"), function (b) {
       b.removeAttribute("aria-current");
     });
@@ -883,12 +884,6 @@
       var opening = ++openSequence;
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       clearDraftConflict();
-      filingDestEl.value = "office";
-      filingFolderEl.replaceChildren();
-      filingFolderField.hidden = true;
-      matterFilingEligible = false;
-      matterFilingReason = "";
-      folderSelectionInvalidated = false;
       taskNextCursor = null;
       invalidateTaskSearch();
       clearTaskSelection();
@@ -1095,9 +1090,9 @@
     var body = {destination: filingDestEl.value};
     if (body.destination === "matter") {
       if (!thread.matter_id) { notice("This office conversation has no matter context. File the transcript to the office library."); return; }
-      if (!filingFolderEl.value) { notice("Choose a matter folder before filing."); return; }
+      if (!hasSelectedFilingFolder()) { notice("Choose a matter folder before filing."); return; }
       body.matter_id = thread.matter_id;
-      body.folder_id = filingFolderEl.value;
+      body.folder_id = selectedFilingFolderID;
     }
     try {
       var out = await api("POST", "/conversations/" + encodeURIComponent(thread.id) + "/filing", body);
@@ -1126,7 +1121,8 @@
   }
   if (filingFolderEl) {
     filingFolderEl.addEventListener("change", function () {
-      if (filingFolderEl.value) folderSelectionInvalidated = false;
+      selectedFilingFolderID = filingFolderEl.value;
+      folderSelectionInvalidated = !selectedFilingFolderID;
       syncFilingDestination();
     });
   }

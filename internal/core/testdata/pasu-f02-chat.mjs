@@ -545,6 +545,124 @@ async function testDeletedFolderStaysClearedAcrossTwoRefreshes() {
   assert.equal(nodes.filingSubmit.disabled, false, "choosing a replacement folder did not re-enable filing");
 }
 
+async function testOverlappingFolderRefreshes(newerFirst) {
+  const thread = conversation("race", { matter_id: "matter-1" });
+  const other = conversation("other", { matter_id: "matter-1" });
+  const a = { id: "a", name: "Alpha" };
+  const b = { id: "b", name: "Beta" };
+  const c = { id: "c", name: "Gamma" };
+  const world = {
+    me: "owner-1",
+    folders: [a, b],
+    filings: [],
+    list() { return [thread, other]; },
+    detail(id) { return id === thread.id ? thread : other; },
+  };
+  const { nodes } = await boot(world);
+  await openFirst(nodes, thread.id);
+  const { filingDest, filingFolder, filingSubmit } = nodes;
+  function choose(select, value) {
+    select.value = value;
+    select.dispatch("change");
+  }
+  async function holdRefresh(path) {
+    let release;
+    world.delay = (url) => {
+      if (url.startsWith(path)) return new Promise((resolve) => { release = resolve; });
+    };
+    nodes.refresh.dispatch("click");
+    await tick();
+    delete world.delay;
+    assert.ok(release, "refresh reached " + path);
+    return async () => { release(); await tick(); };
+  }
+  async function assertBlocked() {
+    assert.equal(filingFolder.value, "");
+    assert.equal(filingFolder.children[0].textContent, "Choose a matter folder");
+    assert.equal(filingSubmit.disabled, true);
+    nodes.filing.dispatch("submit");
+    await tick();
+    assert.deepEqual(world.filings, []);
+  }
+  async function overlap() {
+    const first = await holdRefresh("/api/v1/folders?");
+    const second = await holdRefresh("/api/v1/folders?");
+    assert.equal(filingSubmit.disabled, true);
+    nodes.filing.dispatch("submit");
+    await tick();
+    assert.deepEqual(world.filings, []);
+    if (newerFirst) {
+      await second();
+      await assertBlocked();
+      const message = nodes.notice.textContent;
+      await first();
+      assert.equal(nodes.notice.textContent, message, "stale refresh changed the notice");
+    } else {
+      await first();
+      assert.equal(filingFolder.children.length, 0, "older response rendered while newer one was pending");
+      assert.equal(filingSubmit.disabled, true);
+      await second();
+    }
+    await assertBlocked();
+  }
+
+  choose(filingDest, "matter");
+  await tick();
+  choose(filingFolder, b.id);
+  assert.equal(filingFolder.value, b.id);
+  world.folders = [a];
+  await overlap();
+  for (let i = 0; i < 2; i++) {
+    nodes.refresh.dispatch("click");
+    await tick();
+    await assertBlocked();
+  }
+  choose(filingDest, "office");
+  await tick();
+  assert.equal(filingSubmit.disabled, false);
+  choose(filingDest, "matter");
+  await tick();
+  await assertBlocked();
+  choose(filingFolder, a.id);
+  assert.equal(filingSubmit.disabled, false);
+  choose(filingFolder, "");
+  nodes.refresh.dispatch("click");
+  await tick();
+  await assertBlocked();
+  choose(filingFolder, a.id);
+  world.folders = [c, a];
+  choose(filingDest, "office");
+  await tick();
+  choose(filingDest, "matter");
+  await tick();
+  assert.equal(filingFolder.value, a.id, "office round trip forgot the selected folder");
+  const staleEligibility = await holdRefresh("/api/v1/matters/");
+  nodes.refresh.dispatch("click");
+  await tick();
+  world.matters = { "matter-1": { status: "closed" } };
+  await staleEligibility();
+  delete world.matters;
+  assert.equal(filingDest.value, "matter");
+  assert.equal(filingFolder.value, a.id);
+  assert.equal(filingSubmit.disabled, false);
+  world.folders = [c];
+  await overlap();
+
+  const staleFolders = await holdRefresh("/api/v1/folders?");
+  await openFirst(nodes, other.id);
+  await tick();
+  choose(filingDest, "matter");
+  await tick();
+  assert.equal(filingFolder.value, c.id);
+  assert.equal(filingSubmit.disabled, false);
+  world.folders = [a];
+  await staleFolders();
+  assert.equal(filingFolder.value, c.id);
+  nodes.refresh.dispatch("click");
+  await tick();
+  await assertBlocked(); // The initial default was deleted without a dropdown change.
+}
+
 async function testStaleSearchDuringDebounceIsDiscarded() {
   const thread = conversation("picker-thread-debounce");
   let releaseFirst;
@@ -608,6 +726,8 @@ await testSearchClearsSelectionAndIgnoresStaleResults();
 await testRefreshDoesNotDuplicateLinkedCards();
 await testClosedMatterFallsBackToOfficeFiling();
 await testDeletedFolderStaysClearedAcrossTwoRefreshes();
+await testOverlappingFolderRefreshes(true);
+await testOverlappingFolderRefreshes(false);
 await testStaleSearchDuringDebounceIsDiscarded();
 
 console.log("pasu-f02-chat: ok");
