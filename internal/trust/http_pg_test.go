@@ -234,13 +234,17 @@ func TestPGPagesAndForms(t *testing.T) {
 	if _, body, _ = attorney.do("GET", "/trust/matters/"+string(fee.ID), nil); !strings.Contains(string(body), ">Collected<") {
 		t.Fatalf("not collected: %s", body)
 	}
-	// Below zero from the form: refused, and the ledger stays put.
+	// Below zero from the form: refused, the ledger stays put, and the draft stays on the page.
 	form.Set("entry_type", "withdrawal")
 	form.Set("amount", "10.00")
 	form.Set("check_number", "2001") // a withdrawal by check needs its number (TRC-01)
-	code, _, h = attorney.do("POST", "/trust/ledger", form)
-	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "error=") {
-		t.Fatalf("below zero form %d %v", code, h)
+	before := e.count("trust_ledger")
+	code, body, h = attorney.do("POST", "/trust/ledger", form)
+	if code != http.StatusOK || !strings.Contains(string(body), "available in trust") || !strings.Contains(string(body), "10.00") {
+		t.Fatalf("below zero form %d %s %v", code, body, h)
+	}
+	if e.count("trust_ledger") != before {
+		t.Fatalf("refused overdraft wrote %d ledger rows", e.count("trust_ledger")-before)
 	}
 	e.restoreBelowZero(fee.ID, -1000)
 	code, _, h = attorney.do("POST", "/trust/reconciliation", url.Values{"trust_account_id": {string(e.account)}, "statement_on": {e.svc.now().Format("2006-01-02")}, "statement_balance": {"0.00"}})
