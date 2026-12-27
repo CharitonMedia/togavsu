@@ -617,6 +617,8 @@ func (d *DockerRuntime) refuseOwnedModuleVolumeMismatches(ctx context.Context) e
 // refuseModuleVolumeSwitch leaves an owned module container and its verified
 // data volume in place when this installation would otherwise mount a different
 // volume name. Inferring a project must not create an empty replacement volume.
+// The check inspects every named volume on the existing container, including a
+// mount at a previous data_dir, so a changed incoming path cannot hide it.
 func (d *DockerRuntime) refuseModuleVolumeSwitch(ctx context.Context, module, dataDir string) error {
 	if err := safeModule(module); err != nil {
 		return err
@@ -637,46 +639,58 @@ func (d *DockerRuntime) refuseModuleVolumeSwitch(ctx context.Context, module, da
 		if !d.ownsInspectedModule(inspected, module) {
 			continue
 		}
-		got := moduleDataVolumeMount(inspected, dataDir)
-		if got == "" || got == want {
-			continue
-		}
-		if err := d.checkModuleVolume(ctx, got, module); err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, errForeignVolume) {
+		got, err := d.mismatchedModuleDataVolume(ctx, inspected, module, dataDir, want)
+		if err != nil {
 			return err
+		}
+		if got == "" {
+			continue
 		}
 		return moduleVolumeRecoveryError(module, got, want)
 	}
 	return nil
 }
 
-func moduleDataVolumeMount(inspected moduleInspect, dataDir string) string {
-	dest := strings.TrimSpace(dataDir)
-	if dest == "" {
-		dest = strings.TrimSpace(inspected.Labels["togavsu.module.data_dir"])
-	}
-	if dest == "" {
-		dest = "/data"
-	}
+func (d *DockerRuntime) mismatchedModuleDataVolume(ctx context.Context, inspected moduleInspect, module, dataDir, want string) (string, error) {
+	dests := moduleDataDestinations(inspected, dataDir)
 	for _, m := range inspected.Mounts {
-		if m.Destination != dest {
+		name := strings.TrimSpace(m.Name)
+		if name == "" {
+			name = strings.TrimSpace(m.Source)
+		}
+		if name == "" || name == want {
 			continue
 		}
-		if m.Name != "" {
-			return m.Name
+		verified := false
+		if err := d.checkModuleVolume(ctx, name, module); err == nil {
+			verified = true
+		} else if !errors.Is(err, ErrNotFound) && !errors.Is(err, errForeignVolume) {
+			return "", err
 		}
-		if m.Source != "" {
-			return m.Source
+		if dests[m.Destination] || verified {
+			return name, nil
 		}
 	}
-	return ""
+	return "", nil
+}
+
+func moduleDataDestinations(inspected moduleInspect, dataDir string) map[string]bool {
+	dests := map[string]bool{"/data": true}
+	if dest := strings.TrimSpace(dataDir); dest != "" {
+		dests[dest] = true
+	}
+	if dest := strings.TrimSpace(inspected.Labels["togavsu.module.data_dir"]); dest != "" {
+		dests[dest] = true
+	}
+	return dests
 }
 
 func moduleVolumeRecoveryError(module, current, want string) error {
 	prefix := strings.TrimSuffix(current, module+"_data")
 	if prefix == current || prefix == "" {
-		return fmt.Errorf("%w: module %s still stores data in volume %s, not %s; migrate the volume before redeploying", ErrBusy, module, current, want)
+		return fmt.Errorf("%w: module %s still stores data in volume %s, not %s; migrate the volume before redeploying", ErrVolumeMismatch, module, current, want)
 	}
-	return fmt.Errorf("%w: module %s still stores data in volume %s, not %s; set TOGAVSU_MODULE_VOLUME_PREFIX=%s or migrate the volume before redeploying", ErrBusy, module, current, want, prefix)
+	return fmt.Errorf("%w: module %s still stores data in volume %s, not %s; set TOGAVSU_MODULE_VOLUME_PREFIX=%s or migrate the volume before redeploying", ErrVolumeMismatch, module, current, want, prefix)
 }
 
 // helperRestart labels a module data helper with the module containers it stopped,
