@@ -267,6 +267,148 @@ func TestD08PriceCallKinds(t *testing.T) {
 	if err != nil || cost != 3 || kind != PricingPriced {
 		t.Fatalf("priced: %d %s %v", cost, kind, err)
 	}
+	cost, kind, err = PriceCall(`{"m":{"input":1,"output":1}}`, "m", 33, 67)
+	if err != nil || cost != 0 || kind != PricingPriced {
+		t.Fatalf("positive rate rounded to 0: %d %s %v", cost, kind, err)
+	}
+}
+
+func TestD08HistoricalPricingSurvivesPriceTableEdits(t *testing.T) {
+	e := newEnvWithLaya(t, false)
+	h := e.handler(t)
+	e.upload(e.staff, e.open, "unpriced.txt", "text/plain", []byte(motion))
+	e.drain()
+	before := matterSpend(t, e, e.open)
+	if before.UnpricedCalls == 0 || before.FreeCalls != 0 || before.CostCents != 0 {
+		t.Fatalf("first file should be unpriced: %+v", before)
+	}
+
+	e.set("ai.model_prices", `{"`+domain.LabelingModel+`":{"input":0,"output":0},"gpt-test-strong":{"input":0,"output":0},"gpt-test-fast":{"input":0,"output":0}}`)
+	afterZero := matterSpend(t, e, e.open)
+	if afterZero.UnpricedCalls != before.UnpricedCalls || afterZero.FreeCalls != 0 {
+		t.Fatalf("adding zero rates rewrote historical unpriced calls: before %+v after %+v", before, afterZero)
+	}
+	page := e.call(h, e.admin, "GET", "/admin/doc-tender", "")
+	if !strings.Contains(page.Body.String(), "unpriced") {
+		t.Fatalf("spend page lost historical unpriced label:\n%s", page.Body.String())
+	}
+
+	e.upload(e.staff, e.second, "free.txt", "text/plain", []byte(motion))
+	e.drain()
+	free := matterSpend(t, e, e.second)
+	if free.FreeCalls == 0 || free.CostCents != 0 {
+		t.Fatalf("free file %+v", free)
+	}
+
+	e.set("ai.model_prices", `{}`)
+	stillFree := matterSpend(t, e, e.second)
+	if stillFree.FreeCalls != free.FreeCalls || stillFree.UnpricedCalls != free.UnpricedCalls {
+		t.Fatalf("removing rates rewrote historical free calls: before %+v after %+v", free, stillFree)
+	}
+	stillUnpriced := matterSpend(t, e, e.open)
+	if stillUnpriced.UnpricedCalls != before.UnpricedCalls || stillUnpriced.FreeCalls != 0 {
+		t.Fatalf("removing rates rewrote historical unpriced calls: %+v", stillUnpriced)
+	}
+}
+
+func TestD08RoundedZeroCostStaysPriced(t *testing.T) {
+	e := newEnvWithLaya(t, false)
+	e.set("ai.model_prices", `{"gpt-test-strong":{"input":1,"output":1}}`)
+	if err := e.svc.logCall(e.ctx, TaskLabeling, Response{Provider: ProviderOpenAI, Model: "gpt-test-strong", PromptTokens: 33, CompletionTokens: 67}, Route{}, "", e.second); err != nil {
+		t.Fatal(err)
+	}
+	got := matterSpend(t, e, e.second)
+	if got.PricedCalls != 1 || got.UnpricedCalls != 0 || got.CostCents != 0 {
+		t.Fatalf("positive-rate call that rounds to 0 cents: %+v", got)
+	}
+}
+
+func TestD08EffectiveCategorizingPrefersLaya(t *testing.T) {
+	e := newEnvWithLaya(t, true)
+	e.set("ai.categorizing_model", "review-categorizing-fallback")
+	e.laya.answer("", "correspondence", 0.99)
+	stages, err := e.svc.EffectiveStages(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cat StageChoice
+	for _, s := range stages {
+		if s.Task == TaskCategorizing && !s.Check {
+			cat = s
+		}
+	}
+	if cat.Provider != "laya" || cat.Model != "doc-categories-v4" {
+		t.Fatalf("effective categorizing %+v, want laya/doc-categories-v4", cat)
+	}
+	h := e.handler(t)
+	page := e.call(h, e.admin, "GET", "/admin/doc-tender", "")
+	if !strings.Contains(page.Body.String(), "doc-categories-v4") || strings.Contains(page.Body.String(), "review-categorizing-fallback") {
+		t.Fatalf("admin page did not show the Laya categorizing model:\n%s", page.Body.String())
+	}
+	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	e.drain()
+	assertCallModel(t, e, f.ID, TaskCategorizing, "doc-categories-v4")
+	if n := e.ai.callCount("categorizing:review-categorizing-fallback"); n != 0 {
+		t.Fatalf("fallback categorizing model was called %d times", n)
+	}
+
+	e.set("doctender.laya_url", "")
+	stages, err = e.svc.EffectiveStages(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range stages {
+		if s.Task == TaskCategorizing && !s.Check {
+			if s.Provider == "laya" || s.Model != "review-categorizing-fallback" {
+				t.Fatalf("categorizing without Laya: %+v", s)
+			}
+		}
+	}
+}
+
+func TestD08HeldPhotoGroupCountsSkippedFiles(t *testing.T) {
+	e := newEnv(t)
+	photos := uploadPhotos(e)
+	e.drain()
+	e.dir.setStatus(e.open, "closed")
+	e.clock.advance(10 * minuteUnit)
+	e.drain()
+	held, err := e.svc.jobsWhere(e.ctx, `kind = ? AND status = ?`, kindGroup, StatusMatterClosed)
+	if err != nil || len(held) != 1 {
+		t.Fatalf("held group jobs %d %v", len(held), err)
+	}
+	n, err := e.svc.SkippedClosed(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != len(photos) {
+		t.Fatalf("skipped closed count %d, want %d photo files", n, len(photos))
+	}
+	h := e.handler(t)
+	page := e.call(h, e.admin, "GET", "/admin/doc-tender", "")
+	want := "8 file(s) skipped"
+	if !strings.Contains(page.Body.String(), want) {
+		t.Fatalf("admin page skipped count:\n%s", page.Body.String())
+	}
+}
+
+func matterSpend(t *testing.T, e *env, matter domain.ID) SpendRow {
+	t.Helper()
+	rows, err := e.svc.Spend(e.ctx, e.admin, SpendQuery{MatterID: matter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var acc SpendRow
+	for _, row := range rows {
+		acc.Calls += row.Calls
+		acc.PromptTokens += row.PromptTokens
+		acc.CompletionTokens += row.CompletionTokens
+		acc.CostCents += row.CostCents
+		acc.PricedCalls += row.PricedCalls
+		acc.FreeCalls += row.FreeCalls
+		acc.UnpricedCalls += row.UnpricedCalls
+	}
+	return acc
 }
 
 func assertCallModel(t *testing.T, e *env, file domain.ID, task, model string) {
@@ -302,27 +444,27 @@ func fileSpend(t *testing.T, e *env, file domain.ID) SpendRow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := e.pool.QueryContext(e.ctx, `SELECT model, prompt_tokens, completion_tokens, cost_cents FROM ai_call_log WHERE file_id = $1`, string(file))
+	rows, err := e.pool.QueryContext(e.ctx, `SELECT model, prompt_tokens, completion_tokens, cost_cents, COALESCE(pricing, '') FROM ai_call_log WHERE file_id = $1`, string(file))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	var acc SpendRow
 	for rows.Next() {
-		var model string
+		var model, pricing string
 		var prompt, completion int
 		var cost int64
-		if err := rows.Scan(&model, &prompt, &completion, &cost); err != nil {
+		if err := rows.Scan(&model, &prompt, &completion, &cost, &pricing); err != nil {
 			t.Fatal(err)
 		}
 		acc.Calls++
 		acc.PromptTokens += prompt
 		acc.CompletionTokens += completion
 		acc.CostCents += cost
-		switch {
-		case cost > 0:
+		switch recordedPricing(pricing, model, cost, prices) {
+		case PricingPriced:
 			acc.PricedCalls++
-		case prices.kind(model) == PricingFree:
+		case PricingFree:
 			acc.FreeCalls++
 		default:
 			acc.UnpricedCalls++

@@ -53,6 +53,7 @@ type AICall struct {
 	Attempts     []AIAttempt    `json:"attempts"`
 	Output       map[string]any `json:"output,omitempty"`
 	Requester    string         `json:"requester"`
+	Pricing      string         `json:"-"`
 }
 
 // AIRouter runs one model call; doctender.Router is the production one. Tests point it
@@ -76,7 +77,7 @@ func (s *Service) router(p domain.Principal, logged *[]AIAttempt, ids *domain.ID
 			fell = one
 			*logged = append(*logged, AIAttempt{Provider: fallback.Provider, Model: fallback.Model, Status: "failed"})
 		}
-		cost, _, perr := s.callCost(ctx, resp.Model, resp.PromptTokens, resp.CompletionTokens)
+		cost, kind, perr := s.callCost(ctx, resp.Model, resp.PromptTokens, resp.CompletionTokens)
 		if perr != nil {
 			return perr
 		}
@@ -93,7 +94,7 @@ func (s *Service) router(p domain.Principal, logged *[]AIAttempt, ids *domain.ID
 			createdBy = p.ModuleID
 		}
 		return s.appendAICall(ctx, []any{string(id), at, at, createdBy, task, resp.Provider, resp.Model, resp.PromptTokens, resp.CompletionTokens,
-			cost, fell, fallback.Provider, fallback.Model, user, p.ModuleID, matter})
+			cost, kind, fell, fallback.Provider, fallback.Model, user, p.ModuleID, matter})
 	}
 	return r
 }
@@ -156,7 +157,7 @@ func (s *Service) appendAICall(ctx context.Context, args []any) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO core.ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens,
-cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NULL)`, args...); err != nil {
+cost_cents, pricing, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NULL)`, args...); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -229,9 +230,12 @@ func (s *Service) CallAI(ctx context.Context, p domain.Principal, scopes []strin
 		}
 		return AICall{}, &domain.APIError{Code: "ai_unavailable", Message: "the AI call failed on every provider: " + scrub(err.Error(), s.d.Settings, ctx)}
 	}
-	cost, _, _ := s.callCost(ctx, resp.Model, resp.PromptTokens, resp.CompletionTokens)
+	var costMicro int64
+	if n := len(attempts); n > zero {
+		costMicro = attempts[n-one].CostMicroUSD
+	}
 	out := AICall{ID: logID, CreatedAt: s.now(), CreatedBy: string(p.UserID), Task: task, Provider: resp.Provider, Model: resp.Model,
-		TokensIn: resp.PromptTokens, TokensOut: resp.CompletionTokens, CostMicroUSD: cost * microUSDPerCent, FellBack: resp.FellBack, Attempts: attempts,
+		TokensIn: resp.PromptTokens, TokensOut: resp.CompletionTokens, CostMicroUSD: costMicro, FellBack: resp.FellBack, Attempts: attempts,
 		Output: map[string]any{"text": resp.Text}, Requester: requester}
 	if out.CreatedBy == "" {
 		out.CreatedBy = p.ModuleID
@@ -306,7 +310,7 @@ func (s *Service) AICalls(ctx context.Context, p domain.Principal, q AICallQuery
 	out := []AICall{}
 	readable := map[string]bool{}
 	for {
-		rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, created_by, task, provider, model, prompt_tokens, completion_tokens, cost_cents, fell_back,
+		rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, created_by, task, provider, model, prompt_tokens, completion_tokens, cost_cents, COALESCE(pricing, ''), fell_back,
 fallback_provider, fallback_model, COALESCE(module_id, ''), COALESCE(user_id, ''), COALESCE(matter_id, '') FROM core.ai_call_log
 WHERE (CAST($1 AS text) = '' OR module_id = $1) AND (CAST($2 AS text) = '' OR task = $2) AND (CAST($3 AS text) = '' OR provider = $3)
 AND (CAST($4 AS text) = '' OR matter_id = $4)
@@ -322,7 +326,7 @@ ORDER BY created_at DESC, id DESC LIMIT $9`, q.Module, q.Task, q.Provider, strin
 			var created, cents int64
 			var fell int
 			var fbProvider, fbModel, mod, user, matter string
-			if err := rows.Scan(&c.ID, &created, &c.CreatedBy, &c.Task, &c.Provider, &c.Model, &c.TokensIn, &c.TokensOut, &cents, &fell, &fbProvider, &fbModel, &mod, &user, &matter); err != nil {
+			if err := rows.Scan(&c.ID, &created, &c.CreatedBy, &c.Task, &c.Provider, &c.Model, &c.TokensIn, &c.TokensOut, &cents, &c.Pricing, &fell, &fbProvider, &fbModel, &mod, &user, &matter); err != nil {
 				rows.Close()
 				return nil, "", err
 			}

@@ -60,6 +60,17 @@ func TestD08AITabShowsEffectiveModelsAndSpend(t *testing.T) {
 	}
 
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.model_prices", map[string]any{
+		"value": map[string]any{"gpt-6.1-sol": map[string]any{"input": 0, "output": 0}},
+	})
+	if n := d.count(`SELECT COUNT(*) FROM ai_call_log WHERE file_id = $1 AND task = 'labeling' AND cost_cents = 0`, file); n == 0 {
+		t.Fatal("adding zero rates rewrote the historical unpriced labeling cost")
+	}
+	tab = d.admin.must(http.StatusOK, "GET", "/admin?tab=ai&task=labeling", nil).body
+	if !strings.Contains(tab, "<td>unpriced</td>") || strings.Contains(tab, "<td>free</td>") {
+		t.Fatalf("adding zero rates rewrote the historical unpriced labeling label:\n%s", tab)
+	}
+
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.model_prices", map[string]any{
 		"value": map[string]any{"gpt-6.1-sol": map[string]any{"input": 1000000, "output": 2000000}},
 	})
 	if n := d.count(`SELECT COUNT(*) FROM ai_call_log WHERE file_id = $1 AND task = 'labeling' AND cost_cents = 0`, file); n == 0 {

@@ -1,10 +1,17 @@
 package doctender
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // Choice sources for an effective stage model. Inherited choices follow the AI tab's
@@ -32,6 +39,7 @@ type StageChoice struct {
 func (r *Router) EffectiveStages(ctx context.Context) ([]StageChoice, error) {
 	tasks := []string{TaskOCR, TaskPhoto, TaskGrouping, TaskTranscription, TaskLabeling, TaskCategorizing}
 	out := make([]StageChoice, zero, len(tasks)*two)
+	layaProvider, layaModel, layaOn := r.layaCategorizing(ctx)
 	for _, task := range tasks {
 		for _, check := range []bool{false, true} {
 			choice := StageChoice{Task: task, Check: check}
@@ -47,7 +55,10 @@ func (r *Router) EffectiveStages(ctx context.Context) ([]StageChoice, error) {
 			} else {
 				choice.Provider, choice.Model = rt.Provider, rt.Model
 			}
-			choice.Source, choice.Setting = r.choiceSource(ctx, task, check)
+			if task == TaskCategorizing && !check && layaOn {
+				choice.Provider, choice.Model, choice.Error = layaProvider, layaModel, ""
+			}
+			choice.Source, choice.Setting = r.choiceSource(ctx, task, check, layaOn)
 			out = append(out, choice)
 		}
 	}
@@ -57,10 +68,10 @@ func (r *Router) EffectiveStages(ctx context.Context) ([]StageChoice, error) {
 // EffectiveStages resolves stage models from Doc Tender's settings, using the same
 // router rules as processing.
 func (s *Service) EffectiveStages(ctx context.Context) ([]StageChoice, error) {
-	return (&Router{Settings: s.d.Settings}).EffectiveStages(ctx)
+	return (&Router{Settings: s.d.Settings, HTTP: s.d.Laya}).EffectiveStages(ctx)
 }
 
-func (r *Router) choiceSource(ctx context.Context, task string, check bool) (string, string) {
+func (r *Router) choiceSource(ctx context.Context, task string, check, layaOn bool) (string, string) {
 	ov, err := r.overrides(ctx)
 	if err != nil {
 		return ChoiceInherited, ""
@@ -71,6 +82,9 @@ func (r *Router) choiceSource(ctx context.Context, task string, check bool) (str
 			return ChoiceOverride, "ai.task_overrides"
 		}
 		return ChoiceInherited, checkSetting(task)
+	}
+	if task == TaskCategorizing && layaOn {
+		return ChoiceInherited, "doctender.laya_url"
 	}
 	if o.Provider != "" && o.Model != "" {
 		return ChoiceOverride, "ai.task_overrides"
@@ -97,4 +111,59 @@ func checkSetting(task string) string {
 		return "ai.speech_to_text_model"
 	}
 	return "ai.secondary_strong_model"
+}
+
+// layaCategorizing reports the category model processing asks first when
+// doctender.laya_url is set. The language-model route is the fallback.
+func (r *Router) layaCategorizing(ctx context.Context) (string, string, bool) {
+	base, err := r.get(ctx, "doctender.laya_url")
+	if err != nil {
+		return "", "", false
+	}
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if base == "" || !settings.InternalAddress(base) {
+		return "", "", false
+	}
+	model := "laya"
+	if id := r.peekLayaModel(ctx, base); id != "" {
+		model = id
+	}
+	return "laya", model, true
+}
+
+func (r *Router) peekLayaModel(ctx context.Context, base string) string {
+	rawWait, err := r.get(ctx, "ai.timeout")
+	if err != nil {
+		return ""
+	}
+	wait, err := time.ParseDuration(rawWait)
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	body, _ := json.Marshal(map[string]string{"name": "effective-model", "text": ""})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/categorize", bytes.NewReader(body))
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := categoryHTTPClient(r.HTTP, wait, req.URL.Scheme == "https")
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if err != nil {
+		return ""
+	}
+	a := layaAnswer{Confidence: -1}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return ""
+	}
+	return layaModel(a)
 }

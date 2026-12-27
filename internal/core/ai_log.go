@@ -58,14 +58,17 @@ func aiCallPanel(r *http.Request, p domain.Principal, svc *modules.Service, reg 
 	}
 	v.Calls = make([]aiCallRow, 0, len(calls))
 	for _, c := range calls {
-		_, kind, kerr := doctender.PriceCall(prices, c.Model, c.TokensIn, c.TokensOut)
-		if kerr != nil {
-			kind = doctender.PricingUnpriced
-		}
-		if c.CostMicroUSD > int64(0) {
-			kind = doctender.PricingPriced
-		} else if kind != doctender.PricingFree {
-			kind = doctender.PricingUnpriced
+		kind := c.Pricing
+		if kind != doctender.PricingPriced && kind != doctender.PricingFree && kind != doctender.PricingUnpriced {
+			_, kind, kerr := doctender.PriceCall(prices, c.Model, c.TokensIn, c.TokensOut)
+			if kerr != nil {
+				kind = doctender.PricingUnpriced
+			}
+			if c.CostMicroUSD > int64(0) {
+				kind = doctender.PricingPriced
+			} else if kind != doctender.PricingFree {
+				kind = doctender.PricingUnpriced
+			}
 		}
 		label := kind
 		if kind == doctender.PricingPriced {

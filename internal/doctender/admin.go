@@ -307,7 +307,7 @@ func (s *Service) Spend(ctx context.Context, p domain.Principal, q SpendQuery) (
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.query(ctx, `SELECT c.created_at, COALESCE(c.matter_id, ''), COALESCE(c.file_id, ''), COALESCE(f.extension, ''), c.model, c.prompt_tokens, c.completion_tokens, c.cost_cents
+	rows, err := s.query(ctx, `SELECT c.created_at, COALESCE(c.matter_id, ''), COALESCE(c.file_id, ''), COALESCE(f.extension, ''), c.model, c.prompt_tokens, c.completion_tokens, c.cost_cents, COALESCE(c.pricing, '')
 FROM ai_call_log c LEFT JOIN files f ON f.id = c.file_id WHERE `+where+` ORDER BY c.created_at`, args...)
 	if err != nil {
 		return nil, err
@@ -318,11 +318,12 @@ FROM ai_call_log c LEFT JOIN files f ON f.id = c.file_id WHERE `+where+` ORDER B
 		model              string
 		prompt, completion int
 		cost               int64
+		pricing            string
 	}
 	var calls []call
 	for rows.Next() {
 		var c call
-		if err := rows.Scan(&c.at, &c.matter, &c.file, &c.ext, &c.model, &c.prompt, &c.completion, &c.cost); err != nil {
+		if err := rows.Scan(&c.at, &c.matter, &c.file, &c.ext, &c.model, &c.prompt, &c.completion, &c.cost, &c.pricing); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -366,10 +367,10 @@ FROM ai_call_log c LEFT JOIN files f ON f.id = c.file_id WHERE `+where+` ORDER B
 		r.PromptTokens += c.prompt
 		r.CompletionTokens += c.completion
 		r.CostCents += c.cost
-		switch {
-		case c.cost > int64(zero):
+		switch recordedPricing(c.pricing, c.model, c.cost, prices) {
+		case PricingPriced:
 			r.PricedCalls++
-		case prices.kind(c.model) == PricingFree:
+		case PricingFree:
 			r.FreeCalls++
 		default:
 			r.UnpricedCalls++
@@ -398,7 +399,13 @@ FROM ai_call_log c LEFT JOIN files f ON f.id = c.file_id WHERE `+where+` ORDER B
 // model call and are not successful zero-cost work.
 func (s *Service) SkippedClosed(ctx context.Context) (int, error) {
 	var n int
-	err := s.row(ctx, `SELECT COUNT(*) FROM doc_tender_jobs WHERE status = ?`, StatusMatterClosed).Scan(&n)
+	err := s.row(ctx, `SELECT COUNT(*) FROM (
+SELECT DISTINCT file_id FROM doc_tender_jobs WHERE status = ? AND kind = ? AND file_id <> ''
+UNION
+SELECT DISTINCT m.file_id FROM doc_tender_jobs g
+JOIN doc_tender_jobs m ON m.group_job_id = g.id
+WHERE g.status = ? AND g.kind = ? AND m.file_id <> ''
+) skipped`, StatusMatterClosed, kindFile, StatusMatterClosed, kindGroup).Scan(&n)
 	return n, err
 }
 

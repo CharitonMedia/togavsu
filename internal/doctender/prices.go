@@ -60,6 +60,22 @@ func PriceCall(raw, model string, promptTokens, completionTokens int) (int64, st
 	return p.costCents(model, promptTokens, completionTokens), p.kind(model), nil
 }
 
+// recordedPricing is the call-time kind stored on the log row. Legacy rows with an
+// empty kind fall back to the persisted cost and, only then, the current price table.
+func recordedPricing(stored, model string, cost int64, prices modelPrices) string {
+	switch stored {
+	case PricingPriced, PricingFree, PricingUnpriced:
+		return stored
+	}
+	if cost > int64(zero) {
+		return PricingPriced
+	}
+	if prices.kind(model) == PricingFree {
+		return PricingFree
+	}
+	return PricingUnpriced
+}
+
 // prices reads the price table. A registry without the setting (a test's) reads empty.
 func (s *Service) prices(ctx context.Context) (modelPrices, error) {
 	raw, err := s.setting(ctx, modelPricesKey)
