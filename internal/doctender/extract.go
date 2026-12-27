@@ -329,7 +329,6 @@ func readXLSX(data []byte) ([]sheet, error) {
 		return readCapped(f)
 	}
 	formats := readXLSXFormats(zr)
-	hasStyles := zipHas(zr, "xl/styles.xml")
 	var shared []string
 	if raw, err := read("xl/sharedStrings.xml"); err == nil {
 		var sst struct {
@@ -455,12 +454,13 @@ func readXLSX(data []byte) ([]sheet, error) {
 					v = c.Inline
 				default:
 					if c.Type == "" || c.Type == "n" {
-						formatted := formatSheetNumber(c.V, formats.code(c.Style))
+						code := formats.code(c.Style)
+						formatted := formatSheetNumber(c.V, code)
 						if formatted != c.V {
 							v = formatted
-						} else if currencyFixtureAmount(c.V) && formats.code(c.Style) == "" && !hasStyles {
+						} else if currencyFixtureAmount(c.V) && !sheetFormatHasCurrency(code) {
 							cur.CurrencyLimit = storedNumberLimit
-						} else if currencyFixtureAmount(c.V) && strings.Contains(formats.code(c.Style), "$") && formatted == c.V {
+						} else if currencyFixtureAmount(c.V) && sheetFormatHasCurrency(code) && formatted == c.V {
 							cur.CurrencyLimit = "conversion limit: currency formatting was stored with the workbook but not applied"
 						}
 					}

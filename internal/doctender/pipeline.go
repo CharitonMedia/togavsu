@@ -160,7 +160,18 @@ func (s *Service) runFile(ctx context.Context, j Job) error {
 			return err
 		}
 		if kept != nil {
-			if err := s.publish(ctx, w, c, kept, nil); err != nil {
+			skipCat, skipWhy := s.skipCategorize(w)
+			var catU *Unit
+			if skipCat {
+				if err := s.markCategorizeSkipped(ctx, j, byName, skipWhy, len(specs)+one); err != nil {
+					return err
+				}
+				catU = byName["categorize"]
+				if err := s.autoResolve(ctx, j.FileID, "category_failed", skipWhy); err != nil {
+					return err
+				}
+			}
+			if err := s.publish(ctx, w, c, kept, catU); err != nil {
 				return err
 			}
 			return s.deriveFresh(ctx, w)
@@ -189,19 +200,12 @@ func (s *Service) runFile(ctx context.Context, j Job) error {
 			}
 		}
 	}
-	if skipCat && byName["categorize"] == nil {
-		preset := &Unit{Status: unitSkipped, Method: "skipped", CheckMethod: "skipped", CheckResult: skipWhy, FinishedAt: s.now()}
-		if err := s.insertUnit(ctx, j.ID, "categorize", len(specs)+one, preset); err != nil {
+	if skipCat {
+		if err := s.markCategorizeSkipped(ctx, j, byName, skipWhy, len(specs)+one); err != nil {
 			return err
 		}
-		all, err := s.units(ctx, j.ID)
-		if err != nil {
+		if err := s.autoResolve(ctx, j.FileID, "category_failed", skipWhy); err != nil {
 			return err
-		}
-		for x := range all {
-			if all[x].Name == "categorize" {
-				byName["categorize"] = &all[x]
-			}
 		}
 	}
 	j.Stage = stageLabel
@@ -628,6 +632,33 @@ func (s *Service) skipCategorize(w *work) (bool, string) {
 		return true, "an edit keeps the earlier category"
 	}
 	return false, ""
+}
+
+// markCategorizeSkipped stores the categorize stage as skipped, including on a retry
+// where a failed categorize unit is already on the job.
+func (s *Service) markCategorizeSkipped(ctx context.Context, j Job, byName map[string]*Unit, why string, ordinal int) error {
+	if u := byName["categorize"]; u != nil {
+		if u.Status == unitSkipped {
+			return nil
+		}
+		u.Status, u.Method, u.CheckMethod, u.CheckResult = unitSkipped, "skipped", "skipped", why
+		u.LastError, u.Attempts, u.FinishedAt = "", zero, s.now()
+		return s.saveUnit(ctx, *u)
+	}
+	preset := &Unit{Status: unitSkipped, Method: "skipped", CheckMethod: "skipped", CheckResult: why, FinishedAt: s.now()}
+	if err := s.insertUnit(ctx, j.ID, "categorize", ordinal, preset); err != nil {
+		return err
+	}
+	all, err := s.units(ctx, j.ID)
+	if err != nil {
+		return err
+	}
+	for x := range all {
+		if all[x].Name == "categorize" {
+			byName["categorize"] = &all[x]
+		}
+	}
+	return nil
 }
 
 // decidedBefore says whether an earlier result for the file already published its

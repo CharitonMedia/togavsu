@@ -554,6 +554,9 @@ func (r *Router) callRoute(ctx context.Context, rt Route, req Request) (Response
 	if err != nil {
 		return Response{}, err
 	}
+	if err := r.absentConfig(rt.Provider, base, key); err != nil {
+		return Response{}, err
+	}
 	ctx, cancel, err := r.withTimeout(ctx)
 	if err != nil {
 		return Response{}, err

@@ -7,9 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -217,6 +220,311 @@ func currencyXLSX(t *testing.T, styled bool) []byte {
 		add("xl/styles.xml", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`)
 	}
 	add("xl/worksheets/sheet1.xml", `<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"`+style+`><v>230</v></c></row><row r="3"><c r="A3" t="s"><v>3</v></c><c r="B3"`+style+`><v>45</v></c></row></sheetData></worksheet>`)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestF09SkippedStatusMigrationFollowsMain(t *testing.T) {
+	ms, err := Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ValidateMigrationVersions(ms); err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, m := range ms {
+		if strings.Contains(m.Name, "unit_status_skipped") {
+			found = true
+			if m.Version <= 2590 {
+				t.Fatalf("skipped-status migration %s version %d is not after origin/main 2590", m.Name, m.Version)
+			}
+		}
+		if m.Version == 2004 {
+			t.Fatal("2004_unit_status_skipped.sql is out of order after origin/main 2590")
+		}
+	}
+	if !found {
+		t.Fatal("Doc Tender migrations omit the skipped-status change")
+	}
+}
+
+func TestF09RetryAfterStaffCategoryRecordsSkippedAndClosesException(t *testing.T) {
+	e := newEnv(t)
+	e.ai.set(func(f *fakeAI) { f.category["UNCLEAR"] = map[string]string{"*": "nonsense"} })
+	f := e.upload(e.staff, e.open, "a.txt", "text/plain", []byte("UNCLEAR ONE\n"))
+	e.drain()
+	for _, wait := range []int{1, 10, 60} {
+		e.clock.advance(time.Duration(wait)*minuteUnit + secondUnit)
+		e.drain()
+	}
+	ex := e.openExceptions(f.ID)
+	if len(ex) != 1 || ex[0].Kind != "category_failed" {
+		t.Fatalf("setup items %+v", ex)
+	}
+	cat := "correspondence"
+	if _, err := e.files.UpdateMetadata(e.ctx, e.staff, f.ID, files.Metadata{CategoryID: &cat}); err != nil {
+		t.Fatal(err)
+	}
+	before := e.ai.callCount("categorizing")
+	if _, err := e.svc.RetryJob(e.ctx, e.attorney, e.jobFor(f.ID).ID); err != nil {
+		t.Fatal(err)
+	}
+	e.drain()
+	if n := e.ai.callCount("categorizing"); n != before {
+		t.Fatalf("retry after staff category called categorizing %d times", n-before)
+	}
+	var catUnit Unit
+	for _, u := range e.unitsFor(e.jobFor(f.ID).ID) {
+		if u.Name == "categorize" {
+			catUnit = u
+		}
+	}
+	if catUnit.Status != unitSkipped {
+		t.Fatalf("retry categorize status %q, want skipped (%+v)", catUnit.Status, catUnit)
+	}
+	if catUnit.CheckResult == "" {
+		t.Fatal("skipped categorize stage has no reason")
+	}
+	if left := e.openExceptions(f.ID); len(left) != 0 {
+		t.Fatalf("stale category exception stayed open: %+v", left)
+	}
+	tender, err := e.svc.Tender(e.ctx, e.attorney, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, st := range tender.Stages {
+		if st.Name == "categorize" {
+			found = true
+			if st.Status != unitSkipped || st.Label != "skipped" {
+				t.Fatalf("retry stage history %+v", st)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("retry stage history missing categorize: %+v", tender.Stages)
+	}
+}
+
+func TestF09SmallEditRecordsSkippedCategoryStage(t *testing.T) {
+	e := newEnv(t)
+	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	e.drain()
+	if j := e.jobFor(f.ID); j.Status != StatusPublished {
+		t.Fatalf("setup job %s %s", j.Status, j.LastError)
+	}
+	small := motion + "\n"
+	if _, err := e.files.SaveVersion(e.ctx, e.staff, f.ID, strings.NewReader(small), int64(len(small)), files.SaveOptions{How: "editor"}); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.advance(2*minuteUnit + secondUnit)
+	e.drain()
+	if j := e.jobFor(f.ID); j.Status != StatusPublished || j.Reason != reasonEdit {
+		t.Fatalf("edit job %s/%s (%s)", j.Status, j.Reason, j.LastError)
+	}
+	var catUnit Unit
+	for _, u := range e.unitsFor(e.jobFor(f.ID).ID) {
+		if u.Name == "categorize" {
+			catUnit = u
+		}
+	}
+	if catUnit.Status != unitSkipped {
+		t.Fatalf("small edit categorize status %q, want skipped", catUnit.Status)
+	}
+	tender, err := e.svc.Tender(e.ctx, e.attorney, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, st := range tender.Stages {
+		if st.Name == "categorize" {
+			found = true
+			if st.Status != unitSkipped || st.Label != "skipped" {
+				t.Fatalf("small edit stage history %+v", st)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("small edit published with no category stage: %+v", tender.Stages)
+	}
+	again, err := e.svc.Tender(e.ctx, e.attorney, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.Stages) != len(tender.Stages) {
+		t.Fatal("small edit stage history did not persist on reload")
+	}
+}
+
+func TestF09InferenceExplainsAbsentConfigBeforeCallingProvider(t *testing.T) {
+	reg, err := settings.New(settings.NewMemory(), quiet{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	admin := newAdmin(t)
+	if _, err := reg.Set(ctx, "ai.timeout", "2s", admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Set(ctx, "ai.primary_strong_model", "claude-test", admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Set(ctx, "ai.primary_fast_model", "claude-test-fast", admin); err != nil {
+		t.Fatal(err)
+	}
+
+	var anthropicHits int
+	anthropic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		anthropicHits++
+		http.Error(w, "no", http.StatusUnauthorized)
+	}))
+	defer anthropic.Close()
+	if _, err := reg.Set(ctx, "ai.primary_provider", ProviderAnthropic, admin); err != nil {
+		t.Fatal(err)
+	}
+	r := &Router{Settings: reg, BaseURLs: map[string]string{ProviderAnthropic: anthropic.URL}}
+	_, err = r.Call(ctx, Request{Task: TaskLabeling, System: "label", Parts: []Part{{Text: "synthetic"}}})
+	if err == nil || !strings.Contains(err.Error(), "not configured") || strings.Contains(err.Error(), "401") {
+		t.Fatalf("unconfigured Anthropic inference: %v", err)
+	}
+	if anthropicHits != 0 {
+		t.Fatalf("unconfigured Anthropic inference called the provider %d times", anthropicHits)
+	}
+
+	var compatHits int
+	compat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		compatHits++
+		http.Error(w, "no", http.StatusUnauthorized)
+	}))
+	defer compat.Close()
+	if _, err := reg.Set(ctx, "ai.primary_provider", ProviderCompatible, admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Set(ctx, "ai.compatible_base_url", compat.URL, admin); err != nil {
+		t.Fatal(err)
+	}
+	r = &Router{Settings: reg, BaseURLs: map[string]string{ProviderCompatible: compat.URL}}
+	_, err = r.Call(ctx, Request{Task: TaskLabeling, System: "label", Parts: []Part{{Text: "synthetic"}}})
+	if err == nil || !strings.Contains(err.Error(), "not configured") || strings.Contains(err.Error(), "401") {
+		t.Fatalf("unconfigured OpenAI-compatible inference: %v", err)
+	}
+	if compatHits != 0 {
+		t.Fatalf("unconfigured OpenAI-compatible inference called the provider %d times", compatHits)
+	}
+}
+
+func TestF09WordcraftCLIConvertsSplitOfficeDocx(t *testing.T) {
+	cli := os.Getenv("TOGAVSU_WORDCRAFT_CLI")
+	if cli == "" {
+		t.Skip("TOGAVSU_WORDCRAFT_CLI is not set")
+	}
+	docx := splitOfficeDocx(t)
+	md, words, pages, err := WordcraftCLI{Path: cli}.ToMarkdown(context.Background(), "office.docx", docx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(md, "Office") || strings.Contains(md, "Off ice") {
+		t.Fatalf("Wordcraft markdown %q", md)
+	}
+	if words <= 0 || pages <= 0 {
+		t.Fatalf("Wordcraft counts words=%d pages=%d", words, pages)
+	}
+}
+
+func TestF09RealWordcraftKeepsOriginalAndWritesMarkdown(t *testing.T) {
+	cli := os.Getenv("TOGAVSU_WORDCRAFT_CLI")
+	if cli == "" {
+		t.Skip("TOGAVSU_WORDCRAFT_CLI is not set")
+	}
+	e := newEnv(t)
+	e.svc.d.Docs = WordcraftCLI{Path: cli}
+	docx := splitOfficeDocx(t)
+	word := e.upload(e.staff, e.open, "office.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", docx)
+	e.drain()
+	if got := downloadBytes(t, e, word); !bytes.Equal(got, docx) {
+		t.Fatal("Doc Tender rewrote the original Office file")
+	}
+	_, md := e.markdown(e.attorney, word.ID)
+	if !strings.Contains(md, "Office") || strings.Contains(md, "Off ice") {
+		t.Fatalf("application markdown from real Wordcraft:\n%s", md)
+	}
+}
+
+func TestF09XLSXGeneralMalformedAndLocaleFormats(t *testing.T) {
+	general := currencyXLSXWithStyles(t, `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="1"><xf numFmtId="0"/></cellXfs></styleSheet>`, "")
+	sheets, err := readXLSX(general)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sheets[0].CurrencyLimit != storedNumberLimit {
+		t.Fatalf("General-format cells with styles.xml: %q", sheets[0].CurrencyLimit)
+	}
+	if got := sheetOriginalText(sheets[0].Rows); strings.Contains(got, "$230") || !strings.Contains(got, "230") {
+		t.Fatalf("General-format amounts %q", got)
+	}
+
+	malformed := currencyXLSXWithStyles(t, `<styleSheet`, "")
+	sheets, err = readXLSX(malformed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sheets[0].CurrencyLimit != storedNumberLimit {
+		t.Fatalf("malformed styles.xml: %q", sheets[0].CurrencyLimit)
+	}
+
+	locale := currencyXLSXWithStyles(t, `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="[$-409]0"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`, ` s="1"`)
+	sheets, err = readXLSX(locale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sheetOriginalText(sheets[0].Rows)
+	if strings.Contains(got, "$230") || strings.Contains(got, "$45") {
+		t.Fatalf("locale-only format invented currency: %q", got)
+	}
+	if !strings.Contains(got, "230") || !strings.Contains(got, "45") {
+		t.Fatalf("locale-only format lost stored numbers: %q", got)
+	}
+
+	styled := currencyXLSX(t, true)
+	sheets, err = readXLSX(styled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "$230") || !strings.Contains(got, "$45") {
+		t.Fatalf("styled currency lost $230 or $45: %q", got)
+	}
+
+	localeCurrency := currencyXLSXWithStyles(t, `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="[$$-409]#,##0"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs></styleSheet>`, ` s="1"`)
+	sheets, err = readXLSX(localeCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = sheetOriginalText(sheets[0].Rows)
+	if !strings.Contains(got, "$230") || !strings.Contains(got, "$45") {
+		t.Fatalf("locale currency format lost $230 or $45: %q", got)
+	}
+}
+
+func currencyXLSXWithStyles(t *testing.T, styles, styleAttr string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	add := func(name, body string) {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(body))
+	}
+	add("xl/workbook.xml", `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Fees" sheetId="1" r:id="rId1"/></sheets></workbook>`)
+	add("xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`)
+	add("xl/sharedStrings.xml", `<sst><si><t>Item</t></si><si><t>Amount</t></si><si><r><t>Off</t></r><r><t>ice</t></r></si><si><t>Filing</t></si></sst>`)
+	add("xl/styles.xml", styles)
+	add("xl/worksheets/sheet1.xml", `<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"`+styleAttr+`><v>230</v></c></row><row r="3"><c r="A3" t="s"><v>3</v></c><c r="B3"`+styleAttr+`><v>45</v></c></row></sheetData></worksheet>`)
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}

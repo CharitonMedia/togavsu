@@ -135,20 +135,53 @@ const (
 )
 
 func formatSheetNumber(raw, format string) string {
-	if raw == "" || format == "" || !strings.Contains(format, "$") {
+	visible := excelFormatForCurrency(format)
+	if raw == "" || visible == "" || !strings.Contains(visible, "$") {
 		return raw
 	}
 	n, err := strconv.ParseFloat(raw, floatBits)
 	if err != nil {
 		return raw
 	}
-	if strings.Contains(format, ".00") {
+	if strings.Contains(visible, ".00") {
 		return fmt.Sprintf("$%.2f", n)
 	}
 	if n == float64(int64(n)) {
 		return "$" + strconv.Itoa(int(n))
 	}
 	return "$" + raw
+}
+
+// sheetFormatHasCurrency reports a stored currency format after locale, color and
+// condition brackets are removed. [$-409] is a locale tag, not a dollar sign.
+func sheetFormatHasCurrency(format string) bool {
+	return strings.Contains(excelFormatForCurrency(format), "$")
+}
+
+// excelFormatForCurrency drops OOXML bracket tags that are not currency. Locale tags
+// look like [$-409]; currency locale tags look like [$$-409] and stay.
+func excelFormatForCurrency(format string) string {
+	var b strings.Builder
+	for i := zero; i < len(format); {
+		if format[i] != '[' {
+			b.WriteByte(format[i])
+			i++
+			continue
+		}
+		end := strings.IndexByte(format[i:], ']')
+		if end < zero {
+			b.WriteByte(format[i])
+			i++
+			continue
+		}
+		tag := format[i : i+end+one]
+		inner := tag[one : len(tag)-one]
+		if strings.HasPrefix(inner, "$$") {
+			b.WriteString(tag)
+		}
+		i += end + one
+	}
+	return b.String()
 }
 
 func sheetOriginalText(rows [][]string) string {
@@ -165,18 +198,6 @@ func sheetOriginalText(rows [][]string) string {
 		}
 	}
 	return b.String()
-}
-
-func zipHas(zr *zip.Reader, name string) bool {
-	if zr == nil {
-		return false
-	}
-	for _, f := range zr.File {
-		if f.Name == name {
-			return true
-		}
-	}
-	return false
 }
 
 const storedNumberLimit = "conversion limit: spreadsheet amounts are the stored numbers; currency symbols are kept only when the workbook stores a currency format"
