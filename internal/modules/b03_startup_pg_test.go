@@ -777,6 +777,123 @@ func (f failingHelpRegistrar) ReplacePages(context.Context, domain.Principal, st
 	return nil, errors.New("the sample page didn't start with a heading")
 }
 
+func helpWarningPackage(e *env) []byte {
+	e.t.Helper()
+	return e.build(func(f map[string][]byte) {
+		man := string(f[modules.ManifestFile])
+		man = strings.Replace(man, "covers: [matter-clock.hours, /modules/matter-clock/tabs/hours]", "covers: [other-module.hours]", 1)
+		f[modules.ManifestFile] = []byte(man)
+	})
+}
+
+func holdConfirmRunningHealth(t *testing.T, e *env) (hold chan struct{}, entered chan struct{}) {
+	t.Helper()
+	hold = make(chan struct{})
+	entered = make(chan struct{})
+	e.rt.HealthHold = hold
+	e.rt.HealthEntered = entered
+	return hold, entered
+}
+
+func waitHealthEntered(t *testing.T, hold, entered chan struct{}) {
+	t.Helper()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		close(hold)
+		t.Fatal("bring-up never reached health confirmation")
+	}
+}
+
+func TestPGConcurrentReconcileKeepsRegistrationWarnings(t *testing.T) {
+	e := newEnv(t)
+	raw := helpWarningPackage(e)
+	r := e.do("POST", "/api/v1/modules", raw, e.as("admin")...)
+	if r.code != http.StatusAccepted {
+		t.Fatalf("install: %d %s", r.code, r.body)
+	}
+	hold, entered := holdConfirmRunningHealth(t, e)
+	done := make(chan resp, 1)
+	go func() {
+		done <- e.approveAllAllowFail("matter-clock")
+	}()
+	waitHealthEntered(t, hold, entered)
+	got, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		close(hold)
+		t.Fatal(err)
+	}
+	if got.Startup != modules.StartupRunning {
+		close(hold)
+		t.Fatalf("concurrent GET startup %s, want running: %+v", got.Startup, got)
+	}
+	close(hold)
+	e.rt.HealthHold = nil
+	select {
+	case approved := <-done:
+		if approved.code != http.StatusOK {
+			t.Fatalf("approve: %d %s", approved.code, approved.body)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("bring-up did not finish after health confirmation")
+	}
+	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Startup != modules.StartupRunning {
+		t.Fatalf("after concurrent reconcile startup %s: %+v", v.Startup, v)
+	}
+	if !strings.Contains(v.LastError, "help:") {
+		t.Fatalf("registration warning lost after concurrent reconcile: %+v", v)
+	}
+	var startup, startupErr, lastErr string
+	if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT startup_state, startup_error, last_error FROM core.modules WHERE id = $1`, "matter-clock").Scan(&startup, &startupErr, &lastErr); err != nil {
+		t.Fatal(err)
+	}
+	if startup != modules.StartupRunning || startupErr != "" {
+		t.Fatalf("stored startup=%q startup_error=%q, want running with empty startup_error", startup, startupErr)
+	}
+	if !strings.Contains(lastErr, "help:") {
+		t.Fatalf("stored last_error lost the registration warning: %q", lastErr)
+	}
+}
+
+func TestPGBringUpDoesNotOverwriteConcurrentDisable(t *testing.T) {
+	e := newEnv(t)
+	raw := helpWarningPackage(e)
+	r := e.do("POST", "/api/v1/modules", raw, e.as("admin")...)
+	if r.code != http.StatusAccepted {
+		t.Fatalf("install: %d %s", r.code, r.body)
+	}
+	hold, entered := holdConfirmRunningHealth(t, e)
+	done := make(chan resp, 1)
+	go func() {
+		done <- e.approveAllAllowFail("matter-clock")
+	}()
+	waitHealthEntered(t, hold, entered)
+	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET status = $1, enabled = 0, startup_state = $2, startup_error = '', last_error = '', updated_at = $3 WHERE id = $4`,
+		modules.StatusDisabled, modules.StartupInstalled, time.Now().UnixMicro(), "matter-clock"); err != nil {
+		close(hold)
+		t.Fatal(err)
+	}
+	close(hold)
+	e.rt.HealthHold = nil
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("bring-up did not finish after concurrent disable")
+	}
+	var status, startup string
+	var enabled int
+	if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT status, enabled, startup_state FROM core.modules WHERE id = $1`, "matter-clock").Scan(&status, &enabled, &startup); err != nil {
+		t.Fatal(err)
+	}
+	if status != modules.StatusDisabled || enabled != 0 {
+		t.Fatalf("bring-up overwrote concurrent disable: status=%s enabled=%d startup=%s", status, enabled, startup)
+	}
+}
+
 func TestPGHelpRegistrarDidntStartTextStaysInLastError(t *testing.T) {
 	e := newEnv(t)
 	e.svc = e.service(t, nil, func(d *modules.Deps) {

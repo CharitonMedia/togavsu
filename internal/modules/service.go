@@ -1298,26 +1298,23 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 	}
 	persistCtx, cancel := finishContext(ctx)
 	defer cancel()
-	r.LastError = joinAlerts(r.LastError, strings.Join(other, "; "))
+	warnings := joinAlerts(r.LastError, strings.Join(other, "; "))
+	r.LastError = warnings
+	started := r
 	if runtime == "" && s.d.Runtime != nil {
 		if err := s.confirmRunning(persistCtx, &r); err != nil {
-			if r.StartupError == "" {
-				r.StartupState, r.StartupError = StartupFailed, err.Error()
+			startup, startupError := r.StartupState, r.StartupError
+			if startupError == "" {
+				startup, startupError = StartupFailed, err.Error()
 			}
-			return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
+			return s.persistBringUp(persistCtx, started, warnings, true, startup, startupError)
 		}
-		if r.LastError != "" {
-			return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
-		}
-		return nil
+		return s.persistBringUp(persistCtx, started, warnings, false, "", "")
 	}
 	if runtime == "" && s.d.Runtime == nil {
-		r.StartupState, r.StartupError = StartupRunning, ""
-		return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
+		return s.persistBringUp(persistCtx, started, warnings, true, StartupRunning, "")
 	}
-	r.StartupError = runtime
-	r.StartupState = StartupFailed
-	return s.commit(persistCtx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
+	return s.persistBringUp(persistCtx, started, warnings, true, StartupFailed, runtime)
 }
 
 // deployWhenFree starts the module's container, waiting while a backup or restore
