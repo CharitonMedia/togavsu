@@ -338,3 +338,49 @@ func TestInvalidCalendarDraftBrowser(t *testing.T) {
 		}
 	}
 }
+
+// An empty matter list draws a matter id box. After a refused unavailable matter_id,
+// Headless Chrome's matter-pick.js must keep the draft, the plain guidance, focus and
+// aria-invalid on the live Matter select, and write nothing to Postgres.
+func TestInvalidCalendarDraftEmptyMatterListBrowser(t *testing.T) {
+	out := os.Getenv("TOGAVSU_QC_DIR")
+	mods := os.Getenv("PUPPETEER_CORE")
+	if out == "" || mods == "" || os.Getenv("CHROME") == "" {
+		t.Skip("TOGAVSU_QC_DIR, CHROME and PUPPETEER_CORE are required")
+	}
+	d := newDocs(t)
+	missing := string(mustID(t))
+	page := d.staff.must(http.StatusOK, "GET", "/calendar", nil).body
+	if !strings.Contains(page, `id="event-matter"`) || !strings.Contains(page, `list="event-matter-choices"`) {
+		t.Fatalf("empty matter list did not draw the matter id box:\n%s", page)
+	}
+	u, err := url.Parse(d.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cookies []map[string]string
+	for _, ck := range d.staff.http.Jar.Cookies(u) {
+		cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+	}
+	raw, err := json.Marshal(map[string]any{
+		"base": d.srv.URL, "cookies": cookies, "matter": missing,
+		"title": "Empty list draft", "starts": "2026-11-18T16:00", "ends": "2026-11-18T16:30",
+		"location": "Room 4", "notes": "Bring the file",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(plan, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := d.count(`SELECT COUNT(*) FROM calendar_events`)
+	cmd := exec.Command("node", "testdata/calendar-draft-empty-matter-browser.mjs", plan)
+	cmd.Env = append(os.Environ(), "PUPPETEER_CORE="+mods, "CHROME="+os.Getenv("CHROME"))
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("empty matter list browser: %v\n%s", err, output)
+	}
+	if d.count(`SELECT COUNT(*) FROM calendar_events`) != before {
+		t.Fatal("empty matter list draft wrote a calendar_events row")
+	}
+}
