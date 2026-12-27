@@ -30,15 +30,15 @@ func importDrops(bv *bankView) []string {
 }
 
 // worksheetDrops leaves out the worksheet panels with nothing to show: every result
-// panel until a worksheet is drawn, the sign-off when it is not offered, and the bank
-// lines with no ledger entry when there are none.
+// panel until a worksheet is drawn, the unmatched imported bank lines when there are
+// none, and the sign-off when it is not offered.
 func worksheetDrops(bv *bankView) []string {
 	if bv.Worksheet == nil {
 		return []string{pagelayout.PanelTrustThreeWay, pagelayout.PanelTrustInTransit, pagelayout.PanelTrustOutstanding,
 			pagelayout.PanelTrustClients, pagelayout.PanelTrustWorksheetSign, pagelayout.PanelTrustBankOnly}
 	}
-	drop := dropUnless(bv.Sign != nil && bv.Sign.Show, pagelayout.PanelTrustWorksheetSign)
-	return append(drop, dropUnless(len(bv.Worksheet.UnmatchedBankLines) > 0, pagelayout.PanelTrustBankOnly)...)
+	drop := dropUnless(len(bv.Worksheet.UnmatchedBankLines) > 0, pagelayout.PanelTrustBankOnly)
+	return append(drop, dropUnless(bv.Sign != nil && bv.Sign.Show, pagelayout.PanelTrustWorksheetSign)...)
 }
 
 // signoffDrops leaves out the report until the reconciliation is signed, Reopen unless
