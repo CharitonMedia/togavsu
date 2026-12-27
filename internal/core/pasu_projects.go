@@ -709,6 +709,11 @@ func (a *App) pasuProjectGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	rec, err = a.pasuProjectSettleStrandedRuns(r.Context(), p, id, rec)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, a.pasuProjectHydrate(r.Context(), p, rec))
 }
 

@@ -920,8 +920,8 @@ func (a *App) requireCommittedPasuBots(ctx context.Context) error {
 	return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, tx), a.Settings, pasu.Bots)
 }
 
-// pasuBotRunRetry restarts a failed run that never wrote a checkpoint, or a
-// cancelled run. Resume is reserved for failed or paused runs that already
+// pasuBotRunRetry restarts a failed or paused run that never wrote a checkpoint,
+// or a cancelled run. Resume is reserved for failed or paused runs that already
 // have a real unfinished checkpoint.
 func (a *App) pasuBotRunRetry(w http.ResponseWriter, r *http.Request) {
 	a.pasuBotRunRecover(w, r, false)
@@ -970,6 +970,10 @@ func (a *App) pasuBotRunRecover(w http.ResponseWriter, r *http.Request, resume b
 			writeErr(w, domain.Conflict("this run was cancelled; retry it instead of resuming"))
 			return
 		}
+	}
+	if !resume && rec.State != "failed" && rec.State != "paused" && rec.State != "cancelled" {
+		writeErr(w, domain.Conflict("this run is "+rec.State+" and cannot be retried"))
+		return
 	}
 	if resume && len(rec.Checkpoints) == none {
 		writeErr(w, domain.Conflict("resume needs a real checkpoint; retry the run instead"))
@@ -1077,6 +1081,9 @@ func (a *App) pasuBotRunRecover(w http.ResponseWriter, r *http.Request, resume b
 		}
 		if resume && cur.State != "failed" && cur.State != "paused" {
 			return domain.Conflict("this run is " + cur.State + " and cannot be resumed")
+		}
+		if !resume && cur.State != "failed" && cur.State != "paused" && cur.State != "cancelled" {
+			return domain.Conflict("this run is " + cur.State + " and cannot be retried")
 		}
 		if !resume && cur.State == "cancelled" {
 			cur.Checkpoints = pasuBotDropUnfinishedCheckpoints(cur.Checkpoints)

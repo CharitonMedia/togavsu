@@ -807,6 +807,7 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, *replay)
 		return
 	}
+	defer a.pasuProjectUntrackRun(run.ID)
 	ver, bundle, err := a.pasuProjectExecuteAssistant(r.Context(), p, projectID, in)
 	if err != nil {
 		persistCtx, stopPersist := pasuProjectPersistContext(r.Context())
@@ -883,6 +884,80 @@ func pasuProjectPersistContext(ctx context.Context) (context.Context, context.Ca
 	return context.WithTimeout(context.WithoutCancel(ctx), domain.PasuInferenceAuditGrace)
 }
 
+func (a *App) pasuProjectTrackRun(runID domain.ID) {
+	if runID == "" {
+		return
+	}
+	a.activeProjectRunsMu.Lock()
+	defer a.activeProjectRunsMu.Unlock()
+	if a.activeProjectRuns == nil {
+		a.activeProjectRuns = map[string]struct{}{}
+	}
+	a.activeProjectRuns[string(runID)] = struct{}{}
+}
+
+func (a *App) pasuProjectUntrackRun(runID domain.ID) {
+	if runID == "" {
+		return
+	}
+	a.activeProjectRunsMu.Lock()
+	defer a.activeProjectRunsMu.Unlock()
+	delete(a.activeProjectRuns, string(runID))
+}
+
+func (a *App) pasuProjectRunIsActive(runID domain.ID) bool {
+	a.activeProjectRunsMu.Lock()
+	defer a.activeProjectRunsMu.Unlock()
+	_, ok := a.activeProjectRuns[string(runID)]
+	return ok
+}
+
+func (a *App) pasuProjectSettleStrandedRuns(ctx context.Context, p domain.Principal, projectID domain.ID, rec pasuProjectRecord) (pasuProjectRecord, error) {
+	stranded := false
+	for _, run := range rec.Runs {
+		if run.State == "running" && !a.pasuProjectRunIsActive(run.ID) {
+			stranded = true
+			break
+		}
+	}
+	if !stranded {
+		return rec, nil
+	}
+	persistCtx, stopPersist := pasuProjectPersistContext(ctx)
+	defer stopPersist()
+	err := audit.WithTx(persistCtx, a.Pool, func(ctx context.Context) error {
+		store, err := a.pasuProjectRowsForContext(ctx)
+		if err != nil {
+			return err
+		}
+		var noVersion int64
+		saved, err := store.modifyProject(ctx, p.UserID, projectID, noVersion, false, func(cur *pasuProjectRecord) error {
+			changed := false
+			now := domain.UnixMicroUTC(a.now())
+			for i := range cur.Runs {
+				if cur.Runs[i].State != "running" || a.pasuProjectRunIsActive(cur.Runs[i].ID) {
+					continue
+				}
+				cur.Runs[i].State = "failed"
+				cur.Runs[i].Error = pasuInterruptedProjectError
+				cur.Runs[i].UpdatedAt = now
+				changed = true
+			}
+			if !changed {
+				return nil
+			}
+			cur.Version += int64(oneTask)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		rec = saved
+		return nil
+	})
+	return rec, err
+}
+
 func pasuProjectRunFingerprint(projectID domain.ID, in pasuProjectAssistantExecInput) (string, error) {
 	raw, err := json.Marshal(struct {
 		ProjectID domain.ID                     `json:"project_id"`
@@ -933,8 +1008,10 @@ func (a *App) pasuProjectBeginRun(ctx context.Context, p domain.Principal, proje
 	if err != nil {
 		return nil, pasuProjectRunRecord{}, err
 	}
+	a.pasuProjectTrackRun(runID)
 	var replay *pasuProjectDraftView
 	var run pasuProjectRunRecord
+	var strandedFail error
 	err = audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
 		store, err := a.pasuProjectRowsForContext(ctx)
 		if err != nil {
@@ -965,9 +1042,27 @@ func (a *App) pasuProjectBeginRun(ctx context.Context, p domain.Principal, proje
 						}
 						return domain.Conflict("the original project draft is no longer available")
 					case "running":
-						fail := domain.Conflict("this project run is already in progress")
-						fail.Details = map[string]any{"run_id": string(existing.ID), "state": existing.State}
-						return fail
+						if a.pasuProjectRunIsActive(existing.ID) {
+							fail := domain.Conflict("this project run is already in progress")
+							fail.Details = map[string]any{"run_id": string(existing.ID), "state": existing.State}
+							return fail
+						}
+						now := domain.UnixMicroUTC(a.now())
+						pasuProjectMarkRun(rec, existing.ID, "failed", "", pasuInterruptedProjectError)
+						for i := range rec.Runs {
+							if rec.Runs[i].ID == existing.ID {
+								rec.Runs[i].UpdatedAt = now
+							}
+						}
+						rec.Version += int64(oneTask)
+						fail := domain.Conflict("the project assistant run failed and can be retried")
+						fail.Details = map[string]any{"run_id": string(existing.ID), "state": "failed"}
+						strandedFail = fail
+						run = existing
+						run.State = "failed"
+						run.Error = pasuInterruptedProjectError
+						run.UpdatedAt = now
+						return nil
 					case "failed":
 						fail := domain.Conflict("the project assistant run failed and can be retried")
 						fail.Details = map[string]any{"run_id": string(existing.ID), "state": "failed"}
@@ -987,6 +1082,16 @@ func (a *App) pasuProjectBeginRun(ctx context.Context, p domain.Principal, proje
 		_ = saved
 		return err
 	})
+	if err != nil {
+		a.pasuProjectUntrackRun(runID)
+		return replay, run, err
+	}
+	if replay != nil || strandedFail != nil {
+		a.pasuProjectUntrackRun(runID)
+	}
+	if strandedFail != nil {
+		return nil, run, strandedFail
+	}
 	return replay, run, err
 }
 
@@ -1050,6 +1155,11 @@ func (a *App) pasuProjectListDrafts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.pasuProjectCheckAccess(r.Context(), p, &rec); err != nil {
+		writeErr(w, err)
+		return
+	}
+	rec, err = a.pasuProjectSettleStrandedRuns(r.Context(), p, projectID, rec)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}

@@ -361,13 +361,16 @@
       actions.appendChild(denyBtn);
     }
     var approvalDenied = r.pending_approval && r.pending_approval.status === "denied";
-    var checkpointCount = (r.checkpoints || []).length;
+    var unfinishedCheckpoint = (r.checkpoints || []).some(function (cp) {
+      return cp && cp.status !== "complete";
+    });
     var cancelledRun = r.state === "cancelled";
-    if (r.state === "failed" || (cancelledRun && !approvalDenied)) {
+    var recoverable = r.state === "failed" || r.state === "paused" || (cancelledRun && !approvalDenied);
+    if (recoverable) {
       var recoverBtn = document.createElement("button");
       recoverBtn.type = "button";
       recoverBtn.className = "pasu-bot-resume-btn";
-      var resumeFromCheckpoint = !cancelledRun && checkpointCount;
+      var resumeFromCheckpoint = !cancelledRun && unfinishedCheckpoint;
       recoverBtn.textContent = resumeFromCheckpoint ? "Resume from checkpoint" : "Retry run";
       recoverBtn.disabled = !currentBot || currentBot.archived || !currentBot.enabled || isSelectionBlocked();
       recoverBtn.addEventListener("click", async function () {

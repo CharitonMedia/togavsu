@@ -3,12 +3,16 @@ package core
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1107,5 +1111,347 @@ func TestPGD06LegacyCompletedReviewRunReopensUntilApproval(t *testing.T) {
 	final := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
 	if final["state"] != "completed" {
 		t.Fatalf("run after remaining stage finished: %v", final)
+	}
+}
+
+func d06MutateBotRunState(t *testing.T, d *docs, runID, state string) {
+	t.Helper()
+	rows, err := d.app.pasuBotRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rows.mutateRun(t.Context(), domain.ID(d.staffID), domain.ID(runID), func(cur *pasuBotRunRecord) error {
+		cur.State = state
+		cur.UpdatedAt = domain.UnixMicroUTC(d.app.now())
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func d06RenderBotRunCards(t *testing.T, bot map[string]any, runs []map[string]any, expect []map[string]any) {
+	t.Helper()
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Fatal("node is required to render shipped pasu-bots.js")
+	}
+	root := moduleRoot(t)
+	dir := t.TempDir()
+	fixture := map[string]any{"bot": bot, "runs": runs, "expect": expect}
+	raw, err := json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixturePath := filepath.Join(dir, "runs.json")
+	if err := os.WriteFile(fixturePath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("node",
+		nodeVisiblePath(filepath.Join(root, "internal", "core", "testdata", "pasu-bots-d06-recovery.mjs")),
+		nodeVisiblePath(filepath.Join(root, "web", "static", "pasu-bots.js")),
+		nodeVisiblePath(fixturePath),
+	)
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("pasu-bots.js renderRunCard: %v\n%s", err, out)
+	}
+}
+
+func TestPGD06PausedBotRunOffersResumeFromCheckpoint(t *testing.T) {
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	hold := atomic.Bool{}
+	hold.Store(true)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"d06-bot"}]}`))
+		case "/v1/chat/completions":
+			calls.Add(1)
+			if hold.Load() {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				select {
+				case <-r.Context().Done():
+					return
+				case <-release:
+				}
+			}
+			_, _ = io.WriteString(w, `{"model":"d06-bot","choices":[{"message":{"content":"paused resume"}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		hold.Store(false)
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d06EnableBots(t, d)
+	now := d.app.now().UTC()
+	conn := pasuConnectionView{ID: "d06-bot-conn", Revision: 1, Provider: inference.Local, EndpointID: "d06-bot-ep",
+		BaseURL: server.URL + "/v1", AccountID: "d06-bot-acct", Mode: "local", Enabled: true, HasCredential: true}
+	k := inference.Key{ConnectionID: conn.ID, ConnectionRevision: 1, Model: "d06-bot", Operation: inference.BotStage}
+	d.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{
+		"expected_revision": 1, "revision": 2, "connections": []pasuConnectionView{conn},
+		"approvals": []inference.Approval{{Route: k, Revision: 1, Approved: true, AllowGeneral: true,
+			Evidence: &inference.Evidence{Route: k, EndpointID: conn.EndpointID, AccountID: conn.AccountID, Revision: 1,
+				ReferenceID: "d06-bot-ref", EffectiveAt: now.Add(-time.Hour), ExpiresAt: now.Add(24 * time.Hour),
+				Conditions: inference.Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}}}},
+		"credentials": map[string]string{conn.ID: "synthetic-d06-bot-key"},
+	})
+	d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/models", nil)
+	bot := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil).json["bots"].([]any)[0].(map[string]any)
+	botID := str(t, bot, "id")
+	botDetail := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/"+botID, nil).json
+
+	started := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{
+		"input": "Pause the synthetic D06 turn.", "connection_id": conn.ID, "connection_revision": 1, "model": "d06-bot",
+	}).json
+	runID := str(t, started, "id")
+	select {
+	case <-entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("paused bot run never reached the provider")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var live map[string]any
+	for time.Now().Before(deadline) {
+		live = d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runs/"+runID, nil).json
+		if len(live["checkpoints"].([]any)) > 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if live == nil || len(live["checkpoints"].([]any)) == 0 {
+		t.Fatalf("running bot never wrote a started checkpoint: %v", live)
+	}
+	d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/runs/"+runID+"/cancel", nil)
+	d06MutateBotRunState(t, d, runID, "paused")
+	paused := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runs/"+runID, nil).json
+	if str(t, paused, "state") != "paused" {
+		t.Fatalf("paused fixture: %v", paused)
+	}
+	cps := paused["checkpoints"].([]any)
+	if len(cps) == 0 || cps[0].(map[string]any)["status"] == "complete" {
+		t.Fatalf("paused run lost its unfinished checkpoint: %v", paused)
+	}
+
+	listed := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runs?bot_id="+botID, nil).json
+	var pausedView map[string]any
+	for _, item := range listed["runs"].([]any) {
+		run := item.(map[string]any)
+		if str(t, run, "id") == runID {
+			pausedView = run
+			break
+		}
+	}
+	if pausedView == nil {
+		t.Fatalf("paused run missing from list: %v", listed)
+	}
+	d06RenderBotRunCards(t, botDetail, []map[string]any{pausedView}, []map[string]any{{
+		"id": runID, "button": "Resume from checkpoint", "path": "/resume", "click": true,
+		"absent": []string{"Retry run"},
+	}})
+
+	hold.Store(false)
+	before := calls.Load()
+	resumed := d.staff.do("POST", "/api/v1/pasu/bots/runs/"+runID+"/resume", map[string]any{})
+	if resumed.code != http.StatusOK {
+		t.Fatalf("resume of paused bot run: %d %s", resumed.code, resumed.body)
+	}
+	done := pasuBotWaitState(t, d.staff, runID, "complete")
+	if str(t, done, "output") != "paused resume" {
+		t.Fatalf("paused resume output: %v", done)
+	}
+	if calls.Load() != before+1 {
+		t.Fatalf("paused resume duplicated provider side effects: before=%d after=%d", before, calls.Load())
+	}
+}
+
+func TestPGD06PausedBotRunWithoutCheckpointOffersRetry(t *testing.T) {
+	fail := atomic.Bool{}
+	fail.Store(true)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"d06-bot"}]}`))
+			return
+		}
+		if fail.Load() {
+			http.Error(w, "synthetic outage", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, `{"model":"d06-bot","choices":[{"message":{"content":"paused retry"}}]}`)
+	}))
+	t.Cleanup(server.Close)
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d06EnableBots(t, d)
+	now := d.app.now().UTC()
+	conn := pasuConnectionView{ID: "d06-bot-conn", Revision: 1, Provider: inference.Local, EndpointID: "d06-bot-ep",
+		BaseURL: server.URL + "/v1", AccountID: "d06-bot-acct", Mode: "local", Enabled: true, HasCredential: true}
+	k := inference.Key{ConnectionID: conn.ID, ConnectionRevision: 1, Model: "d06-bot", Operation: inference.BotStage}
+	d.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{
+		"expected_revision": 1, "revision": 2, "connections": []pasuConnectionView{conn},
+		"approvals": []inference.Approval{{Route: k, Revision: 1, Approved: true, AllowGeneral: true,
+			Evidence: &inference.Evidence{Route: k, EndpointID: conn.EndpointID, AccountID: conn.AccountID, Revision: 1,
+				ReferenceID: "d06-bot-ref", EffectiveAt: now.Add(-time.Hour), ExpiresAt: now.Add(24 * time.Hour),
+				Conditions: inference.Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}}}},
+		"credentials": map[string]string{conn.ID: "synthetic-d06-bot-key"},
+	})
+	d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/models", nil)
+	bot := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil).json["bots"].([]any)[0].(map[string]any)
+	botID := str(t, bot, "id")
+	botDetail := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/"+botID, nil).json
+	run := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{
+		"input": "Retry the paused synthetic D06 turn.", "connection_id": conn.ID, "connection_revision": 1, "model": "d06-bot",
+	}).json
+	runID := str(t, run, "id")
+	failed := pasuBotWaitState(t, d.staff, runID, "failed")
+	if len(failed["checkpoints"].([]any)) != 0 {
+		t.Fatalf("failed run wrote a checkpoint: %v", failed)
+	}
+	d06MutateBotRunState(t, d, runID, "paused")
+	paused := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runs/"+runID, nil).json
+	if str(t, paused, "state") != "paused" || len(paused["checkpoints"].([]any)) != 0 {
+		t.Fatalf("paused zero-checkpoint fixture: %v", paused)
+	}
+	d06RenderBotRunCards(t, botDetail, []map[string]any{paused}, []map[string]any{{
+		"id": runID, "button": "Retry run", "path": "/retry", "click": true,
+		"absent": []string{"Resume from checkpoint"},
+	}})
+	if resume := d.staff.do("POST", "/api/v1/pasu/bots/runs/"+runID+"/resume", map[string]any{}); resume.code != http.StatusConflict {
+		t.Fatalf("resume of paused run with zero checkpoints: %d %s", resume.code, resume.body)
+	}
+	fail.Store(false)
+	retried := d.staff.do("POST", "/api/v1/pasu/bots/runs/"+runID+"/retry", map[string]any{})
+	if retried.code != http.StatusOK {
+		t.Fatalf("retry of paused run with zero checkpoints: %d %s", retried.code, retried.body)
+	}
+	done := pasuBotWaitState(t, d.staff, runID, "complete")
+	if str(t, done, "output") != "paused retry" {
+		t.Fatalf("paused retry output: %v", done)
+	}
+}
+
+func d06HoldProjectWriteLock(t *testing.T, pool *sql.DB, projectID string) func() {
+	t.Helper()
+	tx, err := pool.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{pasuProjectsIndexKey, pasuProjectKey(domain.ID(projectID))}
+	for _, key := range keys {
+		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, key); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+		var value string
+		if err := tx.QueryRow(`SELECT value FROM settings WHERE key = $1 FOR UPDATE`, key).Scan(&value); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+	}
+	return func() { _ = tx.Rollback() }
+}
+
+func TestPGD06LockContentionDisconnectSettlesFailedOnReplay(t *testing.T) {
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"d06-office"}]}`))
+			return
+		}
+		n := calls.Add(1)
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		if n == 1 {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-release:
+			}
+		}
+		fmt.Fprintf(w, `{"model":"d06-office","choices":[{"message":{"role":"assistant","content":"Office draft"}}]}`)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d06EnableBots(t, d)
+	pasuProjectSetupRoutes(t, d, server, "d06-office-conn", 1, "d06-office")
+	office := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/projects", map[string]any{
+		"scope_kind": "office", "title": "D06 office project", "instructions": "Draft the synthetic office note.",
+	}).json
+	projectID := str(t, office, "id")
+	officePath := "/api/v1/pasu/projects/" + projectID
+	body := map[string]any{
+		"title": "Office note", "prompt": "Write the synthetic office note.",
+		"connection_id": "d06-office-conn", "connection_revision": 1, "model": "d06-office",
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, _ = d06CancelableJSON(t, d.staff, ctx, officePath+"/runs", body, "Idempotency-Key", "d06-office-lock")
+	}()
+	select {
+	case <-entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("keyed office project run never reached the provider")
+	}
+
+	unlock := d06HoldProjectWriteLock(t, d.app.Pool, projectID)
+	cancelledAt := time.Now()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(domain.PasuInferenceAuditGrace + 8*time.Second):
+		unlock()
+		t.Fatal("cancelled office project request did not return after the persistence timeout")
+	}
+	// The HTTP client returns as soon as the request context is cancelled, while
+	// the handler is still inside the detached persistence attempt. Keep the
+	// write lock until that attempt has timed out and the handler has exited.
+	if remain := domain.PasuInferenceAuditGrace - time.Since(cancelledAt); remain > 0 {
+		time.Sleep(remain + time.Second)
+	}
+	unlock()
+
+	replay := d.staff.do("POST", officePath+"/runs", body, "Idempotency-Key", "d06-office-lock")
+	if state := d06ProjectRunState(t, replay); state == "running" {
+		t.Fatalf("stranded keyed project run stayed running after lock contention cleared: %d %s", replay.code, replay.body)
+	}
+	if replay.code != http.StatusConflict || d06ProjectRunState(t, replay) != "failed" {
+		t.Fatalf("replay after lock-contention disconnect: %d %s", replay.code, replay.body)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("replay called the provider again: %d", calls.Load())
+	}
+
+	retried := d.staff.do("POST", officePath+"/runs", body, "Idempotency-Key", "d06-office-lock-retry")
+	if retried.code != http.StatusCreated {
+		t.Fatalf("fresh key after stranded project run: %d %s", retried.code, retried.body)
+	}
+	listed := d.staff.must(http.StatusOK, "GET", officePath+"/drafts", nil).json
+	if len(listed["drafts"].([]any)) != 1 {
+		t.Fatalf("fresh retry produced unexpected drafts: %v", listed)
 	}
 }
