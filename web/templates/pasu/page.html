@@ -243,7 +243,7 @@
 </section>
 {{end}}
 
-{{define "pasu-form-base"}}
+{{define "pasu-form-nav"}}
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="view" value="{{.Selection.Tab}}">
 {{if .Selection.Live}}<input type="hidden" name="live" value="1">{{end}}
@@ -251,7 +251,9 @@
 {{if .Selection.Receipt}}<input type="hidden" name="focus_receipt" value="{{.Selection.Receipt}}">{{end}}
 {{if .Selection.UseFilters}}<input type="hidden" name="filters" value="1">{{end}}
 {{if .Selection.Member}}<input type="hidden" name="member" value="{{.Selection.Member}}">{{end}}
-{{if .Selection.Matter}}<input type="hidden" name="matter_id" value="{{.Selection.Matter}}">{{end}}
+{{end}}
+
+{{define "pasu-form-filters"}}
 {{if .Selection.UseFilters}}
 {{if .Selection.State}}<input type="hidden" name="state" value="{{.Selection.State}}">{{end}}
 {{if .Selection.Priority}}<input type="hidden" name="priority" value="{{.Selection.Priority}}">{{end}}
@@ -259,6 +261,12 @@
 {{if .Selection.Assignment}}<input type="hidden" name="assignment" value="{{.Selection.Assignment}}">{{end}}
 {{end}}
 {{if .Selection.Cursor}}<input type="hidden" name="cursor" value="{{.Selection.Cursor}}">{{end}}
+{{end}}
+
+{{define "pasu-form-base"}}
+{{template "pasu-form-nav" .}}
+{{if .Selection.Matter}}<input type="hidden" name="matter_id" value="{{.Selection.Matter}}">{{end}}
+{{template "pasu-form-filters" .}}
 {{end}}
 
 {{define "pasu-board"}}{{$v:=.}}{{/* maxlength counts UTF-16 units; the server validates Unicode characters. */}}
@@ -373,7 +381,7 @@
 {{if .CanChange}}
 <details class="pasu-new"{{if .ProposeDraft.Open}} open{{end}}><summary>Propose an assistant plan</summary>
   {{if .ProposeDraft.Error}}<p class="warn" role="alert">{{.ProposeDraft.Error}}</p>{{end}}
-  <form class="pasu-filter" method="post" action="/pasu/actions/propose">{{template "pasu-form-base" .}}
+  <form class="pasu-filter" method="post" action="/pasu/actions/propose">{{template "pasu-form-nav" .}}{{template "pasu-form-filters" .}}
     <input type="hidden" name="idempotency_key" value="{{.CreateKey}}">
     <label for="pasu-plan-matter">Matter</label>
     {{$matter := .ProposeDraft.Matter}}{{if eq $matter ""}}{{$matter = .Selection.Matter}}{{end}}

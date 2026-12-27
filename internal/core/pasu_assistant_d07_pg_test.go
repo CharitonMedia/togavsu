@@ -11,6 +11,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasuassist"
+	xhtml "golang.org/x/net/html"
 )
 
 const (
@@ -462,6 +463,272 @@ func TestPGD07FailedProposeKeepsMatterBeyondPickerCap(t *testing.T) {
 	if strings.Contains(pasuPlanMatterSelect(unknownFail.body), `value="`+string(unknown)+`"`) {
 		t.Fatalf("failed propose leaked an unknown matter into the picker: %s", pasuPlanMatterSelect(unknownFail.body))
 	}
+}
+
+func TestPGD07FailedProposeMatterSwitchUsesEditableSelection(t *testing.T) {
+	f := pasuAssistantSetup(t)
+	d := f.d
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
+
+	matterA := f.matterID
+	matterB, _ := d.matter("D07 correction matter B", "", map[string]any{"opened_on": "2026-05-06"})
+
+	seedKey, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	boardForm(t, d.admin, "propose", "bots", url.Values{
+		"idempotency_key": {string(seedKey)},
+		"matter_id":       {matterA},
+		"objective":       {d07ListObjective},
+		"title":           {"Seed plan for decide form"},
+	})
+
+	initial := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots&matter_id="+matterA, nil).body
+	assertProposeFormHasSingleMatter(t, initial, matterA)
+	if !strings.Contains(pasuPlanMatterSelect(initial), `value="`+matterA+`" selected`) {
+		t.Fatalf("initial bots page did not select matter A: %s", pasuPlanMatterSelect(initial))
+	}
+	decideFields := pasuFormFields(t, initial, "/pasu/actions/decide")
+	if got := decideFields.Get("matter_id"); got != matterA {
+		t.Fatalf("decide form lost page matter context: %v", decideFields["matter_id"])
+	}
+
+	failKey, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := d.admin.do("POST", "/pasu/actions/propose", url.Values{
+		"view": {"bots"}, "csrf": {d.admin.csrf},
+		"idempotency_key": {string(failKey)},
+		"matter_id":       {matterA},
+		"objective":       {"hello"},
+		"title":           {"Keep matter A until corrected"},
+	})
+	if failed.code != http.StatusBadRequest {
+		t.Fatalf("failed propose with matter A: %d %s", failed.code, failed.body)
+	}
+	assertProposeFormHasSingleMatter(t, failed.body, matterA)
+	if !strings.Contains(pasuPlanMatterSelect(failed.body), `value="`+matterA+`" selected`) {
+		t.Fatalf("failed propose dropped matter A from the picker: %s", pasuPlanMatterSelect(failed.body))
+	}
+
+	corrected := pasuProposeFormFields(t, failed.body)
+	switchPasuProposeMatter(t, corrected, matterB)
+	corrected.Set("objective", d07ListObjective)
+	corrected.Set("title", "Corrected to matter B")
+	d.admin.must(http.StatusSeeOther, "POST", "/pasu/actions/propose", corrected)
+
+	var planB map[string]any
+	for _, row := range items(t, d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/plans", nil)) {
+		if str(t, row, "title") == "Corrected to matter B" {
+			planB = row
+			break
+		}
+	}
+	if planB == nil {
+		t.Fatal("corrected proposal to matter B did not persist")
+	}
+	if planB["matter_id"] != matterB {
+		t.Fatalf("corrected proposal belonged to %v, want matter B %s", planB["matter_id"], matterB)
+	}
+
+	failOfficeKey, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedOffice := d.admin.do("POST", "/pasu/actions/propose", url.Values{
+		"view": {"bots"}, "csrf": {d.admin.csrf},
+		"idempotency_key": {string(failOfficeKey)},
+		"matter_id":       {matterB},
+		"objective":       {"hello"},
+		"title":           {"Keep matter B until office"},
+	})
+	if failedOffice.code != http.StatusBadRequest {
+		t.Fatalf("failed propose with matter B: %d %s", failedOffice.code, failedOffice.body)
+	}
+	assertProposeFormHasSingleMatter(t, failedOffice.body, matterB)
+
+	office := pasuProposeFormFields(t, failedOffice.body)
+	switchPasuProposeMatter(t, office, "")
+	office.Set("objective", d07DraftObjective)
+	office.Set("title", "Corrected to general office")
+	d.admin.must(http.StatusSeeOther, "POST", "/pasu/actions/propose", office)
+
+	var officePlan map[string]any
+	for _, row := range items(t, d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/plans", nil)) {
+		if str(t, row, "title") == "Corrected to general office" {
+			officePlan = row
+			break
+		}
+	}
+	if officePlan == nil {
+		t.Fatal("corrected proposal to general office did not persist")
+	}
+	if officePlan["matter_id"] != nil {
+		t.Fatalf("corrected office proposal belonged to %v, want general office", officePlan["matter_id"])
+	}
+}
+
+func assertProposeFormHasSingleMatter(t *testing.T, page, want string) {
+	t.Helper()
+	form := pasuFindForm(t, page, "/pasu/actions/propose")
+	hidden := 0
+	var walkHidden func(*xhtml.Node)
+	walkHidden = func(n *xhtml.Node) {
+		if n.Type == xhtml.ElementNode && n.Data == "input" && pasuHTMLAttr(n, "name") == "matter_id" && pasuHTMLAttr(n, "type") == "hidden" {
+			hidden++
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walkHidden(c)
+		}
+	}
+	walkHidden(form)
+	if hidden != 0 {
+		t.Fatalf("propose form emitted %d hidden matter_id inputs: %s", hidden, page)
+	}
+	fields := pasuFormFieldsFromNode(form)
+	if got := fields["matter_id"]; len(got) != 1 || got[0] != want {
+		t.Fatalf("propose form matter_id values %v, want [%s]", got, want)
+	}
+}
+
+func pasuProposeFormFields(t *testing.T, page string) url.Values {
+	t.Helper()
+	return pasuFormFields(t, page, "/pasu/actions/propose")
+}
+
+func switchPasuProposeMatter(t *testing.T, fields url.Values, matter string) {
+	t.Helper()
+	vals := fields["matter_id"]
+	if len(vals) == 0 {
+		t.Fatal("propose form submitted no matter_id")
+	}
+	vals[len(vals)-1] = matter
+	fields["matter_id"] = vals
+}
+
+func pasuFormFields(t *testing.T, page, action string) url.Values {
+	t.Helper()
+	return pasuFormFieldsFromNode(pasuFindForm(t, page, action))
+}
+
+func pasuFindForm(t *testing.T, page, action string) *xhtml.Node {
+	t.Helper()
+	doc, err := xhtml.Parse(strings.NewReader(page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var form *xhtml.Node
+	var find func(*xhtml.Node)
+	find = func(n *xhtml.Node) {
+		if n.Type == xhtml.ElementNode && n.Data == "form" && pasuHTMLAttr(n, "action") == action {
+			form = n
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			find(c)
+		}
+	}
+	find(doc)
+	if form == nil {
+		t.Fatalf("no form posting to %s", action)
+	}
+	return form
+}
+
+func pasuFormFieldsFromNode(form *xhtml.Node) url.Values {
+	v := url.Values{}
+	var walk func(*xhtml.Node)
+	walk = func(n *xhtml.Node) {
+		if n.Type == xhtml.ElementNode {
+			name := pasuHTMLAttr(n, "name")
+			switch n.Data {
+			case "input":
+				if name == "" {
+					break
+				}
+				typ := pasuHTMLAttr(n, "type")
+				if typ == "submit" || typ == "button" || typ == "image" || typ == "file" {
+					break
+				}
+				if (typ == "checkbox" || typ == "radio") && !pasuHTMLHasAttr(n, "checked") {
+					break
+				}
+				v.Add(name, pasuHTMLAttr(n, "value"))
+			case "textarea":
+				if name != "" {
+					v.Add(name, pasuHTMLText(n))
+				}
+			case "select":
+				if name != "" {
+					v.Add(name, pasuSelectedOption(n))
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(form)
+	return v
+}
+
+func pasuSelectedOption(sel *xhtml.Node) string {
+	var first, selected string
+	var sawFirst, sawSelected bool
+	var walk func(*xhtml.Node)
+	walk = func(n *xhtml.Node) {
+		if n.Type == xhtml.ElementNode && n.Data == "option" {
+			val := pasuHTMLAttr(n, "value")
+			if !sawFirst {
+				first, sawFirst = val, true
+			}
+			if pasuHTMLHasAttr(n, "selected") {
+				selected, sawSelected = val, true
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(sel)
+	if sawSelected {
+		return selected
+	}
+	return first
+}
+
+func pasuHTMLAttr(n *xhtml.Node, key string) string {
+	for _, a := range n.Attr {
+		if a.Key == key {
+			return a.Val
+		}
+	}
+	return ""
+}
+
+func pasuHTMLHasAttr(n *xhtml.Node, key string) bool {
+	for _, a := range n.Attr {
+		if a.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+func pasuHTMLText(n *xhtml.Node) string {
+	var b strings.Builder
+	var walk func(*xhtml.Node)
+	walk = func(n *xhtml.Node) {
+		if n.Type == xhtml.TextNode {
+			b.WriteString(n.Data)
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(n)
+	return b.String()
 }
 
 func pasuPlanMatterSelect(body string) string {
