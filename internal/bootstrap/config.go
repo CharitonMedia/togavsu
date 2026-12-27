@@ -83,19 +83,19 @@ func HTTPSPort() (string, error) {
 }
 
 // ParseHTTPSPort accepts empty (443) or a canonical whole number from 1 to 65535.
+// Leading or trailing spaces are rejected so Compose, Caddy, and Core agree.
 func ParseHTTPSPort(raw string) (string, error) {
-	value := strings.TrimSpace(raw)
-	if value == "" {
+	if raw == "" {
 		return "443", nil
 	}
-	if !canonicalHTTPSPort.MatchString(value) {
+	if !canonicalHTTPSPort.MatchString(raw) {
 		return "", fmt.Errorf("bootstrap: %s must be a whole number from 1 to 65535", HTTPSPortName)
 	}
-	port, err := strconv.Atoi(value)
+	port, err := strconv.Atoi(raw)
 	if err != nil || port <= int(0) || port > domain.ModuleNetworkMaxPort {
 		return "", fmt.Errorf("bootstrap: %s must be a whole number from 1 to 65535", HTTPSPortName)
 	}
-	return value, nil
+	return raw, nil
 }
 
 // PublicHost is the host staff type, with the HTTPS port when it is not 443.

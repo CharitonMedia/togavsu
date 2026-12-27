@@ -1,5 +1,7 @@
 """Installer bind address, host ports, preflight, Compose rendering, and public URLs."""
+from io import StringIO
 from pathlib import Path
+import importlib.util
 import os
 import shutil
 import socket
@@ -8,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "compose.yaml"
@@ -404,6 +407,75 @@ class InstallerBindingTests(unittest.TestCase):
             self.assertTrue(result.stderr.strip(), env)
             self.assertRegex(result.stderr.lower(), r"invalid|must|port")
 
+    def test_preflight_rejects_whitespace_padded_and_blank_ports(self):
+        cases = [
+            {HTTPS: " 18443 "},
+            {HTTP: " 18443 "},
+            {HTTPS: " "},
+            {HTTP: " "},
+            {HTTPS: "0443"},
+            {HTTP: "0443"},
+        ]
+        for env in cases:
+            result = run_preflight(env)
+            self.assertNotEqual(result.returncode, 0, env)
+            self.assertTrue(result.stderr.strip(), env)
+            self.assertRegex(result.stderr.lower(), r"invalid|must|port")
+
+    def test_preflight_empty_https_port_uses_the_default(self):
+        http_port = free_port()
+        result = run_preflight({
+            BIND: "127.0.0.1",
+            HTTP: str(http_port),
+            HTTPS: "",
+            "TOGAVSU_DOMAIN": "localhost",
+        })
+        combined = result.stdout + result.stderr
+        if result.returncode == 0:
+            self.assertIn("HTTPS host port: 443", result.stdout)
+        else:
+            self.assertIn("443", combined)
+
+    def test_preflight_rejects_permission_denied_bind_on_a_high_port(self):
+        spec = importlib.util.spec_from_file_location("togavsu_preflight", PREFLIGHT)
+        preflight = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(preflight)
+        http_port = free_port()
+        https_port = free_port()
+        original_bind = socket.socket.bind
+
+        def denied_bind(sock, address):
+            port = address[1]
+            if port == https_port:
+                error = PermissionError(13, "Permission denied")
+                error.errno = 13
+                error.winerror = 10013
+                raise error
+            return original_bind(sock, address)
+
+        stderr = StringIO()
+        env = {
+            BIND: "127.0.0.1",
+            HTTP: str(http_port),
+            HTTPS: str(https_port),
+            "TOGAVSU_DOMAIN": "localhost",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            for name in (BIND, HTTP, HTTPS, "TOGAVSU_DOMAIN"):
+                os.environ[name] = env[name]
+            with patch.object(preflight.socket.socket, "bind", denied_bind):
+                with patch.object(preflight.sys, "stderr", stderr):
+                    with self.assertRaises(SystemExit) as raised:
+                        preflight.main()
+        self.assertNotEqual(raised.exception.code, 0)
+        message = stderr.getvalue().lower()
+        self.assertIn(str(https_port), stderr.getvalue())
+        self.assertTrue(
+            "denied" in message or "permission" in message or "reserved" in message or "excluded" in message,
+            stderr.getvalue(),
+        )
+        self.assertTrue("port" in message or "address" in message, stderr.getvalue())
+
     def test_preflight_empty_exported_port_overrides_dotenv_like_compose(self):
         http_port = free_port()
         with tempfile.TemporaryDirectory() as tmp:
@@ -428,7 +500,7 @@ class InstallerBindingTests(unittest.TestCase):
         self.assertNotIn("18443", rendered.stdout)
 
     def test_caddy_entrypoint_rejects_leading_zero_and_fullwidth_https_ports(self):
-        for value in ("0443", "１８４４３"):
+        for value in ("0443", "１８４４３", " 18443 ", " "):
             env = os.environ.copy()
             env["TOGAVSU_HTTPS_PORT"] = value
             result = subprocess.run(

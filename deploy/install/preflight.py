@@ -61,11 +61,18 @@ def load_dotenv(directory: Path) -> dict[str, str]:
 def setting(name: str, default: str, dotenv: dict[str, str]) -> str:
     # Match Docker Compose: a set shell variable wins over .env, and an empty
     # value is treated as unset so ${VAR:-default} and this reader agree.
+    # Port values stay exact: Compose and Caddy reject leading or trailing spaces.
     if name in os.environ:
-        value = os.environ[name].strip()
+        value = os.environ[name]
+        if name in (HTTP, HTTPS):
+            return default if value == "" else value
+        value = value.strip()
         return value if value else default
     if name in dotenv:
-        value = dotenv[name].strip()
+        value = dotenv[name]
+        if name in (HTTP, HTTPS):
+            return default if value == "" else value
+        value = value.strip()
         return value if value else default
     return default
 
@@ -133,6 +140,27 @@ def error_codes(error: OSError) -> set[int]:
     return codes
 
 
+def linux_privileged_port(port: int) -> bool:
+    # Unprivileged Linux users cannot bind ports below 1024, but the Docker
+    # daemon usually can. Windows and high ports do not get that exception.
+    return os.name != "nt" and port < 1024
+
+
+def bind_denied(address: str, port: int, name: str) -> str:
+    return (
+        f"The host denied binding {address} port {port} for {name}. "
+        f"The port may be reserved or excluded, or this process may lack permission to bind it. "
+        f"Choose another {name} or {BIND} in .env or the shell, then run this preflight again. "
+        f"Do not edit compose.yaml."
+    )
+
+
+def permission_blocks_bind(port: int, codes: set[int]) -> bool:
+    if os.name == "nt" or 10013 in codes:
+        return True
+    return not linux_privileged_port(port)
+
+
 def probe(address: str, port: int, name: str) -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
@@ -140,9 +168,11 @@ def probe(address: str, port: int, name: str) -> None:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         sock.bind((address, port))
-    except PermissionError:
+    except PermissionError as error:
         if connectable(address, port):
             fail(port_conflict(address, port, name))
+        if permission_blocks_bind(port, error_codes(error)):
+            fail(bind_denied(address, port, name))
         return
     except OSError as error:
         codes = error_codes(error)
@@ -158,6 +188,8 @@ def probe(address: str, port: int, name: str) -> None:
         if codes & EACCES:
             if connectable(address, port):
                 fail(port_conflict(address, port, name))
+            if permission_blocks_bind(port, codes):
+                fail(bind_denied(address, port, name))
             return
         fail(
             f"Port {port} on {address} cannot be bound ({error}). "
