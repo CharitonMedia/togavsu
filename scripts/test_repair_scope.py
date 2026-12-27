@@ -184,3 +184,44 @@ class RepairScope(unittest.TestCase):
                 result[key] = json.loads(eval(expr.replace('&&', ' and ').replace('||', ' or '),
                                               {'__builtins__': {}}))
             self.assertEqual(result, dict(total=[count], shard=list(range(1, count+1))))
+
+
+class RoutingHotfix(unittest.TestCase):
+    def test_471_diff_finishes_in_bounded_time(self):
+        # Real Go lines from #471. Use a separate process so a regression
+        # fails promptly instead of wedging the test runner.
+        import subprocess
+        import sys
+        sample = (
+            b"+    assertProposeFormHasSingleMatter(t, failedOffice.body, matterB)\n"
+            b"-    assertDraftProposal(t, reloaded, d07ListObjective)\n"
+            b"+    Kind:         SchedulingProposal,\n"
+        )
+        fixture = sample * 500 + b'+ role="status" ' + b'a' * 8192 + b'(x)\n'
+        result = subprocess.run(
+            [sys.executable, "-c",
+             "import runpy,sys; f=runpy.run_path(sys.argv[1]); "
+             "sys.stdout.buffer.write(f['_strip_html_role_attrs'](sys.stdin.buffer.read()))",
+             str(CI / 'repair_scope.py')],
+            input=fixture, stdout=subprocess.PIPE, timeout=5, check=True)
+        self.assertEqual(result.stdout, fixture)
+
+    def test_neighbor_attributes_and_ambiguous_tokens(self):
+        strip = scope['_strip_html_role_attrs']
+        self.assertNotIn(b'RoLe', strip(b'+ disabled id=x RoLe="status" data-label="a b"/>'))
+        for payload in (b'role="status"bad', b'role="status" foo=', b'role="status" func(x)',
+                        b'role="status" id="unfinished', b'role="status" id=x + value'):
+            self.assertIn(b'role', strip(b'- ' + payload))
+        self.assertTrue(scope['POLICY'].search(strip(b'+ <p role="status">x</p> RequireRole(a)')))
+
+    def test_shards_reuse_planner_and_standalone_recomputes(self):
+        choose = runpy.run_path(str(CI / 'affected-go-packages.py'))['recursive_scope']
+        workflow = (ROOT / '.github/workflows/product-ci.yml').read_text()
+        self.assertIn('TOGAVSU_PR_RECURSIVE: ${{ needs.scope.outputs.recursive }}', workflow)
+        for value, expected in [('true', True), ('false', False)]:
+            with patch.dict(os.environ, {'TOGAVSU_PR_RECURSIVE': value}), \
+                    patch('runpy.run_path', side_effect=AssertionError('repeated policy scan')):
+                self.assertIs(choose(['internal/calendar/event.go']), expected)
+        for value in ('', 'unknown'):
+            with patch.dict(os.environ, {'TOGAVSU_PR_RECURSIVE': value}):
+                self.assertTrue(choose(['internal/trust/post.go']))

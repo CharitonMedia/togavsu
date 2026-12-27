@@ -3,6 +3,7 @@
 The CLI compares the prospective merge with its first parent. Standalone callers
 default to conservative selection. Unknown package metadata falls back to Deps.
 """
+import os
 import runpy
 import json
 import subprocess
@@ -42,6 +43,16 @@ def affected(changed, packages, *, recursive=True):
     return selected
 
 
+def recursive_scope(paths):
+    # The routing job already evaluated this merge diff for the shard matrix.
+    # Standalone runs and missing/unrecognized outputs compute the policy locally.
+    decision = os.environ.get("TOGAVSU_PR_RECURSIVE")
+    if decision in ("true", "false"):
+        return decision == "true"
+    policy = runpy.run_path(str(Path(__file__).with_name("repair_scope.py")))
+    return policy["recursive"](paths)
+
+
 def main():
     root = Path.cwd()
     changed = subprocess.check_output(
@@ -53,8 +64,7 @@ def main():
         listing = listing[end:].lstrip()
         packages[str(Path(pkg["Dir"]).relative_to(root))] = pkg
     paths = [p for p in changed if p]
-    policy = runpy.run_path(str(Path(__file__).with_name("repair_scope.py")))
-    broad = policy["recursive"](paths)
+    broad = recursive_scope(paths)
     print("\n".join(sorted(affected(paths, packages, recursive=broad))))
 
 
