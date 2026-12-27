@@ -34,6 +34,7 @@ type Config struct {
 	ModuleNetwork        string
 	CategoryModelNetwork string
 	DockerNetwork        string
+	Project              string
 	AppSecretsVolume     string
 	AdminSecretsVolume   string
 	BackupKeyVolume      string
@@ -71,6 +72,7 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		ModuleNetwork:        envDefault(getenv, "TOGAVSU_MODULE_NETWORK", "togavsu_modules"),
 		CategoryModelNetwork: strings.TrimSpace(getenv("TOGAVSU_CATEGORY_MODEL_NETWORK")),
 		DockerNetwork:        envDefault(getenv, "TOGAVSU_DOCKER_NETWORK", "togavsu_default"),
+		Project:              envDefault(getenv, "TOGAVSU_PROJECT", envDefault(getenv, "COMPOSE_PROJECT_NAME", "togavsu")),
 		AppSecretsVolume:     envDefault(getenv, "TOGAVSU_APPSECRETS_VOLUME", "togavsu_appsecrets"),
 		AdminSecretsVolume:   envDefault(getenv, "TOGAVSU_ADMINSECRETS_VOLUME", "togavsu_adminsecrets"),
 		BackupKeyVolume:      envDefault(getenv, "TOGAVSU_BACKUPKEY_VOLUME", "togavsu_backupkey"),

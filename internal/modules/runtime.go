@@ -191,7 +191,7 @@ type Supervisor struct {
 	Secret string
 	HTTP   *http.Client
 	// ModuleURL formats the in-stack address of a module from its id and port, for
-	// example "http://togavsu-mod-%s:%d"; the platform's Compose network names it.
+	// example "http://togavsu-mod-%s:%d"; the stack network alias names it.
 	ModuleURL string
 	Ports     func(module string) int
 }

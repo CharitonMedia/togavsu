@@ -525,6 +525,9 @@ func (d *DockerRuntime) RunningModules(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		for _, c := range found {
+			if !d.ownsListedModule(c, "") {
+				continue
+			}
 			module := c.Labels["togavsu.module"]
 			if safeModule(module) != nil || seen[module] || !activeState(c) {
 				continue
@@ -937,7 +940,7 @@ func (d *DockerRuntime) heldMarkers(ctx context.Context) (map[string][]Container
 	out := map[string][]ContainerInfo{}
 	for _, h := range helpers {
 		module := h.Labels["togavsu.helper.module"]
-		if safeModule(module) != nil || h.Labels[helperVolume] != d.ModuleVolumeName(module) || h.Labels[helperHeld] == "" {
+		if !d.ourHelper(h) || safeModule(module) != nil || h.Labels[helperVolume] != d.ModuleVolumeName(module) || h.Labels[helperHeld] == "" {
 			continue
 		}
 		out[module] = append(out[module], h)
@@ -983,7 +986,7 @@ func (d *DockerRuntime) RecoverModuleData(ctx context.Context, keep func(restore
 	var modules []string
 	for _, h := range helpers {
 		module := h.Labels["togavsu.helper.module"]
-		if safeModule(module) != nil || h.Labels[helperVolume] != d.ModuleVolumeName(module) {
+		if !d.ourHelper(h) || safeModule(module) != nil || h.Labels[helperVolume] != d.ModuleVolumeName(module) {
 			continue
 		}
 		_, restart := h.Labels[helperRestart]
@@ -1377,7 +1380,7 @@ func (d *DockerRuntime) recordedStates(ctx context.Context, module string) ([]st
 	}
 	var out []string
 	for _, h := range helpers {
-		if h.Labels["togavsu.role"] != "module-data-helper" || h.Labels[helperVolume] != d.ModuleVolumeName(module) {
+		if !d.ourHelper(h) || h.Labels["togavsu.role"] != "module-data-helper" || h.Labels[helperVolume] != d.ModuleVolumeName(module) {
 			continue
 		}
 		if _, restart := h.Labels[helperRestart]; restart && h.Labels[helperState] != "" {
@@ -1546,7 +1549,7 @@ func (d *DockerRuntime) endVolumeHelpers(ctx context.Context, module string) err
 		return err
 	}
 	for _, h := range helpers {
-		if h.Labels["togavsu.role"] != "module-data-helper" || h.Labels[helperVolume] != name {
+		if !d.ourHelper(h) || h.Labels["togavsu.role"] != "module-data-helper" || h.Labels[helperVolume] != name {
 			continue
 		}
 		_, restart := h.Labels[helperRestart]
@@ -1575,7 +1578,7 @@ func (d *DockerRuntime) RemoveModuleVolume(ctx context.Context, module string) e
 		return err
 	}
 	for _, h := range helpers {
-		if h.Labels["togavsu.helper.module"] == module && h.Labels[helperVolume] == name {
+		if d.ourHelper(h) && h.Labels["togavsu.helper.module"] == module && h.Labels[helperVolume] == name {
 			if err := d.Remove(ctx, h.ID); err != nil && !errors.Is(err, ErrNotFound) {
 				return fmt.Errorf("remove module %s helper: %w", module, err)
 			}
@@ -1635,7 +1638,7 @@ func (d *DockerRuntime) moduleDataHelper(ctx context.Context, module, volume str
 		// names the module's volume name, as every marker's does.
 		label = d.ModuleVolumeName(module)
 	}
-	labels := map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": module, helperVolume: label}
+	labels := map[string]string{"togavsu.role": "module-data-helper", "togavsu.helper.module": module, helperVolume: label, moduleProjectLabel: d.project()}
 	for k, v := range extra {
 		labels[k] = v
 	}

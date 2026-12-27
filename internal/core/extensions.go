@@ -26,7 +26,7 @@ import (
 const SupervisorURL = "http://supervisor:8081"
 
 // ModuleURL is a module container's in-stack address from its id and manifest port: the
-// supervisor names each module container togavsu-mod-{id} on the stack network.
+// supervisor puts the alias togavsu-mod-{id} on the stack network.
 const ModuleURL = "http://togavsu-mod-%s:%d"
 
 // The contact service gives module event delivery the child reads it checks contact

@@ -1,0 +1,409 @@
+package supervisor
+
+import (
+	"archive/tar"
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// releaseModuleIDs are the 18 module images a signed release ships.
+var releaseModuleIDs = []string{
+	"matter-clock", "documents", "email", "client-portal", "lawpay-docuseal", "quickbooks",
+	"intake", "discovery", "phone", "phone-zoom", "phone-google", "workflows", "matter-wiki",
+	"quick-notes", "todays-docket", "mileage-log", "google-notebooklm", "mo-estate-planning",
+}
+
+func projectRuntime(t *testing.T, engine *fakeEngine, project string) *DockerRuntime {
+	t.Helper()
+	docker := httptest.NewServer(engine)
+	t.Cleanup(docker.Close)
+	return &DockerRuntime{
+		Client:             docker.Client(),
+		BaseURL:            docker.URL,
+		Project:            project,
+		Network:            project + "_default",
+		ModuleNetwork:      project + "_modules",
+		ModuleVolumePrefix: project + "_mod_",
+		HelperImage:        "helper:synthetic",
+	}
+}
+
+func moduleDep(module, token string) ModuleDeployment {
+	return ModuleDeployment{
+		Egress: "proxy", Module: module, Version: "1.0.0",
+		Image: "ghcr.io/example/" + module, Digest: testModuleDigest, Port: 8080,
+		Secrets: map[string]string{"togavsu_api_token": token},
+	}
+}
+
+func emptyModuleContainer(id, name, module, network, state string) *fakeContainer {
+	return &fakeContainer{
+		id: id, name: name,
+		labels:   map[string]string{"togavsu.role": "module", "togavsu.module": module},
+		state:    state,
+		networks: map[string]any{network: map[string]any{}},
+		files:    map[string]*tar.Header{},
+		data:     map[string]string{},
+	}
+}
+
+func containersNamed(engine *fakeEngine, module string) []*fakeContainer {
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	var found []*fakeContainer
+	for _, c := range engine.containers {
+		if c.labels["togavsu.module"] == module {
+			found = append(found, c)
+		}
+	}
+	return found
+}
+
+func containerByName(engine *fakeEngine, name string) *fakeContainer {
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	for _, c := range engine.containers {
+		if c.name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+func TestModuleRuntimeNameIsScopedToProject(t *testing.T) {
+	engine := newFakeEngine()
+	a := projectRuntime(t, engine, "firm-a")
+	b := projectRuntime(t, engine, "firm-b")
+	if got := a.moduleRuntimeName("client-portal"); got != "firm-a-mod-client-portal" {
+		t.Fatalf("firm-a name %s", got)
+	}
+	if got := b.moduleRuntimeName("client-portal"); got != "firm-b-mod-client-portal" {
+		t.Fatalf("firm-b name %s", got)
+	}
+	if ModuleContainerName("client-portal") != "togavsu-mod-client-portal" {
+		t.Fatal("routing alias changed")
+	}
+	def := &DockerRuntime{Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
+	if got := def.moduleRuntimeName("matter-clock"); got != "togavsu-mod-matter-clock" {
+		t.Fatalf("default project name %s", got)
+	}
+}
+
+func TestTwoProjectsWithOverlappingModulesStayIndependent(t *testing.T) {
+	engine := newFakeEngine()
+	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	a := projectRuntime(t, engine, "firm-a")
+	b := projectRuntime(t, engine, "firm-b")
+	ctx := context.Background()
+
+	if err := a.DeployModule(ctx, moduleDep("client-portal", "tok-a")); err != nil {
+		t.Fatalf("firm-a deploy: %v", err)
+	}
+	if err := b.DeployModule(ctx, moduleDep("client-portal", "tok-b")); err != nil {
+		t.Fatalf("firm-b deploy: %v", err)
+	}
+	ca := containerByName(engine, "firm-a-mod-client-portal")
+	cb := containerByName(engine, "firm-b-mod-client-portal")
+	if ca == nil || cb == nil {
+		t.Fatalf("containers a=%v b=%v", ca, cb)
+	}
+	if ca.labels["togavsu.project"] != "firm-a" || cb.labels["togavsu.project"] != "firm-b" {
+		t.Fatalf("project labels %v %v", ca.labels, cb.labels)
+	}
+	bodyA, _ := json.Marshal(ca.body)
+	bodyB, _ := json.Marshal(cb.body)
+	if !strings.Contains(string(bodyA), `"Aliases":["togavsu-mod-client-portal"]`) ||
+		!strings.Contains(string(bodyB), `"Aliases":["togavsu-mod-client-portal"]`) {
+		t.Fatalf("routing aliases a=%s b=%s", bodyA, bodyB)
+	}
+
+	if err := a.StartModule(ctx, "client-portal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.StartModule(ctx, "client-portal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.StopModule(ctx, "client-portal"); err != nil {
+		t.Fatal(err)
+	}
+	if ca.state != "exited" || cb.state != "running" {
+		t.Fatalf("stop crossed projects: a=%s b=%s", ca.state, cb.state)
+	}
+	if err := a.StartModule(ctx, "client-portal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RemoveModule(ctx, "client-portal"); err != nil {
+		t.Fatal(err)
+	}
+	if containerByName(engine, "firm-a-mod-client-portal") != nil {
+		t.Fatal("firm-a container remained")
+	}
+	if containerByName(engine, "firm-b-mod-client-portal") == nil || cb.state != "running" {
+		t.Fatal("firm-a removal changed firm-b")
+	}
+}
+
+func TestStoppedLegacyContainerDoesNotBlockOtherProject(t *testing.T) {
+	engine := newFakeEngine()
+	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	engine.containers["legacy"] = emptyModuleContainer("legacy", "togavsu-mod-client-portal", "client-portal", "firm-a_modules", "exited")
+	b := projectRuntime(t, engine, "firm-b")
+	if err := b.DeployModule(context.Background(), moduleDep("client-portal", "tok-b")); err != nil {
+		t.Fatalf("firm-b deploy beside stopped legacy container: %v", err)
+	}
+	legacy := engine.containers["legacy"]
+	if legacy == nil || legacy.state != "exited" {
+		t.Fatal("firm-b removed or started the stopped legacy container")
+	}
+	if containerByName(engine, "firm-b-mod-client-portal") == nil {
+		t.Fatal("firm-b container missing")
+	}
+}
+
+func TestRepeatInstallReplacesOwnStoppedContainer(t *testing.T) {
+	engine := newFakeEngine()
+	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	a := projectRuntime(t, engine, "firm-a")
+	b := projectRuntime(t, engine, "firm-b")
+	ctx := context.Background()
+	if err := a.DeployModule(ctx, moduleDep("client-portal", "tok-a1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.DeployModule(ctx, moduleDep("client-portal", "tok-b1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.StartModule(ctx, "client-portal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.StopModule(ctx, "client-portal"); err != nil {
+		t.Fatal(err)
+	}
+	stopped := containerByName(engine, "firm-a-mod-client-portal")
+	if stopped == nil || stopped.state != "exited" {
+		t.Fatal("firm-a container was not stopped")
+	}
+	if err := a.DeployModule(ctx, moduleDep("client-portal", "tok-a2")); err != nil {
+		t.Fatalf("repeat install: %v", err)
+	}
+	if containerByName(engine, "firm-a-mod-client-portal") == nil {
+		t.Fatal("repeat install left no firm-a container")
+	}
+	if got := containersNamed(engine, "client-portal"); len(got) != 2 {
+		t.Fatalf("repeat install container count %d", len(got))
+	}
+	other := containerByName(engine, "firm-b-mod-client-portal")
+	if other == nil || other.data["/run/secrets/togavsu_api_token"] != "tok-b1" {
+		t.Fatal("repeat install changed the other project")
+	}
+}
+
+func TestUnrelatedContainerWithLegacyNameIsNeverRemoved(t *testing.T) {
+	engine := newFakeEngine()
+	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	foreign := emptyModuleContainer("foreign", "togavsu-mod-client-portal", "client-portal", "other-firm_modules", "running")
+	foreign.labels["togavsu.project"] = "other-firm"
+	engine.containers["foreign"] = foreign
+	engine.containers["stranger"] = &fakeContainer{
+		id: "stranger", name: "someone-elses-portal",
+		labels: map[string]string{"app": "unrelated"},
+		state:  "running", networks: map[string]any{"bridge": map[string]any{}},
+		files: map[string]*tar.Header{}, data: map[string]string{},
+	}
+	b := projectRuntime(t, engine, "firm-b")
+	ctx := context.Background()
+	if err := b.DeployModule(ctx, moduleDep("client-portal", "tok-b")); err != nil {
+		t.Fatalf("deploy: %v", err)
+	}
+	if err := b.RemoveModule(ctx, "client-portal"); err != nil {
+		t.Fatal(err)
+	}
+	if engine.containers["foreign"] == nil || engine.containers["foreign"].state != "running" {
+		t.Fatal("removed or stopped an unrelated project's container")
+	}
+	if engine.containers["stranger"] == nil {
+		t.Fatal("removed an unrelated container")
+	}
+}
+
+func TestLegacyOwnedContainerIsAdoptedOnUpgrade(t *testing.T) {
+	engine := newFakeEngine()
+	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	legacy := emptyModuleContainer("legacy", "togavsu-mod-client-portal", "client-portal", "firm-a_modules", "running")
+	legacy.body = map[string]any{"HostConfig": map[string]any{"Binds": []any{"firm-a_mod_client-portal_data:/data"}}}
+	engine.containers["legacy"] = legacy
+	a := projectRuntime(t, engine, "firm-a")
+	if err := a.StartModule(context.Background(), "client-portal"); err != nil {
+		t.Fatalf("legacy owned container was not found: %v", err)
+	}
+	if err := a.DeployModule(context.Background(), moduleDep("client-portal", "tok-a")); err != nil {
+		t.Fatalf("upgrade deploy: %v", err)
+	}
+	if engine.containers["legacy"] != nil {
+		t.Fatal("owned legacy container was left in place")
+	}
+	upgraded := containerByName(engine, "firm-a-mod-client-portal")
+	if upgraded == nil || upgraded.labels["togavsu.project"] != "firm-a" {
+		t.Fatal("upgrade did not create the project-scoped container")
+	}
+}
+
+func TestUpgradeAndRollbackLegacyPersistedModules(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "b02-persisted-modules.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persisted struct {
+		Projects []struct {
+			Project string `json:"project"`
+			Modules []struct {
+				Module    string `json:"module"`
+				Version   string `json:"version"`
+				Container string `json:"container"`
+				State     string `json:"state"`
+			} `json:"modules"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	engine := newFakeEngine()
+	for _, project := range persisted.Projects {
+		for i, mod := range project.Modules {
+			id := project.Project + "-" + mod.Module
+			if i > 0 {
+				id += "-extra"
+			}
+			c := emptyModuleContainer(id, mod.Container, mod.Module, project.Project+"_modules", mod.State)
+			c.labels["togavsu.module.version"] = mod.Version
+			c.body = map[string]any{"Image": "ghcr.io/example/" + mod.Module + "@" + testModuleDigest}
+			engine.containers[id] = c
+		}
+	}
+	a := projectRuntime(t, engine, "firm-a")
+	b := projectRuntime(t, engine, "firm-b")
+	ctx := context.Background()
+	if err := a.StartModule(ctx, "client-portal"); err != nil {
+		t.Fatalf("upgrade start firm-a legacy: %v", err)
+	}
+	if engine.containers["firm-a-client-portal"].state != "running" {
+		t.Fatal("firm-a legacy container did not start")
+	}
+	if err := b.StopModule(ctx, "client-portal"); err != nil {
+		t.Fatalf("firm-b stop: %v", err)
+	}
+	if engine.containers["firm-a-matter-clock-extra"].state != "running" {
+		t.Fatal("firm-b stop changed firm-a")
+	}
+
+	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	if err := a.DeployModule(ctx, moduleDep("client-portal", "tok-upgraded")); err != nil {
+		t.Fatalf("upgrade deploy: %v", err)
+	}
+	upgraded := containerByName(engine, "firm-a-mod-client-portal")
+	if upgraded == nil {
+		t.Fatal("upgrade did not write the project-scoped container")
+	}
+	if err := a.StartModule(ctx, "client-portal"); err != nil {
+		t.Fatalf("upgrade start: %v", err)
+	}
+
+	if err := a.StopModule(ctx, "client-portal"); err != nil {
+		t.Fatal(err)
+	}
+	if upgraded.state != "exited" {
+		t.Fatalf("rollback stop %s", upgraded.state)
+	}
+	if engine.containers["firm-b-client-portal"].state != "exited" {
+		t.Fatal("rollback changed firm-b")
+	}
+}
+
+func TestTwoProjectsRunEighteenModulesIndependently(t *testing.T) {
+	if len(releaseModuleIDs) != 18 {
+		t.Fatalf("module count %d", len(releaseModuleIDs))
+	}
+	engine := newFakeEngine()
+	a := projectRuntime(t, engine, "firm-a")
+	b := projectRuntime(t, engine, "firm-b")
+	ctx := context.Background()
+	for _, module := range releaseModuleIDs {
+		engine.images["ghcr.io/example/"+module+"@"+testModuleDigest] = true
+		if err := a.DeployModule(ctx, moduleDep(module, "tok-a-"+module)); err != nil {
+			t.Fatalf("firm-a %s: %v", module, err)
+		}
+		if err := b.DeployModule(ctx, moduleDep(module, "tok-b-"+module)); err != nil {
+			t.Fatalf("firm-b %s: %v", module, err)
+		}
+		if err := a.StartModule(ctx, module); err != nil {
+			t.Fatalf("firm-a start %s: %v", module, err)
+		}
+		if err := b.StartModule(ctx, module); err != nil {
+			t.Fatalf("firm-b start %s: %v", module, err)
+		}
+	}
+	runningA, err := a.RunningModules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runningB, err := b.RunningModules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runningA) != 18 || len(runningB) != 18 {
+		t.Fatalf("running a=%d b=%d", len(runningA), len(runningB))
+	}
+	if err := a.StopModule(ctx, "client-portal"); err != nil {
+		t.Fatal(err)
+	}
+	runningA, err = a.RunningModules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runningB, err = b.RunningModules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runningA) != 17 || len(runningB) != 18 {
+		t.Fatalf("after firm-a stop: a=%d b=%d", len(runningA), len(runningB))
+	}
+	for _, module := range releaseModuleIDs {
+		ca := containerByName(engine, "firm-a-mod-"+module)
+		cb := containerByName(engine, "firm-b-mod-"+module)
+		if ca == nil || cb == nil {
+			t.Fatalf("missing %s containers", module)
+		}
+		if module == "client-portal" {
+			if ca.state != "exited" || cb.state != "running" {
+				t.Fatalf("client-portal health a=%s b=%s", ca.state, cb.state)
+			}
+			continue
+		}
+		if ca.state != "running" || cb.state != "running" {
+			t.Fatalf("%s health a=%s b=%s", module, ca.state, cb.state)
+		}
+	}
+}
+
+func TestNameConflictWithUnrelatedContainerIsRefused(t *testing.T) {
+	engine := newFakeEngine()
+	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	engine.containers["taken"] = &fakeContainer{
+		id: "taken", name: "firm-b-mod-client-portal",
+		labels: map[string]string{"app": "unrelated"},
+		state:  "running", networks: map[string]any{"bridge": map[string]any{}},
+		files: map[string]*tar.Header{}, data: map[string]string{},
+	}
+	b := projectRuntime(t, engine, "firm-b")
+	err := b.DeployModule(context.Background(), moduleDep("client-portal", "tok-b"))
+	if err == nil {
+		t.Fatal("deploy reused an unrelated container name")
+	}
+	if engine.containers["taken"] == nil || engine.containers["taken"].state != "running" {
+		t.Fatal("deploy removed the unrelated container")
+	}
+}
