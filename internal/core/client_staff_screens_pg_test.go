@@ -252,6 +252,81 @@ func TestA07ClientRefusedReplacedStaffScreens(t *testing.T) {
 	}
 }
 
+// TestA07TemporaryPasswordRedirectsStaffDomainScreens checks that a client signed in
+// with a temporary password is sent to /portal/security before the staff-screen 404
+// and before any replacement module sees /calendar, /billing/invoices or /trust/ledger.
+func TestA07TemporaryPasswordRedirectsStaffDomainScreens(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+
+	_, contact := x.matter("A07 Temp Estate", "temp.client@example.test", nil)
+	grant := x.staff.must(http.StatusOK, "POST", "/api/v1/client-access", map[string]any{"contact_id": contact})
+	userID := str(t, grant.json, "user_id")
+	pw := str(t, x.staff.must(http.StatusOK, "POST", "/api/v1/client-access/"+userID+"/temporary-password", nil).json, "temporary_password")
+	portal := newClient(t, x.srv.URL)
+	login := portal.must(http.StatusOK, "POST", "/api/v1/auth/login", map[string]string{
+		"email": "temp.client@example.test", "password": pw,
+	})
+	if str(t, login.json, "status") != "authenticated" {
+		t.Fatalf("temporary password sign-in: %s", login.body)
+	}
+	portal.csrf = str(t, login.json, "csrf_token")
+
+	paths := []string{"/calendar", "/billing/invoices", "/trust/ledger"}
+	assertPasswordRedirect := func(when string) {
+		t.Helper()
+		for _, path := range paths {
+			r := portal.do("GET", path, nil)
+			if r.code != http.StatusSeeOther || r.loc != "/portal/security" {
+				t.Errorf("%s GET %s: %d loc=%q, want 303 /portal/security; body %.240s", when, path, r.code, r.loc, r.body)
+			}
+		}
+	}
+	assertPasswordRedirect("no replacement")
+
+	calendar, _ := extCalendarModule(t)
+	x.rt.Handle("calendar-plus", calendar)
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extCalendarManifest))); problem != "" {
+		t.Fatalf("install calendar-plus: %s", problem)
+	}
+	x.approveOnTab("calendar-plus")
+	if notice, problem := x.tabForm(x.admin, "domain", url.Values{"domain": {"calendar"}, "module_id": {"calendar-plus"}}, nil); problem != "" || !strings.Contains(notice, "calendar") {
+		t.Fatalf("switch calendar: %q %q", notice, problem)
+	}
+
+	timeMod := extTimeReplaceModule(t)
+	x.rt.Handle("time-plus", timeMod)
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extTimeManifest))); problem != "" {
+		t.Fatalf("install time-plus: %s", problem)
+	}
+	x.approveOnTab("time-plus")
+	if notice, problem := x.tabForm(x.admin, "domain", url.Values{"domain": {"time"}, "module_id": {"time-plus"}}, nil); problem != "" || !strings.Contains(notice, "time") {
+		t.Fatalf("switch time: %q %q", notice, problem)
+	}
+
+	trustMod := extTrustReplaceModule(t)
+	x.rt.Handle("trust-plus", trustMod)
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extTrustManifest))); problem != "" {
+		t.Fatalf("install trust-plus: %s", problem)
+	}
+	x.approveOnTab("trust-plus")
+	if notice, problem := x.tabForm(x.admin, "domain", url.Values{"domain": {"trust"}, "module_id": {"trust-plus"}}, nil); problem != "" || !strings.Contains(notice, "trust") {
+		t.Fatalf("switch trust: %q %q", notice, problem)
+	}
+
+	before := map[string]int{
+		"calendar-plus": len(x.rt.Paths("calendar-plus")),
+		"time-plus":     len(x.rt.Paths("time-plus")),
+		"trust-plus":    len(x.rt.Paths("trust-plus")),
+	}
+	assertPasswordRedirect("replacement active")
+	for _, module := range []string{"calendar-plus", "time-plus", "trust-plus"} {
+		if got := x.rt.Paths(module); len(got) != before[module] {
+			t.Errorf("temporary-password client forwarded to %s: %v", module, got[before[module]:])
+		}
+	}
+}
+
 // TestA07StaffBannerAdminOnly is the CORE-34 contract: listing staff banners is admin-only
 // for browser sessions as well as bearer callers.
 func TestA07StaffBannerAdminOnly(t *testing.T) {
@@ -294,6 +369,30 @@ func TestA07StaffBannerAdminOnly(t *testing.T) {
 
 func extTimeReplaceModule(t *testing.T) http.Handler {
 	t.Helper()
+	return extDomainReplaceModule(t, modules.DomainTime, "time-plus")
+}
+
+const extTrustManifest = `id: trust-plus
+name: Trust Plus
+version: "1.0.0"
+author: Synthetic author
+container:
+  image: ghcr.io/example/trust-plus
+  digest: sha256:4444444444444444444444444444444444444444444444444444444444444444
+  port: 8080
+permissions:
+  - scope: matters:read
+replaces: trust
+emits: [trust.flag_raised]
+`
+
+func extTrustReplaceModule(t *testing.T) http.Handler {
+	t.Helper()
+	return extDomainReplaceModule(t, modules.DomainTrust, "trust-plus")
+}
+
+func extDomainReplaceModule(t *testing.T, d, servedBy string) http.Handler {
+	t.Helper()
 	var spec struct {
 		Paths map[string]map[string]json.RawMessage `json:"paths"`
 	}
@@ -302,7 +401,7 @@ func extTimeReplaceModule(t *testing.T) http.Handler {
 	}
 	paths := map[string]map[string]json.RawMessage{}
 	for p, ops := range spec.Paths {
-		if modules.DomainOf(p) == modules.DomainTime {
+		if modules.DomainOf(p) == d {
 			paths[p] = ops
 		}
 	}
@@ -313,7 +412,7 @@ func extTimeReplaceModule(t *testing.T) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "served_by": "time-plus", "path": r.URL.Path})
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "served_by": servedBy, "path": r.URL.Path})
 	})
 }
 

@@ -213,8 +213,9 @@ func (a *App) delegate(r *http.Request, p domain.Principal) (domain.Principal, e
 // extend wraps h in the module runtime's domain-replacement router and include= reader,
 // so a module switched in for calendar, time or trust takes those screens and APIs and
 // an include= read adds module rows the caller may see. A replaceable domain is resolved
-// once: a replaced request clears the core's own gates (gateReplaced), every such
-// request passes the client staff-screen gate, and Router forwards that same module.
+// once: passwordChangeGate runs first, a replaced request clears the core's own gates
+// (gateReplaced), every such request passes the client staff-screen gate, and Router
+// forwards that same module.
 func (a *App) extend(h http.Handler) http.Handler {
 	if a.ext == nil {
 		return h
@@ -244,8 +245,13 @@ func (a *App) extend(h http.Handler) http.Handler {
 				module = ""
 			}
 			r = r.WithContext(modules.WithResolvedReplacement(r.Context(), d, module))
+			r = memoCaller(r)
+			// passwordChangeGate runs before the staff-screen 404 and before
+			// Router can forward, including when this lookup found no replacement.
+			if a.holdPasswordChange(w, r) {
+				return
+			}
 			if module != "" {
-				r = memoCaller(r)
 				if !a.gateReplaced(w, r) {
 					return
 				}
