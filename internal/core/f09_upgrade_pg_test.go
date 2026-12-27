@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -25,7 +26,14 @@ func TestF09UpgradeFromOriginMainAppliesSkippedStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	later := db.Migration{Version: 2601, Name: "2601_later_noop.sql", SQL: "-- +goose Up\nSELECT 1;\n"}
+	maxVersion := 0
+	for _, m := range ms {
+		if m.Version > maxVersion {
+			maxVersion = m.Version
+		}
+	}
+	laterVersion := maxVersion + 1
+	later := db.Migration{Version: laterVersion, Name: fmt.Sprintf("%d_later_noop.sql", laterVersion), SQL: "-- +goose Up\nSELECT 1;\n"}
 	ms = append(ms, later)
 	var skipped db.Migration
 	var before []db.Migration
@@ -78,10 +86,14 @@ func TestF09UpgradeFromOriginMainAppliesSkippedStatus(t *testing.T) {
 		t.Fatal("upgrade from origin/main applied zero migrations")
 	}
 	found := false
+	found2600 := false
 	foundLater := false
 	for _, v := range applied {
 		if v == skipped.Version {
 			found = true
+		}
+		if v == 2600 {
+			found2600 = true
 		}
 		if v == later.Version {
 			foundLater = true
@@ -92,6 +104,9 @@ func TestF09UpgradeFromOriginMainAppliesSkippedStatus(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("upgrade applied %v, want skipped-status version %d", applied, skipped.Version)
+	}
+	if !found2600 {
+		t.Fatalf("upgrade applied %v, want 2600", applied)
 	}
 	if !foundLater {
 		t.Fatalf("upgrade applied %v, want later migration %d", applied, later.Version)
