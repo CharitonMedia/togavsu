@@ -115,7 +115,7 @@ def check():
         ("legal.example.org", "internal", "internal"),
         ("firm.lan", "public", "public"), ("localhost", "public", "public"), ("127.0.0.1", "public", "public"),
     ]:
-        env = dict(os.environ, TOGAVSU_DOMAIN=host, TOGAVSU_TLS=override)
+        env = dict(os.environ, TOGAVSU_DOMAIN=host, TOGAVSU_TLS=override, TOGAVSU_HTTPS_SUFFIX="")
         selected = subprocess.check_output(
             ["sh", "-eu", "-c", '. "$1"; printf "%s" "$TOGAVSU_TLS"', "sh", str(ROOT / "deploy/caddy/tls-mode.sh")],
             env=env, text=True,
@@ -225,7 +225,8 @@ def check_live(caddy):
         config = Path(temp) / "Caddyfile"
         config.write_text(text)
         env = dict(os.environ, TOGAVSU_DOMAIN="127.0.0.1", TOGAVSU_TLS="internal",
-                   CORE_UPSTREAM="127.0.0.1:1", XDG_CONFIG_HOME=temp, XDG_DATA_HOME=temp)
+                   TOGAVSU_HTTPS_SUFFIX="", CORE_UPSTREAM="127.0.0.1:1",
+                   XDG_CONFIG_HOME=temp, XDG_DATA_HOME=temp)
         proc = subprocess.Popen([caddy, "run", "--config", str(config), "--adapter", "caddyfile"],
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         logs = []

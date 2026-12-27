@@ -61,6 +61,15 @@ func (e *env) resolveAll() {
 	}
 }
 
+// restoreBelowZero writes a carried-over withdrawal and rebuilds, which is how a
+// restored ledger can still leave a balance below zero and raise flags.
+func (e *env) restoreBelowZero(matter domain.ID, signed int64) []Flag {
+	e.t.Helper()
+	e.carriedOver(matter, TypeWithdrawal, signed)
+	e.rebuild()
+	return e.openFlags()
+}
+
 // TestPGRebuildFlagsCarriedOverBelowZero: a withdrawal brought back from a backup that,
 // with a withdrawal posted after the restore, takes the balance below zero gets the same
 // flags, notifications and email a post would. A second rebuild raises nothing new, and a
@@ -158,8 +167,8 @@ func TestPGRebuildFlagsCarriedOverBelowZero(t *testing.T) {
 func TestPGRebuildUnchangedRaisesNothing(t *testing.T) {
 	e := newEnv(t)
 	e.post(e.staff, e.in(TypeDeposit, 10000))
-	if r := e.post(e.attorney, e.in(TypeWithdrawal, 25000)); len(r.Flags) != 3 {
-		t.Fatalf("post flags %+v", r.Flags)
+	if flags := e.restoreBelowZero(e.matter.ID, -25000); len(flags) != 3 {
+		t.Fatalf("rebuild flags %+v", flags)
 	}
 	e.resolveAll()
 	before := [3]int{e.count("trust_flags"), e.count("notifications"), e.count("mail_outbox")}

@@ -86,15 +86,20 @@ var arrangedScreens = []arrangedScreen{
 	},
 	{
 		Page: pagelayout.Page{ID: LayoutSearch, Title: "Search", Panels: []pagelayout.Panel{
+			screenPanel("form", "Search"),
 			screenPanel(ScopeMatters, "Matters"),
 			screenPanel(ScopePeople, "People"),
 			screenPanel(ScopeInvoices, "Invoices"),
 			screenPanel(ScopeFiles, "Files"),
 		}},
 		tpl: "search.html",
-		// A scope shows only when the search read it: the viewer may read it and it is
-		// in the search's scope.
+		// The form is always there, so an empty or short query still leaves a way to
+		// search. A scope shows only when the search read it: the viewer may read it
+		// and it is in the search's scope.
 		has: func(pg *page, id string) bool {
+			if id == "form" {
+				return true
+			}
 			for _, g := range pg.Search.Groups {
 				if g.Scope == id {
 					return true

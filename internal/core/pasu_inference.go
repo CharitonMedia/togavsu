@@ -142,7 +142,7 @@ func pasuInferenceErr(err error) error {
 	case errors.Is(err, inference.ErrConfig):
 		return domain.Invalid("connections", "Invalid inference settings; check endpoint, connection revisions and approvals.")
 	default:
-		return errors.New("inference provider or registry unavailable")
+		return domain.Conflict("the inference provider did not return a usable answer")
 	}
 }
 

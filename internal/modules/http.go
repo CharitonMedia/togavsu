@@ -1099,24 +1099,43 @@ func frameBridgeScript(moduleID string, staff bool) string {
 }
 
 func (h *Handler) tabPage(w http.ResponseWriter, r *http.Request, c Caller) {
-	in, err := h.Svc.Installed(r.Context(), r.PathValue("module_id"))
+	if ClientOnly(c.Principal) {
+		writeErr(w, domain.NotFound("tab"))
+		return
+	}
+	id := r.PathValue("module_id")
+	in, err := h.Svc.Installed(r.Context(), id)
 	if err != nil || !in.Enabled {
-		writeErr(w, domain.NotFound("module"))
+		writeScreenRefusal(w, r, c.Principal, screenModule, id, domain.NotFound("module"))
 		return
 	}
 	tab, ok := in.Manifest.Tab(r.PathValue("tab"))
 	if !ok {
-		writeErr(w, domain.NotFound("tab"))
+		writeScreenRefusal(w, r, c.Principal, screenNotFound, id, domain.NotFound("tab"))
 		return
+	}
+	// A client tab is the portal's, not the staff shell's (CORE-10): the staff route
+	// refuses it as a missing page, the same way the frame bridge does.
+	if tab.Placement == "client" {
+		writeScreenRefusal(w, r, c.Principal, screenNotFound, id, domain.NotFound("tab"))
+		return
+	}
+	// F01: the tab page refuses the same roles the sidebar hides. Home tabs carry
+	// their effective roles; matter tabs keep their own context check below.
+	if tab.Placement == "home" {
+		if roles := homeTabRoles(in.Manifest, tab.ID); roles != nil && !staffLinkAllowed(c.Principal, roles) {
+			writeScreenRefusal(w, r, c.Principal, screenPermission, id, domain.Forbidden("this role cannot open this module page"))
+			return
+		}
 	}
 	matter := domain.ID(r.URL.Query().Get("matter_id"))
 	if tab.Placement == "matter" && matter.IsZero() {
-		writeErr(w, invalid("matter_id", "a matter tab needs the matter"))
+		writeScreenRefusal(w, r, c.Principal, screenContext, id, invalid("matter_id", "a matter tab needs the matter"))
 		return
 	}
 	t, err := h.Svc.IssueContext(r.Context(), c.Principal, in.ID, matter)
 	if err != nil {
-		writeErr(w, err)
+		writeScreenRefusal(w, r, c.Principal, screenErrKind(err), in.ID, err)
 		return
 	}
 	q := url.Values{}
@@ -1129,43 +1148,60 @@ func (h *Handler) tabPage(w http.ResponseWriter, r *http.Request, c Caller) {
 // matterItemPage frames a module's matter-screen panel or action for one matter, with a
 // context token for the viewer scoped to that matter, the same way a matter tab is framed.
 func (h *Handler) matterItemPage(w http.ResponseWriter, r *http.Request, c Caller) {
-	in, err := h.Svc.Installed(r.Context(), r.PathValue("module_id"))
+	if ClientOnly(c.Principal) {
+		writeErr(w, domain.NotFound("matter item"))
+		return
+	}
+	id := r.PathValue("module_id")
+	in, err := h.Svc.Installed(r.Context(), id)
 	if err != nil || !in.Enabled {
-		writeErr(w, domain.NotFound("module"))
+		writeScreenRefusal(w, r, c.Principal, screenModule, id, domain.NotFound("module"))
 		return
 	}
 	item, ok := in.Manifest.MatterItem(r.PathValue("item"))
 	if !ok {
-		writeErr(w, domain.NotFound("matter item"))
+		writeScreenRefusal(w, r, c.Principal, screenNotFound, id, domain.NotFound("matter item"))
 		return
 	}
 	matter := domain.ID(r.URL.Query().Get("matter_id"))
 	if matter.IsZero() {
-		writeErr(w, invalid("matter_id", "a matter item needs the matter"))
+		writeScreenRefusal(w, r, c.Principal, screenContext, id, invalid("matter_id", "a matter item needs the matter"))
 		return
 	}
 	t, err := h.Svc.IssueContext(r.Context(), c.Principal, in.ID, matter)
 	if err != nil {
-		writeErr(w, err)
+		writeScreenRefusal(w, r, c.Principal, screenErrKind(err), in.ID, err)
 		return
 	}
 	writeFrame(w, r, item.Kind != "panel", item.Title, FramePath(in.ID, item.Path, t.Token, url.Values{"matter_id": {string(matter)}}), in.ID)
 }
 
 func (h *Handler) widgetPage(w http.ResponseWriter, r *http.Request, c Caller) {
-	in, err := h.Svc.Installed(r.Context(), r.PathValue("module_id"))
+	if ClientOnly(c.Principal) {
+		writeErr(w, domain.NotFound("widget"))
+		return
+	}
+	id := r.PathValue("module_id")
+	in, err := h.Svc.Installed(r.Context(), id)
 	if err != nil || !in.Enabled {
-		writeErr(w, domain.NotFound("module"))
+		writeScreenRefusal(w, r, c.Principal, screenModule, id, domain.NotFound("module"))
 		return
 	}
 	wd, ok := in.Manifest.Widget(r.PathValue("widget"))
 	if !ok {
-		writeErr(w, domain.NotFound("widget"))
+		writeScreenRefusal(w, r, c.Principal, screenNotFound, id, domain.NotFound("widget"))
+		return
+	}
+	// The dashboard hides a role-gated widget from a role it doesn't name (or whose
+	// target home tab is closed to that role); the frame page refuses the same role
+	// instead of opening for whoever knows the address.
+	if !staffLinkAllowed(c.Principal, widgetEffectiveRoles(in.Manifest, wd)) {
+		writeScreenRefusal(w, r, c.Principal, screenPermission, id, domain.Forbidden("this role cannot open this widget"))
 		return
 	}
 	t, err := h.Svc.IssueContext(r.Context(), c.Principal, in.ID, "")
 	if err != nil {
-		writeErr(w, err)
+		writeScreenRefusal(w, r, c.Principal, screenErrKind(err), in.ID, err)
 		return
 	}
 	q := url.Values{}
@@ -1226,6 +1262,14 @@ func (h *Handler) staffFrameContextToken(w http.ResponseWriter, r *http.Request,
 			writeErr(w, domain.NotFound("tab"))
 			return
 		}
+		// F01: the frame bridge refreshes only the tabs the viewer may open; the
+		// tab page refuses the same roles.
+		if tab.Placement == "home" {
+			if roles := homeTabRoles(in.Manifest, tab.ID); roles != nil && !staffLinkAllowed(c.Principal, roles) {
+				writeErr(w, domain.Forbidden("this role cannot open this module page"))
+				return
+			}
+		}
 		if tab.Placement == "matter" {
 			matter = domain.ID(r.URL.Query().Get("matter_id"))
 			if matter.IsZero() {
@@ -1234,8 +1278,15 @@ func (h *Handler) staffFrameContextToken(w http.ResponseWriter, r *http.Request,
 			}
 		}
 	case "widget":
-		if _, ok := in.Manifest.Widget(id); !ok {
+		wd, ok := in.Manifest.Widget(id)
+		if !ok {
 			writeErr(w, domain.NotFound("widget"))
+			return
+		}
+		// F01: the frame bridge refreshes only the widgets the viewer may open; the
+		// widget page refuses the same roles.
+		if !staffLinkAllowed(c.Principal, widgetEffectiveRoles(in.Manifest, wd)) {
+			writeErr(w, domain.Forbidden("this role cannot open this widget"))
 			return
 		}
 		if mid := r.URL.Query().Get("matter_id"); mid != "" {
@@ -1281,7 +1332,19 @@ func (h *Handler) frame(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	applyOpaqueOriginCORS(w.Header(), r)
-	writeErr(w, proxyModuleLookupError(err))
+	lookupErr := proxyModuleLookupError(err)
+	if wantsHTMLScreen(r) {
+		// The frame's own page failed before the module answered: say so in the
+		// frame instead of leaving a masked JSON body or an empty document.
+		var api *domain.APIError
+		if errors.As(lookupErr, &api) && api.Code == "module_unavailable" {
+			writeFrameError(w, r, "Module unavailable", "The "+id+" module is temporarily unavailable. Try again in a moment.", statusOf(lookupErr), true)
+			return
+		}
+		writeFrameError(w, r, "Module unavailable", "The "+id+" module isn't installed or is disabled. Ask your administrator to enable it.", statusOf(lookupErr), false)
+		return
+	}
+	writeErr(w, lookupErr)
 }
 
 func proxyModuleLookupError(err error) error {

@@ -1,6 +1,6 @@
 {{template "subnav" .}}
 {{$s := .Signoff}}
-<p><strong>Reconciliation for {{$s.Recon.StatementOn}}, {{$s.AccountLabel}}</strong> · <a href="/trust/reconciliation">Reconciliation history</a> · <a href="/trust/bank/{{$s.Recon.TrustAccountID}}/worksheet?end={{$s.Recon.StatementOn}}">Worksheet for this date</a> · <a href="/trust/bank/{{$s.Recon.TrustAccountID}}">Bank lines and matching</a></p>
+<p><strong>Reconciliation for {{$s.Recon.StatementOn}}, {{$s.AccountLabel}}</strong> · <a href="/trust/reconciliation">Reconciliation history</a> · <a href="{{$s.WorksheetHref}}">Worksheet for this date</a> · <a href="/trust/bank/{{$s.Recon.TrustAccountID}}">Bank lines and matching</a></p>
 {{template "trust-layout" .}}
 
 {{define "panel-reconciliation"}}{{$s := .Signoff}}
@@ -8,14 +8,16 @@
   <dt>Statement balance</dt><dd>{{money $s.Recon.StatementBalanceCents}}</dd>
   <dt>Trust ledger total</dt><dd>{{money $s.Recon.LedgerTotalCents}}</dd>
   <dt>Sum of client balances</dt><dd>{{money $s.Recon.ClientBalancesSumCents}}</dd>
-  <dt>Statement difference</dt><dd class="{{if ne $s.Recon.StatementDifferenceCents 0}}debit{{end}}">{{money $s.Recon.StatementDifferenceCents}}</dd>
+  <dt>Raw difference</dt><dd class="{{if ne $s.RawDifference 0}}debit{{end}}">{{money $s.RawDifference}}</dd>
+  <dt>Adjusted difference</dt><dd class="{{if and $s.AdjustedDifference (ne (derefc $s.AdjustedDifference) 0)}}debit{{end}}">{{if $s.AdjustedDifference}}{{money (derefc $s.AdjustedDifference)}}{{end}}</dd>
   <dt>Saved</dt><dd>{{date $s.Recon.CreatedAt $.Zone}}</dd>
 </dl>
 {{end}}
 
 {{define "panel-recon-sign"}}{{$s := .Signoff}}
 {{with $s.Signoff}}
-<p><strong>Signed, version {{.Version}}</strong></p>
+{{if .Reopened}}<p><strong>Version {{.Version}}, reopened</strong></p>{{else}}<p><strong>Signed, version {{.Version}}</strong></p>{{end}}
+{{if $s.CurrentChanged}}<p><strong>Review required.</strong> Current figures have changed since this signed version. The signed snapshot and report stay as they were. An admin can reopen this reconciliation to review and sign a new version. <a href="{{$s.WorksheetHref}}">Open current figures</a>.</p>{{end}}
 <dl class="facts">
   <dt>Signed by</dt><dd>{{.SignerName}}</dd>
   <dt>Signed on</dt><dd>{{date .SignedAt $.Zone}}</dd>
@@ -28,9 +30,11 @@
 </dl>
 {{if .Reopened}}<p><strong>Reopened</strong> by {{.ReopenedByName}}. Reason: {{.ReopenReason}}{{with .NextReconciliationID}} <a href="/trust/reconciliations/{{deref .}}">Open the new version</a>.{{end}}</p>{{end}}
 {{else}}
-<p><strong>Not signed</strong></p>
+<p><strong>Draft</strong></p>
 {{if $s.Live}}<p>Version {{$s.Live.Version}} for this date is signed. <a href="/trust/reconciliations/{{$s.Live.ReconciliationID}}">Open it</a>.</p>
 {{else if not $s.CanSign}}<p class="hint">Your role can't sign trust reconciliations. An admin sets who can sign on the Trust tab of the Administrative page.</p>
+{{else if $s.UnmatchedBankLines}}<p class="hint">This reconciliation still has an imported bank line that isn't matched. Match each imported bank line or create its ledger entry, then sign. An unmatched imported line is not an outstanding book item.</p>
+{{if $s.UnmatchedBankLines}}<ul>{{range $s.UnmatchedBankLines}}<li>{{.PostedOn}} {{.Description}} {{money .AmountCents}}</li>{{end}}</ul>{{end}}
 {{else if and (not $s.Balanced) (not $s.UnbalancedAllowed)}}<p class="hint">This doesn't balance, and the firm's settings don't allow signing it until it does.</p>
 {{else}}<form method="post" action="/trust/reconciliations/{{$s.Recon.ID}}/signoff" class="grid">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">

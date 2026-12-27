@@ -93,6 +93,9 @@ func (f *fakeTrust) Post(ctx context.Context, p domain.Principal, in TrustPostin
 		signed = -signed
 	}
 	e := fakeEntry{ID: id, Type: in.EntryType, Matter: in.MatterID, Client: in.ClientID, Account: in.AccountID, Signed: signed, Payment: in.PaymentID, Invoice: in.InvoiceID, Check: in.CheckNumber, EffectiveOn: in.EffectiveOn}
+	if signed < 0 && f.balance(ctx, in.MatterID, in.ClientID)+signed < 0 {
+		return TrustPosted{}, domain.Conflict("This matter does not have enough available trust funds.")
+	}
 	e.Flagged = f.balance(ctx, in.MatterID, in.ClientID)+signed < 0
 	if err := f.st.Put(ctx, "fake_trust", string(id), e); err != nil {
 		return TrustPosted{}, err
@@ -149,6 +152,9 @@ func (f *fakeTrust) Reverse(ctx context.Context, p domain.Principal, entry domai
 	}
 	id, _ := domain.NewID()
 	e := fakeEntry{ID: id, Type: "reversal", Matter: orig.Matter, Client: orig.Client, Account: orig.Account, Signed: -orig.Signed, Reverses: entry}
+	if e.Signed < 0 && f.balance(ctx, orig.Matter, orig.Client)+e.Signed < 0 {
+		return TrustPosted{}, domain.Conflict("This matter does not have enough available trust funds.")
+	}
 	if err := f.st.Put(ctx, "fake_trust", string(id), e); err != nil {
 		return TrustPosted{}, err
 	}

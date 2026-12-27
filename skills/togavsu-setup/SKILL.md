@@ -25,7 +25,7 @@ Work through steps 1 to 11 in order. Read [reference/api.md](reference/api.md) b
 Ask these in one message before you start, and note the answers:
 
 1. Which computer is this, and does it stay on overnight? By default, backups run at 1:00 a.m. and updates install between 2:00 and 4:00 a.m., in the firm's time zone from question 3. An admin can change both on the admin page later.
-2. The address staff will use: `localhost` for this computer only, the computer's IPv4 address on the office network, or a domain such as `togavsu.yourfirm.com`. An IPv6 address won't work. Tell the person the address is fixed at the first start; starting later under a different one stops the stack with "domain file does not match TOGAVSU_DOMAIN". A public domain needs its DNS pointed at this computer and ports 80 and 443 reachable from the internet; it then gets a public certificate on its own.
+2. The address staff will use: `localhost` for this computer only, the computer's IPv4 address on the office network, or a domain such as `togavsu.yourfirm.com`. An IPv6 address won't work. Tell the person the address is fixed at the first start; starting later under a different one stops the stack with "domain file does not match TOGAVSU_DOMAIN". A public domain needs its DNS pointed at this computer and host ports 80 and 443 reachable from the internet; it then gets a public certificate on its own. Ask whether Togavsu should publish on every IPv4 address (`TOGAVSU_BIND_ADDRESS=0.0.0.0`, the default) or on one local address, and whether HTTP and HTTPS should use host ports other than 80 and 443 (`TOGAVSU_HTTP_PORT`, `TOGAVSU_HTTPS_PORT`).
 3. The firm's name and time zone (an IANA name such as `America/Chicago`).
 4. The first admin's name and email.
 5. How to handle the admin password and the backup passphrase:
@@ -39,13 +39,13 @@ If they don't have the mail or AI answers yet, finish the rest and list what's l
 
 ## 2. Check the computer
 
-Togavsu needs 4 CPUs, 8 GB of memory, and 40 GB of free disk for Docker, with ports 80 and 443 free.
+Togavsu needs 4 CPUs, 8 GB of memory, and 40 GB of free disk for Docker. The HTTP and HTTPS host ports must be free on the bind address you will use. Defaults are bind `0.0.0.0`, HTTP 80, HTTPS 443.
 
 Linux:
 
 ```sh
 uname -sm; nproc; free -h; df -h .
-ss -ltnp '( sport = :80 or sport = :443 )'
+ss -ltnp "( sport = :${TOGAVSU_HTTP_PORT:-80} or sport = :${TOGAVSU_HTTPS_PORT:-443} )"
 ```
 
 Windows PowerShell:
@@ -53,10 +53,10 @@ Windows PowerShell:
 ```powershell
 Get-ComputerInfo -Property OsName,CsNumberOfLogicalProcessors,CsTotalPhysicalMemory
 Get-PSDrive -PSProvider FileSystem | Select-Object Name,Free
-Get-NetTCPConnection -State Listen -LocalPort 80,443 -ErrorAction SilentlyContinue
+Get-NetTCPConnection -State Listen -LocalPort $(if ($env:TOGAVSU_HTTP_PORT) { $env:TOGAVSU_HTTP_PORT } else { 80 }),$(if ($env:TOGAVSU_HTTPS_PORT) { $env:TOGAVSU_HTTPS_PORT } else { 443 }) -ErrorAction SilentlyContinue
 ```
 
-If something is listening on 80 or 443, tell the person what it is and stop until they free the port. macOS works for testing but isn't supported for a firm.
+If something is listening on the chosen host ports, tell the person what it is. Do not stop that listener unless they ask. Offer another bind address or other host ports instead, then check those. macOS works for testing but isn't supported for a firm.
 
 ## 3. Install Docker and jq
 
@@ -125,16 +125,25 @@ Source route, only when no release is published: `git clone https://github.com/C
 
 ## 5. Start the stack
 
-If the address isn't `localhost` and the folder has no `.env`, write one line so later restarts keep it: `TOGAVSU_DOMAIN=<address>`. If `.env` already exists, leave it alone and pass the domain on the command line each time.
+If the folder has no `.env`, write the settings later restarts must keep: `TOGAVSU_DOMAIN=<address>` when the address isn't `localhost`, plus `TOGAVSU_BIND_ADDRESS`, `TOGAVSU_HTTP_PORT`, and `TOGAVSU_HTTPS_PORT` when they are not the defaults. If `.env` already exists, leave it alone and pass the same names on the command line each time.
+
+Run port preflight before the first start. It reads `.env`, refuses invalid bind or port values, and stops if a host port is already taken on that address. It does not edit shipped files or the other listener.
+
+- Linux: `python3 deploy/install/preflight.py` (or `sh deploy/install/preflight.sh`)
+- Windows PowerShell: `powershell -ExecutionPolicy Bypass -File deploy\install\preflight.ps1`
+
+If preflight fails, show the person the message, change only `.env` or the shell values, and run preflight again.
 
 Start it:
 
 - Linux: `TOGAVSU_DOMAIN=<address> docker compose up -d --wait --pull never`
 - Windows PowerShell: `$env:TOGAVSU_DOMAIN="<address>"; docker compose up -d --wait --pull never`
 
+Pass the same bind and port values on that command when they are not in `.env`. The setup page is `https://<address>/setup` on HTTPS port 443, or `https://<address>:<https-port>/setup` when `TOGAVSU_HTTPS_PORT` is not 443.
+
 On the source route, leave `--pull never` off; the stack builds every image it runs from the Dockerfiles in the repository, including the database (`togavsu-postgres`) and the web server (`togavsu-caddy`), and those builds download their base images. A source build takes about ten minutes the first time.
 
-Get the setup code in step 6. `docker compose exec -T core /usr/local/bin/core setup-code` makes a new one-time setup code and prints it as `TOGAVSU SETUP CODE: XXXX-XXXX-XXXX`. Any earlier code stops working, along with any setup link made from it. The setup page is `https://<address>/setup`; `https://<address>/setup?code=<code>` opens it with the code filled in.
+Get the setup code in step 6. `docker compose exec -T core /usr/local/bin/core setup-code` makes a new one-time setup code and prints it as `TOGAVSU SETUP CODE: XXXX-XXXX-XXXX`. Any earlier code stops working, along with any setup link made from it. `docker compose exec -T core /usr/local/bin/core setup-link` prints the setup URL, including a nondefault HTTPS host port.
 
 Right after the first start, the supervisor may try a backup before setup has stored the backup passphrase. That attempt fails and queues a "Nightly backup failed" notice, which arrives once mail is set up. Tell the person to expect it; step 9 checks that later backups work.
 
@@ -161,7 +170,7 @@ In PowerShell, end that with `| Select-String -NotMatch 'TOGAVSU SETUP CODE:'`. 
 2. Read the file's SHA-256 fingerprint and SHA-1 thumbprint, and note both for the report; they aren't secrets. On Linux, `openssl x509 -in togavsu-local-root.crt -noout -fingerprint -sha256`, and the same with `-sha1`. On Windows, `certutil -dump togavsu-local-root.crt` shows them as `Cert Hash(sha256)` and `Cert Hash(sha1)`; if it shows no `Cert Hash(sha256)` line, run `certutil -f -decode togavsu-local-root.crt togavsu-local-root.der`, then `certutil -hashfile togavsu-local-root.der SHA256`.
 3. With the person's yes, trust the certificate on this computer with the release's script, so their browser stops showing Not secure. It adds one certificate to the computer's trusted list, for every user.
    - Linux: `sh deploy/trust/trust-local-certificate.sh`, as the same user that ran `docker compose up`, with `sudo` in front only if you started the stack with `sudo`. The script asks Docker as that user, so it reaches the same stack, and runs `sudo` itself only to add the certificate. It prints the fingerprint it trusted; that must equal the one from 2. If `sudo` asks for a password, don't ask the person for it: give them the command to run themselves.
-   - Windows: `powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1 -Address localhost -Fingerprint <the SHA-256 fingerprint from 2>`, in PowerShell opened as administrator. If this session isn't an administrator, give the person that command to run themselves. The script downloads the certificate from this computer and trusts it only when its fingerprint matches.
+   - Windows: `powershell -ExecutionPolicy Bypass -File deploy\trust\trust-local-certificate.ps1 -Address localhost -HttpPort 80 -Fingerprint <the SHA-256 fingerprint from 2>`, in PowerShell opened as administrator. Use the reachable host in place of `localhost` when Togavsu is bound to one address other than `127.0.0.1`, and put the configured HTTP host port in place of `80` when `TOGAVSU_HTTP_PORT` is not 80. If this session isn't an administrator, give the person that command to run themselves. The script downloads the certificate from that host and HTTP port and trusts it only when its fingerprint matches.
    - If the script stops, show the person what it said, and report this computer's trust as the script describes it. Don't assume nothing changed: on Linux, a run that fails late can leave the certificate file in place with trust unknown, and its message then says so and how to finish or undo it.
    - If the install folder has no `deploy/trust` folder, the release came out before the scripts. Skip this item and say in the report that the browser will show Not secure until the certificate is trusted by hand (By hand, under Certificates in the install guide on `main`).
 
@@ -236,7 +245,7 @@ Never use `POST /api/v1/restores`. It replaces the live firm.
 - `security.password_optional` is `false`. If it's `true`, tell the person that this install was made as a test install and must not hold client data.
 - `payments.processor` is `lawpay`, the default.
 - Tell the person the update window: 2:00 to 4:00 a.m. in the firm's time zone. `updates.window_start`, `updates.window_end`, and `updates.paused` move or pause it; change them only if the person asks.
-- Only ports 80 and 443 are published: `docker compose ps --format '{{.Name}} {{.Ports}}'`.
+- Only the chosen HTTP and HTTPS host ports are published: `docker compose ps --format '{{.Name}} {{.Ports}}'`. Defaults are 80 and 443.
 - Make every other check first. Then list the tokens (`GET /api/v1/api-tokens`) and revoke any other `togavsu-setup` token you made. The one you're using goes last: `DELETE /api/v1/api-tokens/<id>` with that token answers `204`, and the token stops working. In route A that token is the one the person made; if the call fails, tell them to remove it at Administrative > Agents and API.
 - Delete the scratch package downloads and unset every secret variable. Keep `togavsu-local-root.crt`; it holds nothing secret, and trusting a certificate by hand needs it.
 

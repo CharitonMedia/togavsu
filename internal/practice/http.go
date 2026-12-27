@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
@@ -361,51 +362,53 @@ func (h *Handler) Routes() http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /practice/static/practice.css", h.staticCSS)
-	mux.HandleFunc("GET /practice/matters", h.mattersPage)
-	mux.HandleFunc("POST /practice/matters", h.createMatterPost)
-	mux.HandleFunc("GET /practice/matters/new", h.newMatterPage)
-	mux.HandleFunc("GET /practice/matters/needs-case-number", h.needsCasePage)
-	mux.HandleFunc("GET /practice/matters/{matter_id}", h.matterPage)
-	mux.HandleFunc("GET /practice/matters/{matter_id}/close", h.closePage)
-	mux.HandleFunc("POST /practice/matters/{matter_id}/close", h.closePost)
-	mux.HandleFunc("POST /practice/matters/{matter_id}/reopen", h.reopenPost)
-	mux.HandleFunc("POST /practice/matters/{matter_id}/markers", h.markerPost)
-	mux.HandleFunc("POST /practice/matters/{matter_id}/markers/remove", h.markerRemovePost)
-	mux.HandleFunc("POST /practice/matters/{matter_id}/custom-fields", h.customPost)
-	mux.HandleFunc("POST /practice/matters/{matter_id}", h.editMatterPost)
-	mux.HandleFunc("POST /practice/matters/{matter_id}/field", h.matterFieldPost)
-	mux.HandleFunc("POST /practice/matters/{matter_id}/parties", h.partyPost)
-	mux.HandleFunc("POST /practice/matters/{matter_id}/parties/{party_id}", h.partyEditPost)
-	mux.HandleFunc("POST /practice/matters/{matter_id}/parties/{party_id}/remove", h.partyRemovePost)
-	mux.HandleFunc("POST /practice/matters/{matter_id}/notes", h.matterNotePost)
-	mux.HandleFunc("POST /practice/matters/{matter_id}/conflict-checks", h.checkPost)
-	mux.HandleFunc("POST /practice/conflict-checks/{conflict_check_id}/decisions", h.decisionPost)
-	mux.HandleFunc("POST /practice/contacts", h.createContactPost)
-	mux.HandleFunc("POST /practice/contacts/capture", h.captureContactPost)
-	mux.HandleFunc("POST /practice/contacts/capture/cancel", h.cancelCapture)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/from-capture", h.applyCapturePost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}", h.editContactPost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/archive", h.archiveContactPost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/custom-fields", h.contactCustomPost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/unarchive", h.unarchiveContactPost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/identifier", h.contactIdentifierPost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/identifier/show", h.contactIdentifierShowPost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones", h.contactPhonePost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones/{phone_id}", h.contactPhonePost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones/{phone_id}/remove", h.contactPhoneRemovePost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/emails", h.contactEmailPost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/emails/{email_id}", h.contactEmailPost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/emails/{email_id}/remove", h.contactEmailRemovePost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/addresses", h.contactAddressPost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/addresses/{address_id}", h.contactAddressPost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/addresses/{address_id}/remove", h.contactAddressRemovePost)
-	mux.HandleFunc("POST /practice/contacts/{contact_id}/matters", h.contactMatterPost)
-	mux.HandleFunc("GET /practice/search", h.searchPage)
-	mux.HandleFunc("GET /practice/notes", h.notesPage)
-	mux.HandleFunc("GET /practice/contacts", h.contactsPage)
-	mux.HandleFunc("GET /practice/contacts/new", h.newContactPage)
-	mux.HandleFunc("GET /practice/contacts/{contact_id}", h.contactPage)
-	mux.HandleFunc("GET /practice/activity", h.activityPage)
+	mux.HandleFunc("GET /practice/matters", h.staffPage(h.mattersPage))
+	mux.HandleFunc("POST /practice/matters", h.staffPage(h.createMatterPost))
+	mux.HandleFunc("GET /practice/matters/new", h.staffPage(h.newMatterPage))
+	mux.HandleFunc("GET /practice/areas", h.staffPage(h.areasPage))
+	mux.HandleFunc("POST /practice/areas", h.staffPage(h.createAreaPost))
+	mux.HandleFunc("GET /practice/matters/needs-case-number", h.staffPage(h.needsCasePage))
+	mux.HandleFunc("GET /practice/matters/{matter_id}", h.staffPage(h.matterPage))
+	mux.HandleFunc("GET /practice/matters/{matter_id}/close", h.staffPage(h.closePage))
+	mux.HandleFunc("POST /practice/matters/{matter_id}/close", h.staffPage(h.closePost))
+	mux.HandleFunc("POST /practice/matters/{matter_id}/reopen", h.staffPage(h.reopenPost))
+	mux.HandleFunc("POST /practice/matters/{matter_id}/markers", h.staffPage(h.markerPost))
+	mux.HandleFunc("POST /practice/matters/{matter_id}/markers/remove", h.staffPage(h.markerRemovePost))
+	mux.HandleFunc("POST /practice/matters/{matter_id}/custom-fields", h.staffPage(h.customPost))
+	mux.HandleFunc("POST /practice/matters/{matter_id}", h.staffPage(h.editMatterPost))
+	mux.HandleFunc("POST /practice/matters/{matter_id}/field", h.staffPage(h.matterFieldPost))
+	mux.HandleFunc("POST /practice/matters/{matter_id}/parties", h.staffPage(h.partyPost))
+	mux.HandleFunc("POST /practice/matters/{matter_id}/parties/{party_id}", h.staffPage(h.partyEditPost))
+	mux.HandleFunc("POST /practice/matters/{matter_id}/parties/{party_id}/remove", h.staffPage(h.partyRemovePost))
+	mux.HandleFunc("POST /practice/matters/{matter_id}/notes", h.staffPage(h.matterNotePost))
+	mux.HandleFunc("POST /practice/matters/{matter_id}/conflict-checks", h.staffPage(h.checkPost))
+	mux.HandleFunc("POST /practice/conflict-checks/{conflict_check_id}/decisions", h.staffPage(h.decisionPost))
+	mux.HandleFunc("POST /practice/contacts", h.staffPage(h.createContactPost))
+	mux.HandleFunc("POST /practice/contacts/capture", h.staffPage(h.captureContactPost))
+	mux.HandleFunc("POST /practice/contacts/capture/cancel", h.staffPage(h.cancelCapture))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/from-capture", h.staffPage(h.applyCapturePost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}", h.staffPage(h.editContactPost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/archive", h.staffPage(h.archiveContactPost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/custom-fields", h.staffPage(h.contactCustomPost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/unarchive", h.staffPage(h.unarchiveContactPost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/identifier", h.staffPage(h.contactIdentifierPost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/identifier/show", h.staffPage(h.contactIdentifierShowPost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones", h.staffPage(h.contactPhonePost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones/{phone_id}", h.staffPage(h.contactPhonePost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones/{phone_id}/remove", h.staffPage(h.contactPhoneRemovePost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/emails", h.staffPage(h.contactEmailPost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/emails/{email_id}", h.staffPage(h.contactEmailPost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/emails/{email_id}/remove", h.staffPage(h.contactEmailRemovePost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/addresses", h.staffPage(h.contactAddressPost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/addresses/{address_id}", h.staffPage(h.contactAddressPost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/addresses/{address_id}/remove", h.staffPage(h.contactAddressRemovePost))
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/matters", h.staffPage(h.contactMatterPost))
+	mux.HandleFunc("GET /practice/search", h.staffPage(h.searchPage))
+	mux.HandleFunc("GET /practice/notes", h.staffPage(h.notesPage))
+	mux.HandleFunc("GET /practice/contacts", h.staffPage(h.contactsPage))
+	mux.HandleFunc("GET /practice/contacts/new", h.staffPage(h.newContactPage))
+	mux.HandleFunc("GET /practice/contacts/{contact_id}", h.staffPage(h.contactPage))
+	mux.HandleFunc("GET /practice/activity", h.staffPage(h.activityPage))
 
 	mux.HandleFunc("GET /api/v1/matters", h.mattersJSON)
 	mux.HandleFunc("GET /api/v1/matters/lookup", h.matterLookupJSON)
@@ -425,6 +428,18 @@ func (h *Handler) Routes() http.Handler {
 	return mux
 }
 
+// staffPage hides a practice HTML screen from a client-only user (A07). APIs stay
+// on their own routes and keep the service-layer client scope.
+func (h *Handler) staffPage(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if p, err := h.principal(r); err == nil && ClientOnly(p) {
+			writeErr(w, domain.NotFound("page"))
+			return
+		}
+		next(w, r)
+	}
+}
+
 func (h *Handler) principal(r *http.Request) (domain.Principal, error) {
 	if h.Principal == nil {
 		return domain.Principal{}, domain.Unauthenticated("sign in required")
@@ -435,6 +450,17 @@ func (h *Handler) principal(r *http.Request) (domain.Principal, error) {
 func (h *Handler) staticCSS(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	http.ServeFileFS(w, r, h.FS, "practice.css")
+}
+
+// SearchScope is one choice in the search form's scope picker: its value and label.
+type SearchScope struct {
+	ID    string
+	Label string
+}
+
+// searchScopeChoices is the search form's scope picker minus All, in form order.
+var searchScopeChoices = []SearchScope{
+	{ScopeMatters, "Matters"}, {ScopePeople, "People"}, {ScopeInvoices, "Invoices"}, {ScopeFiles, "Files"},
 }
 
 type page struct {
@@ -450,9 +476,17 @@ type page struct {
 	Timeline    []TimelineEntry
 	Warnings    []Warning
 	Search      SearchResult
-	Notes       []NoteLine
-	NoteNext    string
-	NoteMatter  string
+	// SearchScopes is the search form's scope choices: All plus the scopes the
+	// viewer may search, in form order (F01).
+	SearchScopes []SearchScope
+	// SearchTooShort is true when the query is shorter than search.min_chars, so the
+	// search screen drew its form without asking the service. SearchMinChars is that
+	// floor, for the form's hint.
+	SearchTooShort bool
+	SearchMinChars int
+	Notes          []NoteLine
+	NoteNext       string
+	NoteMatter     string
 	// NoteMatters is the notes filter's matter picker. NoteMatterPick is false when
 	// matters can't be listed, and the filter takes a typed matter id instead.
 	NoteMatters    MatterList
@@ -472,6 +506,7 @@ type page struct {
 	CanReopen      bool
 	MarkerChoices  []string
 	Areas          []domain.PracticeArea
+	CanManageAreas bool
 	MatterNotes    []NoteLine
 	Checks         []ConflictRun
 	ContactFields  []ShownField
@@ -705,12 +740,58 @@ func (h *Handler) searchPage(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = ScopeAll
 	}
+	if !knownSearchScope(scope) {
+		writeErr(w, domain.Invalid("scope", "unknown scope"))
+		return
+	}
+	// F01: the screen enforces the same scopes the service would. A viewer the
+	// policy lets through no scope is refused outright, and a scope the role may
+	// not read is refused before the query's length is even considered.
+	allowed := h.Svc.AllowedSearchScopes(r.Context(), p)
+	if len(allowed) == 0 || (scope != ScopeAll && !containsScope(allowed, scope)) {
+		writeErr(w, domain.Forbidden(domain.ReasonRole))
+		return
+	}
+	scopes := make([]SearchScope, 0, len(allowed)+1)
+	scopes = append(scopes, SearchScope{ID: ScopeAll, Label: "All"})
+	for _, c := range searchScopeChoices {
+		if containsScope(allowed, c.ID) {
+			scopes = append(scopes, c)
+		}
+	}
+	q = strings.TrimSpace(q)
+	// A blank or short query is not a refusal: the screen keeps its search form and
+	// asks for more characters, the way the header search does. The service still
+	// enforces the roles of every scope once a real query runs.
+	if min := h.Svc.intSetting(r.Context(), "search.min_chars", domain.SearchMinChars); utf8.RuneCountInString(q) < min {
+		h.renderArranged(w, r, p, "search.html", page{Title: "Search", CSRF: h.csrf(w, r), Query: q, Scope: scope, SearchTooShort: true, SearchMinChars: min, SearchScopes: scopes})
+		return
+	}
 	result, err := h.Svc.Search(r.Context(), p, q, scope)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	h.renderArranged(w, r, p, "search.html", page{Title: "Search", CSRF: h.csrf(w, r), Query: q, Scope: scope, Search: result})
+	h.renderArranged(w, r, p, "search.html", page{Title: "Search", CSRF: h.csrf(w, r), Query: q, Scope: scope, Search: result, SearchScopes: scopes})
+}
+
+// containsScope reports whether list holds scope.
+func containsScope(list []string, scope string) bool {
+	for _, s := range list {
+		if s == scope {
+			return true
+		}
+	}
+	return false
+}
+
+// knownSearchScope reports whether scope is one of the search scopes.
+func knownSearchScope(scope string) bool {
+	switch scope {
+	case ScopeAll, ScopeMatters, ScopePeople, ScopeInvoices, ScopeFiles:
+		return true
+	}
+	return false
 }
 
 func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {

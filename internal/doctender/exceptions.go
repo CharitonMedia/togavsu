@@ -514,7 +514,7 @@ func (s *Service) settleIfReviewed(ctx context.Context, file, version domain.ID)
 		}
 		settled := true
 		for _, u := range units {
-			settled = settled && u.Status == unitPassed
+			settled = settled && (u.Status == unitPassed || u.Status == unitSkipped)
 		}
 		if !settled {
 			continue

@@ -31,7 +31,7 @@ func TestCoreUpdate2FDocTenderCategoryHint(t *testing.T) {
 		t.Fatalf("missing real rendition: %s", renditions.Body)
 	}
 	calls := c.DocTender.Calls()
-	if len(calls) < 2 {
+	if len(calls) != 1 || calls[0].Task != "labeling" {
 		t.Fatalf("model calls: %+v", calls)
 	}
 	calls[0].Task = "tampered-copy"

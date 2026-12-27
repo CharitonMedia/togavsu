@@ -19,10 +19,15 @@ func TestPGTrustDaysInFirmZone(t *testing.T) {
 	e.svc.now = func() time.Time { return at }
 	// The check or slip date (TRC-01) is a stored date, not a moment, so it doesn't move
 	// with the firm zone. These entries carry Mar 2 so it never reads as Mar 3 or Mar 4.
-	dep, wd := e.in(TypeDeposit, 10000), e.in(TypeWithdrawal, 15000)
+	dep, wd := e.in(TypeDeposit, 20000), e.in(TypeWithdrawal, 15000)
 	dep.EffectiveOn, wd.EffectiveOn = "2026-03-02", "2026-03-02"
 	e.post(e.staff, dep)
-	e.post(e.attorney, wd) // below zero: raises a notification
+	e.post(e.attorney, wd)
+	// Live overdrafts are refused, so a restored below-zero balance raises the
+	// notification whose firm-zone date this test checks. A second matter keeps the
+	// first matter's March ledger, CSV and reconciliation totals unchanged.
+	noteMatter := e.newMatter("2026-0002", "Firm Day Notice", "hourly", 0, e.clientID)
+	e.restoreBelowZero(noteMatter.ID, -5000)
 	srv := e.server(t)
 	admin, attorney := e.as(t, srv, "admin"), e.as(t, srv, "attorney")
 
@@ -99,7 +104,7 @@ func TestPGTrustDaysInFirmZone(t *testing.T) {
 	if accountRows("2026-03-04", "2026-03-04") != 2 || accountRows("2026-03-03", "2026-03-03") != 0 {
 		t.Fatal("no zone: account ledger range")
 	}
-	if reconcile("2026-03-03") != 0 || reconcile("2026-03-04") != -5000 {
+	if reconcile("2026-03-03") != 0 || reconcile("2026-03-04") != 5000 {
 		t.Fatal("no zone: reconciliation should end at UTC midnight")
 	}
 	if body := get("/trust/reconciliation"); !strings.Contains(body, `value="2026-03-04"`) {
@@ -126,8 +131,8 @@ func TestPGTrustDaysInFirmZone(t *testing.T) {
 	if accountRows("2026-03-03", "2026-03-03") != 2 || accountRows("2026-03-04", "2026-03-05") != 0 {
 		t.Fatal("Chicago: account ledger range")
 	}
-	if got := reconcile("2026-03-03"); got != -5000 {
-		t.Fatalf("Chicago: Mar 3 reconciliation ledger total %d, want -5000", got)
+	if got := reconcile("2026-03-03"); got != 5000 {
+		t.Fatalf("Chicago: Mar 3 reconciliation ledger total %d, want 5000", got)
 	}
 	if got := reconcile("2026-03-02"); got != 0 {
 		t.Fatalf("Chicago: Mar 2 reconciliation ledger total %d, want 0", got)

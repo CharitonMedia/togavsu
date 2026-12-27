@@ -391,7 +391,8 @@ func ChoicesForTask(task string) []string {
 	return []string{ProviderOpenAI, ProviderAnthropic, ProviderCompatible, ProviderLocal}
 }
 
-// Health implements Models with each provider's model list.
+// Health implements Models with each provider's model list. Absent configuration is
+// reported before any provider is called, so a missing key is never a remote rejection.
 func (r *Router) Health(ctx context.Context, provider string) error {
 	if demo.Enabled {
 		return domain.Forbidden(demo.Unavailable)
@@ -400,11 +401,11 @@ func (r *Router) Health(ctx context.Context, provider string) error {
 	if err != nil {
 		return err
 	}
-	if base == "" {
-		return fmt.Errorf("no endpoint for %s", provider)
-	}
 	key, err := r.key(ctx, provider)
 	if err != nil {
+		return err
+	}
+	if err := r.absentConfig(provider, base, key); err != nil {
 		return err
 	}
 	ctx, cancel, err := r.withTimeout(ctx)
@@ -426,8 +427,39 @@ func (r *Router) Health(ctx context.Context, provider string) error {
 	if resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests {
 		return fmt.Errorf("health check: %s", resp.Status)
 	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return fmt.Errorf("the %s provider rejected the check: %s", provider, resp.Status)
+	}
 	if resp.StatusCode >= http.StatusBadRequest {
-		return fmt.Errorf("health check refused: %s", resp.Status)
+		return fmt.Errorf("the %s provider rejected the check: %s", provider, resp.Status)
+	}
+	return nil
+}
+
+// absentConfig reports missing local setup. Hosted providers need a key; compatible
+// and local endpoints need a base URL; local may run with no key.
+func (r *Router) absentConfig(provider, base, key string) error {
+	switch provider {
+	case ProviderAnthropic, ProviderOpenAI:
+		if key == "" {
+			return fmt.Errorf("%s is not configured: no API key is stored", provider)
+		}
+	case ProviderCompatible:
+		if base == "" {
+			return fmt.Errorf("%s is not configured: no endpoint is stored", provider)
+		}
+		if key == "" {
+			return fmt.Errorf("%s is not configured: no API key is stored", provider)
+		}
+	case ProviderLocal:
+		if base == "" {
+			return fmt.Errorf("%s is not configured: no endpoint is stored", provider)
+		}
+	default:
+		return fmt.Errorf("doctender: unknown provider %q", provider)
+	}
+	if base == "" {
+		return fmt.Errorf("%s is not configured: no endpoint is stored", provider)
 	}
 	return nil
 }
@@ -522,6 +554,9 @@ func (r *Router) callRoute(ctx context.Context, rt Route, req Request) (Response
 	if err != nil {
 		return Response{}, err
 	}
+	if err := r.absentConfig(rt.Provider, base, key); err != nil {
+		return Response{}, err
+	}
 	ctx, cancel, err := r.withTimeout(ctx)
 	if err != nil {
 		return Response{}, err
@@ -576,7 +611,7 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 	var out struct {
 		Choices []struct {
 			Message struct {
-				Content string `json:"content"`
+				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
@@ -585,12 +620,252 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 		} `json:"usage"`
 	}
 	if err := r.postJSON(ctx, base+"/chat/completions", rt.Provider, key, body, &out); err != nil {
-		return Response{}, err
+		if req.MaxTokens <= zero || !chatUnsupportedTokenParam(err, "max_tokens") {
+			return Response{}, err
+		}
+		delete(body, "max_tokens")
+		body["max_completion_tokens"] = req.MaxTokens
+		if err = r.postJSON(ctx, base+"/chat/completions", rt.Provider, key, body, &out); err != nil {
+			if !chatUnsupportedTokenParam(err, "max_completion_tokens") {
+				return Response{}, err
+			}
+			delete(body, "max_completion_tokens")
+			if err = r.postJSON(ctx, base+"/chat/completions", rt.Provider, key, body, &out); err != nil {
+				return Response{}, err
+			}
+		}
 	}
 	if len(out.Choices) == 0 {
 		return Response{}, errors.New("model returned no choices")
 	}
-	return Response{Text: out.Choices[0].Message.Content, PromptTokens: out.Usage.PromptTokens, CompletionTokens: out.Usage.CompletionTokens}, nil
+	var text string
+	for i, choice := range out.Choices {
+		got, err := chatContentText(choice.Message.Content)
+		if err != nil {
+			return Response{}, err
+		}
+		if i == zero {
+			text = got
+		}
+	}
+	return Response{Text: text, PromptTokens: out.Usage.PromptTokens, CompletionTokens: out.Usage.CompletionTokens}, nil
+}
+
+// chatUnsupportedTokenParam reports an explicit 400 that names the token-cap
+// field as unsupported, so a compatibility retry does not hide other failures.
+func chatUnsupportedTokenParam(err error, param string) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if !strings.HasPrefix(msg, "400 ") {
+		return false
+	}
+	_, body, found := strings.Cut(msg, ": ")
+	if !found {
+		body = msg
+	}
+	body = strings.TrimSpace(body)
+	code, _, message, errParam := parseChatErrorFields(body)
+	text := message
+	if text == "" {
+		text = body
+	}
+	lowerText := strings.ToLower(text)
+	lowerBody := strings.ToLower(body)
+	lowerParam := strings.ToLower(param)
+	if !strings.Contains(lowerBody, lowerParam) && !strings.EqualFold(errParam, param) {
+		return false
+	}
+	// Value-range and validation 400s keep the supported cap; they are not
+	// unsupported-field rejections of the parameter name itself.
+	if chatValueValidationCode(code) || chatValueRejectionMessage(lowerText) {
+		return false
+	}
+	if errParam != "" && !strings.EqualFold(errParam, param) {
+		return false
+	}
+	if param == "max_completion_tokens" {
+		return strings.EqualFold(errParam, param) &&
+			chatUnsupportedParamCode(code)
+	}
+	if chatUnsupportedParamCode(code) {
+		return true
+	}
+	return chatUnsupportedParamMessage(lowerText, lowerParam)
+}
+
+func parseChatErrorFields(body string) (code, typ, message, param string) {
+	var envelope struct {
+		Error   json.RawMessage `json:"error"`
+		Code    json.RawMessage `json:"code"`
+		Type    string          `json:"type"`
+		Message string          `json:"message"`
+		Param   string          `json:"param"`
+	}
+	if err := json.Unmarshal([]byte(body), &envelope); err != nil {
+		return "", "", "", ""
+	}
+	if len(bytes.TrimSpace(envelope.Error)) > 0 && string(bytes.TrimSpace(envelope.Error)) != "null" {
+		var obj struct {
+			Code    json.RawMessage `json:"code"`
+			Type    string          `json:"type"`
+			Message string          `json:"message"`
+			Param   string          `json:"param"`
+		}
+		if json.Unmarshal(envelope.Error, &obj) == nil && (obj.Message != "" || obj.Type != "" || obj.Param != "" || len(bytes.TrimSpace(obj.Code)) > 0) {
+			return chatErrorCode(obj.Code), obj.Type, obj.Message, obj.Param
+		}
+		var text string
+		if json.Unmarshal(envelope.Error, &text) == nil {
+			return "", "", text, ""
+		}
+	}
+	return chatErrorCode(envelope.Code), envelope.Type, envelope.Message, envelope.Param
+}
+
+func chatErrorCode(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	return strings.Trim(string(raw), `"`)
+}
+
+func chatValueValidationCode(code string) bool {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "invalid_value", "out_of_range", "value_error":
+		return true
+	default:
+		return false
+	}
+}
+
+func chatUnsupportedParamCode(code string) bool {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "unsupported_parameter", "unknown_parameter", "extra_forbidden", "unrecognized_request_argument":
+		return true
+	default:
+		return false
+	}
+}
+
+func chatValueRejectionMessage(lower string) bool {
+	for _, phrase := range []string{
+		"unsupported value",
+		"invalid value",
+		"must be",
+		"minimum",
+		"maximum",
+		"at least",
+		"at most",
+		"between",
+		"range",
+		"greater than",
+		"less than",
+		"exceeds",
+	} {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return chatDoesNotSupportValue(lower)
+}
+
+func chatDoesNotSupportValue(lower string) bool {
+	const phrase = "does not support"
+	rest := lower
+	for {
+		i := strings.Index(rest, phrase)
+		if i < zero {
+			return false
+		}
+		after := strings.TrimSpace(rest[i+len(phrase):])
+		if after != "" {
+			trimmed := strings.TrimLeft(after, `"'`)
+			if trimmed != "" {
+				c := trimmed[0]
+				if (c >= '0' && c <= '9') || c == '-' {
+					return true
+				}
+			}
+			if strings.HasPrefix(after, `"`) || strings.HasPrefix(after, `'`) {
+				return true
+			}
+		}
+		rest = rest[i+len(phrase):]
+	}
+}
+
+func chatUnsupportedParamMessage(lower, param string) bool {
+	for _, phrase := range []string{
+		"unsupported parameter",
+		"unknown parameter",
+		"unrecognized request argument",
+		"unrecognized field",
+		"unrecognized parameter",
+		"unexpected field",
+		"unexpected parameter",
+		"extra inputs are not permitted",
+		"invalid parameter",
+		"use 'max_completion_tokens'",
+		`use "max_completion_tokens"`,
+		"'" + param + "' is not supported",
+		`"` + param + `" is not supported`,
+		param + " is not supported",
+		param + " is unsupported",
+		param + " unsupported",
+		"unsupported " + param,
+		"unsupported '" + param + "'",
+		`unsupported "` + param + `"`,
+	} {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return strings.Contains(lower, "not supported") && strings.Contains(lower, param)
+}
+
+// chatContentText accepts the OpenAI string form and the later content-part
+// array form so a usable answer is not dropped during response normalization.
+// Unsupported JSON shapes stay decode errors so Doc Tender can fall back.
+func chatContentText(raw json.RawMessage) (string, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	switch raw[0] {
+	case '"':
+		var text string
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return "", err
+		}
+		return text, nil
+	case '[':
+		var parts []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(raw, &parts); err != nil {
+			return "", err
+		}
+		var b strings.Builder
+		for _, part := range parts {
+			if part.Text == "" {
+				continue
+			}
+			if part.Type == "" || part.Type == "text" || part.Type == "output_text" {
+				b.WriteString(part.Text)
+			}
+		}
+		return b.String(), nil
+	default:
+		return "", fmt.Errorf("unsupported message.content shape")
+	}
 }
 
 // anthropic speaks the Anthropic messages wire.

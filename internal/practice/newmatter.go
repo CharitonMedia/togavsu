@@ -102,7 +102,7 @@ func (h *Handler) renderNewMatter(w http.ResponseWriter, r *http.Request, p doma
 		return
 	}
 	screen := h.newMatterScreen(r.Context(), p, areas, form)
-	pg := page{Title: "New matter", CSRF: h.csrf(w, r), Areas: areas, NewMatter: screen, Error: msg, Status: status}
+	pg := page{Title: "New matter", CSRF: h.csrf(w, r), Areas: areas, NewMatter: screen, Error: msg, Status: status, CanManageAreas: h.Svc.CanManageAreas(r.Context(), p)}
 	if screen.ByArea {
 		pg.Scripts = []string{"/ui/static/new-matter.js"}
 	}
@@ -121,6 +121,14 @@ func (h *Handler) createMatterPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	area := domain.ID(f.Get("practice_area_id"))
+	if area.IsZero() {
+		msg := "Choose a practice area."
+		if areas, err := h.Svc.ListAreas(r.Context(), p); err == nil && len(areas) == 0 {
+			msg = "Add a practice area before opening a matter."
+		}
+		h.renderNewMatter(w, r, p, f, msg, http.StatusUnprocessableEntity)
+		return
+	}
 	takes := map[domain.ID]bool{}
 	for _, field := range h.Svc.NewMatterFields(r.Context(), p, area) {
 		takes[field.DefinitionID] = true

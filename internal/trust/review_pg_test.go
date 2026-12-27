@@ -86,63 +86,32 @@ func TestPGFlagJSONMatchesContractShapes(t *testing.T) {
 	srv := e.server(t)
 	attorney := e.as(t, srv, "attorney")
 
-	code, body, _ := attorney.do("POST", "/api/v1/trust-ledger", e.in(TypeWithdrawal, 700))
-	if code != http.StatusCreated {
-		t.Fatalf("post %d %s", code, body)
+	e.restoreBelowZero(e.matter.ID, -700)
+	code, body, _ := attorney.do("GET", "/api/v1/trust-flags", nil)
+	var raised struct {
+		Data []map[string]any `json:"data"`
 	}
-	var post struct {
-		Entry map[string]any   `json:"entry"`
-		Flags []map[string]any `json:"flags"`
-	}
-	if err := json.Unmarshal(body, &post); err != nil || len(post.Flags) != 3 {
-		t.Fatalf("post body %s", body)
+	if err := json.Unmarshal(body, &raised); code != 200 || err != nil || len(raised.Data) != 3 {
+		t.Fatalf("flags %d %s", code, body)
 	}
 	seen := map[string]bool{}
-	for _, f := range post.Flags {
-		checkFlag(t, "post", shapes, f)
+	for _, f := range raised.Data {
+		checkFlag(t, "rebuild", shapes, f)
 		seen[f["scope"].(string)] = true
-	}
-	if !seen[ScopeMatter] || !seen[ScopeClient] || !seen[ScopeAccount] {
-		t.Fatalf("scopes %v", seen)
-	}
-	for _, f := range post.Flags {
 		_, hasAcct := f["trust_account_id"]
 		if hasAcct != (f["scope"] == ScopeAccount) {
 			t.Fatalf("trust_account_id on %s flag: %v", f["scope"], f)
 		}
 	}
-
-	code, body, _ = attorney.do("POST", "/api/v1/trust-ledger:bulk", map[string]any{"items": []PostInput{e.in(TypeWithdrawal, 1)}})
-	var bulk struct {
-		Data []struct {
-			Flags []map[string]any `json:"flags"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &bulk); code != http.StatusCreated || err != nil || len(bulk.Data) != 1 || len(bulk.Data[0].Flags) != 3 {
-		t.Fatalf("bulk %d %s", code, body)
-	}
-	for _, f := range bulk.Data[0].Flags {
-		checkFlag(t, "bulk", shapes, f)
-	}
-
-	// A deposit, then its reversal: the reversal leaves the balance below zero again.
-	dep := e.post(e.attorney, e.in(TypeDeposit, 2000))
-	code, body, _ = attorney.do("POST", "/api/v1/trust-ledger/"+string(dep.Entry.ID)+"/reversals", map[string]string{"reason": "bounced"})
-	var rev struct {
-		Flags []map[string]any `json:"flags"`
-	}
-	if err := json.Unmarshal(body, &rev); code != http.StatusCreated || err != nil || len(rev.Flags) != 3 {
-		t.Fatalf("reversal %d %s", code, body)
-	}
-	for _, f := range rev.Flags {
-		checkFlag(t, "reversal", shapes, f)
+	if !seen[ScopeMatter] || !seen[ScopeClient] || !seen[ScopeAccount] {
+		t.Fatalf("scopes %v", seen)
 	}
 
 	code, body, _ = attorney.do("GET", "/api/v1/trust-flags", nil)
 	var list struct {
 		Data []map[string]any `json:"data"`
 	}
-	if err := json.Unmarshal(body, &list); code != 200 || err != nil || len(list.Data) != 9 {
+	if err := json.Unmarshal(body, &list); code != 200 || err != nil || len(list.Data) != 3 {
 		t.Fatalf("flag list %d %s", code, body)
 	}
 	for _, f := range list.Data {
@@ -157,7 +126,7 @@ func TestPGFlagJSONMatchesContractShapes(t *testing.T) {
 
 	// The trust_account_id filter still selects matter and client flags by their posting.
 	code, body, _ = attorney.do("GET", "/api/v1/trust-flags?trust_account_id="+string(e.account), nil)
-	if err := json.Unmarshal(body, &list); code != 200 || err != nil || len(list.Data) != 9 {
+	if err := json.Unmarshal(body, &list); code != 200 || err != nil || len(list.Data) != 3 {
 		t.Fatalf("account filter %d %s", code, body)
 	}
 	other, err := e.svc.CreateAccount(e.ctx, e.admin, AccountInput{Bank: "Synthetic Bank", Name: "Second", LastFour: "1111"}, "")
@@ -170,7 +139,7 @@ func TestPGFlagJSONMatchesContractShapes(t *testing.T) {
 	}
 	// The stored row still carries the account for every scope.
 	var withAcct int
-	if err := e.db.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM trust_flags WHERE trust_account_id = $1`, string(e.account)).Scan(&withAcct); err != nil || withAcct != 9 {
+	if err := e.db.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM trust_flags WHERE trust_account_id = $1`, string(e.account)).Scan(&withAcct); err != nil || withAcct != 3 {
 		t.Fatalf("stored account on flags %d %v", withAcct, err)
 	}
 }
@@ -335,11 +304,11 @@ func TestPGInactiveAttorneyNotNotified(t *testing.T) {
 	if err := e.users.Update(e.ctx, u); err != nil {
 		t.Fatal(err)
 	}
-	r := e.post(e.admin, e.in(TypeWithdrawal, 500))
-	if len(r.Flags) != 3 {
-		t.Fatalf("flags %+v", r.Flags)
+	flags := e.restoreBelowZero(e.matter.ID, -500)
+	if len(flags) != 3 {
+		t.Fatalf("flags %+v", flags)
 	}
-	mail, err := e.svc.Outbox(e.ctx, r.Flags[0].ID)
+	mail, err := e.svc.Outbox(e.ctx, flags[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}

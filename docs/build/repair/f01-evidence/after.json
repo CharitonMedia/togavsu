@@ -1,0 +1,2586 @@
+{
+  "client_excluded": [
+    {
+      "role": "client",
+      "case": "search",
+      "path": "/practice/search?q=Estate",
+      "code": 404
+    },
+    {
+      "role": "client",
+      "case": "signed_out_search",
+      "path": "/practice/search",
+      "code": 303,
+      "loc": "/login"
+    }
+  ],
+  "exclusions": [
+    "client portal users get the A07 404 at every /modules/ and /practice/ screen; no classified page is drawn for them",
+    "the JSON search API keeps its 400 for a query shorter than the minimum; only the screen offers the form",
+    "a failed /m/ proxy answer for a non-HTML client keeps the pre-fix text (the proxy's own refusal), not problem+json",
+    "phone item and banner pages stay JSON-only; they have no screen refusal kind",
+    "the frame bridge's context-token route and the widget context-token route are API calls, not screens; the tab context-token refuses a hidden role in JSON"
+  ],
+  "fixture": {
+    "modules": [
+      "matter-clock",
+      "f01-fixture-02",
+      "f01-fixture-03",
+      "f01-fixture-04",
+      "f01-fixture-05",
+      "f01-fixture-06",
+      "f01-fixture-07",
+      "f01-fixture-08",
+      "f01-fixture-09",
+      "f01-fixture-10",
+      "f01-fixture-11",
+      "f01-fixture-12",
+      "f01-fixture-13",
+      "f01-fixture-14",
+      "f01-fixture-15",
+      "f01-fixture-16",
+      "f01-fixture-17",
+      "f01-fixture-18"
+    ],
+    "note": "matter-clock plus 17 id-and-title variants of the sample package, each with a distinct capability profile (case=matters:read, books=books:read, admin=modules:read, open=events:read only): synthetic and disposable, local runtime doubles only",
+    "profiles": {
+      "f01-fixture-02": "admin",
+      "f01-fixture-03": "open",
+      "f01-fixture-04": "case",
+      "f01-fixture-05": "books",
+      "f01-fixture-06": "admin",
+      "f01-fixture-07": "open",
+      "f01-fixture-08": "case",
+      "f01-fixture-09": "books",
+      "f01-fixture-10": "admin",
+      "f01-fixture-11": "open",
+      "f01-fixture-12": "case",
+      "f01-fixture-13": "books",
+      "f01-fixture-14": "admin",
+      "f01-fixture-15": "open",
+      "f01-fixture-16": "case",
+      "f01-fixture-17": "books",
+      "f01-fixture-18": "admin",
+      "matter-clock": "case"
+    }
+  },
+  "frames": [
+    {
+      "role": "attorney",
+      "module": "matter-clock",
+      "case": "visible_tab",
+      "path": "/modules/matter-clock/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "matter-clock",
+      "case": "visible_frame",
+      "path": "/m/matter-clock/tab?context=eyJtb2QiOiJtYXR0ZXItY2xvY2siLCJzdWIiOiIwMWEyYjY5Ni03MTRkLTc5NWYtOThkZi02MWEyMTFhOWQ2MjQiLCJyb2xlcyI6WyJhdHRvcm5leSJdLCJleHAiOjE3OTgzNTk5NDcsImlhdCI6MTc5ODM1OTY0Nywibm9uY2UiOiI3NDA4ZjI2YjY1MzY5MjJiMWVmZjg5ZGIifQ.VHqzojQj2PC2xvSHB1vxPY6tMmRLS_YoiYfjnwrCHJo",
+      "code": 200,
+      "src": "/m/matter-clock/tab?context=eyJtb2QiOiJtYXR0ZXItY2xvY2siLCJzdWIiOiIwMWEyYjY5Ni03MTRkLTc5NWYtOThkZi02MWEyMTFhOWQ2MjQiLCJyb2xlcyI6WyJhdHRvcm5leSJdLCJleHAiOjE3OTgzNTk5NDcsImlhdCI6MTc5ODM1OTY0Nywibm9uY2UiOiI3NDA4ZjI2YjY1MzY5MjJiMWVmZjg5ZGIifQ.VHqzojQj2PC2xvSHB1vxPY6tMmRLS_YoiYfjnwrCHJo",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-03",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-03/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-03",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-03/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wMyIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImVlNzg5ZjRiZTU3Y2ZkMmJlYzFjMDljZiJ9.FUufKKy_yTYQitBZUCuoecl6cjxmvwYY_mwChj58SmY",
+      "code": 200,
+      "src": "/m/f01-fixture-03/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wMyIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImVlNzg5ZjRiZTU3Y2ZkMmJlYzFjMDljZiJ9.FUufKKy_yTYQitBZUCuoecl6cjxmvwYY_mwChj58SmY",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-04",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-04/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-04",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-04/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wNCIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImNkNDVlZWEyMjM1MmRmZTVmOGE2YjBmOSJ9.5zV5Mv1cy6eey2LUxIsE-5w2pZM4rXv1tpS_oqdee7o",
+      "code": 200,
+      "src": "/m/f01-fixture-04/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wNCIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImNkNDVlZWEyMjM1MmRmZTVmOGE2YjBmOSJ9.5zV5Mv1cy6eey2LUxIsE-5w2pZM4rXv1tpS_oqdee7o",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-07",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-07/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-07",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-07/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wNyIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImQyZWJlNzg3ZDUyMzZlMjg5ZjMwYTg3YyJ9.kkr1svV7cvV7GJadtxOiCZzB05_JxcBW5u5d4TrG2OE",
+      "code": 200,
+      "src": "/m/f01-fixture-07/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wNyIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImQyZWJlNzg3ZDUyMzZlMjg5ZjMwYTg3YyJ9.kkr1svV7cvV7GJadtxOiCZzB05_JxcBW5u5d4TrG2OE",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-08",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-08/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-08",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-08/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wOCIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImNkMmNkNTBhNmUxZjNjM2FlOWQwMTRkYSJ9.9Txx_svqYSxgLNkwei5Mg4aEEQlUQgModOkpjy9_mt0",
+      "code": 200,
+      "src": "/m/f01-fixture-08/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wOCIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImNkMmNkNTBhNmUxZjNjM2FlOWQwMTRkYSJ9.9Txx_svqYSxgLNkwei5Mg4aEEQlUQgModOkpjy9_mt0",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-11",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-11/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-11",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-11/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xMSIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImViMmVmMTlmOTg2ZTczYjkyODU4NTJiZSJ9.P739NQRTmAH-WEyOk-rTq1qUSc_pUzWEbbs0igwk_Ew",
+      "code": 200,
+      "src": "/m/f01-fixture-11/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xMSIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImViMmVmMTlmOTg2ZTczYjkyODU4NTJiZSJ9.P739NQRTmAH-WEyOk-rTq1qUSc_pUzWEbbs0igwk_Ew",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-12",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-12/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-12",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-12/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xMiIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImE4ODk4YWY3OWRjNTI0ODIzMTA2ZWU4YyJ9.mBG122tXp8ExTppOb9Z6ekTmIuxn9kSSNJswHQEtFfc",
+      "code": 200,
+      "src": "/m/f01-fixture-12/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xMiIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImE4ODk4YWY3OWRjNTI0ODIzMTA2ZWU4YyJ9.mBG122tXp8ExTppOb9Z6ekTmIuxn9kSSNJswHQEtFfc",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-15",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-15/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-15",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-15/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xNSIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjBkMjM5OTM5ODEyNzY5MmE3NDQxZWViMiJ9.2sov76kSzN-Gu-1j4PXt5RGVSlhNWmViHP7yQWLbY6c",
+      "code": 200,
+      "src": "/m/f01-fixture-15/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xNSIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjBkMjM5OTM5ODEyNzY5MmE3NDQxZWViMiJ9.2sov76kSzN-Gu-1j4PXt5RGVSlhNWmViHP7yQWLbY6c",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-16",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-16/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "attorney",
+      "module": "f01-fixture-16",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-16/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xNiIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjExZGQ3OTliNTMwNjAwNTVkNWQ3OWQ2MCJ9.uNsAWzsknDpAIy1eFaBnG1Vf8opT1oPUeO4WHd0i7FM",
+      "code": 200,
+      "src": "/m/f01-fixture-16/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xNiIsInN1YiI6IjAxYTJiNjk2LTcxNGQtNzk1Zi05OGRmLTYxYTIxMWE5ZDYyNCIsInJvbGVzIjpbImF0dG9ybmV5Il0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjExZGQ3OTliNTMwNjAwNTVkNWQ3OWQ2MCJ9.uNsAWzsknDpAIy1eFaBnG1Vf8opT1oPUeO4WHd0i7FM",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "matter-clock",
+      "case": "visible_tab",
+      "path": "/modules/matter-clock/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "matter-clock",
+      "case": "visible_frame",
+      "path": "/m/matter-clock/tab?context=eyJtb2QiOiJtYXR0ZXItY2xvY2siLCJzdWIiOiIwMWEyYjY5Ni03MTkyLTdjZGEtYjYyMC1kMzE3ODczMjk1OTkiLCJyb2xlcyI6WyJzdGFmZiJdLCJleHAiOjE3OTgzNTk5NDcsImlhdCI6MTc5ODM1OTY0Nywibm9uY2UiOiJmNDlhN2Y5NTVlMjIwOTQyMTQ0MjBjNGIifQ.6otZAzLWmcPOKm2qLFX-MRebtSuVJvYSe5VUKbyHNT4",
+      "code": 200,
+      "src": "/m/matter-clock/tab?context=eyJtb2QiOiJtYXR0ZXItY2xvY2siLCJzdWIiOiIwMWEyYjY5Ni03MTkyLTdjZGEtYjYyMC1kMzE3ODczMjk1OTkiLCJyb2xlcyI6WyJzdGFmZiJdLCJleHAiOjE3OTgzNTk5NDcsImlhdCI6MTc5ODM1OTY0Nywibm9uY2UiOiJmNDlhN2Y5NTVlMjIwOTQyMTQ0MjBjNGIifQ.6otZAzLWmcPOKm2qLFX-MRebtSuVJvYSe5VUKbyHNT4",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-03",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-03/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-03",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-03/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wMyIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjJlYmQ5YWE4YjMyNGVjNTY0YzVhMDIyMSJ9.FCyTxxc1ILUebw_DYpqPcl7jLCRgLpOmi1b-yvNAz70",
+      "code": 200,
+      "src": "/m/f01-fixture-03/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wMyIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjJlYmQ5YWE4YjMyNGVjNTY0YzVhMDIyMSJ9.FCyTxxc1ILUebw_DYpqPcl7jLCRgLpOmi1b-yvNAz70",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-04",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-04/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-04",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-04/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wNCIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImYyZDYyZDIzMzNlZGNmMWM0ODdjYzU5ZSJ9.ngKVwfOeNANrG7L_9ZHDAD-9QWgPuaegJwM5QTodYY0",
+      "code": 200,
+      "src": "/m/f01-fixture-04/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wNCIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImYyZDYyZDIzMzNlZGNmMWM0ODdjYzU5ZSJ9.ngKVwfOeNANrG7L_9ZHDAD-9QWgPuaegJwM5QTodYY0",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-07",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-07/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-07",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-07/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wNyIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjRiNzM1MDcyZGI1ODAzODE4OWIxYTRjMyJ9.9J8TLvvASH3xAcK7iQ97rwWIopCmInjXGLJBfXXacM4",
+      "code": 200,
+      "src": "/m/f01-fixture-07/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wNyIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjRiNzM1MDcyZGI1ODAzODE4OWIxYTRjMyJ9.9J8TLvvASH3xAcK7iQ97rwWIopCmInjXGLJBfXXacM4",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-08",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-08/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-08",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-08/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wOCIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjhiZWY4NDhiOTE2MDgxNjZiNGRmM2M5OCJ9.gK0ynCHjcwLdK1grDeXYuueXiCWzZ0JzCEdCAHQFbpw",
+      "code": 200,
+      "src": "/m/f01-fixture-08/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wOCIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjhiZWY4NDhiOTE2MDgxNjZiNGRmM2M5OCJ9.gK0ynCHjcwLdK1grDeXYuueXiCWzZ0JzCEdCAHQFbpw",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-11",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-11/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-11",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-11/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xMSIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjI3YjBmY2E1ZDM1YjAxYTFjOWZiYjc0NSJ9.09vJnK_zN6SmoKeImqqo9jSBh2ehr9agVQUjX5nAArc",
+      "code": 200,
+      "src": "/m/f01-fixture-11/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xMSIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjI3YjBmY2E1ZDM1YjAxYTFjOWZiYjc0NSJ9.09vJnK_zN6SmoKeImqqo9jSBh2ehr9agVQUjX5nAArc",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-12",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-12/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-12",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-12/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xMiIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImE5Mjg4Yjc2YWM4N2RkZWJjODhhNGE5YSJ9.Im-ueDSsKAhc2E0S-bUAZV9a3Q2aeBEnA4A3u65CVts",
+      "code": 200,
+      "src": "/m/f01-fixture-12/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xMiIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6ImE5Mjg4Yjc2YWM4N2RkZWJjODhhNGE5YSJ9.Im-ueDSsKAhc2E0S-bUAZV9a3Q2aeBEnA4A3u65CVts",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-15",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-15/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-15",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-15/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xNSIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6Ijg3NTQ0M2RmNGEwMzkwYjdhZDAyNjRjZiJ9.YEJz7GwzF_TYx4WL5T819QMwMjwpm4cl-aFVqqGrP84",
+      "code": 200,
+      "src": "/m/f01-fixture-15/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xNSIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6Ijg3NTQ0M2RmNGEwMzkwYjdhZDAyNjRjZiJ9.YEJz7GwzF_TYx4WL5T819QMwMjwpm4cl-aFVqqGrP84",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-16",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-16/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-16",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-16/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xNiIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjQzMTE5NTFhYmQyZjcxOTU3MjU3ODQwZiJ9.UNmv5-5kYEUVgcPS3QVUxnMRJ4vuyHWaRO5k9mFHEgg",
+      "code": 200,
+      "src": "/m/f01-fixture-16/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xNiIsInN1YiI6IjAxYTJiNjk2LTcxOTItN2NkYS1iNjIwLWQzMTc4NzMyOTU5OSIsInJvbGVzIjpbInN0YWZmIl0sImV4cCI6MTc5ODM1OTk0NywiaWF0IjoxNzk4MzU5NjQ3LCJub25jZSI6IjQzMTE5NTFhYmQyZjcxOTU3MjU3ODQwZiJ9.UNmv5-5kYEUVgcPS3QVUxnMRJ4vuyHWaRO5k9mFHEgg",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-03",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-03/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-03",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-03/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wMyIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiYWI4ZDZjMzQyZGZiODNjYTcxOGM3NjgwIn0.GPb7FsL08BT1L82EBt5zAGzFyERVHvWOKeP1L4lz570",
+      "code": 200,
+      "src": "/m/f01-fixture-03/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wMyIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiYWI4ZDZjMzQyZGZiODNjYTcxOGM3NjgwIn0.GPb7FsL08BT1L82EBt5zAGzFyERVHvWOKeP1L4lz570",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-05",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-05/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-05",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-05/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wNSIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiMTcyYzAzNWM5NzU4MGQyNGYxOGY1ZmNlIn0.jNnAdJy1H2NHgo5QMwvbtjCk-ME9FwAdpz-bISIhlGg",
+      "code": 200,
+      "src": "/m/f01-fixture-05/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wNSIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiMTcyYzAzNWM5NzU4MGQyNGYxOGY1ZmNlIn0.jNnAdJy1H2NHgo5QMwvbtjCk-ME9FwAdpz-bISIhlGg",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-07",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-07/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-07",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-07/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wNyIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiYWI1YWU1ZDllNWU1ZjQ5NjFjNGNjOGNkIn0.aaYUd98zrLqCSCi8PrsLeqhGwcGqYWx8D92ZfFx3uP8",
+      "code": 200,
+      "src": "/m/f01-fixture-07/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wNyIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiYWI1YWU1ZDllNWU1ZjQ5NjFjNGNjOGNkIn0.aaYUd98zrLqCSCi8PrsLeqhGwcGqYWx8D92ZfFx3uP8",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-09",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-09/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-09",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-09/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wOSIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiMTEyZDk5NjNlYTM3MzY1NzhjZmIyZjY5In0.TuvT886lq_OWVhIENeOH-faulqFcl1nPpYBAQpwIt7Q",
+      "code": 200,
+      "src": "/m/f01-fixture-09/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0wOSIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiMTEyZDk5NjNlYTM3MzY1NzhjZmIyZjY5In0.TuvT886lq_OWVhIENeOH-faulqFcl1nPpYBAQpwIt7Q",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-11",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-11/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-11",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-11/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xMSIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiOGI2YTQzMWRmNDViOTU0YjJlOTBmOThlIn0.cFkgidG-YRhm8v1nvT7XRpuNBWBwyMQ7RngQcgW8kDw",
+      "code": 200,
+      "src": "/m/f01-fixture-11/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xMSIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiOGI2YTQzMWRmNDViOTU0YjJlOTBmOThlIn0.cFkgidG-YRhm8v1nvT7XRpuNBWBwyMQ7RngQcgW8kDw",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-13",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-13/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-13",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-13/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xMyIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiN2NhYWM0MWRjYWMwNDNmMzA3NTM5YmExIn0.ZJcGlrwR3sZktZtvdMClrZw6fCsI8_e7bWgf2Qr7xHM",
+      "code": 200,
+      "src": "/m/f01-fixture-13/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xMyIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiN2NhYWM0MWRjYWMwNDNmMzA3NTM5YmExIn0.ZJcGlrwR3sZktZtvdMClrZw6fCsI8_e7bWgf2Qr7xHM",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-15",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-15/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-15",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-15/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xNSIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiYWE5ZTBhNjk4MGI3NDI3YzQzNWMyYWM2In0.e4b7RCscQ-kjnBzZJXrQz9YCMAaDUR17OlnrVe0aqDM",
+      "code": 200,
+      "src": "/m/f01-fixture-15/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xNSIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiYWE5ZTBhNjk4MGI3NDI3YzQzNWMyYWM2In0.e4b7RCscQ-kjnBzZJXrQz9YCMAaDUR17OlnrVe0aqDM",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-17",
+      "case": "visible_tab",
+      "path": "/modules/f01-fixture-17/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": true,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "accountant",
+      "module": "f01-fixture-17",
+      "case": "visible_frame",
+      "path": "/m/f01-fixture-17/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xNyIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiZjI0YmNhMjZmNmVjMzU3ODc0NGNlMGJiIn0.H0JvUDQ6AkG8HmbHe6-ho9Yai9oYTSBeP74Xl75Txpo",
+      "code": 200,
+      "src": "/m/f01-fixture-17/tab?context=eyJtb2QiOiJmMDEtZml4dHVyZS0xNyIsInN1YiI6IjAxYTJiNjk2LTcxY2QtNzVkZC05MTVmLTkwOWI4MTVlZWZhYyIsInJvbGVzIjpbImFjY291bnRhbnQiXSwiZXhwIjoxNzk4MzU5OTQ3LCJpYXQiOjE3OTgzNTk2NDcsIm5vbmNlIjoiZjI0YmNhMjZmNmVjMzU3ODc0NGNlMGJiIn0.H0JvUDQ6AkG8HmbHe6-ho9Yai9oYTSBeP74Xl75Txpo",
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "matter-clock",
+      "case": "matter_tab_no_context",
+      "path": "/modules/matter-clock/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "matter-clock",
+      "case": "unknown_tab",
+      "path": "/modules/matter-clock/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-02",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-02/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-02",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-02/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-03",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-03/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-03",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-03/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-04",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-04/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-04",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-04/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-05",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-05/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-05",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-05/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-06",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-06/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-06",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-06/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-07",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-07/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-07",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-07/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-08",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-08/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-08",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-08/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-09",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-09/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-09",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-09/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-10",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-10/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-10",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-10/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-11",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-11/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-11",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-11/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-12",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-12/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-12",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-12/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-13",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-13/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-13",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-13/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-14",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-14/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-14",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-14/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-15",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-15/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-15",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-15/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-16",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-16/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-16",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-16/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-17",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-17/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-17",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-17/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-18",
+      "case": "matter_tab_no_context",
+      "path": "/modules/f01-fixture-18/tabs/matter",
+      "code": 400,
+      "markers": {
+        "context_page": true,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-18",
+      "case": "unknown_tab",
+      "path": "/modules/f01-fixture-18/tabs/nope",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": true,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    }
+  ],
+  "generated_by": "TestF01RoleNavigationEvidence",
+  "role_enforcement": [
+    {
+      "case": "accountant_direct_case_tab",
+      "path": "/modules/matter-clock/tabs/hours",
+      "code": 403,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": true,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "case": "staff_direct_books_tab",
+      "path": "/modules/f01-fixture-05/tabs/hours",
+      "code": 403,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": true,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "case": "attorney_direct_admin_tab",
+      "path": "/modules/f01-fixture-02/tabs/hours",
+      "code": 403,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": true,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "case": "admin_direct_admin_tab",
+      "path": "/modules/f01-fixture-02/tabs/hours",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "case": "accountant_search_matters_scope",
+      "path": "/practice/search?scope=matters",
+      "code": 403,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "problem_json": true,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "case": "accountant_search_matters_blank",
+      "path": "/practice/search",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "form_scope_all": true,
+        "form_scope_files": false,
+        "form_scope_invoices": true,
+        "form_scope_matters": false,
+        "form_scope_people": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": true
+      }
+    },
+    {
+      "case": "staff_at_module_settings",
+      "path": "/admin?tab=modules",
+      "code": 403,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "case": "accountant_at_matters",
+      "path": "/practice/matters",
+      "code": 403,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "problem_json": true,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "case": "client_at_case_tab",
+      "path": "/modules/matter-clock/tabs/hours",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "case": "client_at_search",
+      "path": "/practice/search?q=Estate",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "case": "staff_books_tab_context_token",
+      "path": "/modules/f01-fixture-05/tabs/hours/context-token",
+      "code": 403,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "problem_json": true,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "case": "staff_case_tab_context_token",
+      "path": "/modules/matter-clock/tabs/hours/context-token",
+      "code": 200,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "problem_json": true,
+        "retry": false,
+        "search_form": false
+      }
+    }
+  ],
+  "search": {
+    "accountant": {
+      "blank": {
+        "role": "accountant",
+        "case": "blank",
+        "path": "/practice/search",
+        "code": 200,
+        "markers": {
+          "context_page": false,
+          "form_scope_all": true,
+          "form_scope_files": false,
+          "form_scope_invoices": true,
+          "form_scope_matters": false,
+          "form_scope_people": false,
+          "framed": false,
+          "hit": false,
+          "in_shell": true,
+          "matter_page": false,
+          "module_page": false,
+          "no_match": false,
+          "notfound_page": false,
+          "permission_page": false,
+          "retry": false,
+          "search_form": true
+        }
+      },
+      "no_result": {
+        "role": "accountant",
+        "case": "no_result",
+        "path": "/practice/search?q=zzqqxx",
+        "code": 200,
+        "markers": {
+          "context_page": false,
+          "form_scope_all": true,
+          "form_scope_files": false,
+          "form_scope_invoices": true,
+          "form_scope_matters": false,
+          "form_scope_people": false,
+          "framed": false,
+          "hit": false,
+          "in_shell": true,
+          "matter_page": false,
+          "module_page": false,
+          "no_match": true,
+          "notfound_page": false,
+          "permission_page": false,
+          "retry": false,
+          "search_form": true
+        }
+      },
+      "populated": {
+        "role": "accountant",
+        "case": "populated",
+        "path": "/practice/search?q=Estate",
+        "code": 200,
+        "markers": {
+          "context_page": false,
+          "form_scope_all": true,
+          "form_scope_files": false,
+          "form_scope_invoices": true,
+          "form_scope_matters": false,
+          "form_scope_people": false,
+          "framed": false,
+          "hit": false,
+          "in_shell": true,
+          "matter_page": false,
+          "module_page": false,
+          "no_match": true,
+          "notfound_page": false,
+          "permission_page": false,
+          "retry": false,
+          "search_form": true
+        }
+      }
+    },
+    "attorney": {
+      "blank": {
+        "role": "attorney",
+        "case": "blank",
+        "path": "/practice/search",
+        "code": 200,
+        "markers": {
+          "context_page": false,
+          "form_scope_all": true,
+          "form_scope_files": true,
+          "form_scope_invoices": true,
+          "form_scope_matters": true,
+          "form_scope_people": true,
+          "framed": false,
+          "hit": false,
+          "in_shell": true,
+          "matter_page": false,
+          "module_page": false,
+          "no_match": false,
+          "notfound_page": false,
+          "permission_page": false,
+          "retry": false,
+          "search_form": true
+        }
+      },
+      "no_result": {
+        "role": "attorney",
+        "case": "no_result",
+        "path": "/practice/search?q=zzqqxx",
+        "code": 200,
+        "markers": {
+          "context_page": false,
+          "form_scope_all": true,
+          "form_scope_files": true,
+          "form_scope_invoices": true,
+          "form_scope_matters": true,
+          "form_scope_people": true,
+          "framed": false,
+          "hit": false,
+          "in_shell": true,
+          "matter_page": false,
+          "module_page": false,
+          "no_match": true,
+          "notfound_page": false,
+          "permission_page": false,
+          "retry": false,
+          "search_form": true
+        }
+      },
+      "populated": {
+        "role": "attorney",
+        "case": "populated",
+        "path": "/practice/search?q=Estate",
+        "code": 200,
+        "markers": {
+          "context_page": false,
+          "form_scope_all": true,
+          "form_scope_files": true,
+          "form_scope_invoices": true,
+          "form_scope_matters": true,
+          "form_scope_people": true,
+          "framed": false,
+          "hit": true,
+          "in_shell": true,
+          "matter_page": false,
+          "module_page": false,
+          "no_match": true,
+          "notfound_page": false,
+          "permission_page": false,
+          "retry": false,
+          "search_form": true
+        }
+      }
+    },
+    "staff": {
+      "blank": {
+        "role": "staff",
+        "case": "blank",
+        "path": "/practice/search",
+        "code": 200,
+        "markers": {
+          "context_page": false,
+          "form_scope_all": true,
+          "form_scope_files": true,
+          "form_scope_invoices": true,
+          "form_scope_matters": true,
+          "form_scope_people": true,
+          "framed": false,
+          "hit": false,
+          "in_shell": true,
+          "matter_page": false,
+          "module_page": false,
+          "no_match": false,
+          "notfound_page": false,
+          "permission_page": false,
+          "retry": false,
+          "search_form": true
+        }
+      },
+      "no_result": {
+        "role": "staff",
+        "case": "no_result",
+        "path": "/practice/search?q=zzqqxx",
+        "code": 200,
+        "markers": {
+          "context_page": false,
+          "form_scope_all": true,
+          "form_scope_files": true,
+          "form_scope_invoices": true,
+          "form_scope_matters": true,
+          "form_scope_people": true,
+          "framed": false,
+          "hit": false,
+          "in_shell": true,
+          "matter_page": false,
+          "module_page": false,
+          "no_match": true,
+          "notfound_page": false,
+          "permission_page": false,
+          "retry": false,
+          "search_form": true
+        }
+      },
+      "populated": {
+        "role": "staff",
+        "case": "populated",
+        "path": "/practice/search?q=Estate",
+        "code": 200,
+        "markers": {
+          "context_page": false,
+          "form_scope_all": true,
+          "form_scope_files": true,
+          "form_scope_invoices": true,
+          "form_scope_matters": true,
+          "form_scope_people": true,
+          "framed": false,
+          "hit": true,
+          "in_shell": true,
+          "matter_page": false,
+          "module_page": false,
+          "no_match": true,
+          "notfound_page": false,
+          "permission_page": false,
+          "retry": false,
+          "search_form": true
+        }
+      }
+    }
+  },
+  "sidebar": {
+    "accountant": {
+      "dashboard": {
+        "role": "accountant",
+        "case": "dashboard",
+        "path": "/",
+        "code": 200
+      },
+      "nav_context_seen": {
+        "f01-fixture-02": false,
+        "f01-fixture-03": true,
+        "f01-fixture-04": false,
+        "f01-fixture-05": true,
+        "f01-fixture-06": false,
+        "f01-fixture-07": true,
+        "f01-fixture-08": false,
+        "f01-fixture-09": true,
+        "f01-fixture-10": false,
+        "f01-fixture-11": true,
+        "f01-fixture-12": false,
+        "f01-fixture-13": true,
+        "f01-fixture-14": false,
+        "f01-fixture-15": true,
+        "f01-fixture-16": false,
+        "f01-fixture-17": true,
+        "f01-fixture-18": false,
+        "matter-clock": false
+      },
+      "sidebar_labels": {
+        "f01-fixture-02": false,
+        "f01-fixture-03": true,
+        "f01-fixture-04": false,
+        "f01-fixture-05": true,
+        "f01-fixture-06": false,
+        "f01-fixture-07": true,
+        "f01-fixture-08": false,
+        "f01-fixture-09": true,
+        "f01-fixture-10": false,
+        "f01-fixture-11": true,
+        "f01-fixture-12": false,
+        "f01-fixture-13": true,
+        "f01-fixture-14": false,
+        "f01-fixture-15": true,
+        "f01-fixture-16": false,
+        "f01-fixture-17": true,
+        "f01-fixture-18": false,
+        "matter-clock": false
+      }
+    },
+    "admin": {
+      "dashboard": {
+        "role": "admin",
+        "case": "dashboard",
+        "path": "/",
+        "code": 200
+      },
+      "nav_context_seen": {
+        "f01-fixture-02": true,
+        "f01-fixture-03": true,
+        "f01-fixture-04": true,
+        "f01-fixture-05": true,
+        "f01-fixture-06": true,
+        "f01-fixture-07": true,
+        "f01-fixture-08": true,
+        "f01-fixture-09": true,
+        "f01-fixture-10": true,
+        "f01-fixture-11": true,
+        "f01-fixture-12": true,
+        "f01-fixture-13": true,
+        "f01-fixture-14": true,
+        "f01-fixture-15": true,
+        "f01-fixture-16": true,
+        "f01-fixture-17": true,
+        "f01-fixture-18": true,
+        "matter-clock": true
+      },
+      "sidebar_labels": {
+        "f01-fixture-02": true,
+        "f01-fixture-03": true,
+        "f01-fixture-04": true,
+        "f01-fixture-05": true,
+        "f01-fixture-06": true,
+        "f01-fixture-07": true,
+        "f01-fixture-08": true,
+        "f01-fixture-09": true,
+        "f01-fixture-10": true,
+        "f01-fixture-11": true,
+        "f01-fixture-12": true,
+        "f01-fixture-13": true,
+        "f01-fixture-14": true,
+        "f01-fixture-15": true,
+        "f01-fixture-16": true,
+        "f01-fixture-17": true,
+        "f01-fixture-18": true,
+        "matter-clock": true
+      }
+    },
+    "attorney": {
+      "dashboard": {
+        "role": "attorney",
+        "case": "dashboard",
+        "path": "/",
+        "code": 200
+      },
+      "nav_context_seen": {
+        "f01-fixture-02": false,
+        "f01-fixture-03": true,
+        "f01-fixture-04": true,
+        "f01-fixture-05": false,
+        "f01-fixture-06": false,
+        "f01-fixture-07": true,
+        "f01-fixture-08": true,
+        "f01-fixture-09": false,
+        "f01-fixture-10": false,
+        "f01-fixture-11": true,
+        "f01-fixture-12": true,
+        "f01-fixture-13": false,
+        "f01-fixture-14": false,
+        "f01-fixture-15": true,
+        "f01-fixture-16": true,
+        "f01-fixture-17": false,
+        "f01-fixture-18": false,
+        "matter-clock": true
+      },
+      "sidebar_labels": {
+        "f01-fixture-02": false,
+        "f01-fixture-03": true,
+        "f01-fixture-04": true,
+        "f01-fixture-05": false,
+        "f01-fixture-06": false,
+        "f01-fixture-07": true,
+        "f01-fixture-08": true,
+        "f01-fixture-09": false,
+        "f01-fixture-10": false,
+        "f01-fixture-11": true,
+        "f01-fixture-12": true,
+        "f01-fixture-13": false,
+        "f01-fixture-14": false,
+        "f01-fixture-15": true,
+        "f01-fixture-16": true,
+        "f01-fixture-17": false,
+        "f01-fixture-18": false,
+        "matter-clock": true
+      }
+    },
+    "staff": {
+      "dashboard": {
+        "role": "staff",
+        "case": "dashboard",
+        "path": "/",
+        "code": 200
+      },
+      "nav_context_seen": {
+        "f01-fixture-02": false,
+        "f01-fixture-03": true,
+        "f01-fixture-04": true,
+        "f01-fixture-05": false,
+        "f01-fixture-06": false,
+        "f01-fixture-07": true,
+        "f01-fixture-08": true,
+        "f01-fixture-09": false,
+        "f01-fixture-10": false,
+        "f01-fixture-11": true,
+        "f01-fixture-12": true,
+        "f01-fixture-13": false,
+        "f01-fixture-14": false,
+        "f01-fixture-15": true,
+        "f01-fixture-16": true,
+        "f01-fixture-17": false,
+        "f01-fixture-18": false,
+        "matter-clock": true
+      },
+      "sidebar_labels": {
+        "f01-fixture-02": false,
+        "f01-fixture-03": true,
+        "f01-fixture-04": true,
+        "f01-fixture-05": false,
+        "f01-fixture-06": false,
+        "f01-fixture-07": true,
+        "f01-fixture-08": true,
+        "f01-fixture-09": false,
+        "f01-fixture-10": false,
+        "f01-fixture-11": true,
+        "f01-fixture-12": true,
+        "f01-fixture-13": false,
+        "f01-fixture-14": false,
+        "f01-fixture-15": true,
+        "f01-fixture-16": true,
+        "f01-fixture-17": false,
+        "f01-fixture-18": false,
+        "matter-clock": true
+      }
+    }
+  },
+  "unavailable": [
+    {
+      "role": "staff",
+      "module": "f01-fixture-18",
+      "case": "frame_of_stopped_module",
+      "path": "/m/f01-fixture-18/tab",
+      "code": 502,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": true,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": true,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-18",
+      "case": "frame_of_stopped_module_json",
+      "path": "/m/f01-fixture-18/tab",
+      "code": 502,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": false,
+        "matter_page": false,
+        "module_page": false,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "staff",
+      "module": "f01-fixture-18",
+      "case": "tab_of_disabled_module",
+      "path": "/modules/f01-fixture-18/tabs/hours",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": true,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    },
+    {
+      "role": "admin",
+      "module": "f01-fixture-18",
+      "case": "tab_of_disabled_module_admin",
+      "path": "/modules/f01-fixture-18/tabs/hours",
+      "code": 404,
+      "markers": {
+        "context_page": false,
+        "framed": false,
+        "hit": false,
+        "in_shell": true,
+        "matter_page": false,
+        "module_page": true,
+        "no_match": false,
+        "notfound_page": false,
+        "permission_page": false,
+        "retry": false,
+        "search_form": false
+      }
+    }
+  ],
+  "visible_tab_guarantee": {
+    "refusals_in_visible_tabs": 0
+  }
+}

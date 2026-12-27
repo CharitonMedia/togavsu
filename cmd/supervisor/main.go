@@ -169,6 +169,7 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 		Client:               supervisor.DockerSocketClient(cfg.DockerSocket),
 		Network:              cfg.DockerNetwork,
 		ModuleNetwork:        cfg.ModuleNetwork,
+		Project:              cfg.Project,
 		CategoryModelNetwork: cfg.CategoryModelNetwork,
 		Env:                  supervisor.CoreEnv(),
 		LogDir:               cfg.LogDir,

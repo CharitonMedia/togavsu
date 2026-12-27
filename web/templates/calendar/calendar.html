@@ -4,28 +4,45 @@
 
 {{define "calendar-panel"}}{{$id := .P.ID}}
 {{if eq $id "new-event"}}
-<details class="new"{{if .V.Error}} open{{end}}>
+{{$draft := .V.Data.Draft}}
+{{$kind := "other"}}{{$title := ""}}{{$starts := ""}}{{$ends := ""}}{{$location := ""}}{{$notes := ""}}{{$allDay := false}}{{$attend := true}}{{$attendeeIDs := ""}}
+{{with $draft}}{{$kind = .Kind}}{{$title = .Title}}{{$starts = .Starts}}{{$ends = .Ends}}{{$location = .Location}}{{$notes = .Notes}}{{$allDay = .AllDay}}{{$attend = .Attend}}{{$attendeeIDs = .AttendeeIDs}}{{end}}
+<details class="new"{{if or .V.Error $draft}} open{{end}}>
   <summary class="button primary">New event</summary>
   <form method="post" action="/calendar/events">
     <input type="hidden" name="csrf" value="{{.V.CSRF}}">
-    <label>Title <input name="title" required></label>
+    {{with .V.Data}}
+    <input type="hidden" name="cal_view" value="{{.View}}">
+    <input type="hidden" name="cal_date" value="{{.Date}}">
+    {{if .UserID}}<input type="hidden" name="cal_user_id" value="{{.UserID}}">{{end}}
+    {{if .MatterID}}<input type="hidden" name="cal_matter_id" value="{{.MatterID}}">{{end}}
+    {{if .Kind}}<input type="hidden" name="cal_kind" value="{{.Kind}}">{{end}}
+    {{if .Origin}}<input type="hidden" name="cal_origin" value="{{.Origin}}">{{end}}
+    {{if .Zone}}<p class="muted">Times are in {{.Zone}}.</p>{{end}}
+    {{end}}
+    <label>Title <input id="new-event-title" name="title" value="{{$title}}" required{{if focused $draft "title"}} autofocus aria-invalid="true"{{end}}></label>
     <label>Kind
-      <select name="kind">
-        <option value="court_date">Court date</option>
-        <option value="client_meeting">Client meeting</option>
-        <option value="deadline">Deadline</option>
-        <option value="block">Block</option>
-        <option value="other" selected>Other</option>
+      <select id="new-event-kind" name="kind"{{if focused $draft "kind"}} autofocus aria-invalid="true"{{end}}>
+        {{range list "court_date" "client_meeting" "deadline" "block" "other"}}<option value="{{.}}"{{if eq . $kind}} selected{{end}}>{{kindLabel .}}</option>{{end}}
       </select>
     </label>
-    <label><input type="checkbox" name="all_day"> All day (only the dates in Starts and Ends count, and Ends is the last day)</label>
-    <label>Starts <input type="datetime-local" name="starts_at" required></label>
-    <label>Ends <input type="datetime-local" name="ends_at" required></label>
-    {{$matter := ""}}{{with .V.Data}}{{$matter = .MatterID}}{{end}}
-    {{if .V.HasMatters}}<label>Matter {{.V.Matters.Pickable.Field "matter_id" "event-matter" "No matter" false $matter}}</label>
-    {{else}}<label>Matter id <input name="matter_id" value="{{$matter}}" size="38"></label>{{end}}
-    <label>Location <input name="location"></label>
-    <label><input type="checkbox" name="attend_me" checked> I attend</label>
+    <label><input type="checkbox" name="all_day"{{if $allDay}} checked{{end}}> All day (only the dates in Starts and Ends count, and Ends is the last day)</label>
+    <label>Starts <input id="new-event-starts" type="datetime-local" name="starts_at" value="{{$starts}}" required{{if focused $draft "starts_at"}} autofocus aria-invalid="true"{{end}}></label>
+    <label>Ends <input id="new-event-ends" type="datetime-local" name="ends_at" value="{{$ends}}" required{{if focused $draft "ends_at"}} autofocus aria-invalid="true"{{end}}></label>
+    {{$matter := ""}}{{with .V.Data}}{{$matter = .MatterID}}{{with .Draft}}{{$matter = .MatterID}}{{end}}{{end}}
+    {{if .V.HasMatters}}<label>Matter {{marked (.V.Matters.Pickable.Field "matter_id" "event-matter" "No matter" false $matter) (focused $draft "matter_id")}}</label>
+    {{else}}<label>Matter id <input name="matter_id" value="{{$matter}}" size="38"{{if focused $draft "matter_id"}} autofocus aria-invalid="true"{{end}}></label>{{end}}
+    <label>Location <input id="new-event-location" name="location" value="{{$location}}"{{if focused $draft "location"}} autofocus aria-invalid="true"{{end}}></label>
+    <label><input type="checkbox" name="attend_me"{{if $attend}} checked{{end}}> I attend</label>
+    {{if $draft}}{{if $draft.HasRoster}}{{with $draft.People}}
+    <label>Other attendees (hold Ctrl or Cmd to pick more than one)
+      <select name="attendee_user_ids" multiple size="{{if gt (len .) 6}}6{{else}}{{len .}}{{end}}"{{if focused $draft "attendee_user_ids"}} autofocus aria-invalid="true"{{end}}>
+        {{range .}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    {{end}}{{else}}
+    <label>Other attendees (user ids, separated by commas) <input name="attendee_user_ids" value="{{$attendeeIDs}}" size="60"{{if focused $draft "attendee_user_ids"}} autofocus aria-invalid="true"{{end}}></label>
+    {{end}}{{else}}
     {{with .V.Data}}{{if .HasRoster}}{{with .Colleagues}}
     <label>Other attendees (hold Ctrl or Cmd to pick more than one)
       <select name="attendee_user_ids" multiple size="{{if gt (len .) 6}}6{{else}}{{len .}}{{end}}">
@@ -37,7 +54,9 @@
     {{end}}{{else}}
     <label>Other attendees (user ids, separated by commas) <input name="attendee_user_ids" size="60"></label>
     {{end}}
-    <label>Notes <textarea name="notes" rows="3"></textarea></label>
+    {{end}}
+    <label>Notes <textarea name="notes" id="new-event-notes" rows="3"{{if focused $draft "notes"}} autofocus aria-invalid="true"{{end}}>
+{{$notes}}</textarea></label>
     <button type="submit">Save event</button>
   </form>
 </details>

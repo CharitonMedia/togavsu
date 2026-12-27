@@ -477,6 +477,22 @@ func (d *Durable) DeleteParty(ctx context.Context, id domain.ID) error {
 func (d *Durable) InsertArea(ctx context.Context, row domain.PracticeArea) error {
 	return simple(ctx, d, func() error { return d.Memory.InsertArea(ctx, row) }, put("area", row.ID, row))
 }
+
+func (d *Durable) InsertAreaIfAbsent(ctx context.Context, row domain.PracticeArea) (domain.PracticeArea, bool, error) {
+	var out domain.PracticeArea
+	var created bool
+	err := d.write(ctx, func() error {
+		var err error
+		out, created, err = d.Memory.InsertAreaIfAbsent(ctx, row)
+		return err
+	}, func() []record {
+		if !created {
+			return nil
+		}
+		return []record{put("area", out.ID, out)}
+	}, nil)
+	return out, created, err
+}
 func (d *Durable) UpdateArea(ctx context.Context, row domain.PracticeArea) error {
 	return simple(ctx, d, func() error { return d.Memory.UpdateArea(ctx, row) }, put("area", row.ID, row))
 }

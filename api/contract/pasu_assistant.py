@@ -14,7 +14,7 @@ def add_pasu_assistant_routes(api) -> None:
             description="Pages plans newest first. Every staff caller sees firm plans; a plan with a matter stays behind that matter's visibility rule. Each plan carries its scoped stages and, once started, its run progress.",
             scopes=read, paginate=True, response_schema=_page("PasuAssistantPlan"), writes=False, **common)
     api.add("post", plans, operation_id="proposePasuAssistantPlan", summary="Propose an assistant plan",
-            description="Turns one bounded office objective into a reviewable scoped plan: staged inputs, actions, outputs, checks and dependencies, all inside the firm's already approved inference routes. With no stage list the plan is derived from the objective's keywords; pinning an input also proposes a document_summary stage. A personal API token also needs files:read when a stage pins an input file.",
+            description="Turns one bounded office objective into a reviewable scoped plan: staged inputs, actions, outputs, checks and dependencies, all inside the firm's already approved inference routes. With no stage list the plan is derived from the objective: summarize proposes document_summary; schedule, meeting, deadline or calendar proposes scheduling_proposal; draft, prepare or write proposes draft. An ordinary multi-word office objective that matches none of those becomes a draft. Pinning an input also proposes a document_summary stage. A recognized greeting or courtesy phrase is refused unless an input is pinned or a stage list is provided. A personal API token also needs files:read when a stage pins an input file.",
             scopes=[*write, "files:read"], body="PasuAssistantPropose", response="PasuAssistantPlan", success="201", **common)
     api.add("get", plan, operation_id="getPasuAssistantPlan", summary="Read an assistant plan",
             description="Reads the plan with its scoped stages and, once started, its single run. An inaccessible plan matter is not_found.",
@@ -40,6 +40,12 @@ def add_pasu_assistant_routes(api) -> None:
     api.add("post", "/api/v1/pasu/assistant/stages/{stage_id}/execute", operation_id="executePasuAssistantStage",
             summary="Execute one fenced specialist attempt",
             description="Runs exactly one approved model call for the stage's current attempt: it fences the attempt with a lease, records the immutable started checkpoint, dispatches only the selected approved route, then records the deterministic checks and the versioned artifact file. A failed check pauses the run with a sanitized marker for a corrected attempt on another approved model. The stage state machine fences duplicates, so this operation refuses an Idempotency-Key. Returns 200 with the failed stage run when checks fail; 409 while the stage is running, fenced or dependent. A personal API token always needs files:write; it also needs files:read when the stage pins an input, and pasu_assistant:read, pasu_tasks:read, pasu_tasks:write and files:read when the stage carries a linked Kanban task.",
+            scopes=[*write, *read, "pasu_tasks:read", "pasu_tasks:write", "files:read", "files:write"],
+            body="PasuAssistantExecute", response="PasuAssistantStageRun",
+            events=["pasu_task.updated"], extra_access={"event_read_scopes": ["pasu_tasks:read"]}, **common)
+    api.add("post", "/api/v1/pasu/assistant/stages/{stage_id}/resume", operation_id="resumePasuAssistantStage",
+            summary="Resume an interrupted stage from its unfinished checkpoint",
+            description="Continues the current attempt only when a started checkpoint already exists. Resume is refused when the stage has zero checkpoints; retry with execute instead. The unfinished checkpoint is reused, so a resume never creates a duplicate task, draft, or artifact. The stage state machine fences duplicates, so this operation refuses an Idempotency-Key.",
             scopes=[*write, *read, "pasu_tasks:read", "pasu_tasks:write", "files:read", "files:write"],
             body="PasuAssistantExecute", response="PasuAssistantStageRun",
             events=["pasu_task.updated"], extra_access={"event_read_scopes": ["pasu_tasks:read"]}, **common)

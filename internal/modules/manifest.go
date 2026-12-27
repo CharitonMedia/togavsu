@@ -1136,6 +1136,9 @@ func (m Manifest) DashboardWidgets() ([]dashboard.ManifestWidget, error) {
 	if err := dashboard.ValidateManifestWidgets(m.ID, out); err != nil {
 		return nil, err
 	}
+	for i := range out {
+		out[i].Roles = widgetEffectiveRoles(m, m.Widgets[i])
+	}
 	return out, nil
 }
 

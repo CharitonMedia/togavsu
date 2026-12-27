@@ -9,9 +9,10 @@
 #   without it. It asks Docker as that user, so it reaches the same Togavsu, and uses
 #   sudo itself only to add the certificate, which can ask for your password:
 #     sh deploy/trust/trust-local-certificate.sh
-#   On a staff computer, as root, with the address staff type and the SHA-256
-#   fingerprint that run printed:
+#   On a staff computer, as root, with the address staff type, the SHA-256
+#   fingerprint that run printed, and the HTTP host port when it is not 80:
 #     sudo sh trust-local-certificate.sh desk AB:CD:...
+#     sudo sh trust-local-certificate.sh desk AB:CD:... 18080
 #
 # A staff computer downloads the certificate over plain HTTP, which anyone on the
 # network could tamper with, so it trusts nothing until the fingerprint matches. Run
@@ -62,7 +63,17 @@ if [ $# -eq 0 ]; then
 else
   host=$(printf '%s' "$1" | sed -e 's#^https\{0,1\}://##' -e 's#/.*$##')
   expected=$(printf '%s' "${2:-}" | tr -d ': ' | tr 'a-f' 'A-F')
+  http_port=${3:-${TOGAVSU_HTTP_PORT:-80}}
   [ -n "$host" ] || fail "Give the address staff type, then the fingerprint: sudo sh $0 desk <fingerprint>. Nothing was trusted."
+  case "$http_port" in
+    [1-9]|[1-9][0-9]|[1-9][0-9][0-9]|[1-9][0-9][0-9][0-9]|[1-9][0-9][0-9][0-9][0-9]) ;;
+    *) fail "Give the HTTP host port as a whole number from 1 to 65535, with no leading zeros. Nothing was trusted." ;;
+  esac
+  [ "$http_port" -le 65535 ] || fail "Give the HTTP host port as a whole number from 1 to 65535, with no leading zeros. Nothing was trusted."
+  case "$host" in
+    *:*) ;;
+    *) [ "$http_port" = 80 ] || host=$host:$http_port ;;
+  esac
   # Plain HTTP: this computer doesn't trust the HTTPS certificate yet. The fingerprint
   # check below is what proves it's the right one. A root is about 1 KB: stop after
   # 30 seconds, and keep at most 64 KB plus one byte, so an oversized answer is

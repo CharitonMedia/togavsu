@@ -17,7 +17,7 @@ func TestTrustPagesRegistry(t *testing.T) {
 		PageTrustBankLines:      {PanelTrustMatchHelp, PanelTrustSuggestions, PanelTrustUnmatched, PanelTrustMatchByHand, PanelTrustMatched, PanelTrustImports},
 		PageTrustBankImport:     {PanelTrustImportResult, PanelTrustImportNext, PanelTrustImportChoose, PanelTrustImportSample},
 		PageTrustWorksheet: {PanelTrustWorksheetForm, PanelTrustThreeWay, PanelTrustInTransit, PanelTrustOutstanding, PanelTrustClients,
-			PanelTrustWorksheetSign, PanelTrustBankOnly},
+			PanelTrustBankOnly, PanelTrustWorksheetSign},
 		PageTrustSignoff:       {PanelTrustReconFacts, PanelTrustReconSign, PanelTrustReconReport, PanelTrustReopen, PanelTrustVersions},
 		PageTrustNotifications: {PanelTrustNotesActions, PanelTrustNotesList},
 	}

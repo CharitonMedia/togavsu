@@ -2,11 +2,19 @@
 
 ## Matters {#practice-matters}
 <!-- template: practice/matters.html | path: /practice/matters | where: Sidebar > Matters | keywords: create matter, status, open matters, list -->
-Every matter you can see gets a row on Sidebar > Matters with its number, name, and status. Every staff member, attorney, and admin sees every matter. Click a matter's number to open it, or click **New matter** above the list to start one. **Next page** shows more. The **Matters missing a case number** link at the bottom opens that worklist. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
+Every matter you can see gets a row on Sidebar > Matters with its number, name, and status. Every staff member, attorney, and admin sees every matter. Click a matter's number to open it, or click **New matter** above the list to start one. **Practice areas** beside that button opens the firm's list of areas. **Next page** shows more. The **Matters missing a case number** link at the bottom opens that worklist. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
+
+## Practice areas {#practice-areas}
+<!-- template: practice/areas.html | path: /practice/areas | where: Sidebar > Matters > Practice areas | keywords: practice area, stages, first matter, add area -->
+A matter belongs to one practice area. A fresh install has none, so add the firm's areas here before opening the first matter. The table lists each area's name and whether it is active. When the list is empty, the page says to add a practice area before you can open a matter.
+
+An admin types a **Name**, optional **Stages** separated by commas (for example Intake, Active), and clicks **Add practice area**. Adding the same name again, even with different letter case or extra spaces, keeps the one row already on the list. Staff and attorneys can read the list. If they need a new area, the page tells them to ask an admin.
+
+Click **New matter** at the bottom once at least one area is on the list. On New matter, when no area exists yet, an admin can also add one from that form.
 
 ## New matter {#practice-matter-new}
 <!-- template: practice/matter_new.html | path: /practice/matters/new | where: Sidebar > Matters > New matter, or New in the top bar | keywords: create matter, open a matter, matter number -->
-Type the matter's name and practice area. Pick the billing type: hourly, flat, mixed, contingency, or pro bono. Fill in the firm's custom fields for that practice area; the ones marked required must have a value. Click **Create matter**. Togavsu gives the matter its number (YYYY-NNNN by default) and opens the matter screen. Add the client, the other parties, and the lead attorney there. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
+Type the matter's name and pick a practice area. If the firm has no practice area yet, the page says to add one first. An admin can add it there or on Practice areas; staff ask an admin. Pick the billing type: hourly, flat, mixed, contingency, or pro bono. Fill in the firm's custom fields for that practice area; the ones marked required must have a value. Click **Create matter**. Togavsu gives the matter its number (YYYY-NNNN by default) and opens the matter screen. Add the client, the other parties, and the lead attorney there. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
 
 ## Matter screen {#practice-matter}
 <!-- template: practice/matter.html | path: /practice/matters/{matter_id} | where: Sidebar > Matters > a matter | keywords: parties, at a glance, details, inline edit, tabs, panels, customize, page setups, timeline, conflict check, notes, edit history -->
