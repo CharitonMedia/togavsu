@@ -570,6 +570,23 @@ func (h *Handler) worksheetPage(w http.ResponseWriter, r *http.Request) {
 		}
 		n := int64(c)
 		typed = &n
+	} else {
+		imported, err := h.Svc.importedStatementBalance(ctx, account, bv.End)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		if imported == nil {
+			signed, err := h.Svc.liveSignedStatementBalance(ctx, account, bv.End)
+			if err != nil {
+				h.fail(w, r, err)
+				return
+			}
+			typed = currentWorksheetTyped(imported, signed)
+			if typed != nil {
+				bv.BalanceText = domain.Cents(*typed).String()
+			}
+		}
 	}
 	ws, err := h.Svc.Worksheet(ctx, p, account, bv.End, typed)
 	if err != nil {

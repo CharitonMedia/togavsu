@@ -163,6 +163,27 @@ func liveSignoffs(rows []signoffRow) []signoffRow {
 	return out
 }
 
+// liveSignedStatementBalance is the statement balance of the live signed version
+// for end, or nil when that date has no live sign-off.
+func (s *Service) liveSignedStatementBalance(ctx context.Context, account domain.ID, end string) (*int64, error) {
+	rows, err := s.signoffRows(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range liveSignoffs(rows) {
+		if row.StatementOn != end {
+			continue
+		}
+		rec, err := s.reconciliation(ctx, row.Reconciliation)
+		if err != nil {
+			return nil, err
+		}
+		v := rec.StatementBalanceCents
+		return &v, nil
+	}
+	return nil, nil
+}
+
 // signedThrough is the latest statement date signed and not reopened on the account.
 func (s *Service) signedThrough(ctx context.Context, account domain.ID) (string, error) {
 	rows, err := s.signoffRows(ctx, account)

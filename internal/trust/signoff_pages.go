@@ -36,6 +36,9 @@ type signoffScreen struct {
 	// CurrentChanged is set when this live signed version's frozen figures or
 	// matches no longer agree with the current worksheet.
 	CurrentChanged bool
+	// WorksheetHref is the worksheet for this date, keeping a typed statement
+	// balance when no imported statement for the date supplies one.
+	WorksheetHref string
 }
 
 type reportLink struct {
@@ -123,6 +126,16 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 	}
 	sv := &signoffScreen{Recon: rec, AccountLabel: a.Bank + " " + accountLabel(a), Key: v.Bank.Key,
 		CanSign: h.Svc.CanSign(ctx, p), CanReopen: h.Svc.allowReopen(ctx, p) == nil}
+	imported, err := h.Svc.importedStatementBalance(ctx, rec.TrustAccountID, rec.StatementOn)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	q := url.Values{"end": {rec.StatementOn}}
+	if imported == nil {
+		q.Set("statement_balance", domain.Cents(rec.StatementBalanceCents).String())
+	}
+	sv.WorksheetHref = "/trust/bank/" + string(rec.TrustAccountID) + "/worksheet?" + q.Encode()
 	live := map[domain.ID]bool{}
 	for _, row := range liveSignoffs(rows) {
 		live[row.ID] = true
@@ -157,8 +170,8 @@ func (h *Handler) signoffPage(w http.ResponseWriter, r *http.Request) {
 				h.fail(w, r, err)
 				return
 			}
-			bal := rec.StatementBalanceCents
-			ws, err := h.Svc.buildWorksheet(ctx, b, rec.StatementOn, &bal)
+			fallback := rec.StatementBalanceCents
+			ws, err := h.Svc.buildWorksheet(ctx, b, rec.StatementOn, currentWorksheetTyped(imported, &fallback))
 			if err != nil {
 				h.fail(w, r, err)
 				return

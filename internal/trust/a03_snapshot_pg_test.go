@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -378,5 +380,138 @@ func TestPGA03OutstandingAndUnmatchedLinesStayDistinct(t *testing.T) {
 	code, page, _ := attorney.do("GET", "/trust/bank/"+string(e.account)+"/worksheet?end="+a03End, nil)
 	if code != http.StatusOK || !strings.Contains(string(page), "Synthetic bank fee") || !strings.Contains(strings.ToLower(string(page)), a03ReviewPhrase) {
 		t.Fatalf("worksheet after unmatched imported line %d %s", code, page)
+	}
+}
+
+func ofxFileNoLedgerBalance(end string, lines ...ofxLine) []byte {
+	raw := string(ofxFile(end, "0.00", lines...))
+	return []byte(strings.Replace(raw, "<LEDGERBAL><BALAMT>0.00<DTASOF>"+strings.ReplaceAll(end, "-", "")+"</LEDGERBAL>", "", 1))
+}
+
+func a03PageLink(t *testing.T, page []byte, label string) string {
+	t.Helper()
+	re := regexp.MustCompile(`href="([^"]+)">` + regexp.QuoteMeta(label))
+	m := re.FindSubmatch(page)
+	if m == nil {
+		t.Fatalf("page has no %q link: %s", label, page)
+	}
+	return html.UnescapeString(string(m[1]))
+}
+
+// Section 7.6: a balanced worksheet signed with a typed statement balance must keep
+// that balance when the signed page's Worksheet for this date link is followed.
+func TestPGA03TypedBalanceWorksheetLinkKeepsSignedState(t *testing.T) {
+	e := newEnv(t)
+	e.withReports()
+	dep := e.in(TypeDeposit, a03SignedCents)
+	dep.Description, dep.EffectiveOn, dep.Method, dep.CheckNumber = "Synthetic retainer", a03DepositOn, "ach", ""
+	e.post(e.staff, dep)
+	file := ofxFileNoLedgerBalance(a03End, ofxLine{"A03-TYPED", a03DepositOn, "360.25", "Synthetic retainer", ""})
+	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "a03-typed.ofx", ContentBase64: base64.StdEncoding.EncodeToString(file)}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+	wsPath := "/trust/bank/" + string(e.account) + "/worksheet?end=" + a03End + "&statement_balance=360.25"
+	action := "/trust/bank/" + string(e.account) + "/signoff"
+	code, page, _ := attorney.do("GET", wsPath, nil)
+	forms := pageForms(t, page)[action]
+	if code != http.StatusOK || len(forms) != 1 || !strings.Contains(string(page), "<strong>Balanced.</strong>") {
+		t.Fatalf("typed balanced worksheet %d %s", code, page)
+	}
+	code, _, h := attorney.do("POST", action, formValues(forms[0]))
+	loc := h.Get("Location")
+	if code != http.StatusSeeOther || !strings.HasPrefix(loc, "/trust/reconciliations/") {
+		t.Fatalf("typed sign-off %d %v", code, h)
+	}
+	code, signedPage, _ := attorney.do("GET", loc, nil)
+	if code != http.StatusOK || !strings.Contains(string(signedPage), "Signed, version 1") {
+		t.Fatalf("signed page after typed balance %d %s", code, signedPage)
+	}
+
+	link := a03PageLink(t, signedPage, "Worksheet for this date")
+	code, wsPage, _ := attorney.do("GET", link, nil)
+	text := string(wsPage)
+	if code != http.StatusOK {
+		t.Fatalf("worksheet for this date %d %s", code, wsPage)
+	}
+	if strings.Contains(text, "No statement balance for this date") {
+		t.Fatalf("following Worksheet for this date lost the typed statement balance: %s", wsPage)
+	}
+	if strings.Contains(text, "Review required") {
+		t.Fatalf("unchanged typed-balance worksheet falsely requires review: %s", wsPage)
+	}
+	if !strings.Contains(text, "Signed by Avery Attorney, version 1") || !strings.Contains(text, "360.25") {
+		t.Fatalf("typed-balance worksheet lost the signed state: %s", wsPage)
+	}
+
+	code, reload, _ := attorney.do("GET", "/trust/bank/"+string(e.account)+"/worksheet?end="+a03End, nil)
+	reloadText := string(reload)
+	if code != http.StatusOK {
+		t.Fatalf("typed-balance worksheet reload %d %s", code, reload)
+	}
+	if strings.Contains(reloadText, "No statement balance for this date") || strings.Contains(reloadText, "Review required") {
+		t.Fatalf("reloading the signed typed-balance worksheet lost the signed state: %s", reload)
+	}
+	if !strings.Contains(reloadText, "Signed by Avery Attorney, version 1") {
+		t.Fatalf("reloaded typed-balance worksheet is not signed: %s", reload)
+	}
+}
+
+// A corrected imported statement for the same date must require review on both
+// the worksheet and the signed page, while the stored snapshot and PDF stay frozen.
+func TestPGA03CorrectedStatementRequiresReviewOnSignedPage(t *testing.T) {
+	e := newEnv(t)
+	so, firstPDF, _ := a03Sign360(t, e)
+	before := a03SnapshotJSON(t, e, so.ReconciliationID)
+	if a03SnapshotBook(t, before) != a03SignedCents {
+		t.Fatalf("signed snapshot book %d", a03SnapshotBook(t, before))
+	}
+
+	corrected := ofxFile(a03End, "345.20", ofxLine{"A03-IN", a03DepositOn, "360.25", "Synthetic retainer", ""})
+	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "a03-corrected.ofx", ContentBase64: base64.StdEncoding.EncodeToString(corrected)}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	after := a03SnapshotJSON(t, e, so.ReconciliationID)
+	if !bytes.Equal(before, after) {
+		t.Fatalf("persisted snapshot changed after corrected statement\nbefore %s\nafter %s", before, after)
+	}
+	if a03SnapshotBook(t, after) != a03SignedCents || !bytes.Contains(after, []byte("36025")) {
+		t.Fatalf("signed snapshot is not frozen at 360.25: %s", after)
+	}
+	pdf, kept, err := e.svc.SignoffReport(e.ctx, e.accountant, so.ReconciliationID)
+	if err != nil || !bytes.Equal(pdf, firstPDF) || kept.Worksheet.BookCents != a03SignedCents || *kept.Worksheet.StatementBalanceCents != a03SignedCents {
+		t.Fatalf("signed export moved after corrected statement %+v %v", kept, err)
+	}
+
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+	code, page, _ := attorney.do("GET", "/trust/bank/"+string(e.account)+"/worksheet?end="+a03End, nil)
+	text := string(page)
+	if code != http.StatusOK {
+		t.Fatalf("worksheet after corrected statement %d %s", code, page)
+	}
+	if !strings.Contains(text, "345.20") {
+		t.Fatalf("worksheet does not show the corrected $345.20 statement balance: %s", page)
+	}
+	if !strings.Contains(text, "Review required") {
+		t.Fatalf("worksheet does not require review after the corrected statement: %s", page)
+	}
+
+	signedPath := "/trust/reconciliations/" + string(so.ReconciliationID)
+	code, signedPage, _ := attorney.do("GET", signedPath, nil)
+	signedText := string(signedPage)
+	if code != http.StatusOK || !strings.Contains(signedText, "Signed, version 1") || !strings.Contains(signedText, "360.25") {
+		t.Fatalf("signed page after corrected statement %d %s", code, signedPage)
+	}
+	if !strings.Contains(signedText, "Review required") {
+		t.Fatalf("signed page does not require review after the corrected statement: %s", signedPage)
+	}
+
+	code, pdfPage, hdr := attorney.do("GET", signedPath+"/report", nil)
+	if code != http.StatusOK || hdr.Get("Content-Type") != "application/pdf" || !bytes.Equal(pdfPage, firstPDF) {
+		t.Fatalf("downloaded signed PDF changed after corrected statement %d %s", code, hdr.Get("Content-Type"))
 	}
 }

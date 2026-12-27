@@ -1500,6 +1500,33 @@ func unresolvedImportedLines(ws Worksheet) error {
 	return domain.Conflict("This reconciliation still has an imported bank line that isn't matched. Match each imported bank line or create its ledger entry, then sign. An unmatched imported line is not an outstanding book item.")
 }
 
+// importedStatementBalance is the ending balance of the latest imported statement
+// for end, or nil when no import for that date recorded a balance.
+func (s *Service) importedStatementBalance(ctx context.Context, account domain.ID, end string) (*int64, error) {
+	imps, err := s.imports(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	var bal *int64
+	for _, i := range imps {
+		if i.StatementEndOn == end && i.StatementBalanceCents != nil {
+			v := *i.StatementBalanceCents
+			bal = &v
+		}
+	}
+	return bal, nil
+}
+
+// currentWorksheetTyped is the typed balance the worksheet uses when the person
+// did not type one: nil so the imported statement for that date is used, otherwise
+// fallback (the signed typed balance) when no imported statement exists.
+func currentWorksheetTyped(imported, fallback *int64) *int64 {
+	if imported != nil {
+		return nil
+	}
+	return fallback
+}
+
 // latestStatementEnd is the end date of the account's newest import that has one.
 func (s *Service) latestStatementEnd(ctx context.Context, account domain.ID) string {
 	imps, err := s.imports(ctx, account)
