@@ -198,6 +198,10 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 				writeErr(w, err)
 				return
 			}
+			if ClientOnly(p) && !clientInvoicePage(r.URL.Path) {
+				writeErr(w, domain.NotFound("page"))
+				return
+			}
 			if h.Templates == nil {
 				http.NotFound(w, r)
 				return
@@ -230,6 +234,10 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 			p, err := h.principal(r)
 			if err != nil {
 				fail(err)
+				return
+			}
+			if ClientOnly(p) {
+				writeErr(w, domain.NotFound("page"))
 				return
 			}
 			if err := h.parseForm(w, r); err != nil {
@@ -628,4 +636,15 @@ func (h *Handler) invoiceAction(r *http.Request, p domain.Principal) (string, st
 		return back, "Draft saved. Approve it before you send it.", err
 	}
 	return back, "", domain.NotFound("action")
+}
+
+// clientInvoicePage is the linked invoice a client may open. Every other billing
+// screen is staff-only (A07).
+func clientInvoicePage(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/billing/invoices/")
+	if !ok || rest == "" {
+		return false
+	}
+	id, tail, found := strings.Cut(rest, "/")
+	return id != "" && (!found || tail == "pdf")
 }

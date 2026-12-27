@@ -731,6 +731,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		inner.ServeHTTP(w, r.WithContext(practice.WithRequestMemo(r.Context())))
 	})))
 	app.handler = saveNavigation(app.answerOwner, app.demoSurface(app.handler))
+	app.recoverPasuInterruptedInference(ctx)
 	if err := ext.start(ctx); err != nil {
 		return fail(err)
 	}
@@ -838,6 +839,7 @@ func (a *App) Close() error {
 	if a.pasuBots != nil {
 		a.pasuBots.close()
 	}
+	cancelPasuChatRuns()
 	return a.Pool.Close()
 }
 

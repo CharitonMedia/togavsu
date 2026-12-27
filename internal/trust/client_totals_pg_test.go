@@ -32,10 +32,9 @@ func TestPGSecondMatterCountsInClientTotals(t *testing.T) {
 		t.Fatalf("staff deposit balances %+v leave out the second matter", dep.Balances)
 	}
 
-	// M2 goes to -3876.53; M1 to 500.00; the client overall to -3376.53.
-	out := e.in(TypeWithdrawal, 900000)
-	out.MatterID = m2.ID
-	e.post(e.other, out)
+	// M2 goes to -3876.53 from a restored withdrawal; M1 to 500.00; the client overall to -3376.53.
+	e.carriedOver(m2.ID, TypeWithdrawal, -900000)
+	e.rebuild()
 	e.post(e.staff, e.in(TypeDeposit, 99900))
 	e.events.reset()
 	code, body, _ = attorney.do("POST", "/api/v1/trust-ledger:bulk", map[string]any{"items": []PostInput{e.in(TypeWithdrawal, 50000)}})

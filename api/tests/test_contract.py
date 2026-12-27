@@ -1075,7 +1075,7 @@ class ContractTest(unittest.TestCase):
     def test_below_zero_posts_and_flags(self):
         operation = self.spec["paths"]["/api/v1/trust-ledger"]["post"]
         access = operation["x-togavsu-access"]
-        self.assertEqual(access["below_zero"], "posts")
+        self.assertEqual(access["below_zero"], "blocks")
         self.assertNotIn("accountant", access["roles"])
         for entry_type in ("deposit", "withdrawal", "transfer_to_operating", "refund", "adjustment"):
             roles = access["entry_type_roles"][entry_type]
@@ -1083,8 +1083,8 @@ class ContractTest(unittest.TestCase):
             self.assertNotIn("accountant", roles, entry_type)
             self.assertNotIn("client", roles, entry_type)
         text = operation["description"].lower()
-        self.assertIn("trust flag", text)
-        self.assertIn("email", text)
+        self.assertIn("409", text)
+        self.assertIn("available", text)
         codes = self.spec["components"]["schemas"]["Problem"]["properties"]["code"]["enum"]
         self.assertNotIn("below_zero", codes)
 
@@ -3232,7 +3232,7 @@ class ContractTest(unittest.TestCase):
         with self.assertRaises(Exception):
             Draft202012Validator(write).validate(missing_direction)
         post = _operation(self.spec, "postTrustEntry")
-        self.assertEqual(post["x-togavsu-access"]["below_zero"], "posts")
+        self.assertEqual(post["x-togavsu-access"]["below_zero"], "blocks")
         self.assertNotIn("put", self.spec["paths"]["/api/v1/trust-ledger"])
         self.assertNotIn("delete", self.spec["paths"]["/api/v1/trust-ledger"])
 
@@ -3287,10 +3287,10 @@ class ContractTest(unittest.TestCase):
         }
         cases = [
             ({"role": "attorney", "token_scopes": ["payments:write"], "trust_linked": False}, "allowed", False, False),
-            ({"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "below_zero": True, **trust_ok, **compensation}, "allowed", True, True),
+            ({"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "below_zero": True, **trust_ok, **compensation}, "conflict", False, False),
             ({"role": "attorney", "token_scopes": ["payments:write"], "trust_linked": True}, "scope_denied", False, False),
             ({"role": "attorney", "token_scopes": ["trust:withdraw"], "trust_linked": True}, "scope_denied", False, False),
-            ({"role": "staff", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "below_zero": True, **trust_ok, **compensation}, "allowed", True, True),
+            ({"role": "staff", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "below_zero": True, **trust_ok, **compensation}, "conflict", False, False),
             ({"role": "accountant", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": False}, "forbidden", False, False),
         ]
         for call, result, ledger, flag in cases:
@@ -3306,7 +3306,7 @@ class ContractTest(unittest.TestCase):
                 self.assertTrue(decision["amount_unchanged"])
         trust = payment_reversal_decision(
             reverse,
-            {"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "below_zero": True, **trust_ok, **compensation},
+            {"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "opening": {"matter_cents": 5000, "client_cents": 5000, "account_cents": 5000}, **trust_ok, **compensation},
         )
         self.assertTrue(trust["ledger_append_only"])
         self.assertFalse(trust["original_trust_edited"])
@@ -3353,6 +3353,7 @@ class ContractTest(unittest.TestCase):
                 **trust_ok,
                 **compensation,
                 "amount_cents": 400,
+                "opening": {"matter_cents": 5000, "client_cents": 5000, "account_cents": 5000},
                 "original_entry": {"id": compensation["trust_entry_id"], "entry_type": "adjustment", "amount_cents": 400},
             },
         )
@@ -5401,11 +5402,11 @@ class ContractTest(unittest.TestCase):
                 "firm_id": "firm-1",
             }
         )
-        self.assertEqual(hinted["result"], "allowed")
-        self.assertTrue(hinted["below_zero"])
-        self.assertEqual(hinted["balances"], {"matter_cents": -500, "client_cents": 3500, "account_cents": 2500})
-        self.assertEqual([event["type"] for event in hinted["events"]], ["trust.entry_posted", "trust.flag_raised"])
-        trust_body = {"client_id": client, "trust_account_id": account, "amount_cents": 1500}
+        self.assertEqual(hinted["result"], "conflict")
+        self.assertFalse(hinted["below_zero"])
+        self.assertFalse(hinted["ledger_mutated"])
+        self.assertEqual(hinted["events"], [])
+        trust_body = {"client_id": client, "trust_account_id": account, "amount_cents": 1000}
         _component_validator(self.spec, "FlatFeeApply").validate(trust_body)
         _component_validator(self.spec, "ApplyTrust").validate(trust_body)
         for operation_id, arguments in (
@@ -6428,7 +6429,7 @@ class ContractTest(unittest.TestCase):
             rule = operation["x-togavsu-access"]["trust_flag"]
             self.assertEqual(rule["selection"], "resulting_balance", operation_id)
             self.assertFalse(rule["blocks"], operation_id)
-            self.assertEqual(rule["below_zero"], "posts", operation_id)
+            self.assertEqual(rule["below_zero"], "blocks", operation_id)
             self.assertEqual(rule["webhook_scope"], "trust:read", operation_id)
             self.assertEqual(rule["metadata"], metadata, operation_id)
             self.assertIn("trust.entry_posted", operation["x-togavsu-events"], operation_id)
@@ -6584,9 +6585,10 @@ class ContractTest(unittest.TestCase):
                 "firm_id": "firm-1",
             }
         )
-        self.assertEqual(debit["result"], "allowed")
-        self.assertTrue(debit["below_zero"])
-        self.assertEqual([event["type"] for event in debit["events"]], ["trust.entry_posted", "trust.flag_raised"])
+        self.assertEqual(debit["result"], "conflict")
+        self.assertFalse(debit["below_zero"])
+        self.assertFalse(debit["ledger_mutated"])
+        self.assertEqual(debit["events"], [])
         covered_call = {"role": "attorney", "token_scopes": ["trust:withdraw"], "client_id": client, "trust_account_id": account, "matter_id": matter, "amount_cents": 1500, "balance_after": 100, "balances": [{"trust_account_id": account, "client_id": client, "matter_id": matter, "balance_cents": 1600, "active": True, "authorized": True, "firm_id": "firm-1"}], "firm_id": "firm-1"}
         covered = trust_debit_decision(covered_call)
         self.assertEqual([event["type"] for event in covered["events"]], ["trust.entry_posted"])
@@ -6618,14 +6620,10 @@ class ContractTest(unittest.TestCase):
                 **compensation,
             },
         )
-        self.assertEqual(reversal["result"], "allowed")
-        self.assertTrue(reversal["ledger_mutated"])
-        self.assertTrue(reversal["flag"])
-        self.assertEqual([event["type"] for event in reversal["events"]], ["trust.entry_posted", "trust.flag_raised"])
-        self.assertEqual(reversal["trust_post"]["balances"], {"matter_cents": -1300, "client_cents": -1300, "account_cents": -1300})
-        self.assertEqual(reversal["trust_post"]["flags"][0]["balance_cents"], -1300)
-        self.assertEqual(reversal["trust_post"]["flags"][0]["scope"], "matter")
-        _component_validator(self.spec, "TrustPostResult").validate(reversal["trust_post"])
+        self.assertEqual(reversal["result"], "conflict")
+        self.assertFalse(reversal["ledger_mutated"])
+        self.assertFalse(reversal["flag"])
+        self.assertEqual(reversal["events"], [])
         restored = payment_reversal_decision(
             _operation(self.spec, "reversePayment"),
             {
@@ -7266,7 +7264,7 @@ class ContractTest(unittest.TestCase):
         archive_row = {"id": file_id, "matter_id": None, "attorney_only": False, "shared_with_client": False, "quarantined": True}
         served_version = {"id": upload_id, "file_id": file_id, "quarantined": True}
         rendition_id = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaab1"
-        fee_body = {"client_id": client, "trust_account_id": account, "amount_cents": 1500}
+        fee_body = {"client_id": client, "trust_account_id": account, "amount_cents": 1000}
         move_all = {"from_backend_id": backend_a, "to_backend_id": backend_b, "scope": "all"}
         move_matter = {"from_backend_id": backend_a, "to_backend_id": backend_b, "scope": "matter", "matter_id": visible}
         move_matter_blank = {"from_backend_id": backend_a, "to_backend_id": backend_b, "scope": "matter"}
@@ -7295,10 +7293,10 @@ class ContractTest(unittest.TestCase):
         owned_balance = {"trust_account_id": account, "client_id": client, "matter_id": visible, "matter_cents": 1000, "client_cents": 5000, "account_cents": 4000, "active": True, "authorized": True, "firm_id": "firm-1"}
         other_balance = {"trust_account_id": other_account, "client_id": client, "matter_id": visible, "matter_cents": 9000, "client_cents": 9000, "account_cents": 9000, "active": True, "authorized": True, "firm_id": "firm-1"}
         separated = trust_debit_decision(
-            {"role": "attorney", "credential": "session", "client_id": client, "trust_account_id": account, "matter_id": visible, "amount_cents": 1500, "balances": [owned_balance, other_balance], "firm_id": "firm-1"}
+            {"role": "attorney", "credential": "session", "client_id": client, "trust_account_id": account, "matter_id": visible, "amount_cents": 1000, "balances": [owned_balance, other_balance], "firm_id": "firm-1"}
         )
         self.assertEqual(separated["result"], "allowed")
-        self.assertEqual(separated["balances"], {"matter_cents": -500, "client_cents": 3500, "account_cents": 2500})
+        self.assertEqual(separated["balances"], {"matter_cents": 0, "client_cents": 4000, "account_cents": 3000})
         malware = self.spec["x-togavsu-module-delegation"]["noninteractive"]["malware_scan"]
         scan_grant = _issue_malware_grant(
             malware,

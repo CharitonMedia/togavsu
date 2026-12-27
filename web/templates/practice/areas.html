@@ -1,0 +1,24 @@
+<p class="hint">A matter belongs to one practice area. Add the firm's areas here before opening the first matter.</p>
+{{if not .Areas}}<p>Add a practice area before you can open a matter.</p>{{end}}
+<table>
+  <thead><tr><th>Name</th><th>Active</th></tr></thead>
+  <tbody>
+  {{range .Areas}}
+    <tr><td>{{.Name}}</td><td>{{if .Active}}Yes{{else}}No{{end}}</td></tr>
+  {{else}}
+    <tr><td colspan="2">No practice areas yet.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{if .CanManageAreas}}
+<form method="post" action="/practice/areas" class="grid">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Name <input name="name" required></label>
+  <label>Stages <input name="stages" placeholder="Intake, Active" autocomplete="off"></label>
+  <p class="hint wide">Stages are optional. Separate them with commas.</p>
+  <button type="submit" class="primary">Add practice area</button>
+</form>
+{{else}}
+<p>Ask an admin to add a practice area.</p>
+{{end}}
+<p><a href="/practice/matters/new">New matter</a></p>

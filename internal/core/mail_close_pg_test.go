@@ -52,7 +52,7 @@ func TestFinanceCloseDuringSilentMailServer(t *testing.T) {
 
 	matter, clientID := f.matter("Estate of Quiet", "quiet@client.example", nil)
 	f.post(f.admin, matter, clientID, "deposit", 100_00)
-	f.post(f.atty, matter, clientID, "withdrawal", 150_00) // below zero: queues flag mail
+	f.restoreBelowZero(matter, clientID, -150_00) // restored below zero: queues flag mail
 
 	select {
 	case <-accepted:
