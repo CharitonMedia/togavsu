@@ -128,6 +128,10 @@ func BannerHTML(banners []StaffBannerView) template.HTML {
 
 // bannerPage serves GET /modules/{id}/banner as a framed staff banner (for tests / direct open).
 func (h *Handler) bannerPage(w http.ResponseWriter, r *http.Request, c Caller) {
+	if ClientOnly(c.Principal) {
+		writeErr(w, domain.NotFound("banner"))
+		return
+	}
 	id := r.PathValue("module_id")
 	in, err := h.Svc.Installed(r.Context(), id)
 	if err != nil || in.Manifest.StaffBanner == nil {

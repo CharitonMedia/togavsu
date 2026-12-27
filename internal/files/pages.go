@@ -467,6 +467,10 @@ func (h *Handler) storagePage(w http.ResponseWriter, r *http.Request) {
 		h.pageError(w, r, err)
 		return
 	}
+	if practice.ClientOnly(p) {
+		http.NotFound(w, r)
+		return
+	}
 	ctx := r.Context()
 	data := pageData{Title: "Files and storage", CSRF: csrfOf(r), Admin: true}
 	if data.Backends, err = h.Svc.Backends(ctx, p); err != nil {
