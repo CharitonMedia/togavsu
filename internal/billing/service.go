@@ -395,6 +395,18 @@ func (s *Service) meta(p domain.Principal) (domain.Meta, error) {
 	return domain.Meta{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: actor(p)}, nil
 }
 
+func (t *txn) stampedMeta() (domain.Meta, error) {
+	meta, err := t.s.meta(t.p)
+	if err != nil {
+		return domain.Meta{}, err
+	}
+	if !t.stamp.IsZero() {
+		meta.CreatedAt = t.stamp
+		meta.UpdatedAt = t.stamp
+	}
+	return meta, nil
+}
+
 func actor(p domain.Principal) domain.ID {
 	if p.UserID.IsZero() {
 		return domain.SystemUserID
@@ -513,6 +525,9 @@ type txn struct {
 	// paidAt carries an explicit historical settlement timestamp from ApplyTrustOn when
 	// applying trust settles the invoice on a known source paid date.
 	paidAt int64
+	// stamp is the one created_at shared by every payment an apply-trust write posts,
+	// so a fee+costs split can be recognized later without a time window.
+	stamp time.Time
 	// aside is the processor payment this transaction completes set aside, because the
 	// client who started it lost access to the matter (setAsideCheckoutIn): complete keeps
 	// its money where the processor sent it and applies it to nothing.

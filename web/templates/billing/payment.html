@@ -10,6 +10,7 @@
   <dt>Refunded</dt><dd>{{money .RefundedCents}}</dd>
   <dt>Status</dt><dd>{{.Status}}</dd>
   <dt>Destination</dt><dd>{{.Destination}}</dd>
+  {{if .TrustAccountID}}<dt>Funding account</dt><dd>{{index $.TrustAccountLabels .TrustAccountID}}</dd>{{end}}
   <dt>Method</dt><dd>{{.Method}}</dd>
   {{if .ReferenceNumber}}<dt>Reference</dt><dd>{{.ReferenceNumber}}</dd>{{end}}
   {{if .InvoiceID}}<dt>Invoice</dt><dd><a href="/billing/invoices/{{.InvoiceID}}">{{or .InvoiceNum "Open invoice"}}</a></dd>{{end}}

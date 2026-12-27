@@ -221,6 +221,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | invoices | `POST` | `/api/v1/invoices/{invoice_id}/send` | `sendInvoice` | required:sendInvoice | admin, attorney, staff | invoices:send |
 | invoices | `GET` | `/api/v1/invoices/{invoice_id}/pdf` | `getInvoicePdf` | required:getInvoicePdf | admin, attorney, staff, accountant, client | invoices:read |
 | invoices | `POST` | `/api/v1/invoices/{invoice_id}/void` | `voidInvoice` | required:voidInvoice | admin, attorney, staff | invoices:write |
+| collections, trust-ledger | `GET` | `/api/v1/invoices/{invoice_id}/apply-trust` | `getInvoiceApplyTrust` | required:getInvoiceApplyTrust | admin, attorney, staff, accountant | invoices:read |
 | collections, trust-ledger | `POST` | `/api/v1/invoices/{invoice_id}/apply-trust` | `applyTrustToInvoice` | required:applyTrustToInvoice | admin, attorney, staff | trust:withdraw |
 | invoices, collections | `POST` | `/api/v1/invoices/{invoice_id}/write-off` | `writeOffInvoice` | required:writeOffInvoice | admin, attorney, staff | invoices:write |
 | collections, trust-replenishment | `POST` | `/api/v1/invoices/{invoice_id}/replenishment-requests` | `requestInvoiceReplenishment` | required:requestInvoiceReplenishment | admin, attorney, staff | trust:write |
@@ -653,4 +654,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 647.
+Operations: 648.
