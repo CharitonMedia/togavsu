@@ -17,7 +17,7 @@ A catalog difference that remains after those matches is a defect. A catalog dif
 
 The core reads `/m/{module}/api/openapi.json` with no viewer session. An operation becomes the tool `{module}__{operationId}` when it has an `operationId` and takes the context token (`X-Togavsu-Context-Token`). Webhooks, device routes, file-upload-only forms, and `/api/openapi.json` itself are not tools.
 
-The public module kit can serve that document from the same route table the module runs: `modulekit.NewAPI(moduleID)`, `Handle`, and `Handler`. A module that still serves its own document must list only routes it actually serves.
+The public module kit can serve that document from the same route table the module runs: `modulekit.NewAPI(moduleID)`, `Handle`, `HandleJSON`, and `Handler`. The generated document is OpenAPI 3.1 with an `info` object (`title`, `version`). `GET /api/openapi.json` is reserved for that discovery document. POST, PUT and PATCH operations declare a JSON `requestBody` so discovery and MCP invocation agree. A module that still serves its own document must list only routes it actually serves, and must declare `requestBody` on write operations.
 
 ## Invocation
 
@@ -28,12 +28,13 @@ Outcomes:
 | Outcome | How it appears |
 | --- | --- |
 | Successful read | HTTP 2xx from the module, `isError` false |
-| Missing record | Module JSON `not_found` (or another structured problem). Not a plain `404 page not found` |
+| Missing record | Module JSON `not_found`, or a mounted handler's `http.NotFound` (`404 page not found`). `/mcp` reports `not_found` |
 | Missing prerequisite | Structured refusal before or from the module: `forbidden`, `unauthenticated`, `scope_denied`, `module_updated`, `marketplace_unconfigured`, validation, or a required argument refused by `/mcp` |
-| Unsupported operation | JSON-RPC `unknown tool` when the name is not listed; `unsupported_operation` when a listed name reaches a route the module does not serve |
+| Unsupported operation | JSON-RPC `unknown tool` when the name is not listed; JSON `code: unsupported_operation` when a listed name reaches a route the module does not serve |
 | Unmatched core `/api/` route | HTTP 404 problem+json `not_found` (`operation not found`) |
+| Wrong method on a mounted path | HTTP 405 with an `Allow` header |
 
-A plain mux body (`404 page not found`, `Method Not Allowed`) is never a finished module-tool answer. `/mcp` rewrites it to `unsupported_operation` so it cannot be confused with a missing record or a missing prerequisite.
+The routing-miss signal is JSON whose `code` is `unsupported_operation`. The module kit emits that body only when no registered handler matched the path. A matched handler that calls `http.NotFound` is a missing record: `/mcp` reports `not_found`, not `unsupported_operation`. A mounted path requested with the wrong method keeps HTTP 405 and its `Allow` header.
 
 ## Ownership left for later repairs
 

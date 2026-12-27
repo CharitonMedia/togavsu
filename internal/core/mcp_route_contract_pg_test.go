@@ -2,12 +2,16 @@ package core
 
 import (
 	"crypto/ed25519"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/api"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
 // Synthetic module document: served reads, one listed-but-unserved read, a write,
@@ -87,7 +91,9 @@ func TestD01MatchedCatalogAndCallOutcomes(t *testing.T) {
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"code":"forbidden","message":"notes:read approval required"}`))
 		default:
-			http.NotFound(w, r)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"unsupported_operation","status":404,"message":"The module listed this operation but did not serve its route."}`))
 		}
 	}))
 	x.installSample()
@@ -179,6 +185,110 @@ func TestD01MatchedCatalogAndCallOutcomes(t *testing.T) {
 	modCall := mcpCall(modToken, "matter-clock__listNotes", withRevision(x.app, "matter-clock__listNotes", map[string]any{}))
 	if strings.Contains(modCall.body, `"isError":true`) {
 		t.Fatalf("token with modules:read could not run a working module tool: %s", modCall.body)
+	}
+}
+
+func TestD01MountedHandlerNotFoundAndWriteBody(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+
+	api := modulekit.NewAPI("matter-clock")
+	api.Handle("GET", "/api/notes/{id}", "getNote", "Read a note", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") == "missing" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"id":%q}`, r.PathValue("id"))
+	})
+	api.HandleJSON("POST", "/api/notes", "createNote", "Add a note", map[string]any{
+		"type": "object", "required": []any{"text"},
+		"properties": map[string]any{"text": map[string]any{"type": "string"}},
+	}, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Text string `json:"text"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Text == "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"code":"validation","message":"text required"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = fmt.Fprintf(w, `{"id":"n1","text":%q}`, in.Text)
+	})
+	oa := httptest.NewRecorder()
+	api.Handler().ServeHTTP(oa, httptest.NewRequest(http.MethodGet, "/api/openapi.json", nil))
+	listed := strings.Replace(oa.Body.String(), `"paths":{`, `"paths":{"/api/missing-a":{"get":{"operationId":"getMissingA","summary":"Listed, not served"}},`, 1)
+	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/openapi.json" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(listed))
+			return
+		}
+		api.Handler().ServeHTTP(w, r)
+	}))
+	x.installSample()
+
+	missing := mcpCall(x.admin, "matter-clock__getNote", withRevision(x.app, "matter-clock__getNote", map[string]any{"path": map[string]any{"id": "missing"}}))
+	if strings.Contains(missing.body, "unsupported_operation") {
+		t.Fatalf("mounted handler NotFound was classified as unsupported: %s", missing.body)
+	}
+	if !strings.Contains(missing.body, `"not_found"`) {
+		t.Fatalf("mounted handler NotFound was not not_found: %s", missing.body)
+	}
+
+	unserved := mcpCall(x.admin, "matter-clock__getMissingA", withRevision(x.app, "matter-clock__getMissingA", map[string]any{}))
+	if strings.Contains(unserved.body, "404 page not found") {
+		t.Fatalf("unserved route returned a bare 404: %s", unserved.body)
+	}
+	if !strings.Contains(unserved.body, "unsupported_operation") {
+		t.Fatalf("unserved route was not classified as unsupported: %s", unserved.body)
+	}
+
+	directReq := httptest.NewRequest(http.MethodPost, "/api/notes", strings.NewReader(`{"text":"call the clerk"}`))
+	directReq.Header.Set("Content-Type", "application/json")
+	direct := httptest.NewRecorder()
+	api.Handler().ServeHTTP(direct, directReq)
+	if direct.Code != http.StatusCreated || !strings.Contains(direct.Body.String(), `"text":"call the clerk"`) {
+		t.Fatalf("direct HTTP createNote: %d %s", direct.Code, direct.Body.String())
+	}
+
+	created := mcpCall(x.staff, "matter-clock__createNote", withRevision(x.app, "matter-clock__createNote", map[string]any{"body": map[string]any{"text": "call the clerk"}}))
+	if strings.Contains(created.body, `"isError":true`) {
+		t.Fatalf("MCP createNote discarded the JSON body: %s", created.body)
+	}
+	if !strings.Contains(created.body, `"text":"call the clerk"`) && !strings.Contains(created.body, `"text": "call the clerk"`) {
+		t.Fatalf("MCP createNote: %s", created.body)
+	}
+}
+
+func TestD01WrongMethodKeeps405AndAllow(t *testing.T) {
+	x := newExt(t)
+	req, err := http.NewRequest(http.MethodDelete, x.srv.URL+"/api/v1/matters/lookup", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x.staff.csrf != "" {
+		req.Header.Set("X-CSRF-Token", x.staff.csrf)
+	}
+	res, err := x.staff.http.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("DELETE /api/v1/matters/lookup: %d %s", res.StatusCode, body)
+	}
+	if allow := res.Header.Get("Allow"); !strings.Contains(allow, "GET") {
+		t.Fatalf("DELETE /api/v1/matters/lookup dropped Allow: %q body %s", allow, body)
+	}
+
+	miss := x.admin.do("GET", "/api/v1/no-such-d01-operation", nil)
+	if miss.code != http.StatusNotFound || !strings.Contains(miss.body, `"code":"not_found"`) {
+		t.Fatalf("unmatched API route: %d %s", miss.code, miss.body)
 	}
 }
 

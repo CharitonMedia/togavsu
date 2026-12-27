@@ -26,16 +26,41 @@ func TestBareMuxAnswerDetectsPlain404And405(t *testing.T) {
 }
 
 func TestModuleResultRewritesBare404ToUnsupportedOperation(t *testing.T) {
-	res := moduleResult(http.MethodGet, http.StatusNotFound, http.Header{"Content-Type": []string{"text/plain; charset=utf-8"}}, []byte("404 page not found\n"))
+	res := moduleResult(http.MethodGet, http.StatusNotFound, http.Header{"Content-Type": []string{"application/json"}}, []byte(`{"code":"unsupported_operation","status":404,"message":"The module listed this operation but did not serve its route."}`))
 	if res["isError"] != true {
-		t.Fatalf("bare 404 was not an error: %#v", res)
+		t.Fatalf("routing miss was not an error: %#v", res)
 	}
 	raw, _ := json.Marshal(res["structuredContent"])
 	if !strings.Contains(string(raw), `"code":"unsupported_operation"`) {
-		t.Fatalf("bare 404 stayed unstructured: %s", raw)
+		t.Fatalf("routing miss lost unsupported_operation: %s", raw)
 	}
 	if strings.Contains(string(raw), "404 page not found") {
-		t.Fatalf("bare 404 text leaked: %s", raw)
+		t.Fatalf("routing miss leaked mux text: %s", raw)
+	}
+}
+
+func TestModuleResultKeepsUnsupportedOperationSignal(t *testing.T) {
+	res := moduleResult(http.MethodGet, http.StatusNotFound, http.Header{"Content-Type": []string{"application/json"}}, []byte(`{"code":"unsupported_operation","status":404,"message":"The module listed this operation but did not serve its route."}`))
+	if res["isError"] != true {
+		t.Fatalf("routing miss was not an error: %#v", res)
+	}
+	raw, _ := json.Marshal(res["structuredContent"])
+	if !strings.Contains(string(raw), `"code":"unsupported_operation"`) {
+		t.Fatalf("routing miss lost unsupported_operation: %s", raw)
+	}
+}
+
+func TestModuleResultKeepsMountedHandlerNotFound(t *testing.T) {
+	res := moduleResult(http.MethodGet, http.StatusNotFound, http.Header{"Content-Type": []string{"text/plain; charset=utf-8"}}, []byte("404 page not found\n"))
+	if res["isError"] != true {
+		t.Fatalf("handler NotFound was not an error: %#v", res)
+	}
+	raw, _ := json.Marshal(res["structuredContent"])
+	if strings.Contains(string(raw), "unsupported_operation") {
+		t.Fatalf("mounted handler NotFound was classified as a routing miss: %s", raw)
+	}
+	if !strings.Contains(string(raw), `"code":"not_found"`) {
+		t.Fatalf("mounted handler NotFound was not not_found: %s", raw)
 	}
 }
 
