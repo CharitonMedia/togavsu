@@ -1131,6 +1131,229 @@ func TestPGApplyTrustLegacyReplayRecoversOriginMainNullTrustAccount(t *testing.T
 	}
 }
 
+func requireEmptyTrustAccountLabel(t *testing.T, got map[string]any, raw []byte) {
+	t.Helper()
+	label, ok := got["trust_account_label"].(string)
+	if !ok || label != "" {
+		t.Fatalf("trust_account_label %#v, want empty string: %s", got["trust_account_label"], raw)
+	}
+}
+
+func deleteTrustAccountRowKeepLedger(t *testing.T, r *realTrust) {
+	t.Helper()
+	if _, err := r.pool.Exec(`SET session_replication_role = replica`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(`DELETE FROM trust_accounts WHERE id = $1`, string(r.account)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(`SET session_replication_role = origin`); err != nil {
+		t.Fatal(err)
+	}
+	var accounts, ledger int
+	if err := r.pool.QueryRow(`SELECT count(*) FROM trust_accounts WHERE id = $1`, string(r.account)).Scan(&accounts); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.pool.QueryRow(`SELECT count(*) FROM trust_ledger WHERE trust_account_id = $1`, string(r.account)).Scan(&ledger); err != nil {
+		t.Fatal(err)
+	}
+	if accounts != 0 {
+		t.Fatalf("trust account row still present after delete")
+	}
+	if ledger == 0 {
+		t.Fatal("trust ledger was removed with the account row")
+	}
+}
+
+func TestPGApplyTrustLegacyReplayMissingAccountRowReturnsEmptyLabel(t *testing.T) {
+	r := realTrustFx(t)
+	a := newAPI(t, r.fx)
+	m, client := r.matter("Origin/main missing account row", "hourly", 0, 0)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 20, nil)
+	inv := r.sent(m.ID)
+	r.depositOn(m.ID, client, r.account, 60_00)
+	body := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": 60_00}
+	code, raw, _ := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body)
+	if code != 200 {
+		t.Fatalf("seed apply: %d %s", code, raw)
+	}
+	posted := decodeMap(t, raw)
+	payID := domain.ID(posted["id"].(string))
+	live, err := r.svc.payment(r.ctx, payID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live.TrustEntryID.IsZero() {
+		t.Fatal("stored payment missing TrustEntryID")
+	}
+	var ledgerAccount string
+	if err := r.pool.QueryRow(`SELECT trust_account_id FROM trust_ledger WHERE id = $1`, string(live.TrustEntryID)).Scan(&ledgerAccount); err != nil {
+		t.Fatal(err)
+	}
+	if ledgerAccount != string(r.account) {
+		t.Fatalf("ledger account %s, want %s", ledgerAccount, r.account)
+	}
+	legacy := originMainApplyTrustBody(t, raw)
+	req, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(req)
+	key := "a04-origin-main-missing-account"
+	id := IdemID(r.attorney.UserID, r.attorney.TokenID, r.attorney.ModuleID, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", key)
+	if err := r.svc.d.Store.Put(r.ctx, kindIdem, id, idemRecord{Fingerprint: hex.EncodeToString(sum[:]), Status: http.StatusOK, Body: legacy}); err != nil {
+		t.Fatal(err)
+	}
+
+	deleteTrustAccountRowKeepLedger(t, r)
+	if label := r.svc.TrustAccountLabel(r.ctx, r.account); label != string(r.account) {
+		t.Fatalf("worklist TrustAccountLabel after missing row %q, want id fallback", label)
+	}
+
+	before := r.ledgerRows()
+	code, raw, hdr := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body, "Idempotency-Key", key)
+	if code != 200 || hdr.Get("Idempotent-Replay") != "true" {
+		t.Fatalf("origin/main replay after missing account row: %d %s %v", code, raw, hdr)
+	}
+	if r.ledgerRows() != before {
+		t.Fatalf("origin/main replay after missing account row wrote %d extra ledger rows", r.ledgerRows()-before)
+	}
+	got := decodeMap(t, raw)
+	loadContract(t).check(t, "ApplyTrustResult", got)
+	if got["trust_account_id"] != ledgerAccount {
+		t.Fatalf("trust_account_id %v, want ledger account %s: %s", got["trust_account_id"], ledgerAccount, raw)
+	}
+	requireEmptyTrustAccountLabel(t, got, raw)
+	pays, _ := got["payments"].([]any)
+	if len(pays) != 1 {
+		t.Fatalf("replay payments: %s", raw)
+	}
+	primary, _ := pays[0].(map[string]any)
+	if primary["trust_account_id"] != ledgerAccount {
+		t.Fatalf("payments[0].trust_account_id %v, want ledger account %s: %s", primary["trust_account_id"], ledgerAccount, raw)
+	}
+	requireEmptyTrustAccountLabel(t, primary, raw)
+}
+
+func TestPGApplyTrustLegacySplitReplayRecoversEmptyLiveTrustAccountID(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		clearFee     bool
+		clearSibling bool
+	}{
+		{name: "fee", clearFee: true},
+		{name: "sibling", clearSibling: true},
+		{name: "both", clearFee: true, clearSibling: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := realTrustFx(t)
+			a := newAPI(t, r.fx)
+			m, client := r.matter("Legacy split empty account "+tc.name, "flat", 500_00, 0)
+			r.expense(m.ID, 40_00, 0)
+			inv := r.sent(m.ID)
+			r.deposit(m.ID, client, 540_00)
+			body := map[string]any{"client_id": client, "trust_account_id": r.account, "amount_cents": 540_00}
+			code, raw, _ := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body)
+			if code != 200 {
+				t.Fatalf("seed split apply: %d %s", code, raw)
+			}
+			posted := decodeMap(t, raw)
+			legacy := originMainApplyTrustBody(t, raw)
+			req, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(req)
+			key := "a04-legacy-split-empty-account-" + tc.name
+			id := IdemID(r.attorney.UserID, r.attorney.TokenID, r.attorney.ModuleID, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", key)
+			if err := r.svc.d.Store.Put(r.ctx, kindIdem, id, idemRecord{Fingerprint: hex.EncodeToString(sum[:]), Status: http.StatusOK, Body: legacy}); err != nil {
+				t.Fatal(err)
+			}
+
+			pays, err := r.svc.Payments(r.ctx, r.attorney, PaymentFilter{InvoiceID: inv.ID})
+			if err != nil || len(pays) != 2 {
+				t.Fatalf("split payments: %v %+v", err, pays)
+			}
+			primaryID := domain.ID(posted["id"].(string))
+			var fee, sibling Payment
+			for _, row := range pays {
+				if row.ID == primaryID {
+					fee = row
+				} else {
+					sibling = row
+				}
+			}
+			if fee.ID.IsZero() || sibling.ID.IsZero() {
+				t.Fatal("missing split fee or sibling")
+			}
+			sibling.CreatedAt = sibling.CreatedAt.Add(1200 * time.Millisecond)
+			sibling.UpdatedAt = sibling.CreatedAt
+			if tc.clearSibling {
+				if sibling.TrustEntryID.IsZero() {
+					t.Fatal("sibling missing TrustEntryID")
+				}
+				sibling.TrustAccountID = ""
+			}
+			if err := r.svc.d.Store.Put(r.ctx, kindPayment, string(sibling.ID), sibling); err != nil {
+				t.Fatal(err)
+			}
+			if tc.clearFee {
+				if fee.TrustEntryID.IsZero() {
+					t.Fatal("fee payment missing TrustEntryID")
+				}
+				fee.TrustAccountID = ""
+				if err := r.svc.d.Store.Put(r.ctx, kindPayment, string(fee.ID), fee); err != nil {
+					t.Fatal(err)
+				}
+			}
+			liveFee, err := r.svc.payment(r.ctx, fee.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			liveSibling, err := r.svc.payment(r.ctx, sibling.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.clearFee && !liveFee.TrustAccountID.IsZero() {
+				t.Fatalf("fee TrustAccountID still %s", liveFee.TrustAccountID)
+			}
+			if tc.clearSibling && !liveSibling.TrustAccountID.IsZero() {
+				t.Fatalf("sibling TrustAccountID still %s", liveSibling.TrustAccountID)
+			}
+			label := r.svc.TrustAccountLabel(r.ctx, r.account)
+			if label == "" || label == string(r.account) {
+				t.Fatalf("trust account label %q", label)
+			}
+
+			before := r.ledgerRows()
+			code, raw, hdr := a.do(r.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv.ID)+"/apply-trust", body, "Idempotency-Key", key)
+			if code != 200 || hdr.Get("Idempotent-Replay") != "true" {
+				t.Fatalf("split replay with empty live TrustAccountID: %d %s %v", code, raw, hdr)
+			}
+			if r.ledgerRows() != before {
+				t.Fatalf("split replay with empty live TrustAccountID wrote %d extra ledger rows", r.ledgerRows()-before)
+			}
+			got := decodeMap(t, raw)
+			loadContract(t).check(t, "ApplyTrustResult", got)
+			if got["applied_cents"] != float64(540_00) {
+				t.Fatalf("split replay applied_cents: %s", raw)
+			}
+			replayed, _ := got["payments"].([]any)
+			if len(replayed) != 2 {
+				t.Fatalf("split replay payments: %s", raw)
+			}
+			requireTrustAccountString(t, got, "trust_account_id", string(r.account), label, raw)
+			feeView, _ := replayed[0].(map[string]any)
+			sibView, _ := replayed[1].(map[string]any)
+			requireTrustAccountString(t, feeView, "trust_account_id", string(r.account), label, raw)
+			requireTrustAccountString(t, sibView, "trust_account_id", string(r.account), label, raw)
+			if fmt.Sprint(feeView["amount_cents"]) != "50000" || fmt.Sprint(sibView["amount_cents"]) != "4000" {
+				t.Fatalf("split replay amounts: %s", raw)
+			}
+		})
+	}
+}
+
 func TestPGFindHashedIdemBinaryKeyParityWithMemory(t *testing.T) {
 	r := realTrustFx(t)
 	mem := NewMemory()

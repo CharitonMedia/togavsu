@@ -133,13 +133,29 @@ func (s *Service) recoverApplyTrustAccountID(ctx context.Context, saved map[stri
 	if id := savedTrustAccountID(saved); id != "" {
 		return domain.ID(id)
 	}
+	if id := s.recoverPaymentTrustAccountID(ctx, live); !id.IsZero() {
+		return id
+	}
+	entryID := savedTrustEntryID(saved)
+	if entryID.IsZero() {
+		return ""
+	}
+	return s.trustAccountIDFromEntry(ctx, entryID)
+}
+
+// recoverPaymentTrustAccountID is the live payment's funding account, or the
+// account on its trust ledger entry when the stored TrustAccountID is empty.
+func (s *Service) recoverPaymentTrustAccountID(ctx context.Context, live Payment) domain.ID {
 	if !live.TrustAccountID.IsZero() {
 		return live.TrustAccountID
 	}
-	entryID := live.TrustEntryID
-	if entryID.IsZero() {
-		entryID = savedTrustEntryID(saved)
+	if live.TrustEntryID.IsZero() {
+		return ""
 	}
+	return s.trustAccountIDFromEntry(ctx, live.TrustEntryID)
+}
+
+func (s *Service) trustAccountIDFromEntry(ctx context.Context, entryID domain.ID) domain.ID {
 	if entryID.IsZero() {
 		return ""
 	}
@@ -155,18 +171,44 @@ func applyTrustAccountLabel(ctx context.Context, s *Service, id domain.ID) strin
 	if id.IsZero() {
 		return ""
 	}
-	if label := s.TrustAccountLabel(ctx, id); label != "" {
-		return label
+	labels, err := s.trustAccountLabels(ctx)
+	if err != nil {
+		return ""
 	}
-	return string(id)
+	return labels[id]
 }
 
-func (s *Service) applyTrustReplayPayments(ctx context.Context, primary Payment, requested domain.Cents) ([]Payment, error) {
+func applyTrustReplayPaymentView(ctx context.Context, s *Service, p Payment) map[string]any {
+	if p.TrustAccountID.IsZero() {
+		p.TrustAccountID = s.recoverPaymentTrustAccountID(ctx, p)
+	}
+	raw, err := json.Marshal(s.labeledPaymentView(ctx, p))
+	if err != nil {
+		return map[string]any{}
+	}
+	var view map[string]any
+	if err := json.Unmarshal(raw, &view); err != nil {
+		return map[string]any{}
+	}
+	if p.TrustAccountID.IsZero() {
+		view["trust_account_id"] = nil
+		view["trust_account_label"] = ""
+		return view
+	}
+	view["trust_account_id"] = string(p.TrustAccountID)
+	view["trust_account_label"] = applyTrustAccountLabel(ctx, s, p.TrustAccountID)
+	return view
+}
+
+func (s *Service) applyTrustReplayPayments(ctx context.Context, primary Payment, requested domain.Cents, accountID domain.ID) ([]Payment, error) {
 	// Legacy requests required a positive amount and stored the fee first on a
 	// split. The verified body tells us whether any costs belong to this request.
 	out := []Payment{primary}
 	if !primary.MatterFee || requested <= primary.AmountCents {
 		return out, nil
+	}
+	if accountID.IsZero() {
+		accountID = s.recoverPaymentTrustAccountID(ctx, primary)
 	}
 	rest := requested - primary.AmountCents
 	rows, _, err := findOf[Payment](ctx, s.d.Store, kindPayment, Where{InvoiceID: primary.InvoiceID})
@@ -179,8 +221,9 @@ func (s *Service) applyTrustReplayPayments(ctx context.Context, primary Payment,
 		if row.ID == primary.ID || row.MatterFee || row.AmountCents != rest || !row.fromTrust() {
 			continue
 		}
+		sibAccount := s.recoverPaymentTrustAccountID(ctx, *row)
 		if row.InvoiceID != primary.InvoiceID || row.ContactID != primary.ContactID ||
-			row.TrustAccountID != primary.TrustAccountID || row.Method != primary.Method {
+			sibAccount != accountID || row.Method != primary.Method {
 			continue
 		}
 		// A04 shares a timestamp. Legacy claims have no completion time,
@@ -193,7 +236,11 @@ func (s *Service) applyTrustReplayPayments(ctx context.Context, primary Payment,
 		}
 	}
 	if cost != nil {
-		out = append(out, originalApplyTrustPayment(*cost))
+		sib := originalApplyTrustPayment(*cost)
+		if sib.TrustAccountID.IsZero() {
+			sib.TrustAccountID = s.recoverPaymentTrustAccountID(ctx, sib)
+		}
+		out = append(out, sib)
 	}
 	return out, nil
 }
@@ -338,7 +385,8 @@ func (h *Handler) hydrateApplyTrustReplay(ctx context.Context, body json.RawMess
 	if err != nil {
 		return nil, err
 	}
-	if acct := h.Svc.recoverApplyTrustAccountID(ctx, saved, live); !acct.IsZero() {
+	acct := h.Svc.recoverApplyTrustAccountID(ctx, saved, live)
+	if !acct.IsZero() {
 		saved["trust_account_id"] = string(acct)
 		saved["trust_account_label"] = applyTrustAccountLabel(ctx, h.Svc, acct)
 	} else if _, ok := saved["trust_account_label"].(string); !ok {
@@ -347,10 +395,13 @@ func (h *Handler) hydrateApplyTrustReplay(ctx context.Context, body json.RawMess
 	// The live row supplies MatterFee and CreatedAt for split matching. Saved
 	// amount_cents stays the original applied amount even if the row later changed.
 	primary := live
+	if primary.TrustAccountID.IsZero() && !acct.IsZero() {
+		primary.TrustAccountID = acct
+	}
 	if amount := savedApplyTrustAmount(saved); positive(int64(amount)) {
 		primary.AmountCents = amount
 	}
-	pays, err := h.Svc.applyTrustReplayPayments(ctx, primary, requested)
+	pays, err := h.Svc.applyTrustReplayPayments(ctx, primary, requested, acct)
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +430,7 @@ func (h *Handler) hydrateApplyTrustReplay(ctx context.Context, body json.RawMess
 		if row.ID == primary.ID {
 			continue
 		}
-		payments = append(payments, h.Svc.labeledPaymentView(ctx, row))
+		payments = append(payments, applyTrustReplayPaymentView(ctx, h.Svc, row))
 		applied += row.AmountCents
 	}
 	saved["payments"] = payments
