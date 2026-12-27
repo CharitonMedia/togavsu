@@ -773,6 +773,17 @@ func (h *Handler) reconPost(w http.ResponseWriter, r *http.Request) {
 	back(w, r, "/trust/reconciliation", err, "")
 }
 
+// matterTrustBalance is the existing trust funds Matter Trust displays. Posting still
+// uses the primary client on v.Matter.Client. When no primary is set, this falls back
+// to primaryClient so a funded non-primary party still shows its ledger balance.
+func (h *Handler) matterTrustBalance(ctx context.Context, matter, postingClient domain.ID) (int64, error) {
+	client := postingClient
+	if client.IsZero() {
+		client = h.Svc.primaryClient(matter)
+	}
+	return h.Svc.clientMatterCents(ctx, client, matter)
+}
+
 func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	p, v, ok := h.base(w, r, "Matter Trust")
 	if !ok {
@@ -795,7 +806,7 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	if v.MatterBalance, err = h.Svc.clientMatterCents(ctx, v.Matter.Client, id); err != nil {
+	if v.MatterBalance, err = h.matterTrustBalance(ctx, id, v.Matter.Client); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -861,7 +872,7 @@ func (h *Handler) showMatterPost(w http.ResponseWriter, r *http.Request, p domai
 		h.fail(w, r, err)
 		return
 	}
-	if v.MatterBalance, err = h.Svc.clientMatterCents(ctx, v.Matter.Client, id); err != nil {
+	if v.MatterBalance, err = h.matterTrustBalance(ctx, id, v.Matter.Client); err != nil {
 		h.fail(w, r, err)
 		return
 	}

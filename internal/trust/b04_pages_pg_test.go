@@ -163,6 +163,119 @@ func TestPGB04NonPrimaryClientDoesNotPostDeposit(t *testing.T) {
 	}
 }
 
+// TestPGB04NonPrimaryFundedMatterShowsExistingBalance: a matter whose only client is
+// not primary, but that already holds a ledger deposit posted through the general
+// ledger, shows that existing trust balance on Matter Trust and after a refused
+// Matter Trust deposit. Posting from Matter Trust still requires a primary client.
+func TestPGB04NonPrimaryFundedMatterShowsExistingBalance(t *testing.T) {
+	e := newEnv(t)
+	matter := e.matterWithoutClient("2026-0103", "Funded Non Primary")
+	now := time.Now().UTC()
+	if err := e.practice.InsertParty(e.ctx, domain.MatterParty{
+		Meta:     domain.Meta{ID: mustID(t), CreatedAt: now, UpdatedAt: now, CreatedBy: domain.SystemUserID},
+		MatterID: matter.ID, ContactID: e.clientID, Role: "client", Primary: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv := e.server(t)
+	staff := e.as(t, srv, "staff")
+
+	code, ledger, _ := staff.do("GET", "/trust/ledger", nil)
+	if code != http.StatusOK {
+		t.Fatalf("ledger page %d", code)
+	}
+	forms := pageForms(t, ledger)["/trust/ledger"]
+	if len(forms) != 1 {
+		t.Fatalf("ledger entry forms: %d", len(forms))
+	}
+	posted := fill(t, forms[0], map[string]string{
+		"trust_account_id": string(e.account),
+		"matter_id":        string(matter.ID),
+		"entry_type":       "deposit",
+		"amount":           "2500.00",
+		"method":           "ach",
+		"description":      "Existing non-primary retainer",
+		"effective_on":     e.svc.now().Format("2006-01-02"),
+	})
+	before := e.count("trust_ledger")
+	code, body, h := staff.do("POST", "/trust/ledger", posted)
+	if code != http.StatusSeeOther || strings.Contains(h.Get("Location"), "error=") {
+		t.Fatalf("general ledger deposit for a non-primary client %d %s %v", code, body, h)
+	}
+	if e.count("trust_ledger") != before+1 {
+		t.Fatalf("general ledger deposit wrote %d rows", e.count("trust_ledger")-before)
+	}
+
+	code, page, _ := staff.do("GET", "/trust/matters/"+string(matter.ID), nil)
+	if code != http.StatusOK {
+		t.Fatalf("matter trust page %d %s", code, page)
+	}
+	shown := string(page)
+	if !strings.Contains(strings.ToLower(shown), "primary client") {
+		t.Fatalf("funded non-primary matter does not name the primary-client prerequisite:\n%s", shown)
+	}
+	if got := matterTrustBalanceShown(t, shown); got != "2500.00" {
+		t.Fatalf("Matter Trust showed existing balance %q, want 2500.00:\n%s", got, shown)
+	}
+	if !strings.Contains(shown, "Existing non-primary retainer") {
+		t.Fatalf("Matter Trust ledger lacks the existing deposit:\n%s", shown)
+	}
+	forms = pageForms(t, page)["/trust/ledger"]
+	if len(forms) != 1 {
+		t.Fatalf("matter trust entry forms: %d", len(forms))
+	}
+	if got := formValues(forms[0]).Get("client_id"); got != "" {
+		t.Fatalf("matter trust filled client_id %q from a non-primary party", got)
+	}
+
+	draft := fill(t, forms[0], map[string]string{
+		"trust_account_id": string(e.account),
+		"entry_type":       "deposit",
+		"amount":           "1000.25",
+		"method":           "ach",
+		"description":      "Synthetic ACH retainer",
+		"effective_on":     e.svc.now().Format("2006-01-02"),
+	})
+	code, refused, h := staff.do("POST", "/trust/ledger", draft)
+	refusedPage := string(refused)
+	if code == http.StatusSeeOther {
+		loc := h.Get("Location")
+		if strings.Contains(loc, "notice=Posted") {
+			t.Fatalf("non-primary client posted a Matter Trust deposit: %s", loc)
+		}
+		_, followed, _ := staff.do("GET", loc, nil)
+		refusedPage = string(followed)
+	}
+	if !strings.Contains(strings.ToLower(refusedPage), "primary client") {
+		t.Fatalf("refused Matter Trust deposit did not name the primary-client prerequisite:\n%s", refusedPage)
+	}
+	if got := matterTrustBalanceShown(t, refusedPage); got != "2500.00" {
+		t.Fatalf("showMatterPost showed existing balance %q, want 2500.00:\n%s", got, refusedPage)
+	}
+	if !strings.Contains(refusedPage, "1000.25") || !strings.Contains(refusedPage, "Synthetic ACH retainer") {
+		t.Fatalf("ACH draft was discarded after a non-primary refusal:\n%s", refusedPage)
+	}
+	if e.count("trust_ledger") != before+1 {
+		t.Fatalf("refused Matter Trust deposit wrote %d ledger rows", e.count("trust_ledger")-before-1)
+	}
+}
+
+func matterTrustBalanceShown(t *testing.T, page string) string {
+	t.Helper()
+	const marker = "<dt>Trust balance</dt><dd"
+	i := strings.Index(page, marker)
+	if i < 0 {
+		t.Fatalf("Matter Trust page has no trust balance:\n%s", page)
+	}
+	rest := page[i+len(marker):]
+	gt := strings.Index(rest, ">")
+	end := strings.Index(rest, "</dd>")
+	if gt < 0 || end < 0 || end <= gt {
+		t.Fatalf("Matter Trust trust balance markup is incomplete:\n%s", page)
+	}
+	return rest[gt+1 : end]
+}
+
 // TestPGB04ACHDraftSurvivesPrimaryClientCorrection: after a refused Matter Trust
 // deposit, adding the primary client and reopening Matter Trust restores the ACH
 // draft, including the same idempotency key, so the deposit posts once.
