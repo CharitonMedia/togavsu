@@ -623,16 +623,17 @@ func (a *App) pasuProjectCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	at := domain.UnixMicroUTC(a.now())
 	rec := pasuProjectRecord{
-		ID:          id,
-		Version:     int64(domain.PasuProjectVersionInitial),
-		ScopeKind:   scopeKind,
-		MatterID:    matterRaw,
-		Title:       title,
-		Description: desc,
-		CreatedBy:   p.UserID,
-		UpdatedBy:   p.UserID,
-		CreatedAt:   at,
-		UpdatedAt:   at,
+		ID:              id,
+		Version:         int64(domain.PasuProjectVersionInitial),
+		ContentRevision: int64(domain.PasuProjectVersionInitial),
+		ScopeKind:       scopeKind,
+		MatterID:        matterRaw,
+		Title:           title,
+		Description:     desc,
+		CreatedBy:       p.UserID,
+		UpdatedBy:       p.UserID,
+		CreatedAt:       at,
+		UpdatedAt:       at,
 	}
 	if inst != "" {
 		sum := pasuProjectSHA256(inst)
@@ -706,6 +707,11 @@ func (a *App) pasuProjectGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.pasuProjectCheckAccess(r.Context(), p, &rec); err != nil {
+		writeErr(w, err)
+		return
+	}
+	rec, err = a.pasuProjectSettleStrandedRuns(r.Context(), p, id, rec)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}

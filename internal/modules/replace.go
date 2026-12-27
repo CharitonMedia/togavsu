@@ -384,6 +384,12 @@ func (s *Service) proxy(module, strip, token string) http.Handler {
 				if allowOpaqueCORS {
 					applyOpaqueOriginCORS(w.Header(), r)
 				}
+				if wantsHTMLScreen(in) {
+					// The module never answered: the frame says so instead of
+					// showing a bare 502 or an empty document.
+					writeFrameError(w, in, "Module unavailable", "The "+module+" module is not answering. Try again in a moment.", http.StatusBadGateway, true)
+					return
+				}
 				http.Error(w, "module "+module+" is not answering", http.StatusBadGateway)
 			},
 		}

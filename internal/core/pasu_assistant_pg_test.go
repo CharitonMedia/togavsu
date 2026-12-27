@@ -338,7 +338,7 @@ func TestPGPasuAssistantStageExecutionPauseResume(t *testing.T) {
 	d := f.d
 
 	// One review-required stage keeps the run's completion arithmetic simple:
-	// the run completes exactly when its only stage leaves review.
+	// the run stays open until its only stage is approved.
 	plan := d.admin.must(http.StatusCreated, "POST", "/api/v1/pasu/assistant/plans", map[string]any{
 		"matter_id":        f.matterID,
 		"objective":        "Summarize the filing record for the hearing notice.",
@@ -409,10 +409,10 @@ func TestPGPasuAssistantStageExecutionPauseResume(t *testing.T) {
 		t.Fatalf("first artifact content: %d %q", code, body)
 	}
 
-	// The run completed: the single stage reached its terminal review state.
-	completed := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
-	if completed["state"] != "completed" {
-		t.Fatalf("run after review stage: %v", completed)
+	// The run stays open: a stage awaiting review is not a terminal state.
+	awaiting := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json
+	if awaiting["state"] != "in_progress" {
+		t.Fatalf("run after review stage: %v", awaiting)
 	}
 
 	// Clients and accountants cannot review; the stage stays in review.
@@ -426,7 +426,7 @@ func TestPGPasuAssistantStageExecutionPauseResume(t *testing.T) {
 			}
 		}
 	}
-	if after := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json; after["state"] != "completed" {
+	if after := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/runs/"+runID, nil).json; after["state"] != "in_progress" {
 		t.Fatalf("run after refused reviews: %v", after)
 	}
 
