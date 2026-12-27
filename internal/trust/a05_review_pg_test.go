@@ -44,7 +44,7 @@ func a05ReportBalance(t *testing.T, rows []map[string]string) string {
 
 func a05MatterReportBalance(t *testing.T, e *env) string {
 	t.Helper()
-	rep, err := e.svc.BalancesReport(e.ctx, e.attorney, e.account)
+	rep, err := e.svc.BalancesReport(e.ctx, e.attorney, e.account, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestPGA05DatedSurfacesAgreeOnEffectiveCutoffs(t *testing.T) {
 		if dated != wantCents {
 			t.Fatalf("%s dated ledger %d, want %d", when, dated, wantCents)
 		}
-		clientRep, err := e.svc.ClientLedger(e.ctx, e.attorney, e.clientID, e.matter.ID)
+		clientRep, err := e.svc.ClientLedger(e.ctx, e.attorney, e.clientID, e.matter.ID, when)
 		if err != nil {
 			t.Fatal(err)
 		}

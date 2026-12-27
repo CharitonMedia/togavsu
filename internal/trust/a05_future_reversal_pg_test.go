@@ -73,14 +73,14 @@ func TestPGA05YesterdayTodayAndYearAheadAgree(t *testing.T) {
 		t.Fatalf("dated ledger today has %d rows, want 2", len(entries.Items))
 	}
 
-	rep, err := e.svc.ClientLedger(e.ctx, e.attorney, e.clientID, e.matter.ID)
+	rep, err := e.svc.ClientLedger(e.ctx, e.attorney, e.clientID, e.matter.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rep.Rows) != 2 || rep.Rows[len(rep.Rows)-1]["balance"] != "300.00" {
 		t.Fatalf("client ledger report %+v", rep.Rows)
 	}
-	brows, err := e.svc.BalancesReport(e.ctx, e.attorney, e.account)
+	brows, err := e.svc.BalancesReport(e.ctx, e.attorney, e.account, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestPGA05LeftoverFutureReceiptStaysOutOfSpendableFunds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := e.svc.BalancesReport(e.ctx, e.attorney, e.account)
+	rep, err := e.svc.BalancesReport(e.ctx, e.attorney, e.account, "")
 	if err != nil {
 		t.Fatal(err)
 	}

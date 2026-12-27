@@ -112,10 +112,17 @@ type balanceSum struct {
 // so a balance report reads one row per group instead of every entry. The ledger is still
 // the only source; each group's matter is checked by the caller.
 func (s *Service) balanceSums(ctx context.Context, f EntryFilter) ([]balanceSum, error) {
-	where, args := entryWhere(f, s.zone(ctx))
-	today := s.spendableToday(ctx)
-	args = append(args, today)
-	where = append(where, liveSpendableSQL("", "$"+strconv.Itoa(len(args))))
+	where, args := entryWhere(EntryFilter{MatterID: f.MatterID, ClientID: f.ClientID, TrustAccountID: f.TrustAccountID}, s.zone(ctx))
+	if f.ToDate == "" {
+		today := s.spendableToday(ctx)
+		args = append(args, today)
+		where = append(where, liveSpendableSQL("", "$"+strconv.Itoa(len(args))))
+	} else {
+		args = append(args, f.ToDate)
+		on := "$" + strconv.Itoa(len(args))
+		args = append(args, dayEnd(f.ToDate, s.zone(ctx)))
+		where = append(where, bookOnOrBeforeSQL("", on, "$"+strconv.Itoa(len(args))))
+	}
 	q := `SELECT trust_account_id, client_id, matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger`
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, " AND ")
@@ -373,6 +380,15 @@ func asOfSQL(alias, today string) string {
 	return `NOT EXISTS (SELECT 1 FROM trust_ledger_details d WHERE d.ledger_id = ` + id + ` AND d.effective_on > ` + today + `)`
 }
 
+// bookOnOrBeforeSQL is true when the row's book date is on or before the cutoff:
+// the stored check or slip date when a details row exists, otherwise the firm day
+// of created_at. on and createdBefore are SQL placeholders, such as $1 and $2.
+func bookOnOrBeforeSQL(alias, on, createdBefore string) string {
+	id := ledgerCol(alias, "id")
+	created := ledgerCol(alias, "created_at")
+	return `(EXISTS (SELECT 1 FROM trust_ledger_details d WHERE d.ledger_id = ` + id + ` AND d.effective_on <> '' AND d.effective_on <= ` + on + `) OR ((NOT EXISTS (SELECT 1 FROM trust_ledger_details d WHERE d.ledger_id = ` + id + `) OR EXISTS (SELECT 1 FROM trust_ledger_details d WHERE d.ledger_id = ` + id + ` AND d.effective_on = '')) AND ` + created + ` < ` + createdBefore + `))`
+}
+
 // liveSpendableSQL is true for a row that counts toward current spendable funds:
 // every row effective today or earlier, plus a future-dated debit, except a future
 // reversal of a future credit that was already left out of spendable funds.
@@ -487,8 +503,14 @@ func (s *Service) sumSpendable(ctx context.Context, where string, args ...any) (
 // sumSpendableBig sums current spendable cents: rows effective today or earlier,
 // plus booked future-dated debits that are not reversals of excluded future credits.
 func (s *Service) sumSpendableBig(ctx context.Context, where string, args ...any) (*big.Int, error) {
-	today := s.spendableToday(ctx)
-	args = append(append([]any{}, args...), today)
+	return s.sumSpendableAsOfBig(ctx, s.spendableToday(ctx), where, args...)
+}
+
+// sumSpendableAsOfBig sums spendable cents as of asOf, using the same live-spendable
+// rule as the cache: rows effective that day or earlier, plus booked future-dated
+// debits that are not reversals of excluded future credits.
+func (s *Service) sumSpendableAsOfBig(ctx context.Context, asOf, where string, args ...any) (*big.Int, error) {
+	args = append(append([]any{}, args...), asOf)
 	var v sql.NullString
 	q := `SELECT CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE ` + where + ` AND ` + liveSpendableSQL("", "$"+strconv.Itoa(len(args)))
 	err := s.q(ctx).QueryRowContext(ctx, q, args...).Scan(&v)

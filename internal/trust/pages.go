@@ -606,7 +606,7 @@ func (h *Handler) balancesPage(w http.ResponseWriter, r *http.Request) {
 	v.ReportAccount = qID(r, "trust_account_id")
 	v.ReportCSV = reportCSV("trust-balances", v.ReportAccount)
 	v.Accounts, _ = h.Svc.accounts(r.Context())
-	rep, err := h.Svc.BalancesReport(r.Context(), p, v.ReportAccount)
+	rep, err := h.Svc.BalancesReport(r.Context(), p, v.ReportAccount, "")
 	if err != nil {
 		h.fail(w, r, err)
 		return

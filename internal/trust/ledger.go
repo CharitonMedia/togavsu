@@ -141,13 +141,16 @@ func (s *Service) Balances(ctx context.Context, who domain.Principal, f EntryFil
 	if clientOnly(who) {
 		return nil, domain.NotFound("trust")
 	}
+	if f.ToDate != "" && !validDate(f.ToDate) {
+		return nil, domain.Invalid("to_date", "use YYYY-MM-DD")
+	}
 	rd, err := s.ledgerReader(ctx, who, f.MatterID)
 	if err != nil {
 		return nil, err
 	}
 	// One ledger sum per (account, client, matter) group, then the same per-matter read
 	// check every entry of that group would get: the sums are those of the visible entries.
-	sums, err := s.balanceSums(ctx, EntryFilter{MatterID: f.MatterID, ClientID: f.ClientID, TrustAccountID: f.TrustAccountID})
+	sums, err := s.balanceSums(ctx, EntryFilter{MatterID: f.MatterID, ClientID: f.ClientID, TrustAccountID: f.TrustAccountID, ToDate: f.ToDate})
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +253,7 @@ func (s *Service) MatterBalance(ctx context.Context, who domain.Principal, matte
 // spendable ledger sum for that client, matter and account, and every ledger owner has a
 // cache row. A leftover future receipt stays on the ledger and out of that sum.
 func (s *Service) VerifyBalances(ctx context.Context) error {
-	if err := s.refreshCacheIfFirmDayAdvanced(ctx); err != nil {
+	if err := s.refreshMaturedCacheRows(ctx); err != nil {
 		return err
 	}
 	today := s.spendableToday(ctx)
@@ -281,26 +284,31 @@ func (s *Service) VerifyBalances(ctx context.Context) error {
 	return rows.Err()
 }
 
-// refreshCacheIfFirmDayAdvanced rewrites cache rows from the current spendable
-// ledger sum when the firm clock has moved past the day those rows were written.
-// A same-day cache mismatch stays a verification failure.
-func (s *Service) refreshCacheIfFirmDayAdvanced(ctx context.Context) error {
+// refreshMaturedCacheRows rewrites only those cache rows whose own firm day is
+// before today and whose cached balance still matches that prior day's spendable
+// ledger sum. A same-day row, or a stale row that was already wrong on its own
+// day, stays untouched so VerifyBalances can report the discrepancy.
+func (s *Service) refreshMaturedCacheRows(ctx context.Context) error {
 	today := s.spendableToday(ctx)
 	loc := s.zone(ctx)
-	rows, err := s.db.QueryContext(ctx, `SELECT updated_at FROM trust_balance_cache`)
+	rows, err := s.db.QueryContext(ctx, `SELECT trust_account_id, client_id, matter_id, balance_cents, updated_at FROM trust_balance_cache`)
 	if err != nil {
 		return err
 	}
-	advanced := false
+	type cacheOwner struct {
+		a, c, m domain.ID
+		cents   int64
+		updated int64
+	}
+	var stale []cacheOwner
 	for rows.Next() {
-		var updated int64
-		if err := rows.Scan(&updated); err != nil {
+		var o cacheOwner
+		if err := rows.Scan(&o.a, &o.c, &o.m, &o.cents, &o.updated); err != nil {
 			rows.Close()
 			return err
 		}
-		if dateIn(fromMicro(updated), loc) < today {
-			advanced = true
-			break
+		if dateIn(fromMicro(o.updated), loc) < today {
+			stale = append(stale, o)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -308,47 +316,54 @@ func (s *Service) refreshCacheIfFirmDayAdvanced(ctx context.Context) error {
 		return err
 	}
 	rows.Close()
-	if !advanced {
+	if len(stale) == 0 {
 		return nil
 	}
 	_, err = s.tx(ctx, func(ctx context.Context) error {
 		if err := s.lock(ctx); err != nil {
 			return err
 		}
-		sumRows, err := s.q(ctx).QueryContext(ctx, `SELECT trust_account_id, client_id, matter_id, CAST(SUM(CASE WHEN `+liveSpendableSQL("", "$1")+` THEN amount_cents ELSE 0 END) AS TEXT) FROM trust_ledger GROUP BY trust_account_id, client_id, matter_id`, today)
-		if err != nil {
-			return err
-		}
-		defer sumRows.Close()
-		type owner struct {
-			a, c, m domain.ID
-			v       int64
-		}
-		var all []owner
-		for sumRows.Next() {
-			var o owner
-			var raw sql.NullString
-			if err := sumRows.Scan(&o.a, &o.c, &o.m, &raw); err != nil {
-				return err
-			}
-			v, err := ledgerSumInt64(raw)
+		for _, o := range stale {
+			cur, had, err := s.cacheRow(ctx, o.a, o.c, o.m)
 			if err != nil {
 				return err
 			}
-			o.v = v
-			all = append(all, o)
-		}
-		if err := sumRows.Err(); err != nil {
-			return err
-		}
-		for _, o := range all {
-			if _, err := s.cache(ctx, domain.SystemPrincipal(), o.a, o.c, o.m, o.v); err != nil {
+			if !had {
+				continue
+			}
+			rowDay := dateIn(cur.UpdatedAt, loc)
+			if rowDay >= today {
+				continue
+			}
+			prior, err := s.ownerSpendableAsOf(ctx, o.a, o.c, o.m, rowDay)
+			if err != nil {
+				return err
+			}
+			if int64(cur.BalanceCents) != prior {
+				continue
+			}
+			nowSum, err := s.ownerSpendableAsOf(ctx, o.a, o.c, o.m, today)
+			if err != nil {
+				return err
+			}
+			if int64(cur.BalanceCents) == nowSum {
+				continue
+			}
+			if _, err := s.cache(ctx, domain.SystemPrincipal(), o.a, o.c, o.m, nowSum); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 	return err
+}
+
+func (s *Service) ownerSpendableAsOf(ctx context.Context, account, client, matter domain.ID, asOf string) (int64, error) {
+	n, err := s.sumSpendableAsOfBig(ctx, asOf, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`, string(account), string(client), string(matter))
+	if err != nil {
+		return 0, err
+	}
+	return ledgerBigInt64(n)
 }
 
 // RebuildBalances recomputes every cache row from the ledger, then pushes every row to

@@ -14,8 +14,8 @@ import (
 
 // BalancesReport is trust balances by client: one row per client per matter per
 // account, with the client's name.
-func (s *Service) BalancesReport(ctx context.Context, who domain.Principal, account domain.ID) (Report, error) {
-	rows, err := s.Balances(ctx, who, EntryFilter{TrustAccountID: account})
+func (s *Service) BalancesReport(ctx context.Context, who domain.Principal, account domain.ID, cutoff string) (Report, error) {
+	rows, err := s.Balances(ctx, who, EntryFilter{TrustAccountID: account, ToDate: cutoff})
 	if err != nil {
 		return Report{}, err
 	}
@@ -35,18 +35,24 @@ func (s *Service) BalancesReport(ctx context.Context, who domain.Principal, acco
 }
 
 // ClientLedger is one client's entries with a running balance, optionally one matter.
-func (s *Service) ClientLedger(ctx context.Context, who domain.Principal, client, matter domain.ID) (Report, error) {
+func (s *Service) ClientLedger(ctx context.Context, who domain.Principal, client, matter domain.ID, cutoff string) (Report, error) {
 	if clientOnly(who) {
 		return Report{}, domain.NotFound("trust")
 	}
 	if client.IsZero() {
 		return Report{}, domain.Invalid("client_id", "client_id is required")
 	}
+	if cutoff != "" && !validDate(cutoff) {
+		return Report{}, domain.Invalid("to_date", "use YYYY-MM-DD")
+	}
+	if cutoff == "" {
+		cutoff = s.spendableToday(ctx)
+	}
 	entries, err := s.visibleEntries(ctx, who, EntryFilter{ClientID: client, MatterID: matter})
 	if err != nil {
 		return Report{}, err
 	}
-	return ledgerReport("trust-client-ledger", entriesOnOrBefore(entries, s.spendableToday(ctx), s.zone(ctx)), s.zone(ctx)), nil
+	return ledgerReport("trust-client-ledger", entriesOnOrBefore(entries, cutoff, s.zone(ctx)), s.zone(ctx)), nil
 }
 
 func entryBookOn(e Entry, loc *time.Location) string {
@@ -79,7 +85,10 @@ func (s *Service) AccountLedger(ctx context.Context, who domain.Principal, accou
 	if cutoff == "" {
 		cutoff = s.spendableToday(ctx)
 	}
-	entries, err := s.visibleEntries(ctx, who, EntryFilter{TrustAccountID: account, ToDate: cutoff})
+	if cutoff != "" && !validDate(cutoff) {
+		return Report{}, domain.Invalid("to_date", "use YYYY-MM-DD")
+	}
+	entries, err := s.visibleEntries(ctx, who, EntryFilter{TrustAccountID: account})
 	if err != nil {
 		return Report{}, err
 	}
