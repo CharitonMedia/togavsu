@@ -672,3 +672,100 @@ func TestBackupSettlementRejectsUnrecordedState(t *testing.T) {
 		})
 	}
 }
+
+func moduleHealthInspectState(t *testing.T, status, health string, exitCode, restartCount int) ModuleHealth {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("filters"), "togavsu.helper.module=phone") {
+			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"Id": "mod1", "Names": []string{"/togavsu-mod-phone"}, "Image": "phone:1", "State": status,
+			"Labels":          map[string]string{"togavsu.module": "phone", "togavsu.module.version": "1.0.0", "togavsu.role": "module"},
+			"NetworkSettings": map[string]any{"Networks": map[string]any{"togavsu_modules": map[string]any{}}},
+		}})
+	})
+	mux.HandleFunc("/v1.44/containers/mod1/json", func(w http.ResponseWriter, r *http.Request) {
+		state := map[string]any{"Status": status, "ExitCode": exitCode}
+		if health != "" {
+			state["Health"] = map[string]any{"Status": health}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"State":        state,
+			"RestartCount": restartCount,
+			"Config":       map[string]any{"Labels": map[string]string{"togavsu.module": "phone", "togavsu.module.version": "1.0.0"}},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
+	h, err := rt.ModuleHealth(context.Background(), "phone")
+	if err != nil {
+		t.Fatalf("inspect %s/%s: %v", status, health, err)
+	}
+	return h
+}
+
+func TestModuleHealthRestartingIgnoresStaleUnhealthy(t *testing.T) {
+	h := moduleHealthInspectState(t, "restarting", "unhealthy", 42, 30)
+	if h.State != "starting" {
+		t.Fatalf("restarting with stale unhealthy health: %+v, want starting", h)
+	}
+	if h.Error != "" {
+		t.Fatalf("restarting with stale unhealthy health left error %q", h.Error)
+	}
+}
+
+func TestModuleHealthRunningUnhealthyReportsUnhealthy(t *testing.T) {
+	h := moduleHealthInspectState(t, "running", "unhealthy", 0, 0)
+	if h.State != "unhealthy" || h.Error != "container reported unhealthy" {
+		t.Fatalf("running unhealthy: %+v", h)
+	}
+}
+
+func TestModuleHealthRunningHealthBranches(t *testing.T) {
+	starting := moduleHealthInspectState(t, "running", "starting", 0, 0)
+	if starting.State != "starting" {
+		t.Fatalf("running health starting: %+v", starting)
+	}
+	healthy := moduleHealthInspectState(t, "running", "healthy", 0, 0)
+	if healthy.State != "healthy" {
+		t.Fatalf("running health healthy: %+v", healthy)
+	}
+	none := moduleHealthInspectState(t, "running", "none", 0, 0)
+	if none.State != "running" {
+		t.Fatalf("running health none: %+v", none)
+	}
+	empty := moduleHealthInspectState(t, "running", "", 0, 0)
+	if empty.State != "running" {
+		t.Fatalf("running without health: %+v", empty)
+	}
+}
+
+func TestModuleHealthNonRunningIgnoresStaleUnhealthy(t *testing.T) {
+	cases := []struct {
+		status    string
+		wantState string
+		wantError string
+	}{
+		{status: "created", wantState: "failed", wantError: "container was created but never started"},
+		{status: "paused", wantState: "failed", wantError: "container is paused"},
+		{status: "removing", wantState: "failed", wantError: "container is being removed"},
+		{status: "exited", wantState: "exited"},
+		{status: "dead", wantState: "dead", wantError: "container is dead"},
+	}
+	for _, tc := range cases {
+		h := moduleHealthInspectState(t, tc.status, "unhealthy", 42, 30)
+		if h.State != tc.wantState {
+			t.Fatalf("%s with stale unhealthy health: %+v, want state %s", tc.status, h, tc.wantState)
+		}
+		if h.Error != tc.wantError {
+			t.Fatalf("%s with stale unhealthy health: %+v, want error %q", tc.status, h, tc.wantError)
+		}
+		if h.State == "unhealthy" {
+			t.Fatalf("%s with stale unhealthy health reported unhealthy: %+v", tc.status, h)
+		}
+	}
+}

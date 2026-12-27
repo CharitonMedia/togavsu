@@ -748,7 +748,7 @@ func (d *DockerRuntime) inspectModuleHealth(ctx context.Context, id string) (Mod
 	}
 	out := ModuleHealth{Module: module, State: state, Version: inspected.Config.Labels["togavsu.module.version"]}
 	switch {
-	case health == "unhealthy":
+	case state == "running" && health == "unhealthy":
 		out.State, out.Error = "unhealthy", "container reported unhealthy"
 	case health == "starting" && state == "running":
 		out.State = "starting"

@@ -701,6 +701,36 @@ func TestPGRetryWhileStartingDoesNotRedeploy(t *testing.T) {
 	}
 }
 
+func TestPGRestartingSupervisorHealthKeepsStarting(t *testing.T) {
+	e := newEnv(t)
+	e.installRelease("phone")
+	e.approveAll("phone")
+	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET startup_state = $1, startup_error = '' WHERE id = $2`,
+		modules.StartupStarting, "phone"); err != nil {
+		t.Fatal(err)
+	}
+	// Supervisor maps Docker restarting, including a stale unhealthy health
+	// check from the previous run, to starting with an empty error.
+	e.rt.HealthFail = map[string]string{"phone": "starting"}
+	v, err := e.svc.Get(e.ctx, e.admin, "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Startup != modules.StartupStarting {
+		t.Fatalf("restarting container startup %s, want starting: %+v", v.Startup, v)
+	}
+	startup, startupErr, _ := storedStartup(t, e, "phone")
+	if startup != modules.StartupStarting {
+		t.Fatalf("stored startup=%q, want starting", startup)
+	}
+	if startup == modules.StartupFailed {
+		t.Fatalf("restarting container persisted failed: startup_error=%q", startupErr)
+	}
+	if startupErr != "" {
+		t.Fatalf("restarting container stored startup_error=%q", startupErr)
+	}
+}
+
 func TestPGHealthyReconcileKeepsSemicolonHelpAndStartupErrorsApart(t *testing.T) {
 	e := newEnv(t)
 	e.installSample()
