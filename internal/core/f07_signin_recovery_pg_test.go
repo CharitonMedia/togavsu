@@ -388,8 +388,43 @@ func TestPGF07CloseDuringSilentRecoveryMail(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Close waited on a recovery send to a mail server that never greets")
 	}
-	if took := time.Since(start); took >= 2*time.Second {
+	if took := time.Since(start); took >= time.Second {
 		t.Fatalf("Close took %v with a stalled recovery send", took)
+	}
+}
+
+// An enabled email module that never accepts the connection can use the whole
+// mail.smtp_timeout_seconds budget. SMTP fallback must still get a fresh budget
+// and deliver the password-reset mail.
+func TestPGF07ModuleTimeoutFallsBackToHealthySMTP(t *testing.T) {
+	x := newExt(t)
+	installMailRouter(t, x, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("module received a password-reset POST that should have stayed unreached")
+		w.WriteHeader(http.StatusAccepted)
+	})
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.smtp_timeout_seconds", map[string]any{"value": 1})
+
+	x.app.sysMail.HTTP = &http.Client{
+		Timeout: time.Second,
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}),
+	}
+
+	anon := newClient(t, x.srv.URL)
+	anon.must(http.StatusAccepted, "POST", "/api/v1/auth/password-resets", map[string]any{"email": "sam@firm.example"})
+	x.app.waitRecovery()
+
+	msgs := x.smtp.to("sam@firm.example")
+	if len(msgs) == 0 {
+		t.Fatal("module timeout left password-reset mail undelivered; SMTP fallback did not run")
+	}
+	if !strings.Contains(msgs[len(msgs)-1].Data, "Reset token:") {
+		t.Fatalf("SMTP fallback mail was not a password reset: %s", msgs[len(msgs)-1].Data)
+	}
+	if last := x.app.recoveryMail.get(); last != "sent" {
+		t.Fatalf("recovery mail status = %q, want sent", last)
 	}
 }
 

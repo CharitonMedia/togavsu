@@ -556,7 +556,7 @@ func (m resetMailer) SendPasswordReset(ctx context.Context, email, token string)
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// smtpMailer bounds the send with mail.smtp_timeout_seconds; Close cancels ctx.
+	// Each send is bounded by mail.smtp_timeout_seconds; Close cancels ctx.
 	err := m.mail.Send(ctx, billing.Message{
 		To:      []string{email},
 		Subject: "Reset your Togavsu password",

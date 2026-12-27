@@ -5,7 +5,6 @@ import (
 	"log"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -54,28 +53,18 @@ func (a *App) enqueuePasswordReset(email string) {
 		return
 	}
 	spawn(&a.recoveryWG, func() {
-		parent := a.recoveryCtx
-		if parent == nil {
-			parent = context.Background()
+		// Close cancels recoveryCtx. Each send still gets its own
+		// mail.smtp_timeout_seconds budget: the module POST via the HTTP client,
+		// SMTP via smtpMailer. A single deadline around the whole route would
+		// expire during an unreached module attempt and cancel SMTP fallback.
+		ctx := a.recoveryCtx
+		if ctx == nil {
+			ctx = context.Background()
 		}
-		ctx, cancel := context.WithTimeout(parent, a.recoveryTimeout())
-		defer cancel()
 		if err := a.Identity.RequestPasswordReset(ctx, email); err != nil {
 			log.Printf("core: password reset request did not complete")
 		}
 	})
-}
-
-func (a *App) recoveryTimeout() time.Duration {
-	sec := ""
-	if a.Settings != nil {
-		sec, _ = a.Settings.Get(context.Background(), "mail.smtp_timeout_seconds")
-	}
-	limit, err := time.ParseDuration(sec + "s")
-	if err != nil {
-		limit, _ = time.ParseDuration(sec)
-	}
-	return limit
 }
 
 func (a *App) waitRecovery() {
