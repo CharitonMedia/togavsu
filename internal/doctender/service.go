@@ -25,8 +25,8 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the Doc Tender migrations (range 800-899). They run after the
-// core migrations in internal/db and the files migrations (600-699).
+// Migrations returns the Doc Tender migrations (800-899, 2000-2049, and 2600-2609).
+// They run after the core migrations in internal/db and the files migrations (600-699).
 func Migrations() ([]db.Migration, error) { return db.LoadFS(migrationFS) }
 
 // Migrate applies the Doc Tender migrations to plain, a connection without a

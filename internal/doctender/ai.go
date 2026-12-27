@@ -391,7 +391,8 @@ func ChoicesForTask(task string) []string {
 	return []string{ProviderOpenAI, ProviderAnthropic, ProviderCompatible, ProviderLocal}
 }
 
-// Health implements Models with each provider's model list.
+// Health implements Models with each provider's model list. Absent configuration is
+// reported before any provider is called, so a missing key is never a remote rejection.
 func (r *Router) Health(ctx context.Context, provider string) error {
 	if demo.Enabled {
 		return domain.Forbidden(demo.Unavailable)
@@ -400,11 +401,11 @@ func (r *Router) Health(ctx context.Context, provider string) error {
 	if err != nil {
 		return err
 	}
-	if base == "" {
-		return fmt.Errorf("no endpoint for %s", provider)
-	}
 	key, err := r.key(ctx, provider)
 	if err != nil {
+		return err
+	}
+	if err := r.absentConfig(provider, base, key); err != nil {
 		return err
 	}
 	ctx, cancel, err := r.withTimeout(ctx)
@@ -426,8 +427,39 @@ func (r *Router) Health(ctx context.Context, provider string) error {
 	if resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests {
 		return fmt.Errorf("health check: %s", resp.Status)
 	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return fmt.Errorf("the %s provider rejected the check: %s", provider, resp.Status)
+	}
 	if resp.StatusCode >= http.StatusBadRequest {
-		return fmt.Errorf("health check refused: %s", resp.Status)
+		return fmt.Errorf("the %s provider rejected the check: %s", provider, resp.Status)
+	}
+	return nil
+}
+
+// absentConfig reports missing local setup. Hosted providers need a key; compatible
+// and local endpoints need a base URL; local may run with no key.
+func (r *Router) absentConfig(provider, base, key string) error {
+	switch provider {
+	case ProviderAnthropic, ProviderOpenAI:
+		if key == "" {
+			return fmt.Errorf("%s is not configured: no API key is stored", provider)
+		}
+	case ProviderCompatible:
+		if base == "" {
+			return fmt.Errorf("%s is not configured: no endpoint is stored", provider)
+		}
+		if key == "" {
+			return fmt.Errorf("%s is not configured: no API key is stored", provider)
+		}
+	case ProviderLocal:
+		if base == "" {
+			return fmt.Errorf("%s is not configured: no endpoint is stored", provider)
+		}
+	default:
+		return fmt.Errorf("doctender: unknown provider %q", provider)
+	}
+	if base == "" {
+		return fmt.Errorf("%s is not configured: no endpoint is stored", provider)
 	}
 	return nil
 }
@@ -520,6 +552,9 @@ func (r *Router) callRoute(ctx context.Context, rt Route, req Request) (Response
 	}
 	key, err := r.key(ctx, rt.Provider)
 	if err != nil {
+		return Response{}, err
+	}
+	if err := r.absentConfig(rt.Provider, base, key); err != nil {
 		return Response{}, err
 	}
 	ctx, cancel, err := r.withTimeout(ctx)
