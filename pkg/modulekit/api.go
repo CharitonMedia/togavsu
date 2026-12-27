@@ -3,6 +3,8 @@ package modulekit
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"path"
 	"strings"
 )
 
@@ -58,7 +60,7 @@ func (a *API) handle(method, path, operationID, summary string, schema map[strin
 		a.mux = http.NewServeMux()
 	}
 	method = strings.ToUpper(method)
-	if path == openAPIDiscoveryPath {
+	if reservedDiscoveryPath(path) {
 		panic("modulekit: GET /api/openapi.json is reserved for discovery")
 	}
 	if schema == nil && writeMethod(method) {
@@ -76,6 +78,29 @@ func writeMethod(method string) bool {
 	return false
 }
 
+// reservedDiscoveryPath reports a path that resolves to GET /api/openapi.json
+// after URL-unescaping and path.Clean, including encoded or dotted equivalents.
+func reservedDiscoveryPath(p string) bool {
+	return canonicalAPIPath(p) == openAPIDiscoveryPath
+}
+
+func canonicalAPIPath(p string) string {
+	for {
+		unescaped, err := url.PathUnescape(p)
+		if err != nil || unescaped == p {
+			break
+		}
+		p = unescaped
+	}
+	if p == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return path.Clean(p)
+}
+
 // Handler serves the registered routes, the OpenAPI document built from them,
 // HTTP 405 with Allow on a mounted path, and a structured unsupported_operation
 // answer only when no registered route matches the path.
@@ -84,9 +109,14 @@ func (a *API) Handler() http.Handler {
 		a.mux = http.NewServeMux()
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == openAPIDiscoveryPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(a.openAPI())
+		if reservedDiscoveryPath(r.URL.Path) {
+			if r.Method == http.MethodGet || r.Method == http.MethodHead {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(a.openAPI())
+				return
+			}
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 			return
 		}
 		if _, pattern := a.mux.Handler(r); pattern == "" && !a.pathMounted(r) {

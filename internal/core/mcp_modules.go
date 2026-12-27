@@ -1635,18 +1635,12 @@ func unsupportedOperationAnswer(code int) []byte {
 // A redirect is never reported as success: a screen that sends a write to its
 // sign-in page has not done the work, so the caller gets where it was sent.
 // A routing miss is JSON whose code is unsupported_operation. A mounted handler
-// that answers http.NotFound is a missing record, not a routing miss.
+// that answers http.NotFound is a missing record, not a routing miss. A mounted
+// handler that answers 405 Method Not Allowed keeps that answer: plain 405 text
+// is not a routing-miss signal.
 func moduleResult(method string, code int, h http.Header, body []byte) map[string]any {
 	if handlerNotFound(code, body) {
 		body = missingRecordAnswer()
-		if h == nil {
-			h = http.Header{}
-		} else {
-			h = h.Clone()
-		}
-		h.Set("Content-Type", "application/json")
-	} else if code == http.StatusMethodNotAllowed && bareMuxAnswer(code, body) {
-		body = unsupportedOperationAnswer(code)
 		if h == nil {
 			h = http.Header{}
 		} else {

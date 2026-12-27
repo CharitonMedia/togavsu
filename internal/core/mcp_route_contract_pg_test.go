@@ -266,29 +266,65 @@ func TestD01MountedHandlerNotFoundAndWriteBody(t *testing.T) {
 
 func TestD01WrongMethodKeeps405AndAllow(t *testing.T) {
 	x := newExt(t)
-	req, err := http.NewRequest(http.MethodDelete, x.srv.URL+"/api/v1/matters/lookup", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if x.staff.csrf != "" {
-		req.Header.Set("X-CSRF-Token", x.staff.csrf)
-	}
-	res, err := x.staff.http.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	body, _ := io.ReadAll(res.Body)
-	if res.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("DELETE /api/v1/matters/lookup: %d %s", res.StatusCode, body)
-	}
-	if allow := res.Header.Get("Allow"); !strings.Contains(allow, "GET") {
-		t.Fatalf("DELETE /api/v1/matters/lookup dropped Allow: %q body %s", allow, body)
+	for _, path := range []string{"/api/v1/health", "/api/v1/trust/balances", "/api/v1/matters/lookup"} {
+		req, err := http.NewRequest(http.MethodDelete, x.srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if x.staff.csrf != "" {
+			req.Header.Set("X-CSRF-Token", x.staff.csrf)
+		}
+		res, err := x.staff.http.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("DELETE %s: %d %s", path, res.StatusCode, body)
+		}
+		if allow := res.Header.Get("Allow"); !strings.Contains(allow, "GET") {
+			t.Fatalf("DELETE %s dropped Allow: %q body %s", path, allow, body)
+		}
 	}
 
 	miss := x.admin.do("GET", "/api/v1/no-such-d01-operation", nil)
 	if miss.code != http.StatusNotFound || !strings.Contains(miss.body, `"code":"not_found"`) {
 		t.Fatalf("unmatched API route: %d %s", miss.code, miss.body)
+	}
+}
+
+func TestD01MountedHandler405IsNotUnsupportedOperation(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+
+	api := modulekit.NewAPI("matter-clock")
+	api.Handle("GET", "/api/notes", "listNotes", "List notes", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+	})
+	oa := httptest.NewRecorder()
+	api.Handler().ServeHTTP(oa, httptest.NewRequest(http.MethodGet, "/api/openapi.json", nil))
+	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/openapi.json" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(oa.Body.Bytes())
+			return
+		}
+		api.Handler().ServeHTTP(w, r)
+	}))
+	x.installSample()
+
+	listed := toolNames(t, x.admin)
+	if !listed["matter-clock__listNotes"] {
+		t.Fatal("tools/list lacked matter-clock__listNotes")
+	}
+	call := mcpCall(x.admin, "matter-clock__listNotes", withRevision(x.app, "matter-clock__listNotes", map[string]any{}))
+	if strings.Contains(call.body, "unsupported_operation") {
+		t.Fatalf("mounted handler 405 was classified as unsupported: %s", call.body)
+	}
+	if !strings.Contains(call.body, "Method Not Allowed") && !strings.Contains(call.body, "method_not_allowed") && !strings.Contains(call.body, `"status":405`) && !strings.Contains(call.body, `"http_status":405`) {
+		t.Fatalf("mounted handler 405 was not preserved: %s", call.body)
 	}
 }
 

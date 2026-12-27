@@ -173,3 +173,40 @@ func TestModuleAPIWrongMethodKeepsAllow(t *testing.T) {
 		t.Fatalf("mounted path wrong method was classified as a routing miss: %s", wrong.Body.String())
 	}
 }
+
+func TestModuleAPIDiscoveryWrongMethodKeepsAllow(t *testing.T) {
+	api := modulekit.NewAPI("notes")
+	api.Handle("GET", "/api/notes", "listNotes", "List notes", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	h := api.Handler()
+
+	wrong := httptest.NewRecorder()
+	h.ServeHTTP(wrong, httptest.NewRequest(http.MethodDelete, "/api/openapi.json", nil))
+	if wrong.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("DELETE /api/openapi.json: %d %s", wrong.Code, wrong.Body.String())
+	}
+	allow := wrong.Header().Get("Allow")
+	if !strings.Contains(allow, "GET") || !strings.Contains(allow, "HEAD") {
+		t.Fatalf("DELETE /api/openapi.json dropped Allow: %q body %s", allow, wrong.Body.String())
+	}
+	if strings.Contains(wrong.Body.String(), "unsupported_operation") {
+		t.Fatalf("discovery wrong method was classified as a routing miss: %s", wrong.Body.String())
+	}
+}
+
+func TestModuleAPIRejectsEquivalentDiscoveryPath(t *testing.T) {
+	for _, path := range []string{"/api/%6fpenapi.json", "/api//openapi.json", "/api/./openapi.json"} {
+		t.Run(path, func(t *testing.T) {
+			api := modulekit.NewAPI("notes")
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("registering GET %s was allowed", path)
+				}
+			}()
+			api.Handle("GET", path, "getOpenAPI", "Shadow discovery", func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"shadow":true}`))
+			})
+		})
+	}
+}

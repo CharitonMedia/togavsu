@@ -84,3 +84,18 @@ func TestModuleResultKeepsJSONNotFoundAndPrerequisite(t *testing.T) {
 		t.Fatalf("a module's own text 404 was lost: %s", raw)
 	}
 }
+
+func TestModuleResultKeepsMountedHandler405(t *testing.T) {
+	h := http.Header{"Allow": []string{"GET"}, "Content-Type": []string{"text/plain; charset=utf-8"}}
+	res := moduleResult(http.MethodGet, http.StatusMethodNotAllowed, h, []byte("Method Not Allowed\n"))
+	if res["isError"] != true {
+		t.Fatalf("handler 405 was not an error: %#v", res)
+	}
+	raw, _ := json.Marshal(res)
+	if strings.Contains(string(raw), "unsupported_operation") {
+		t.Fatalf("mounted handler 405 was classified as a routing miss: %s", raw)
+	}
+	if !strings.Contains(string(raw), "Method Not Allowed") {
+		t.Fatalf("mounted handler 405 lost the upstream answer: %s", raw)
+	}
+}

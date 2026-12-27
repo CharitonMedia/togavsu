@@ -103,10 +103,11 @@ func (a *App) routes() {
 }
 
 // domain is the service mux that serves r: the first of trust, billing and practice with
-// a route for it. A path no service routes falls to practice for its 404 or 405.
+// a route for it, including a mounted path requested with the wrong method. A path no
+// service routes falls to practice for its 404 or 405.
 func (a *App) domain(r *http.Request) *http.ServeMux {
 	for _, mux := range a.domains {
-		if _, pattern := mux.Handler(r); pattern != "" {
+		if muxServes(mux, r, false) {
 			return mux
 		}
 	}
@@ -118,7 +119,36 @@ func (a *App) dispatch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.NotFound("operation"))
 		return
 	}
+	// Core routes sit on a.mux beside the "/" catch-all that called dispatch, so a
+	// wrong method never reaches that mux's own 405. Answer 405 and Allow here.
+	if muxServes(a.mux, r, true) {
+		writeMuxMethodNotAllowed(w, a.mux, r, true)
+		return
+	}
 	a.domain(r).ServeHTTP(w, r)
+}
+
+// writeMuxMethodNotAllowed answers 405 with the Allow methods mux has for r's path.
+func writeMuxMethodNotAllowed(w http.ResponseWriter, mux *http.ServeMux, r *http.Request, ignoreCatchAll bool) {
+	allow := allowedMethods(mux, r, ignoreCatchAll)
+	if len(allow) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Allow", strings.Join(allow, ", "))
+	http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+}
+
+func allowedMethods(mux *http.ServeMux, r *http.Request, ignoreCatchAll bool) []string {
+	var allow []string
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
+		probe := r.Clone(r.Context())
+		probe.Method = method
+		if muxPattern(mux, probe, ignoreCatchAll) {
+			allow = append(allow, method)
+		}
+	}
+	return allow
 }
 
 // unmatchedAPI reports an /api/ path that no core, domain or ui mux serves, so
