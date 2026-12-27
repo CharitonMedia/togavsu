@@ -30508,10 +30508,120 @@
       }
     },
     "/api/v1/invoices/{invoice_id}/apply-trust": {
+      "get": {
+        "operationId": "getInvoiceApplyTrust",
+        "summary": "List eligible trust funding sources for an invoice",
+        "description": "Returns the active trust accounts that can fund this invoice, each with trust_account_id, label, matter_id, matter_label, and available_cents. Inactive accounts are omitted. need_choice is true when more than one eligible account is listed.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter invoice_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceApplyTrust"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "collections",
+          "trust-ledger"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "invoices:read"
+          ],
+          "public": false,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getInvoiceApplyTrust",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "time"
+      },
       "post": {
         "operationId": "applyTrustToInvoice",
         "summary": "Apply trust to an invoice",
-        "description": "Posts one trust transfer to operating and a matching payment. The amount is required in the body. An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust handler posts the one ledger row; a time module never posts a second. An amount above the matter's available trust funds returns 409 conflict.",
+        "description": "Posts trust transfers to operating and matching payments. The amount is required in the body. An attorney, staff member, or admin can call it. The invoice update follows the time domain, and the trust handler posts the ledger rows; a time module never posts a second. On a flat-fee invoice with other lines, the amount settles the unpaid fee first and any rest is a second transfer and payment, so applied_cents and payments report the full amount. The named trust_account_id is the only account drawn; the server never substitutes another. Available funds on that account are rechecked at commit. An amount above the named account's available trust funds returns 409 conflict. A repeated Idempotency-Key with the same body returns the original result and sets Idempotent-Replay.",
         "tags": [
           "Billing"
         ],
@@ -30543,7 +30653,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Payment"
+                  "$ref": "#/components/schemas/ApplyTrustResult"
                 }
               }
             }
@@ -114498,7 +114608,7 @@
           "trust_account_id",
           "amount_cents"
         ],
-        "description": "Moves trust money from the named account to operating, posts one ledger entry, and applies the payment to the invoice."
+        "description": "Moves trust money from the named account to operating and applies it to the invoice. A flat-fee invoice with other lines can post a fee transfer and payment plus a second transfer and payment for the rest."
       },
       "WriteOff": {
         "type": "object",
@@ -114612,12 +114722,16 @@
               {
                 "type": "string",
                 "format": "uuid",
-                "description": "Set when destination is trust. Null when destination is operating."
+                "description": "Set when destination is trust, and on an apply-trust internal_transfer that drew from the named trust account. Null on an operating payment that did not draw from trust."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "trust_account_label": {
+            "type": "string",
+            "description": "Human-readable name of trust_account_id, including a deactivated historical account. Empty when the payment did not draw from trust."
           },
           "trust_entry_id": {
             "anyOf": [
@@ -134967,6 +135081,362 @@
           }
         },
         "description": "CustomFieldValuesWrite Patch: every field is optional."
+      },
+      "ApplyTrustResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "User who created the row, or the nil id when the system created it."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "Null only for an approved contact-only processor receipt payment."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Integer cents, zero or greater."
+          },
+          "destination": {
+            "type": "string",
+            "enum": [
+              "operating",
+              "trust"
+            ]
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "check",
+              "card",
+              "ach",
+              "internal_transfer",
+              "other"
+            ]
+          },
+          "reference_number": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "completed",
+              "failed",
+              "reversed"
+            ]
+          },
+          "invoice_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trust_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "Set when destination is trust, and on an apply-trust internal_transfer that drew from the named trust account. Null on an operating payment that did not draw from trust."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trust_account_label": {
+            "type": "string",
+            "description": "Human-readable name of trust_account_id, including a deactivated historical account. Empty when the payment did not draw from trust."
+          },
+          "trust_entry_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fee_type": {
+            "type": "string"
+          },
+          "is_pro_bono": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string",
+            "description": "manual, api, lawpay, or a module id."
+          },
+          "received_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "description": "Calendar date the payment was received, YYYY-MM-DD. Null only when received_on_unknown is true."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "received_on_unknown": {
+            "type": "boolean",
+            "description": "True for an opening invoice import's amount-paid payment when the import gave no paid date."
+          },
+          "refunded_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Sum of pending and completed refunds. Read-only."
+          },
+          "refund_state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "partial",
+              "full"
+            ],
+            "description": "Read-only aggregate. Payment status stays completed."
+          },
+          "replenishment_request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "Optional active replenishment this trust payment satisfies."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "True for the amount-paid-to-date payment an opening invoice import posts: method other, and no money moved."
+          },
+          "included": {
+            "$ref": "#/components/schemas/Included"
+          },
+          "payment_plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payment plan this LawPay charge paid: its down payment, an installment, or a past due installment staff took."
+          },
+          "plan_applications": {
+            "type": "array",
+            "description": "An operating plan payment applied to the plan's invoices, oldest first.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "invoice_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "UUIDv7."
+                },
+                "amount_cents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Integer cents, zero or greater."
+                }
+              },
+              "required": [
+                "invoice_id",
+                "amount_cents"
+              ]
+            }
+          },
+          "unapplied_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "What an operating plan payment had left after paying the plan's invoices. Staff apply it by hand."
+          },
+          "reversed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the payment was reversed. Null when it isn't reversed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reverse_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Why the payment was reversed. Null when it isn't reversed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reversal_entry_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "The trust ledger entry that reversed the payment's trust entry. Null when the payment isn't reversed or had no trust entry."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payments": {
+            "type": "array",
+            "description": "Every payment this apply-trust wrote. A flat-fee invoice with costs writes the fee payment and a second payment for the rest.",
+            "items": {
+              "$ref": "#/components/schemas/Payment"
+            }
+          },
+          "applied_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total cents applied across every payment this call wrote."
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "created_by",
+          "updated_at",
+          "contact_id",
+          "matter_id",
+          "amount_cents",
+          "destination",
+          "method",
+          "status",
+          "source",
+          "received_on",
+          "trust_account_id",
+          "refunded_cents",
+          "refund_state",
+          "payments",
+          "applied_cents"
+        ],
+        "description": "Apply-trust result. Payment fields describe the primary payment, which is the fee payment when a flat fee was settled. payments lists every payment written, and applied_cents is their total."
+      },
+      "InvoiceApplyTrustOption": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trust_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "label": {
+            "type": "string",
+            "description": "Distinct visible label for this eligible account."
+          },
+          "matter_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_label": {
+            "type": "string"
+          },
+          "available_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Funds available on this account for the invoice matter now."
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "client_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "trust_account_id",
+          "label",
+          "matter_id",
+          "matter_label",
+          "available_cents",
+          "client_id"
+        ],
+        "description": "One active trust account that can fund the invoice."
+      },
+      "InvoiceApplyTrust": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "need_choice": {
+            "type": "boolean",
+            "description": "True when more than one eligible account can fund the invoice."
+          },
+          "suggested_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Amount the apply-trust form prefills."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceApplyTrustOption"
+            }
+          }
+        },
+        "required": [
+          "invoice_id",
+          "need_choice",
+          "suggested_cents",
+          "options"
+        ],
+        "description": "Eligible trust funding sources for an invoice. Inactive accounts are omitted."
       },
       "PasuTask": {
         "type": "object",
