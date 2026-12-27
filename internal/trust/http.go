@@ -216,7 +216,11 @@ func listJSON[T any](w http.ResponseWriter, p Page[T]) {
 		c := p.NextCursor
 		pj.NextCursor = &c
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": p.Items, "page": pj})
+	items := p.Items
+	if items == nil {
+		items = []T{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": items, "page": pj})
 }
 
 func limitOf(r *http.Request) (int, error) {
@@ -421,8 +425,16 @@ func (h *Handler) balances(w http.ResponseWriter, r *http.Request, p domain.Prin
 		return
 	}
 	// Balance rows have no id; the cursor is the row's position.
-	start, _ := strconv.Atoi(f.Cursor)
-	if negative(int64(start)) || start > len(rows) {
+	var start int
+	if f.Cursor != "" {
+		n, convErr := strconv.Atoi(f.Cursor)
+		if convErr != nil || negative(int64(n)) {
+			writeErr(w, domain.Invalid("cursor", "cursor is not a cursor from this list"))
+			return
+		}
+		start = n
+	}
+	if start > len(rows) {
 		start = len(rows)
 	}
 	page := Page[BalanceRow]{Limit: limit, Items: rows[start:]}

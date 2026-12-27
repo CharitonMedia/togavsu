@@ -262,6 +262,9 @@ func (h *Handler) Routes() *http.ServeMux {
 		Items []BulkItem `json:"items"`
 	}) (map[string]any, error) {
 		rows, err := h.Svc.PublishBatch(r.Context(), p, in.Items)
+		if rows == nil {
+			rows = []FileView{}
+		}
 		return map[string]any{"data": rows}, err
 	}))
 	m.HandleFunc("POST /api/v1/files/publication-grants", opBody(h, created, func(r *http.Request, p domain.Principal, in GrantRequest) (GrantView, error) {
@@ -395,8 +398,11 @@ func decode(r *http.Request, dst any) error {
 
 func pathID(r *http.Request, name string) domain.ID { return domain.ID(r.PathValue(name)) }
 
-func page(data any, next domain.ID) map[string]any {
-	pg := map[string]any{"next_cursor": nil}
+func page(data any, next domain.ID, limit int) map[string]any {
+	if limit < domain.APIPageSizeMin {
+		limit = domain.APIPageSizeMin
+	}
+	pg := map[string]any{"limit": limit, "next_cursor": nil}
 	if next != "" {
 		pg["next_cursor"] = string(next)
 	}
@@ -469,7 +475,7 @@ func listed[T any](rows []T, err error) (map[string]any, error) {
 	if rows == nil {
 		rows = []T{}
 	}
-	return page(rows, ""), nil
+	return page(rows, "", len(rows)), nil
 }
 
 type none struct{}
@@ -505,7 +511,7 @@ func (h *Handler) list(r *http.Request, p domain.Principal) (map[string]any, err
 	if err := h.label(r.Context(), p, rows); err != nil {
 		return nil, err
 	}
-	return page(rows, next), nil
+	return page(rows, next, limit), nil
 }
 
 // serve streams a verified download. A failed check after the headers are out

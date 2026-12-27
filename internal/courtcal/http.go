@@ -419,7 +419,14 @@ func (h *Handler) queueJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"proposals": page, "next_cursor": next})
+	if page == nil {
+		page = []Proposal{}
+	}
+	var cursor any
+	if next != "" {
+		cursor = next
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"proposals": page, "next_cursor": cursor})
 }
 
 func pageProposals(r *http.Request, limits func(context.Context) (int, int, error), rows []Proposal) ([]Proposal, string, error) {

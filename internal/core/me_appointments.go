@@ -29,7 +29,7 @@ func (a *App) getMeAppointmentsJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"data": data,
-		"page": map[string]any{"next_cursor": nil},
+		"page": page(len(data)),
 	})
 }
 

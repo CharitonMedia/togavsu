@@ -263,7 +263,11 @@ func writeDirectoryPage[T any](a *App, w http.ResponseWriter, r *http.Request, r
 	}
 	from = min(from, len(rows))
 	to := min(from+limit, len(rows))
-	writeJSON(w, http.StatusOK, map[string]any{"data": rows[from:to], "page": directoryPageInfo(limit, to, to < len(rows))})
+	data := rows[from:to]
+	if data == nil {
+		data = []T{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": directoryPageInfo(limit, to, to < len(rows))})
 }
 
 func (a *App) directoryPageArgs(ctx context.Context, r *http.Request) (from, limit int, err error) {

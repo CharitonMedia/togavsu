@@ -336,7 +336,11 @@ func page[T any](s *Service, r *http.Request, rows []T) ([]T, map[string]any, er
 	if end < len(rows) {
 		next = base64.RawURLEncoding.EncodeToString([]byte("o:" + strconv.Itoa(end)))
 	}
-	return rows[off:end], map[string]any{"limit": limit, "next_cursor": next}, nil
+	items := rows[off:end]
+	if items == nil {
+		items = []T{}
+	}
+	return items, map[string]any{"limit": limit, "next_cursor": next}, nil
 }
 
 // pageBounds reads a list request's offset (from its cursor) and page size.

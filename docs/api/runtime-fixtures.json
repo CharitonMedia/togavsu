@@ -8,7 +8,7 @@
       "id": "reg-createModuleMarker-empty-token",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7398,
+      "line": 7399,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createModuleMarker",
       "requirement": {
@@ -53,12 +53,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "policy_probe",
       "label": "Lower-level policy probe. The request omits the published body and is not a complete endpoint call.",
-      "source_line": 7398,
+      "source_line": 7399,
       "source_range": [
-        7398,
-        7398
+        7399,
+        7399
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -66,7 +66,7 @@
       "id": "reg-createModuleMarker-empty-token-endpoint",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7398,
+      "line": 7399,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createModuleMarker",
       "requirement": {
@@ -115,12 +115,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
       "label": "Schema-valid endpoint request. The expected scope_denied is the same denial the policy probe already asserts.",
-      "source_line": 7398,
+      "source_line": 7399,
       "source_range": [
-        7398,
-        7398
+        7399,
+        7399
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -128,7 +128,7 @@
       "id": "reg-createModuleMarker-empty-current",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7399,
+      "line": 7400,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createModuleMarker",
       "requirement": {
@@ -176,12 +176,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "policy_probe",
       "label": "Lower-level policy probe. The request omits the published body and is not a complete endpoint call.",
-      "source_line": 7399,
+      "source_line": 7400,
       "source_range": [
-        7399,
-        7399
+        7400,
+        7400
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -189,7 +189,7 @@
       "id": "reg-createModuleMarker-empty-current-endpoint",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7399,
+      "line": 7400,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createModuleMarker",
       "requirement": {
@@ -241,12 +241,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
       "label": "Schema-valid endpoint request. The expected scope_denied is the same denial the policy probe already asserts.",
-      "source_line": 7399,
+      "source_line": 7400,
       "source_range": [
-        7399,
-        7399
+        7400,
+        7400
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -254,7 +254,7 @@
       "id": "reg-updateModuleMarker-empty-token",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7398,
+      "line": 7399,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "updateModuleMarker",
       "requirement": {
@@ -300,12 +300,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "policy_probe",
       "label": "Lower-level policy probe. The request omits the published body and is not a complete endpoint call.",
-      "source_line": 7398,
+      "source_line": 7399,
       "source_range": [
-        7398,
-        7398
+        7399,
+        7399
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -313,7 +313,7 @@
       "id": "reg-updateModuleMarker-empty-token-endpoint",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7398,
+      "line": 7399,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "updateModuleMarker",
       "requirement": {
@@ -362,12 +362,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
       "label": "Schema-valid endpoint request. The expected scope_denied is the same denial the policy probe already asserts.",
-      "source_line": 7398,
+      "source_line": 7399,
       "source_range": [
-        7398,
-        7398
+        7399,
+        7399
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -375,7 +375,7 @@
       "id": "reg-updateModuleMarker-empty-current",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7399,
+      "line": 7400,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "updateModuleMarker",
       "requirement": {
@@ -424,12 +424,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "policy_probe",
       "label": "Lower-level policy probe. The request omits the published body and is not a complete endpoint call.",
-      "source_line": 7399,
+      "source_line": 7400,
       "source_range": [
-        7399,
-        7399
+        7400,
+        7400
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -437,7 +437,7 @@
       "id": "reg-updateModuleMarker-empty-current-endpoint",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7399,
+      "line": 7400,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "updateModuleMarker",
       "requirement": {
@@ -489,12 +489,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
       "label": "Schema-valid endpoint request. The expected scope_denied is the same denial the policy probe already asserts.",
-      "source_line": 7399,
+      "source_line": 7400,
       "source_range": [
-        7399,
-        7399
+        7400,
+        7400
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -502,7 +502,7 @@
       "id": "reg-revokeModuleMarker-empty-token",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7398,
+      "line": 7399,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "revokeModuleMarker",
       "requirement": {
@@ -547,12 +547,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7398,
+      "source_line": 7399,
       "source_range": [
-        7398,
-        7398
+        7399,
+        7399
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -560,7 +560,7 @@
       "id": "reg-revokeModuleMarker-empty-current",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7399,
+      "line": 7400,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "revokeModuleMarker",
       "requirement": {
@@ -608,12 +608,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7399,
+      "source_line": 7400,
       "source_range": [
-        7399,
-        7399
+        7400,
+        7400
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -621,7 +621,7 @@
       "id": "reg-createModuleHelpPage-empty-token",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7398,
+      "line": 7399,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createModuleHelpPage",
       "requirement": {
@@ -666,12 +666,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "policy_probe",
       "label": "Lower-level policy probe. The request omits the published body and is not a complete endpoint call.",
-      "source_line": 7398,
+      "source_line": 7399,
       "source_range": [
-        7398,
-        7398
+        7399,
+        7399
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -679,7 +679,7 @@
       "id": "reg-createModuleHelpPage-empty-token-endpoint",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7398,
+      "line": 7399,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createModuleHelpPage",
       "requirement": {
@@ -729,12 +729,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
       "label": "Schema-valid endpoint request. The expected scope_denied is the same denial the policy probe already asserts.",
-      "source_line": 7398,
+      "source_line": 7399,
       "source_range": [
-        7398,
-        7398
+        7399,
+        7399
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -742,7 +742,7 @@
       "id": "reg-createModuleHelpPage-empty-current",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7399,
+      "line": 7400,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createModuleHelpPage",
       "requirement": {
@@ -790,12 +790,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "policy_probe",
       "label": "Lower-level policy probe. The request omits the published body and is not a complete endpoint call.",
-      "source_line": 7399,
+      "source_line": 7400,
       "source_range": [
-        7399,
-        7399
+        7400,
+        7400
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -803,7 +803,7 @@
       "id": "reg-createModuleHelpPage-empty-current-endpoint",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7399,
+      "line": 7400,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createModuleHelpPage",
       "requirement": {
@@ -856,12 +856,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
       "label": "Schema-valid endpoint request. The expected scope_denied is the same denial the policy probe already asserts.",
-      "source_line": 7399,
+      "source_line": 7400,
       "source_range": [
-        7399,
-        7399
+        7400,
+        7400
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -869,7 +869,7 @@
       "id": "reg-replaceModuleHelpPages-empty-token",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7398,
+      "line": 7399,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "replaceModuleHelpPages",
       "requirement": {
@@ -914,12 +914,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "policy_probe",
       "label": "Lower-level policy probe. The request omits the published body and is not a complete endpoint call.",
-      "source_line": 7398,
+      "source_line": 7399,
       "source_range": [
-        7398,
-        7398
+        7399,
+        7399
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -927,7 +927,7 @@
       "id": "reg-replaceModuleHelpPages-empty-token-endpoint",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7398,
+      "line": 7399,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "replaceModuleHelpPages",
       "requirement": {
@@ -981,12 +981,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
       "label": "Schema-valid endpoint request. The expected scope_denied is the same denial the policy probe already asserts.",
-      "source_line": 7398,
+      "source_line": 7399,
       "source_range": [
-        7398,
-        7398
+        7399,
+        7399
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -994,7 +994,7 @@
       "id": "reg-replaceModuleHelpPages-empty-current",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7399,
+      "line": 7400,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "replaceModuleHelpPages",
       "requirement": {
@@ -1042,12 +1042,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "policy_probe",
       "label": "Lower-level policy probe. The request omits the published body and is not a complete endpoint call.",
-      "source_line": 7399,
+      "source_line": 7400,
       "source_range": [
-        7399,
-        7399
+        7400,
+        7400
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1055,7 +1055,7 @@
       "id": "reg-replaceModuleHelpPages-empty-current-endpoint",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7399,
+      "line": 7400,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "replaceModuleHelpPages",
       "requirement": {
@@ -1112,12 +1112,12 @@
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
       "label": "Schema-valid endpoint request. The expected scope_denied is the same denial the policy probe already asserts.",
-      "source_line": 7399,
+      "source_line": 7400,
       "source_range": [
-        7399,
-        7399
+        7400,
+        7400
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1125,7 +1125,7 @@
       "id": "reg-deleteModuleHelpPage-empty-token",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7398,
+      "line": 7399,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "deleteModuleHelpPage",
       "requirement": {
@@ -1170,12 +1170,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7398,
+      "source_line": 7399,
       "source_range": [
-        7398,
-        7398
+        7399,
+        7399
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1183,7 +1183,7 @@
       "id": "reg-deleteModuleHelpPage-empty-current",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7399,
+      "line": 7400,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "deleteModuleHelpPage",
       "requirement": {
@@ -1231,12 +1231,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7399,
+      "source_line": 7400,
       "source_range": [
-        7399,
-        7399
+        7400,
+        7400
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1244,7 +1244,7 @@
       "id": "reg-createModuleHelpPage-current-match",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7415,
+      "line": 7416,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createModuleHelpPage",
       "requirement": {
@@ -1295,12 +1295,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7415,
+      "source_line": 7416,
       "source_range": [
-        7415,
-        7415
+        7416,
+        7416
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1308,7 +1308,7 @@
       "id": "reg-issueFilePublicationGrant-effective",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7421,
+      "line": 7422,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "issueFilePublicationGrant",
       "requirement": {
@@ -1356,12 +1356,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7421,
+      "source_line": 7422,
       "source_range": [
-        7421,
-        7421
+        7422,
+        7422
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1369,7 +1369,7 @@
       "id": "reg-issueFilePublicationGrant-empty-approval",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7422,
+      "line": 7423,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "issueFilePublicationGrant",
       "requirement": {
@@ -1418,12 +1418,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7422,
+      "source_line": 7423,
       "source_range": [
-        7422,
-        7422
+        7423,
+        7423
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1431,7 +1431,7 @@
       "id": "reg-issueFilePublicationGrant-empty-token",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7423,
+      "line": 7424,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "issueFilePublicationGrant",
       "requirement": {
@@ -1480,12 +1480,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7423,
+      "source_line": 7424,
       "source_range": [
-        7423,
-        7423
+        7424,
+        7424
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1493,7 +1493,7 @@
       "id": "reg-issueFilePublicationGrant-empty-current",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7424,
+      "line": 7425,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "issueFilePublicationGrant",
       "requirement": {
@@ -1545,12 +1545,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7424,
+      "source_line": 7425,
       "source_range": [
-        7424,
-        7424
+        7425,
+        7425
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1558,7 +1558,7 @@
       "id": "reg-listCalendarEvent-routed",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7435,
+      "line": 7436,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "listCalendarEvent",
       "requirement": {
@@ -1599,12 +1599,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7435,
+      "source_line": 7436,
       "source_range": [
-        7435,
-        7435
+        7436,
+        7436
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1612,7 +1612,7 @@
       "id": "reg-getCalendarEvent-routed",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7436,
+      "line": 7437,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "getCalendarEvent",
       "requirement": {
@@ -1657,12 +1657,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7436,
+      "source_line": 7437,
       "source_range": [
-        7436,
-        7436
+        7437,
+        7437
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1670,7 +1670,7 @@
       "id": "reg-listCalendarEvent-core-history",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7437,
+      "line": 7438,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "listCalendarEvent",
       "requirement": {
@@ -1712,12 +1712,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7437,
+      "source_line": 7438,
       "source_range": [
-        7437,
-        7437
+        7438,
+        7438
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1725,7 +1725,7 @@
       "id": "reg-listCalendarEvent-unavailable",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7438,
+      "line": 7439,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "listCalendarEvent",
       "requirement": {
@@ -1765,12 +1765,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7438,
+      "source_line": 7439,
       "source_range": [
-        7438,
-        7438
+        7439,
+        7439
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1778,7 +1778,7 @@
       "id": "reg-listCalendarEvent-core",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7439,
+      "line": 7440,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "listCalendarEvent",
       "requirement": {
@@ -1812,12 +1812,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7439,
+      "source_line": 7440,
       "source_range": [
-        7439,
-        7439
+        7440,
+        7440
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1825,7 +1825,7 @@
       "id": "reg-createCalendarEvent-routed",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7440,
+      "line": 7441,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createCalendarEvent",
       "requirement": {
@@ -1873,12 +1873,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7440,
+      "source_line": 7441,
       "source_range": [
-        7440,
-        7440
+        7441,
+        7441
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1886,7 +1886,7 @@
       "id": "reg-createCalendarEvent-history-does-not-keep-write",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7441,
+      "line": 7442,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createCalendarEvent",
       "requirement": {
@@ -1935,12 +1935,12 @@
       },
       "runtime_status": "runtime_pending",
       "fixture_kind": "endpoint",
-      "source_line": 7441,
+      "source_line": 7442,
       "source_range": [
-        7441,
-        7441
+        7442,
+        7442
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "executed": false
     },
@@ -1948,7 +1948,7 @@
       "id": "reg-downloadFileVersion-minimal-scopes",
       "inventory_id": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "source": "api/tests/test_contract.py",
-      "line": 756,
+      "line": 757,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "downloadFileVersion",
       "requirement": {
@@ -1991,12 +1991,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "allowed_scan = scan()",
-      "source_line": 756,
+      "source_line": 757,
       "source_range": [
-        756,
-        756
+        757,
+        757
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2014,7 +2014,7 @@
       "id": "reg-downloadFileVersion-empty-token",
       "inventory_id": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "source": "api/tests/test_contract.py",
-      "line": 773,
+      "line": 774,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "downloadFileVersion",
       "requirement": {
@@ -2055,12 +2055,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "scan(token_scopes=[], approved_scopes=[\"files:read\"])",
-      "source_line": 773,
+      "source_line": 774,
       "source_range": [
-        773,
-        773
+        774,
+        774
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2078,7 +2078,7 @@
       "id": "reg-downloadFileVersion-omitted-scopes",
       "inventory_id": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "source": "api/tests/test_contract.py",
-      "line": 775,
+      "line": 776,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "downloadFileVersion",
       "requirement": {
@@ -2115,12 +2115,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "scan(token_scopes=None, approved_scopes=None)",
-      "source_line": 775,
+      "source_line": 776,
       "source_range": [
-        775,
-        775
+        776,
+        776
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2138,7 +2138,7 @@
       "id": "reg-downloadFileVersion-empty-current",
       "inventory_id": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "source": "api/tests/test_contract.py",
-      "line": 777,
+      "line": 778,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "downloadFileVersion",
       "requirement": {
@@ -2182,12 +2182,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "scan(current_approved_scopes=[])",
-      "source_line": 777,
+      "source_line": 778,
       "source_range": [
-        777,
-        777
+        778,
+        778
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2205,7 +2205,7 @@
       "id": "reg-downloadFileVersion-revoked-current",
       "inventory_id": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "source": "api/tests/test_contract.py",
-      "line": 779,
+      "line": 780,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "downloadFileVersion",
       "requirement": {
@@ -2251,12 +2251,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "scan(current_approved_scopes=[\"files:write\"])",
-      "source_line": 779,
+      "source_line": 780,
       "source_range": [
-        779,
-        779
+        780,
+        780
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2274,7 +2274,7 @@
       "id": "reg-createPayment-minimal-scopes",
       "inventory_id": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "source": "api/tests/test_contract.py",
-      "line": 844,
+      "line": 845,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createPayment",
       "requirement": {
@@ -2318,12 +2318,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "operating_callback = callback(operating_grant)",
-      "source_line": 844,
+      "source_line": 845,
       "source_range": [
-        844,
-        844
+        845,
+        845
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2341,7 +2341,7 @@
       "id": "reg-createPayment-empty-token",
       "inventory_id": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "source": "api/tests/test_contract.py",
-      "line": 861,
+      "line": 862,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createPayment",
       "requirement": {
@@ -2383,12 +2383,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "callback(operating_grant, token_scopes=[], approved_scopes=[\"payments:write\"])",
-      "source_line": 861,
+      "source_line": 862,
       "source_range": [
-        861,
-        861
+        862,
+        862
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2406,7 +2406,7 @@
       "id": "reg-createPayment-omitted-scopes",
       "inventory_id": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "source": "api/tests/test_contract.py",
-      "line": 863,
+      "line": 864,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createPayment",
       "requirement": {
@@ -2444,12 +2444,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "callback(operating_grant, token_scopes=None, approved_scopes=None)",
-      "source_line": 863,
+      "source_line": 864,
       "source_range": [
-        863,
-        863
+        864,
+        864
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2467,7 +2467,7 @@
       "id": "reg-createPayment-empty-current",
       "inventory_id": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "source": "api/tests/test_contract.py",
-      "line": 865,
+      "line": 866,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createPayment",
       "requirement": {
@@ -2512,12 +2512,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "callback(operating_grant, current_approved_scopes=[])",
-      "source_line": 865,
+      "source_line": 866,
       "source_range": [
-        865,
-        865
+        866,
+        866
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2535,7 +2535,7 @@
       "id": "reg-createPayment-revoked-current",
       "inventory_id": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "source": "api/tests/test_contract.py",
-      "line": 867,
+      "line": 868,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "createPayment",
       "requirement": {
@@ -2582,12 +2582,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "callback(operating_grant, current_approved_scopes=[\"trust:write\"])",
-      "source_line": 867,
+      "source_line": 868,
       "source_range": [
-        867,
-        867
+        868,
+        868
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2605,7 +2605,7 @@
       "id": "reg-getFileUpload-omitted-scopes",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7332,
+      "line": 7333,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "getFileUpload",
       "requirement": {
@@ -2642,12 +2642,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "module resume omitted scopes",
-      "source_line": 7332,
+      "source_line": 7333,
       "source_range": [
-        7332,
-        7332
+        7333,
+        7333
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2665,7 +2665,7 @@
       "id": "reg-getFileUpload-minimal-scopes",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7333,
+      "line": 7334,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "getFileUpload",
       "requirement": {
@@ -2708,12 +2708,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "module resume minimal scopes",
-      "source_line": 7333,
+      "source_line": 7334,
       "source_range": [
-        7333,
-        7333
+        7334,
+        7334
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2731,7 +2731,7 @@
       "id": "reg-getFileUpload-empty-token",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7334,
+      "line": 7335,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "getFileUpload",
       "requirement": {
@@ -2772,12 +2772,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "module resume empty token",
-      "source_line": 7334,
+      "source_line": 7335,
       "source_range": [
-        7334,
-        7334
+        7335,
+        7335
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,
@@ -2795,7 +2795,7 @@
       "id": "reg-getFileUpload-empty-current",
       "inventory_id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7335,
+      "line": 7336,
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "operation": "getFileUpload",
       "requirement": {
@@ -2839,12 +2839,12 @@
       "fixture_kind": "incomplete_source_excerpt",
       "label": "Incomplete source excerpt. It does not carry the grant, registration, subscription, or resource state the recorded dispatcher result needs. The original test remains the regression.",
       "source_anchor": "module resume empty current approval",
-      "source_line": 7335,
+      "source_line": 7336,
       "source_range": [
-        7335,
-        7335
+        7336,
+        7336
       ],
-      "public_assertion_line": 7518,
+      "public_assertion_line": 7519,
       "complete": false,
       "reproducible": false,
       "executed": false,

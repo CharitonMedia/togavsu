@@ -50,6 +50,7 @@ const (
 	ActivityWindowDays          = 30
 	ActivityPageSize            = 100
 	NotesPageSize               = 25
+	NotesPageSizeMax            = 200
 	APIMaxPageSize              = 200
 	APIPageSizeDefault          = 50
 	APIPageSizeMin              = 1

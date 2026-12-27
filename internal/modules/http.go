@@ -166,7 +166,14 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeList[T any](w http.ResponseWriter, rows []T, err error) {
-	writeResult(w, http.StatusOK, map[string]any{"data": rows, "page": map[string]any{"limit": len(rows) + 1, "next_cursor": nil}}, err)
+	if rows == nil {
+		rows = []T{}
+	}
+	limit := len(rows)
+	if limit < domain.APIPageSizeMin {
+		limit = domain.APIPageSizeMin
+	}
+	writeResult(w, http.StatusOK, map[string]any{"data": rows, "page": map[string]any{"limit": limit, "next_cursor": nil}}, err)
 }
 
 func writeResult(w http.ResponseWriter, status int, value any, err error) {
@@ -782,6 +789,9 @@ func (h *Handler) deliveries(w http.ResponseWriter, r *http.Request, c Caller) {
 	page := map[string]any{"limit": q.Limit, "next_cursor": nil}
 	if next != "" {
 		page["next_cursor"] = next
+	}
+	if d == nil {
+		d = []Delivery{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": d, "page": page})
 }

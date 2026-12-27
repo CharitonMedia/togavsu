@@ -561,6 +561,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, name string, item
 		writeErr(w, err)
 		return
 	}
+	if items == nil {
+		items = []any{}
+	}
 	if r.URL.Query().Get("format") == "csv" {
 		writeCSV(w, name, items)
 		return
@@ -570,7 +573,11 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, name string, item
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": items[from:to], "page": map[string]any{"limit": limit, "next_cursor": next}})
+	pageItems := items[from:to]
+	if pageItems == nil {
+		pageItems = []any{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": pageItems, "page": map[string]any{"limit": limit, "next_cursor": next}})
 }
 
 func writeCSV(w http.ResponseWriter, name string, items []any) {

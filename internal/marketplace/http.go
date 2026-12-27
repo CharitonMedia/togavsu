@@ -144,11 +144,18 @@ func page[T any](h *Handler, r *http.Request, rows []T) ([]T, map[string]any, er
 		}
 	}
 	end := min(off+limit, len(rows))
-	next := ""
+	var next any
 	if end < len(rows) {
 		next = base64.RawURLEncoding.EncodeToString([]byte("o:" + strconv.Itoa(end)))
 	}
-	return rows[off:end], map[string]any{"next_cursor": next}, nil
+	pageRows := rows[off:end]
+	if pageRows == nil {
+		pageRows = []T{}
+	}
+	if limit < domain.APIPageSizeMin {
+		limit = domain.APIPageSizeMin
+	}
+	return pageRows, map[string]any{"limit": limit, "next_cursor": next}, nil
 }
 
 func listingJSON(l Listing) map[string]any {

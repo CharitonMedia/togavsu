@@ -74,6 +74,10 @@ Clients reach shared items on their own matters and get `not_found` for the user
 
 Reading an invoice as a client (`listInvoice`, `getInvoice`, `historyInvoice`, `getInvoicePdf`) needs the invoice's matter in the client's trusted matter list. An omitted, empty, foreign, or malformed list returns `not_found`, even when the request says the invoice is shared. Client invoices in JSON, CSV, and MCP carry only the `InvoiceClient` fields; dispute notes, adjustment reasons, write-offs, and internal notes are left out.
 
+### Trust ledger rows
+
+A deposit, withdrawal, transfer, or refund row carries `entry_type` and `direction`. A reversal row carries `entry_type` `reversal`, `reverses_entry_id` of the original entry, and `direction` of the reversing movement. The JSON has no `is_reversal` or `reversed` flag. Clients read the reversal from `entry_type` and `reverses_entry_id`.
+
 ### Trust flags
 
 A trust flag carries a `scope` of `matter`, `client`, or `account`. A client-wide or account-wide flag doesn't need `matter_id`. An unknown scope is `not_found`.
@@ -118,13 +122,15 @@ A publish with an expired grant, or to another matter, is refused before any fil
 
 ## Errors
 
-Failures are `application/problem+json` with `code`, `message`, and, when one field is at fault, `field`. A 500 from a billing or calendar route comes back as `application/json` with the same fields.
+Failures are `application/problem+json` with `code`, `message`, and, when one field is at fault, `field`. A 500 from a billing or calendar route comes back as `application/json` with the same fields. A practice 500 uses `application/problem+json` with `code` `internal`.
 
 ```json
 { "code": "validation", "message": "send a session or a bearer token", "field": "authorization", "status": 400 }
 ```
 
 Routes in the core package itself, such as sign-in, users, tokens, settings, backups, setup, events, and `/mcp`, also repeat the HTTP status as `status`. Billing, trust, files, calendar, practice, help, editor, and module routes don't. Doc Tender routes (`/api/v1/doc-tender/...` and the `doc-tender-*` file routes) wrap the body as `{"error": {"code": ..., "message": ...}}` with `Content-Type: application/json`.
+
+A module kit route miss is JSON `code` `unsupported_operation`. A mounted module path requested with the wrong method stays HTTP 405 with an `Allow` header. Those two module-kit outcomes are in [the module MCP route contract](mcp-module-routes.md).
 
 Over `/mcp`, a failed call comes back as an HTTP 200 tool result with `isError: true` and the route's body in `structuredContent`. A body without `status` carries no status there. The OpenAPI document says a tool error sets the JSON-RPC error data to the problem; the running core returns a tool result instead.
 
@@ -170,7 +176,11 @@ Lists take `cursor` and `limit` and return:
 { "data": [], "page": { "limit": 50, "next_cursor": null } }
 ```
 
-A null `next_cursor` means the last page. With no `limit`, a list returns `api.page_size` rows (50 by default). The cap is `api.max_page_size` (200 by default). Trust, billing, calendar, practice, directory, file, Doc Tender, and module lists refuse a larger `limit` with `validation`. Help lists cut it down to the cap and answer. The OpenAPI document and MCP tools publish 10000 as the maximum, the highest value an admin can give `api.max_page_size`. The Activities Feed defaults to `activity.page_size` (100 by default, settable up to 500). Notes default to `notes.page_size` (25 by default, settable up to 200). A settings change applies on the next request.
+A null `next_cursor` means the last page. An empty list is `"data": []`, never `null`. With no `limit`, a list returns `api.page_size` rows (50 by default). The cap is `api.max_page_size` (200 by default). Trust, billing, calendar, practice, directory, file, Doc Tender, marketplace, and module lists refuse a larger `limit` with `validation`. Help lists cut it down to the cap and answer. The OpenAPI document and MCP tools publish 10000 as the maximum, the highest value an admin can give `api.max_page_size`. The Activities Feed defaults to `activity.page_size` (100 by default, settable up to 500). Notes default to `notes.page_size` (25 by default, settable up to 200) and refuse a `limit` above 200. A settings change applies on the next request.
+
+Users, settings, tokens, sessions, contacts, practice areas, file history and versions, editor lists, module banners, backups, and the client appointment and trust-ledger reads still return the whole collection in one page. Those pages keep `page.limit` at least 1 and `page.next_cursor` null so the published `Page` object stays valid. They do not start cursor paging.
+
+Court-date proposals keep the collection under `proposals` and put `next_cursor` beside it. Pasu project, conversation, and model lists keep their named collections (`projects`, `conversations`, `models`) and the same `page` object. An unknown notes cursor starts the list over, which is the notes list's existing behavior.
 
 Reports and lists that take `format=csv` return `text/csv` with every matching row. There's no row cap.
 

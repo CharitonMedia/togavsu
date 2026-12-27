@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unittest
+from pathlib import Path
 
 from openapi_spec_validator import validate
 
@@ -9809,6 +9810,29 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(file_download_decision(download, {**direct, "stored_version": version(), "quarantined": False}), "quarantine_confirmation_required")
         self.assertEqual(file_download_decision(download, {**direct, "stored_version": version(), "confirm": True}), "audited")
         self.assertEqual(file_download_decision(download, {**direct, "stored_version": version(quarantined=None), "confirm": True}), "not_found")
+
+    def test_f08_page_and_trust_and_problem_contracts(self):
+        page = self.spec["components"]["schemas"]["Page"]
+        self.assertEqual(page["required"], ["limit", "next_cursor"])
+        self.assertEqual(page["properties"]["limit"]["minimum"], 1)
+        self.assertIn({"type": "null"}, page["properties"]["next_cursor"]["anyOf"])
+        listed = _operation(self.spec, "listMatter")
+        self.assertEqual(listed["responses"]["200"]["content"]["application/json"]["schema"]["properties"]["page"]["$ref"], "#/components/schemas/Page")
+        reversal = self.spec["components"]["schemas"]["TrustEntry"]["oneOf"][2]
+        self.assertEqual(reversal["properties"]["entry_type"]["const"], "reversal")
+        self.assertIn("reverses_entry_id", reversal["required"])
+        self.assertIn("direction", reversal["required"])
+        self.assertNotIn("is_reversal", reversal["properties"])
+        self.assertNotIn("reversed", reversal["properties"])
+        problem = self.spec["components"]["schemas"]["Problem"]
+        self.assertIn("running core sends code and message", problem["description"])
+        conventions = (Path(__file__).resolve().parents[2] / "docs" / "api" / "conventions.md").read_text(encoding="utf-8")
+        self.assertIn('"next_cursor": null', conventions)
+        self.assertIn("Help lists cut it down to the cap", conventions)
+        self.assertIn('An empty list is `"data": []`, never `null`.', conventions)
+        self.assertIn("They do not start cursor paging.", conventions)
+        self.assertIn("The JSON has no `is_reversal` or `reversed` flag.", conventions)
+        self.assertIn("unsupported_operation", conventions)
 
 
 def _operation(spec: dict, operation_id: str) -> dict:
