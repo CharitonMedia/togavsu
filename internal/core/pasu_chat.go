@@ -20,6 +20,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // Pasu native chat (PASU-06). Conversations are private by default; an owner
@@ -44,6 +45,7 @@ func (a *App) pasuChatRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/shares", a.pasuChatShare)
 	m.HandleFunc("DELETE /api/v1/pasu/chat/shares/{share_id}", a.pasuChatShareRevoke)
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/filing", a.pasuChatFiling)
+	m.HandleFunc("GET /api/v1/pasu/chat/conversations/{conversation_id}/task-candidates", a.pasuChatTaskCandidates)
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/task-links", a.pasuChatTaskLink)
 	m.HandleFunc("POST /api/v1/pasu/chat/messages/{message_id}/cancel", a.pasuChatCancel)
 	m.HandleFunc("POST /api/v1/pasu/chat/messages/{message_id}/retry", a.pasuChatRetry)
@@ -906,6 +908,17 @@ func pasuChatDestinationID(actual *domain.ID, requested domain.ID) bool {
 	return *actual == requested
 }
 
+func (a *App) pasuChatRequireOpenMatter(ctx context.Context, p domain.Principal, matterID domain.ID) error {
+	view, err := a.Practice.GetMatter(ctx, p, matterID)
+	if err != nil {
+		return domain.NotFound("matter")
+	}
+	if view.Matter.Archived || view.Matter.Status != practice.StatusOpen {
+		return domain.Invalid("matter_id", "this matter is closed or archived and cannot receive a transcript filing")
+	}
+	return nil
+}
+
 func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 	p, err := a.principal(r)
 	if err != nil {
@@ -925,13 +938,24 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 		MatterID    json.RawMessage `json:"matter_id"`
 		FolderID    domain.ID       `json:"folder_id"`
 	}
-	if _, err := decodePasu(r, &in, "matter_id"); err != nil {
+	fields, err := decodePasu(r, &in, "matter_id")
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	if in.Destination != "matter" && in.Destination != "office" {
 		writeErr(w, domain.Invalid("destination", "choose matter or office"))
 		return
+	}
+	if in.Destination == "office" {
+		if _, ok := fields["matter_id"]; ok {
+			writeErr(w, domain.Invalid("matter_id", "an office filing takes no matter"))
+			return
+		}
+		if _, ok := fields["folder_id"]; ok {
+			writeErr(w, domain.Invalid("folder_id", "an office filing has no matter folder"))
+			return
+		}
 	}
 	var matterID domain.ID
 	if len(in.MatterID) > 0 && !bytesEqual(in.MatterID, []byte("null")) {
@@ -942,6 +966,10 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 	}
 	if (in.Destination == "matter") != (matterID != "") {
 		writeErr(w, domain.Invalid("matter_id", "a matter filing needs a matter; an office filing takes none"))
+		return
+	}
+	if in.Destination == "matter" && in.FolderID == "" {
+		writeErr(w, domain.Invalid("folder_id", "choose a matter folder before filing"))
 		return
 	}
 	if in.FolderID != "" {
@@ -959,6 +987,10 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 		gate := access.Gate{Policy: a.Practice.Policy}
 		if err := gate.VisibleMatter(r.Context(), p, matterID); err != nil {
 			writeErr(w, domain.NotFound("matter"))
+			return
+		}
+		if err := a.pasuChatRequireOpenMatter(r.Context(), p, matterID); err != nil {
+			writeErr(w, err)
 			return
 		}
 	}
@@ -986,6 +1018,11 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 		}
 		if matterID != "" && rec.MatterID != string(matterID) {
 			return domain.Invalid("matter_id", "choose a folder in the conversation's matter")
+		}
+		if matterID != "" {
+			if err := a.pasuChatRequireOpenMatter(ctx, p, matterID); err != nil {
+				return err
+			}
 		}
 		transcript := pasuChatTranscript(rec, a.pasuChatVisibleMessages(ctx, p, rec.Messages))
 		result, err = a.pasuChatSaveFiling(r.WithContext(ctx), p, rec, in.Destination, matterID, in.FolderID, transcript, pasuChatSHA256(transcript))
@@ -1131,6 +1168,92 @@ func pasuChatRoleLabel(role string) string {
 		return "User"
 	}
 	return "Assistant"
+}
+
+type pasuChatTaskCandidate struct {
+	ID         domain.ID `json:"id"`
+	Title      string    `json:"title"`
+	OwnerID    domain.ID `json:"owner_id,omitempty"`
+	OwnerName  string    `json:"owner_name"`
+	MatterID   string    `json:"matter_id,omitempty"`
+	MatterName string    `json:"matter_name"`
+}
+
+func (a *App) pasuChatTaskCandidates(w http.ResponseWriter, r *http.Request) {
+	p, err := a.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := a.pasuChatGuard(r.Context(), p, false); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_tasks:read") {
+		writeErr(w, domain.Forbidden("missing Pasu operation scope: pasu_tasks:read"))
+		return
+	}
+	if err := pasu.Require(r.Context(), a.Settings, pasu.KanbanInbox); err != nil {
+		writeErr(w, err)
+		return
+	}
+	rec, kind, err := a.pasuChatLoadRecord(r.Context(), p, pasuID(r, "conversation_id"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if kind != pasuChatOwner {
+		writeErr(w, domain.Forbidden("only the conversation owner can search board cards"))
+		return
+	}
+	if a.PasuTasks == nil {
+		writeErr(w, domain.NotFound("task"))
+		return
+	}
+	limit, err := a.pasuLimit(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	tasks, next, err := a.PasuTasks.SearchCards(r.Context(), p, r.URL.Query().Get("q"), limit, domain.ID(r.URL.Query().Get("cursor")))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	names := map[domain.ID]string{}
+	if staff, staffErr := a.matterStaff(r.Context()); staffErr == nil {
+		for _, member := range staff {
+			names[member.ID] = member.Name
+		}
+	}
+	cards := make([]pasuChatTaskCandidate, 0, len(tasks))
+	for _, task := range tasks {
+		card := pasuChatTaskCandidate{ID: task.ID, Title: task.Title, OwnerName: "Unassigned", MatterName: "General office"}
+		owner := task.CreatedBy
+		if task.AssigneeID != nil {
+			owner = *task.AssigneeID
+		}
+		card.OwnerID = owner
+		if name := names[owner]; name != "" {
+			card.OwnerName = name
+		} else if task.AssigneeID != nil {
+			card.OwnerName = "Firm staff"
+		}
+		if task.MatterID != nil {
+			card.MatterID = string(*task.MatterID)
+			card.MatterName = "Linked matter"
+			if m, matterErr := a.Practice.GetMatter(r.Context(), p, *task.MatterID); matterErr == nil {
+				card.MatterName = m.Matter.Name
+			}
+		}
+		cards = append(cards, card)
+	}
+	_ = rec
+	var nextCursor any
+	if next != "" {
+		nextCursor = string(next)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cards": cards, "next_cursor": nextCursor})
 }
 
 func (a *App) pasuChatTaskLink(w http.ResponseWriter, r *http.Request) {

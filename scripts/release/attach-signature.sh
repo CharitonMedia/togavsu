@@ -8,7 +8,7 @@
 #   - SIGNATURE (base64) verifies over that payload with the release public key.
 # Then it runs cosign attach signature and cosign verify --key on the image.
 # Env: TAG DIGEST SIGNATURE PAYLOAD DIGESTS_FILE; optional REGISTRY, COSIGN_BIN,
-# RELEASE_KEY, ALLOWED_IMAGES (space-separated, default core, supervisor, postgres and laya),
+# RELEASE_KEY, ALLOWED_IMAGES (space-separated, default core, supervisor, postgres, caddy and laya),
 # COSIGN_REGISTRY_FLAGS (tests: --allow-http-registry=true).
 # Preserve callers that explicitly invoke this formerly POSIX script with sh.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi

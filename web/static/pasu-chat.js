@@ -45,14 +45,34 @@
   var sharesListEl = root.querySelector("[data-chat-shares]");
   var filingForm = root.querySelector("[data-chat-filing]");
   var filingDestEl = root.querySelector("[data-chat-filing-destination]");
-  var filingMatterOpt = root.querySelector("[data-chat-filing-matter]");
+  var filingMatterMissingEl = root.querySelector("[data-chat-filing-matter-missing]");
+  var filingMatterIneligibleEl = root.querySelector("[data-chat-filing-matter-ineligible]");
   var filingFolderEl = root.querySelector("[data-chat-filing-folder]");
   var filingFolderField = root.querySelector("[data-chat-folder-field]");
+  var filingSubmitEl = root.querySelector("[data-chat-filing-submit]");
   var newMatterEl = root.querySelector("[data-chat-new-matter]");
   var filingStateEl = root.querySelector("[data-chat-filing-state]");
   var taskLinkEl = root.querySelector("[data-chat-tasklink]");
   var taskLinkForm = root.querySelector("[data-chat-tasklink-form]");
+  var taskSearchEl = root.querySelector("[data-chat-task-search]");
+  var taskIdEl = root.querySelector("[data-chat-task-id]");
+  var taskResultsEl = root.querySelector("[data-chat-task-results]");
+  var taskMoreEl = root.querySelector("[data-chat-task-more]");
+  var taskSubmitEl = taskLinkForm ? taskLinkForm.querySelector("[data-chat-task-submit], button[type=submit]") : null;
   var taskLinksEl = root.querySelector("[data-chat-tasklinks]");
+  var taskSearchTimer = null;
+  var taskCards = {};
+  var taskSearchSequence = 0;
+  var taskNextCursor = null;
+  var taskLinkRender = 0;
+  var matterFilingEligible = false;
+  var matterFilingReason = "";
+  var folderLoadSeq = 0;
+  var filingConversationID = "";
+  var filingMatterID = "";
+  var selectedFilingFolderID = "";
+  var folderSelectionInvalidated = false;
+  var taskSearchAbort = null;
 
   var me = null;
   var current = null;
@@ -74,7 +94,7 @@
   var usersCache = null;
   var picker = null;
 
-  async function api(method, path, body, apiBase) {
+  async function api(method, path, body, apiBase, signal) {
     var options = {method: method, credentials: "same-origin", headers: {Accept: "application/json"}};
     // The session gate requires the CSRF token on every unsafe method, with or
     // without a body (cancel, retry and share revocation send none).
@@ -85,6 +105,7 @@
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
     }
+    if (signal) options.signal = signal;
     var res = await fetch((apiBase || base) + path, options);
     var out = await res.json().catch(function () { return null; });
     if (!res.ok) {
@@ -109,18 +130,93 @@
     return out;
   }
 
-  async function loadFilingFolders() {
+  function syncFilingDestination() {
     var thread = current;
-    var active = !!thread && !!thread.matter_id && filingDestEl.value === "matter";
-    filingFolderField.hidden = !active;
+    var hasMatter = !!(thread && thread.matter_id);
+    var canMatterFile = hasMatter && matterFilingEligible;
+    if (filingMatterMissingEl) filingMatterMissingEl.hidden = hasMatter;
+    if (filingMatterIneligibleEl) {
+      filingMatterIneligibleEl.hidden = !hasMatter || !matterFilingReason;
+      if (matterFilingReason) filingMatterIneligibleEl.textContent = matterFilingReason;
+    }
+    var matterOpt = filingDestEl.querySelector("[data-chat-filing-matter]");
+    if (canMatterFile && !matterOpt) {
+      matterOpt = new Option("This conversation's matter", "matter");
+      matterOpt.setAttribute("data-chat-filing-matter", "");
+      filingDestEl.add(matterOpt);
+    }
+    if (!canMatterFile && matterOpt) matterOpt.remove();
+    if (!canMatterFile) filingDestEl.value = "office";
+    var matterFiling = canMatterFile && filingDestEl.value === "matter";
+    filingFolderField.hidden = !matterFiling;
+    if (filingSubmitEl) filingSubmitEl.disabled = matterFiling && !hasSelectedFilingFolder();
+  }
+
+  function hasSelectedFilingFolder() {
+    return !!selectedFilingFolderID && filingFolderEl.value === selectedFilingFolderID;
+  }
+
+  function resetFilingContext(thread) {
+    folderLoadSeq++;
+    filingConversationID = thread ? thread.id : "";
+    filingMatterID = thread ? thread.matter_id : "";
+    selectedFilingFolderID = "";
+    folderSelectionInvalidated = false;
+    matterFilingEligible = false;
+    matterFilingReason = "";
+    filingDestEl.value = "office";
     filingFolderEl.replaceChildren();
-    if (!active) return;
-    var folders = await resourceList("/folders?matter_id=" + encodeURIComponent(thread.matter_id));
-    if (!current || current.id !== thread.id || filingDestEl.value !== "matter") return;
+    syncFilingDestination();
+  }
+
+  async function matterFilingRestriction(matterID) {
+    try {
+      var matter = await api("GET", "/matters/" + encodeURIComponent(matterID), undefined, "/api/v1");
+      if (matter && matter.archived) return "This matter is archived. File the transcript to the office library.";
+      if (!matter || matter.status !== "open") return "This matter is closed. File the transcript to the office library.";
+      return "";
+    } catch (e) {
+      return "This matter is not available for filing. File the transcript to the office library.";
+    }
+  }
+
+  async function loadFilingFolders() {
+    var seq = ++folderLoadSeq;
+    var matterID = filingMatterID;
+    if (!matterID) return;
+    // Clearing the options blocks submission during both requests. Keep the
+    // choice separately so overlapping refreshes cannot forget a deleted folder.
+    filingFolderEl.replaceChildren();
+    syncFilingDestination();
+    var reason = await matterFilingRestriction(matterID);
+    if (seq !== folderLoadSeq) return;
+    matterFilingReason = reason;
+    matterFilingEligible = !reason;
+    syncFilingDestination();
+    if (filingDestEl.value !== "matter") return;
+
+    try {
+      var folders = await resourceList("/folders?matter_id=" + encodeURIComponent(matterID));
+    } catch (e) {
+      if (seq === folderLoadSeq) notice(e.message);
+      return;
+    }
+    if (seq !== folderLoadSeq) return;
+    if (selectedFilingFolderID && !folders.some(function (folder) { return folder.id === selectedFilingFolderID; })) {
+      selectedFilingFolderID = "";
+      folderSelectionInvalidated = true;
+    }
+    if (folderSelectionInvalidated) {
+      filingFolderEl.add(new Option("Choose a matter folder", ""));
+      notice("The previously selected folder is no longer available. Choose a folder before filing.");
+    }
     folders.forEach(function (folder) {
       filingFolderEl.add(new Option(folder.name, folder.id));
     });
+    if (selectedFilingFolderID) filingFolderEl.value = selectedFilingFolderID;
+    else if (!folderSelectionInvalidated) selectedFilingFolderID = filingFolderEl.value;
     if (!folders.length) notice("This matter has no available folders.");
+    syncFilingDestination();
   }
 
   newMatterEl.addEventListener("focus", async function loadMatters() {
@@ -137,7 +233,7 @@
       notice(e.message);
     }
   });
-  filingDestEl.addEventListener("change", function () { loadFilingFolders().catch(function (e) { notice(e.message); }); });
+  filingDestEl.addEventListener("change", loadFilingFolders);
 
   function notice(message) {
     noticeEl.textContent = message;
@@ -326,9 +422,8 @@
     meta.push("updated " + fmtTime(view.updated_at));
     threadMetaEl.textContent = meta.join(" · ");
     filingStateEl.textContent = view.filing ? "Last filed " + fmtTime(view.filing.created_at) + " to " + (view.filing.destination === "matter" ? "the matter folder" : "the office library") + "." : "";
-    filingMatterOpt.hidden = !view.matter_id;
-    if (!view.matter_id) filingDestEl.value = "office";
-    filingFolderField.hidden = filingDestEl.value !== "matter";
+    if (view.id !== filingConversationID || view.matter_id !== filingMatterID) resetFilingContext(view);
+    loadFilingFolders();
     renderShares();
     renderTaskLinks();
     schedulePoll();
@@ -362,16 +457,139 @@
     });
   }
 
-  function renderTaskLinks() {
+  function conversationReturnPath(id) {
+    return "/pasu?view=chat&conversation=" + encodeURIComponent(id);
+  }
+
+  function boardCardPath(taskId, conversationId) {
+    return "/pasu?view=firm&card=" + encodeURIComponent(taskId) + "&return=" + encodeURIComponent(conversationReturnPath(conversationId));
+  }
+
+  function syncTaskSubmit() {
+    if (!taskSubmitEl) return;
+    var selected = taskIdEl && taskIdEl.value;
+    var visible = selected && taskResultsEl.querySelector('button[data-card-id="' + selected + '"]');
+    taskSubmitEl.disabled = !visible;
+  }
+
+  function clearTaskSelection() {
+    if (taskIdEl) taskIdEl.value = "";
+    if (taskResultsEl) {
+      Array.prototype.forEach.call(taskResultsEl.querySelectorAll("button"), function (b) {
+        b.removeAttribute("aria-selected");
+      });
+    }
+    syncTaskSubmit();
+  }
+
+  function selectedCardVisible(cards) {
+    var selected = taskIdEl && taskIdEl.value;
+    if (!selected) return false;
+    return (cards || []).some(function (card) { return card.id === selected; });
+  }
+
+  async function renderTaskLinks() {
+    var gen = ++taskLinkRender;
     taskLinksEl.replaceChildren();
-    (current.task_links || []).forEach(function (id) {
+    var thread = current;
+    if (!thread) return;
+    var ids = thread.task_links || [];
+    var seen = {};
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      if (!id || seen[id]) continue;
+      seen[id] = true;
       var li = document.createElement("li");
+      li.dataset.taskId = id;
       var link = document.createElement("a");
-      link.href = "/api/v1/pasu/tasks/" + encodeURIComponent(id);
-      link.textContent = "Board task " + id;
+      link.href = boardCardPath(id, thread.id);
+      var card = taskCards[id];
+      if (!card) {
+        try {
+          var task = await api("GET", "/tasks/" + encodeURIComponent(id), undefined, "/api/v1/pasu");
+          if (gen !== taskLinkRender || !current || current.id !== thread.id) return;
+          card = {id: id, title: task.title, owner_name: ""};
+          taskCards[id] = card;
+        } catch (e) {
+          if (gen !== taskLinkRender || !current || current.id !== thread.id) return;
+          card = {id: id, title: "Board card", owner_name: ""};
+        }
+      }
+      if (gen !== taskLinkRender || !current || current.id !== thread.id) return;
+      if (taskLinksEl.querySelector('[data-task-id="' + id + '"]')) continue;
+      link.textContent = card.owner_name ? (card.title + " · " + card.owner_name) : card.title;
       li.appendChild(link);
       taskLinksEl.appendChild(li);
+    }
+  }
+
+  function renderTaskResults(cards, append) {
+    if (!append) taskResultsEl.replaceChildren();
+    (cards || []).forEach(function (card) {
+      taskCards[card.id] = card;
+      var li = document.createElement("li");
+      var button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "option");
+      button.setAttribute("data-card-id", card.id);
+      button.textContent = card.title + " · " + (card.owner_name || "Unassigned") + " · " + (card.matter_name || "General office");
+      button.addEventListener("click", function () {
+        taskIdEl.value = card.id;
+        Array.prototype.forEach.call(taskResultsEl.querySelectorAll("button"), function (b) {
+          b.removeAttribute("aria-selected");
+        });
+        button.setAttribute("aria-selected", "true");
+        syncTaskSubmit();
+      });
+      li.appendChild(button);
+      taskResultsEl.appendChild(li);
     });
+    if (!selectedCardVisible(Array.prototype.map.call(taskResultsEl.querySelectorAll("button"), function (b) {
+      return {id: b.getAttribute("data-card-id")};
+    }))) {
+      clearTaskSelection();
+    } else {
+      syncTaskSubmit();
+    }
+  }
+
+  function invalidateTaskSearch() {
+    taskSearchSequence++;
+    if (taskSearchAbort) {
+      taskSearchAbort.abort();
+      taskSearchAbort = null;
+    }
+    if (taskResultsEl) taskResultsEl.replaceChildren();
+    if (taskMoreEl) taskMoreEl.hidden = true;
+  }
+
+  async function searchTaskCards(append) {
+    if (!current || !isOwner) return;
+    var thread = current;
+    var seq = ++taskSearchSequence;
+    if (taskSearchAbort) {
+      taskSearchAbort.abort();
+      taskSearchAbort = null;
+    }
+    var signal;
+    if (typeof AbortController === "function") {
+      taskSearchAbort = new AbortController();
+      signal = taskSearchAbort.signal;
+    }
+    try {
+      var q = taskSearchEl.value.trim();
+      var path = "/conversations/" + encodeURIComponent(thread.id) + "/task-candidates?q=" + encodeURIComponent(q);
+      if (append && taskNextCursor) path += "&cursor=" + encodeURIComponent(taskNextCursor);
+      var out = await api("GET", path, undefined, undefined, signal);
+      if (seq !== taskSearchSequence || !current || current.id !== thread.id) return;
+      renderTaskResults(out.cards || [], !!append);
+      taskNextCursor = out.next_cursor || null;
+      if (taskMoreEl) taskMoreEl.hidden = !taskNextCursor;
+    } catch (e) {
+      if (seq !== taskSearchSequence) return;
+      if (e && e.name === "AbortError") return;
+      if (current && current.id === thread.id) notice(e.message);
+    }
   }
 
   // ---------------------------------------------------------------- polling
@@ -468,13 +686,19 @@
     shareForm.hidden = true;
     filingForm.hidden = true;
     taskLinkEl.hidden = true;
+    if (taskResultsEl) taskResultsEl.replaceChildren();
+    if (taskIdEl) taskIdEl.value = "";
+    if (taskSearchEl) taskSearchEl.value = "";
+    if (taskMoreEl) taskMoreEl.hidden = true;
+    taskNextCursor = null;
+    invalidateTaskSearch();
+    taskLinkRender++;
+    resetFilingContext(null);
     textEl.value = "";
     sharedEl.checked = false;
     sharesListEl.replaceChildren();
     taskLinksEl.replaceChildren();
     filingStateEl.textContent = "";
-    filingFolderEl.replaceChildren();
-    filingFolderField.hidden = true;
     Array.prototype.forEach.call(listEl.querySelectorAll("button"), function (b) {
       b.removeAttribute("aria-current");
     });
@@ -660,9 +884,9 @@
       var opening = ++openSequence;
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       clearDraftConflict();
-      filingDestEl.value = "office";
-      filingFolderEl.replaceChildren();
-      filingFolderField.hidden = true;
+      taskNextCursor = null;
+      invalidateTaskSearch();
+      clearTaskSelection();
       current = view;
       draftVersion = view.version;
       isOwner = viewIsOwner(view);
@@ -680,6 +904,7 @@
       if (isOwner) {
         loadShareUsers();
         await applyDraftSelection(view.draft || {}, opening, id);
+        searchTaskCards();
       }
       if (opening !== openSequence || !current || current.id !== id) return;
       updateSendState();
@@ -864,9 +1089,10 @@
     if (!thread) return;
     var body = {destination: filingDestEl.value};
     if (body.destination === "matter") {
-      if (!filingFolderEl.value) { notice("Choose a matter folder before filing."); return; }
+      if (!thread.matter_id) { notice("This office conversation has no matter context. File the transcript to the office library."); return; }
+      if (!hasSelectedFilingFolder()) { notice("Choose a matter folder before filing."); return; }
       body.matter_id = thread.matter_id;
-      body.folder_id = filingFolderEl.value;
+      body.folder_id = selectedFilingFolderID;
     }
     try {
       var out = await api("POST", "/conversations/" + encodeURIComponent(thread.id) + "/filing", body);
@@ -880,13 +1106,37 @@
     }
   });
 
+  if (taskSearchEl) {
+    taskSearchEl.addEventListener("input", function () {
+      clearTaskSelection();
+      taskNextCursor = null;
+      invalidateTaskSearch();
+      if (taskSearchTimer) clearTimeout(taskSearchTimer);
+      taskSearchTimer = setTimeout(function () { searchTaskCards(false); }, 200);
+    });
+    taskSearchEl.addEventListener("focus", function () { searchTaskCards(false); });
+  }
+  if (taskMoreEl) {
+    taskMoreEl.addEventListener("click", function () { searchTaskCards(true); });
+  }
+  if (filingFolderEl) {
+    filingFolderEl.addEventListener("change", function () {
+      selectedFilingFolderID = filingFolderEl.value;
+      folderSelectionInvalidated = !selectedFilingFolderID;
+      syncFilingDestination();
+    });
+  }
+
   taskLinkForm.addEventListener("submit", async function (e) {
     e.preventDefault();
-    var input = taskLinkForm.elements.task_id;
+    var taskId = (taskIdEl && taskIdEl.value || "").trim();
+    var visible = taskId && taskResultsEl.querySelector('button[data-card-id="' + taskId + '"]');
+    if (!taskId || !visible) { notice("Search by title or owner, then choose a board card."); return; }
     try {
-      await api("POST", "/conversations/" + encodeURIComponent(current.id) + "/task-links", {task_id: input.value.trim()});
-      input.value = "";
-      notice("Task linked.");
+      await api("POST", "/conversations/" + encodeURIComponent(current.id) + "/task-links", {task_id: taskId});
+      clearTaskSelection();
+      if (taskSearchEl) taskSearchEl.value = "";
+      notice("Card linked.");
       await refreshThread();
     } catch (e2) {
       notice(e2.message);
@@ -968,6 +1218,8 @@
     } catch (e) {
       me = null;
     }
-    loadList(false, false);
+    await loadList(false, false);
+    var wanted = new URLSearchParams(window.location.search).get("conversation");
+    if (wanted) await openConversation(wanted);
   })();
 })();

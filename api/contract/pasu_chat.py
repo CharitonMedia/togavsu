@@ -3,6 +3,7 @@
 from contract.schemas import _dt, _null, _obj, _uuid
 
 _ID = _uuid()
+_FILING_ID = {**_ID, "minLength": 1}
 _STAMP = _dt()
 _AVAILABILITY = {"type": "string", "enum": ["available", "unavailable", "unknown"]}
 _EFFORT = {"type": "string", "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."}
@@ -158,14 +159,39 @@ def add_pasu_chat_routes(api) -> None:
             **write)
     api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/filing", operation_id="filePasuChatTranscript",
             summary="File the conversation transcript",
-            description="Owner only, and an API token also needs pasu_chat:read to export conversation content and files:write to file it. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access.",
-            body_schema=_obj({
-                "destination": {"type": "string", "enum": ["matter", "office"]},
-                "matter_id": _null(_ID),
-                "folder_id": _null(_ID),
-            }, ["destination"]),
+            description="Owner only, and an API token also needs pasu_chat:read to export conversation content and files:write to file it. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access. A matter filing requires a non-null folder_id and is refused with 400 when the matter is closed or archived. An office filing takes neither matter_id nor folder_id.",
+            body_schema={"oneOf": [
+                _obj({
+                    "destination": {"type": "string", "enum": ["office"]},
+                }, ["destination"]),
+                _obj({
+                    "destination": {"type": "string", "enum": ["matter"]},
+                    "matter_id": _FILING_ID,
+                    "folder_id": _FILING_ID,
+                }, ["destination", "matter_id", "folder_id"]),
+            ]},
             response_schema=_obj({"created": {"type": "boolean"}, "filing": _FILING}, ["created", "filing"]),
             **{**write, "scopes": ["pasu_chat:write", "pasu_chat:read", "files:write"]})
+    api.add("get", "/api/v1/pasu/chat/conversations/{conversation_id}/task-candidates", operation_id="searchPasuChatTaskCandidates",
+            summary="Search authorized board cards for a conversation",
+            description="Owner only, and an API token also needs pasu_tasks:read. Returns only board cards the caller can already access. Search matches title, owner, creator, and matter or office context. Unauthorized cards never appear, including when a raw task id is supplied as the query.",
+            response_schema=_obj({"cards": {"type": "array", "items": _obj({
+                "id": _ID, "title": {"type": "string"}, "owner_id": _ID, "owner_name": {"type": "string"},
+                "matter_id": _ID, "matter_name": {"type": "string"},
+            }, ["id", "title", "owner_name", "matter_name"])},
+                "next_cursor": _null({"type": "string"}),
+            }, ["cards", "next_cursor"]),
+            extra_parameters=[{
+                "in": "query", "name": "q", "required": False, "schema": {"type": "string", "maxLength": 250},
+                "description": "Search text matched against card title, owner, creator, and matter or office context.",
+            }, {
+                "in": "query", "name": "limit", "required": False, "schema": {"type": "integer", "minimum": 1, "maximum": 200},
+                "description": "Maximum cards to return.",
+            }, {
+                "in": "query", "name": "cursor", "required": False, "schema": {"type": "string"},
+                "description": "Keyset cursor: the last card id of the previous page. Pages are ordered by id DESC so identical titles remain reachable.",
+            }],
+            **{**read, "scopes": ["pasu_chat:read", "pasu_tasks:read"]})
     api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/task-links", operation_id="linkPasuChatTask",
             summary="Link a board task to the conversation",
             description="Owner only, and an API token also needs pasu_tasks:read because linking reads and references board tasks. Only while the Kanban board module is enabled. The task must be one the caller can already access. Linking is optional; layout changes never alter conversation permissions.",
