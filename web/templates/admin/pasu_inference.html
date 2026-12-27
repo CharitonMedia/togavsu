@@ -13,7 +13,7 @@
 
   <details>
     <summary>Add or update a connection</summary>
-    <p class="hint">Changing a connection resets its route approvals. Re-enter a required API key when you edit or reconnect. Use the model host’s existing HTTPS address, even on the LAN. Pasu uses the server’s normal certificate trust.</p>
+    <p class="hint">Changing a connection resets its route approvals. Re-enter a required API key when you edit or reconnect. Use HTTPS when available. Loopback means the Core container itself. Public providers require HTTPS.</p>
     <form data-connection method="post" action="/api/v1/ai/connections" class="settings-form">
       <div class="setting-list">
         <label>1. Provider
@@ -25,8 +25,9 @@
           </select>
         </label>
         <label>2. Connection name / ID <input name="id" required maxlength="96" autocomplete="off"></label>
-        <p class="hint" data-provider-hint>3. Enter the existing HTTPS address reachable from the Pasu server. Add a key only if required.</p>
+        <p class="hint" data-provider-hint>3. Enter a local model URL ending in /v1. HTTP works on loopback. Private networks require explicit approval.</p>
         <label data-provider-url>Base URL <input name="base_url" required type="url" autocomplete="off"></label>
+        <label data-private-http hidden><input type="checkbox" name="allow_private_http"> Allow HTTP for this private LAN or Tailscale address. HTTP sends client data and API keys without TLS. Only approve trusted networks.</label>
         <label>API key <input name="key" type="password" autocomplete="new-password"></label>
         <label><input type="checkbox" name="enabled" checked> Enabled</label>
         <details>

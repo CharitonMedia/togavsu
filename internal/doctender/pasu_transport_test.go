@@ -359,9 +359,9 @@ func TestPasuLocalRequiresTrustedHTTPS(t *testing.T) {
 	if ids, err := tr.Discover(t.Context(), c, auth); err != nil || len(ids) != 1 || requests.Load() != 1 {
 		t.Fatalf("trusted local TLS did not discover a model: %v %v", ids, err)
 	}
-	c.BaseURL = "http" + strings.TrimPrefix(c.BaseURL, "https")
+	c.BaseURL = "http://192.168.10.2/v1"
 	if _, err := tr.Discover(t.Context(), c, auth); !errors.Is(err, inference.ErrDenied) || requests.Load() != 1 {
-		t.Fatalf("unencrypted local discovery accepted: %v", err)
+		t.Fatalf("private HTTP discovery accepted without approval: %v", err)
 	}
 }
 
@@ -730,5 +730,68 @@ func TestPasuTransportRejectsMalformedLaterChoiceContent(t *testing.T) {
 		func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}})
 	if err == nil {
 		t.Fatalf("boolean content in choices[1] returned answer %#v with no error", ans)
+	}
+}
+
+type localHTTPSettings map[string]string
+
+func (s localHTTPSettings) Get(_ context.Context, k string) (string, error) { return s[k], nil }
+
+func TestLocalHTTPPolicyAndTransport(t *testing.T) {
+	ctx := t.Context()
+	tr := PasuTransport{Timeout: time.Second}
+	for _, tc := range []struct {
+		host      string
+		allow, ok bool
+	}{
+		{"localhost", false, true}, {"[::1]", false, true}, {"192.168.1.5", false, false}, {"192.168.1.5", true, true}, {"100.64.0.7", false, false}, {"100.64.0.7", true, true}, {"169.254.1.1", true, false}, {"example.org", true, false}, {"8.8.8.8", true, false},
+	} {
+		c := inference.Connection{Provider: inference.Local, BaseURL: "http://" + tc.host + "/v1", AllowPrivateHTTP: tc.allow}
+		_, _, err := tr.client(ctx, c, false)
+		if (err == nil) != tc.ok {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			w.Write([]byte(`{"data":[{"id":"fixture"}]}`))
+		case "/v1/chat/completions":
+			w.Write([]byte(`{"model":"fixture","choices":[{"message":{"content":"ok"}}]}`))
+		default:
+			t.Error(r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	c := inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}
+	auth := func(context.Context) (string, error) { return "", nil }
+	if models, err := tr.Discover(ctx, c, auth); err != nil || len(models) != 1 {
+		t.Fatal(models, err)
+	}
+	req := Request{Parts: []Part{{Text: "test"}}}
+	if _, facts, err := tr.Call(ctx, inference.Dispatch{Connection: c, Model: "fixture"}, auth, nil, req); err != nil || !facts.Sent {
+		t.Fatal(facts, err)
+	}
+	s := localHTTPSettings{"ai.local_base_url": c.BaseURL, "ai.timeout": "2s"}
+	router := Router{Settings: s}
+	if err := router.Health(ctx, ProviderLocal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := router.callRoute(ctx, Route{Provider: ProviderLocal, Model: "fixture"}, req); err != nil {
+		t.Fatal(err)
+	}
+	scoped, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	for _, allow := range []bool{false, true} {
+		if allow {
+			s["ai.allow_private_http"] = "true"
+		}
+		if _, err := router.localRouter(scoped, ProviderLocal, "http://10.0.0.6/v1"); (err == nil) != allow {
+			t.Fatal(allow, err)
+		}
+		if _, err := router.localRouter(scoped, ProviderLocal, "http://example.org/v1"); err == nil {
+			t.Fatal("public HTTP")
+		}
 	}
 }

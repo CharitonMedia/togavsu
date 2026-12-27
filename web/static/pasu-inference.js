@@ -81,6 +81,9 @@
   function providerForm() {
     var provider = edit.elements.provider.value;
     var url = edit.elements.base_url;
+    var privateHTTP = provider === "local" && /^http:\/\//i.test(url.value.trim());
+    edit.querySelector("[data-private-http]").hidden = !privateHTTP;
+    if (!privateHTTP) edit.elements.allow_private_http.checked = false;
     var fixed = Object.prototype.hasOwnProperty.call(standardEndpoints, provider) ? standardEndpoints[provider] : "";
     if (fixed) url.value = fixed;
     else if (Object.values(standardEndpoints).includes(url.value)) url.value = "";
@@ -90,7 +93,7 @@
     url.required = !fixed;
     edit.elements.key.required = provider !== "local" && edit.elements.enabled.checked;
     edit.querySelector("[data-provider-hint]").textContent = provider === "local"
-      ? "3. Enter the existing HTTPS address reachable from the Pasu server. Add a key only if required."
+      ? "3. Enter a local model URL ending in /v1. HTTP works on loopback. Private networks require explicit approval."
       : fixed ? "3. Enter the API key for this provider." : "3. Enter the HTTPS endpoint and its API key.";
   }
   function clearPendingKey() { edit.elements.key.value = ""; }
@@ -100,6 +103,10 @@
   });
   ["base_url", "account_id", "endpoint_id", "id"].forEach(function (name) {
     edit.elements[name].addEventListener("input", clearPendingKey);
+  });
+  edit.elements.base_url.addEventListener("input", function () {
+    edit.elements.allow_private_http.checked = false;
+    providerForm();
   });
   edit.elements.enabled.addEventListener("change", providerForm);
 
@@ -118,6 +125,7 @@
     edit.elements.base_url.value = connection.base_url;
     edit.elements.key.value = "";
     edit.elements.enabled.checked = connection.enabled;
+    edit.elements.allow_private_http.checked = !!connection.allow_private_http;
     selectRoute(connection.id);
     providerForm();
     (edit.querySelector("[data-provider-url]").hidden ? edit.elements.key : edit.elements.base_url).focus();
@@ -247,7 +255,7 @@
           option.value = m;
           catalog.appendChild(option);
         });
-        show(result.ok ? "Discovered " + result.models.length + " models for " + c.id + "." : "The connection check failed. Check the HTTPS address and certificate in the Pasu HTTPS setup guide. Approvals were unchanged.");
+        show(result.ok ? "Discovered " + result.models.length + " models for " + c.id + "." : "The connection check failed. Check the address, private HTTP approval or HTTPS certificate. Approvals were unchanged.");
       });
       button(controls, "Disconnect", async function () {
         if (!window.confirm("Disconnect " + c.id + "? This revokes its route approvals and removes its saved key. Contract records stay in history.")) return;
@@ -299,6 +307,7 @@
         provider: provider, endpoint_id: d.get("endpoint_id").trim() || id,
         base_url: d.get("base_url").trim(), account_id: d.get("account_id").trim() || id,
         mode: provider === "local" ? "local" : "api_key", enabled: enabled,
+        allow_private_http: provider === "local" && d.has("allow_private_http"),
         has_credential: enabled && !!key
       };
       var keys = Object.create(null);

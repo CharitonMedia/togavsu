@@ -1,6 +1,8 @@
 # Set up HTTPS for a Pasu model connection
 
-You can install and use Togavsu without a local model. If a model endpoint does not yet have trusted HTTPS, leave that connection off while you set it up. Do not bypass certificate verification to make it work.
+You can install and use Togavsu without a local model. Public model endpoints require HTTPS. For local models, prefer HTTPS when available.
+
+HTTP works without an override on loopback, for example `http://127.0.0.1:11434/v1`. In Docker this points inside Core. For a private LAN IP, Tailscale IP or supported Tailscale name, select **Local / private** and explicitly allow HTTP on that named connection. For standalone Doc Tender, enable **Allow private HTTP for Doc Tender** in Admin → AI. Both options default off. HTTP provides no TLS protection for client data or API keys. Only enable it on a trusted network. Do not bypass certificate verification to make it work.
 
 There are two connections, with different audiences:
 

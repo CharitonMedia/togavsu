@@ -50,6 +50,47 @@ func pasuProvider(c inference.Connection) (string, error) {
 	}
 }
 
+// localRouter pins HTTP peers without changing the configured API path.
+func (r *Router) localRouter(ctx context.Context, provider, base string) (*Router, error) {
+	if r.BaseURLs[provider] != "" {
+		return r, nil
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return nil, err
+	}
+	if u.Scheme != "http" {
+		return r, nil
+	}
+	if provider != ProviderLocal && provider != ProviderCompatible {
+		return nil, inference.ErrDenied
+	}
+	c := inference.Connection{Provider: inference.Local}
+	if !c.AllowsLocalHTTP(u) {
+		if provider != ProviderLocal {
+			return nil, inference.ErrDenied
+		}
+		allow, err := r.get(ctx, "ai.allow_private_http")
+		if err != nil {
+			return nil, err
+		}
+		c.AllowPrivateHTTP = allow == "true"
+	}
+	u.Path = "/v1"
+	c.BaseURL = u.String()
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return nil, inference.ErrConfig
+	}
+	_, client, err := (PasuTransport{Timeout: time.Until(deadline)}).client(ctx, c, false)
+	if err != nil {
+		return nil, err
+	}
+	copyRouter := *r
+	copyRouter.HTTP = client
+	return &copyRouter, nil
+}
+
 func (p PasuTransport) client(ctx context.Context, c inference.Connection, expectKey bool) (string, *http.Client, error) {
 	if demo.Enabled {
 		return "", nil, inference.ErrDenied
@@ -68,13 +109,19 @@ func (p PasuTransport) client(ctx context.Context, c inference.Connection, expec
 	local := c.Provider == inference.Local
 	host := u.Hostname()
 	port := u.Port()
-	if u.Scheme != "https" {
+	if u.Scheme != "https" && !c.AllowsLocalHTTP(u) {
 		return "", nil, inference.ErrDenied
 	}
 	if port == "" {
 		port = "443"
+		if u.Scheme == "http" {
+			port = "80"
+		}
 	}
 	addr, parseErr := netip.ParseAddr(host)
+	if local && strings.EqualFold(host, "localhost") {
+		addr, parseErr = netip.ParseAddr("127.0.0.1")
+	}
 	if local {
 		if strings.TrimSuffix(u.Path, "/") != "/v1" || parseErr != nil && !inference.LocalDNSName(host) {
 			return "", nil, inference.ErrDenied
@@ -156,6 +203,7 @@ func (p PasuTransport) client(ctx context.Context, c inference.Connection, expec
 }
 
 type pasuRoundTripper struct {
+	plainHTTP  bool
 	transport  *http.Transport
 	authorize  func(context.Context) (string, error)
 	intent     func(context.Context) error
@@ -220,12 +268,19 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	if p.expectKey != (initial != "") {
 		return nil, inference.ErrDenied
 	}
-	if r.URL.Scheme != "https" {
+	scheme := "https"
+	if p.plainHTTP && p.provider == ProviderLocal {
+		scheme = "http"
+	}
+	if r.URL.Scheme != scheme {
 		return nil, inference.ErrDenied
 	}
 	host, port := r.URL.Hostname(), r.URL.Port()
 	if port == "" {
 		port = "443"
+		if scheme == "http" {
+			port = "80"
+		}
 	}
 	addr := net.JoinHostPort(host, port)
 	// The supplied dialer only uses the vetted peers collected at URL validation.
@@ -239,12 +294,14 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 			_ = conn.Close()
 		}
 	}()
-	tlsConn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: p.rootCAs})
-	conn = tlsConn
-	if err := tlsConn.HandshakeContext(ctx); err != nil {
-		return nil, err
+	if scheme == "https" {
+		tlsConn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: p.rootCAs})
+		conn = tlsConn
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			return nil, err
+		}
 	}
-	// TCP/TLS are now established with the vetted host. Persist intent before
+	// TCP and any required TLS are now established with the vetted host. Persist intent before
 	// any HTTP bytes; recheck live scope, evidence and credentials after the
 	// intent commit, on the same already-connected peer.
 	if p.intent != nil {
@@ -327,7 +384,7 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	if err != nil {
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, err
 	}
-	wire := &pasuRoundTripper{transport: client.Transport.(*http.Transport), authorize: authorize, intent: intent, provider: provider, model: d.Model, expectKey: d.Connection.CredentialRef != "", rootCAs: p.RootCAs, capture: true}
+	wire := &pasuRoundTripper{plainHTTP: strings.HasPrefix(base, "http://"), transport: client.Transport.(*http.Transport), authorize: authorize, intent: intent, provider: provider, model: d.Model, expectKey: d.Connection.CredentialRef != "", rootCAs: p.RootCAs, capture: true}
 	defer func() { facts = wire.facts() }()
 	client.Transport = wire
 	r := &Router{HTTP: client}
@@ -420,7 +477,7 @@ func (p PasuTransport) DiscoverCatalogMetadata(ctx context.Context, c inference.
 		}
 		return nil, nil, false, err
 	}
-	wire := &pasuRoundTripper{transport: client.Transport.(*http.Transport), authorize: authorize, provider: provider, expectKey: expectKey, rootCAs: p.RootCAs}
+	wire := &pasuRoundTripper{plainHTTP: strings.HasPrefix(base, "http://"), transport: client.Transport.(*http.Transport), authorize: authorize, provider: provider, expectKey: expectKey, rootCAs: p.RootCAs}
 	client.Transport = wire
 	return discoverPasuPages(caller, ctx, client, wire, base, provider)
 }
