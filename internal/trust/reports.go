@@ -72,6 +72,19 @@ func entriesOnOrBefore(entries []Entry, cutoff string, loc *time.Location) []Ent
 	return out
 }
 
+func validateDateRange(from, to string) error {
+	if from != "" && !validDate(from) {
+		return domain.Invalid("from_date", "use YYYY-MM-DD")
+	}
+	if to != "" && !validDate(to) {
+		return domain.Invalid("to_date", "use YYYY-MM-DD")
+	}
+	if to != "" && from > to {
+		return domain.Invalid("from_date", "The start date cannot be after the cutoff.")
+	}
+	return nil
+}
+
 // AccountLedger is one account's entries with a running balance between two dates. The
 // opening balance row carries the visible entries before from_date.
 func (s *Service) AccountLedger(ctx context.Context, who domain.Principal, account domain.ID, from, to string) (Report, error) {
@@ -85,15 +98,12 @@ func (s *Service) AccountLedger(ctx context.Context, who domain.Principal, accou
 	if cutoff == "" {
 		cutoff = s.spendableToday(ctx)
 	}
-	if cutoff != "" && !validDate(cutoff) {
-		return Report{}, domain.Invalid("to_date", "use YYYY-MM-DD")
+	if err := validateDateRange(from, cutoff); err != nil {
+		return Report{}, err
 	}
 	entries, err := s.visibleEntries(ctx, who, EntryFilter{TrustAccountID: account})
 	if err != nil {
 		return Report{}, err
-	}
-	if from != "" && !validDate(from) {
-		return Report{}, domain.Invalid("from_date", "use YYYY-MM-DD")
 	}
 	loc := s.zone(ctx)
 	entries = entriesOnOrBefore(entries, cutoff, loc)

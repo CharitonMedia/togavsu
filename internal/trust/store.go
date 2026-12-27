@@ -717,13 +717,15 @@ func (s *Service) flagSnapshot(ctx context.Context, account, client, matter doma
 // client and account totals.
 type snapshot struct {
 	Balances
+	day             string
 	client, account scopeParts
 }
 
 func (s *Service) balances(ctx context.Context, account, client, matter domain.ID) (snapshot, error) {
 	var b snapshot
 	var err error
-	if b.MatterCents, err = s.sumSpendable(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`, string(account), string(client), string(matter)); err != nil {
+	b.day = s.spendableToday(ctx)
+	if b.MatterCents, err = s.ownerSpendableAsOf(ctx, account, client, matter, b.day); err != nil {
 		return b, err
 	}
 	if b.client, err = s.parts(ctx, `client_id = $1`, string(client)); err != nil {
@@ -764,7 +766,7 @@ func (s *Service) PartyHolds(ctx context.Context, matter, client domain.ID) ([]s
 }
 
 // cache writes the per-matter balance row. Readers display it; the ledger stays the truth.
-func (s *Service) cache(ctx context.Context, who domain.Principal, account, client, matter domain.ID, cents int64) (domain.TrustBalance, error) {
+func (s *Service) cache(ctx context.Context, who domain.Principal, account, client, matter domain.ID, cents int64, day string) (domain.TrustBalance, error) {
 	now := s.now()
 	row := domain.TrustBalance{TrustAccountID: account, ClientID: client, MatterID: matter, BalanceCents: domain.Cents(cents)}
 	var id string
@@ -779,33 +781,33 @@ func (s *Service) cache(ctx context.Context, who domain.Principal, account, clie
 			return row, err
 		}
 		row.Meta = domain.Meta{ID: nid, CreatedAt: now, UpdatedAt: now, CreatedBy: actorID(who)}
-		_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO trust_balance_cache (id, created_at, updated_at, created_by, trust_account_id, client_id, matter_id, balance_cents) VALUES ($1,$2,$2,$3,$4,$5,$6,$7)`,
-			string(nid), micro(now), string(actorID(who)), string(account), string(client), string(matter), cents)
+		_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO trust_balance_cache (id, created_at, updated_at, created_by, trust_account_id, client_id, matter_id, balance_cents, balance_day) VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8)`,
+			string(nid), micro(now), string(actorID(who)), string(account), string(client), string(matter), cents, day)
 		return row, err
 	case err != nil:
 		return row, err
 	}
 	row.Meta = domain.Meta{ID: domain.ID(id), CreatedAt: fromMicro(created), UpdatedAt: now, CreatedBy: domain.ID(createdBy)}
-	_, err = s.q(ctx).ExecContext(ctx, `UPDATE trust_balance_cache SET balance_cents = $1, updated_at = $2 WHERE id = $3`, cents, micro(now), id)
+	_, err = s.q(ctx).ExecContext(ctx, `UPDATE trust_balance_cache SET balance_cents = $1, updated_at = $2, balance_day = $3 WHERE id = $4`, cents, micro(now), day, id)
 	return row, err
 }
 
 // cacheRow reads the current per-matter cache row. ok is false when there is none.
-func (s *Service) cacheRow(ctx context.Context, account, client, matter domain.ID) (domain.TrustBalance, bool, error) {
+func (s *Service) cacheRow(ctx context.Context, account, client, matter domain.ID) (domain.TrustBalance, string, bool, error) {
 	row := domain.TrustBalance{TrustAccountID: account, ClientID: client, MatterID: matter}
-	var id, createdBy string
+	var id, createdBy, day string
 	var created, updated, cents int64
-	err := s.q(ctx).QueryRowContext(ctx, `SELECT id, created_at, created_by, updated_at, balance_cents FROM trust_balance_cache WHERE trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
-		string(account), string(client), string(matter)).Scan(&id, &created, &createdBy, &updated, &cents)
+	err := s.q(ctx).QueryRowContext(ctx, `SELECT id, created_at, created_by, updated_at, balance_cents, balance_day FROM trust_balance_cache WHERE trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
+		string(account), string(client), string(matter)).Scan(&id, &created, &createdBy, &updated, &cents, &day)
 	if err == sql.ErrNoRows {
-		return row, false, nil
+		return row, "", false, nil
 	}
 	if err != nil {
-		return row, false, err
+		return row, "", false, err
 	}
 	row.Meta = domain.Meta{ID: domain.ID(id), CreatedAt: fromMicro(created), UpdatedAt: fromMicro(updated), CreatedBy: domain.ID(createdBy)}
 	row.BalanceCents = domain.Cents(cents)
-	return row, true, nil
+	return row, day, true, nil
 }
 
 // Account reads.

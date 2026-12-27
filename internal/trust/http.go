@@ -294,8 +294,12 @@ func (h *Handler) patchAccount(w http.ResponseWriter, r *http.Request, p domain.
 func entryFilter(r *http.Request) (EntryFilter, error) {
 	limit, err := limitOf(r)
 	q := r.URL.Query()
+	if err != nil {
+		return EntryFilter{}, err
+	}
+	cutoff, err := cutoffFromQuery(q)
 	return EntryFilter{Cursor: q.Get("cursor"), Limit: limit, MatterID: qID(r, "matter_id"), ClientID: qID(r, "client_id"),
-		TrustAccountID: qID(r, "trust_account_id"), FromDate: q.Get("from_date"), ToDate: q.Get("to_date")}, err
+		TrustAccountID: qID(r, "trust_account_id"), FromDate: q.Get("from_date"), ToDate: cutoff}, err
 }
 
 func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -380,6 +384,11 @@ func dateCutoff(q map[string][]string, keys ...string) (string, error) {
 			day = value
 		}
 	}
+	for _, from := range q["from_date"] {
+		if err := validateDateRange(from, day); err != nil {
+			return "", err
+		}
+	}
 	return day, nil
 }
 
@@ -401,12 +410,6 @@ func (h *Handler) balances(w http.ResponseWriter, r *http.Request, p domain.Prin
 		writeErr(w, err)
 		return
 	}
-	cutoff, err := reportCutoff(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	f.ToDate = cutoff
 	rows, err := h.Svc.Balances(r.Context(), p, f)
 	if err != nil {
 		writeErr(w, err)

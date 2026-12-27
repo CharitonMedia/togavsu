@@ -570,7 +570,10 @@ func (d *Durable) PutTrust(ctx context.Context, row domain.TrustBalance) error {
 	if tx := audit.Tx(ctx, d.db); tx != nil {
 		// Rollover owns one transaction per balance. Keep the copy in commit
 		// order without borrowing a second connection, including on rollback.
-		if !d.wmu.TryLock() {
+		// A close already owns wmu until its unit finishes. Its balance
+		// transaction still publishes to Memory only after commit.
+		ownLock := d.unitOf(ctx) == nil
+		if ownLock && !d.wmu.TryLock() {
 			// Wait for the writer only once rollback has returned the connection.
 			audit.OnFinish(ctx, tx, func(context.Context) {
 				d.wmu.Lock()
@@ -579,7 +582,9 @@ func (d *Durable) PutTrust(ctx context.Context, row domain.TrustBalance) error {
 			return ErrTrustSinkBusy
 		}
 		audit.OnOutcome(ctx, tx, func(ctx context.Context, committed bool) {
-			defer d.wmu.Unlock()
+			if ownLock {
+				defer d.wmu.Unlock()
+			}
 			if committed {
 				_ = d.Memory.PutTrust(ctx, row)
 			}

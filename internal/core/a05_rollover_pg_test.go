@@ -4,16 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 func TestA05LiveTrustRollover(t *testing.T) {
-	for _, first := range []string{"balances", "glance", "preview", "close", "status", "retry"} {
+	for _, first := range []string{"balances", "glance", "preview", "close", "status", "retry", "queued", "zone", "zone-restart", "zone-corrupt"} {
 		t.Run(first, func(t *testing.T) {
 			midnight := time.Date(2026, 6, 16, 5, 0, 0, 0, time.UTC)
 			var clock atomic.Int64
@@ -88,8 +90,52 @@ func TestA05LiveTrustRollover(t *testing.T) {
 			copies(0)
 			glance(0)
 			preview(false)
+			if first == "queued" {
+				queuedClose(t, f, matter, func() { clock.Store(midnight.Unix()) })
+			}
+			if first == "zone-corrupt" {
+				if _, err := f.app.Pool.Exec("UPDATE trust_balance_cache SET balance_cents=40000"); err != nil {
+					t.Fatal(err)
+				}
+				clock.Store(midnight.Unix())
+				// In New York the receipt really is spendable, but it wasn't
+				// spendable on the day of the tampered Chicago cache row.
+				f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/firm.time_zone", map[string]any{"value": "America/New_York"})
+				if err := f.app.Trust.VerifyBalances(ctx); err == nil || !strings.Contains(err.Error(), "does not match") {
+					t.Fatalf("missed corrupt cache across zone change: %v", err)
+				}
+				if f.count("SELECT count(*) FROM trust_balance_cache WHERE balance_day='2026-06-15' AND balance_cents=40000 AND updated_at=$1", stamp) != 1 {
+					t.Fatal("overwrote corrupt row")
+				}
+				if f.app.Store.TrustBalances()[0].BalanceCents != 0 {
+					t.Fatal("published corrupt cache")
+				}
+				return
+			}
 			clock.Store(midnight.Unix())
 			switch first {
+			case "zone", "zone-restart":
+				balances(40000)
+				copies(40000)
+				glance(40000)
+				if first == "zone-restart" {
+					f.restart()
+				}
+				f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/firm.time_zone", map[string]any{"value": "America/Los_Angeles"})
+				copies(0) // The settings callback itself must synchronize both copies.
+				balances(0)
+				glance(0)
+				preview(false)
+				if first == "zone-restart" {
+					f.restart()
+					copies(0)
+					glance(0)
+				}
+				clock.Store(midnight.Add(2 * time.Hour).Unix())
+				balances(40000)
+				if err := f.app.Trust.VerifyBalances(ctx); err != nil {
+					t.Fatal(err)
+				}
 			case "balances":
 				balances(40000)
 			case "glance":
@@ -131,5 +177,60 @@ func TestA05LiveTrustRollover(t *testing.T) {
 			glance(40000)
 			preview(true)
 		})
+	}
+}
+
+// Signal at Begin so the test crosses midnight after any pre-lock refresh.
+type queuedPracticeStore struct {
+	*practice.Durable
+	queued chan struct{}
+}
+
+func (s queuedPracticeStore) Begin(ctx context.Context) (context.Context, func(error) error) {
+	close(s.queued)
+	return s.Durable.Begin(ctx)
+}
+
+func queuedClose(t *testing.T, f *fin, matter string, advance func()) {
+	t.Helper()
+	f.app.Pool.SetMaxOpenConns(1)
+	defer f.app.Pool.SetMaxOpenConns(0)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	store := queuedPracticeStore{f.app.Store, make(chan struct{})}
+	svc := practice.NewWithKey(store, f.app.Settings, testKey)
+	svc.SetClockForTest(f.cfg.Now)
+	svc.SetTrustRefresh(f.app.Trust.RefreshBalances, f.app.Trust.RefreshMatterBalances)
+	h, err := practice.NewHandler(svc, "", func(*http.Request) (domain.Principal, error) {
+		return domain.Principal{UserID: domain.ID(f.attyID), Roles: []domain.Role{domain.RoleAttorney}, Source: domain.SourceUI}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(ctx, "POST", "/api/v1/matters/"+matter+"/close", strings.NewReader(`{"reason":"settled","acknowledge":true}`))
+	w := httptest.NewRecorder()
+	_, release := store.Durable.Begin(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.Routes().ServeHTTP(w, req)
+	}()
+	select {
+	case <-store.queued:
+		advance()
+	case <-ctx.Done():
+		_ = release(ctx.Err())
+		t.Fatal("close never reached practice lock")
+	}
+	if err := release(nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "nonzero_trust") || !strings.Contains(w.Body.String(), "400.00") {
+			t.Fatalf("queued close: %d %s", w.Code, w.Body)
+		}
+	case <-ctx.Done():
+		t.Fatal("close blocked with one PostgreSQL connection")
 	}
 }

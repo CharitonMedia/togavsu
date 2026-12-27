@@ -55,11 +55,8 @@ func (s *Service) Entries(ctx context.Context, who domain.Principal, f EntryFilt
 // matter, cached per call). Upgrade path: push the caller's visible matter ids into the
 // query and page in SQL. Trigger: a ledger list reads more than 50k rows.
 func (s *Service) visibleEntries(ctx context.Context, who domain.Principal, f EntryFilter) ([]Entry, error) {
-	if f.FromDate != "" && !validDate(f.FromDate) {
-		return nil, domain.Invalid("from_date", "use YYYY-MM-DD")
-	}
-	if f.ToDate != "" && !validDate(f.ToDate) {
-		return nil, domain.Invalid("to_date", "use YYYY-MM-DD")
+	if err := validateDateRange(f.FromDate, f.ToDate); err != nil {
+		return nil, err
 	}
 	rd, err := s.ledgerReader(ctx, who, f.MatterID)
 	if err != nil {
@@ -265,7 +262,7 @@ func (s *Service) MatterBalance(ctx context.Context, who domain.Principal, matte
 // cache row. A leftover future receipt stays on the ledger and out of that sum.
 func (s *Service) VerifyBalances(ctx context.Context) error {
 	loc, now := s.zone(ctx), s.now()
-	if err := s.refreshMaturedCacheRows(ctx, loc, now, ""); err != nil {
+	if err := s.refreshMaturedCacheRows(ctx, loc, now, "", ""); err != nil {
 		return err
 	}
 	today := dateIn(now, loc)
@@ -309,12 +306,7 @@ func (s *Service) RefreshBalances(ctx context.Context) error {
 	if !now.Before(s.checkedFrom) && now.Before(s.checkedUntil) {
 		return nil
 	}
-	// A transient setting read failure must not cache UTC for the whole day.
-	name, err := s.settings.Get(ctx, "firm.time_zone")
-	if err != nil {
-		return err
-	}
-	loc, err := domain.LoadZone(name)
+	loc, err := s.balanceZone(ctx)
 	if err != nil {
 		return err
 	}
@@ -323,11 +315,31 @@ func (s *Service) RefreshBalances(ctx context.Context) error {
 	if !s.checkedUntil.IsZero() && !now.Before(s.checkedUntil) {
 		after = dateIn(s.checkedFrom, loc)
 	}
-	if err := s.refreshMaturedCacheRows(ctx, loc, now, after); err != nil {
+	if err := s.refreshMaturedCacheRows(ctx, loc, now, after, ""); err != nil {
 		return err
 	}
 	s.checkedFrom, s.checkedUntil = fromMicro(dayStart(today, loc)), fromMicro(dayEnd(today, loc))
 	return nil
+}
+
+// RefreshMatterBalances runs inside a practice close unit, before its commit
+// transaction. Never wait on rolloverMu here: a reader holding it may be
+// waiting to deliver a balance to this very practice writer.
+func (s *Service) RefreshMatterBalances(ctx context.Context, matter domain.ID) error {
+	loc, err := s.balanceZone(ctx)
+	if err != nil {
+		return err
+	}
+	return s.refreshMaturedCacheRows(ctx, loc, s.now(), "", matter)
+}
+
+// A transient setting read failure must not cache UTC for the whole day.
+func (s *Service) balanceZone(ctx context.Context) (*time.Location, error) {
+	name, err := s.settings.Get(ctx, "firm.time_zone")
+	if err != nil {
+		return nil, err
+	}
+	return domain.LoadZone(name)
 }
 
 // ResetBalanceDay invalidates the midnight boundaries after a time zone change.
@@ -337,19 +349,22 @@ func (s *Service) ResetBalanceDay() {
 	s.checkedFrom, s.checkedUntil = time.Time{}, time.Time{}
 }
 
-// Only an effective date after the cache day can change a live balance.
+// The firm day can move backwards when the time zone changes.
 // Verification independently checks every stale row, even on a previously
 // checked day. Close the cursor before taking a transaction from the pool.
-func (s *Service) refreshMaturedCacheRows(ctx context.Context, loc *time.Location, now time.Time, after string) error {
+func (s *Service) refreshMaturedCacheRows(ctx context.Context, loc *time.Location, now time.Time, after string, matter domain.ID) error {
 	today := dateIn(now, loc)
 	q := `SELECT c.trust_account_id, c.client_id, c.matter_id FROM trust_balance_cache c
-		WHERE c.updated_at < $1`
-	args := []any{dayStart(today, loc)}
+		WHERE c.balance_day <> $1`
+	args := []any{today}
 	if after != "" {
 		q += ` AND EXISTS (SELECT 1 FROM trust_ledger l JOIN trust_ledger_details d ON d.ledger_id=l.id
 			WHERE l.trust_account_id=c.trust_account_id AND l.client_id=c.client_id AND l.matter_id=c.matter_id
-			AND d.effective_on > $2 AND d.effective_on <= $3)`
-		args = append(args, after, today)
+			AND d.effective_on > $2 AND d.effective_on <= $1)`
+		args = append(args, after)
+	} else if !matter.IsZero() {
+		q += " AND c.matter_id = $2"
+		args = append(args, matter)
 	}
 	type owner struct{ a, c, m domain.ID }
 	stale, err := audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (owner, error) {
@@ -364,12 +379,11 @@ func (s *Service) refreshMaturedCacheRows(ctx context.Context, loc *time.Locatio
 		// One commit per owner: a failed sink cannot undo earlier successful
 		// deliveries, or leave its own cache row stamped as current.
 		err := s.balanceTx(ctx, func(ctx context.Context) error {
-			cur, had, err := s.cacheRow(ctx, o.a, o.c, o.m)
+			cur, rowDay, had, err := s.cacheRow(ctx, o.a, o.c, o.m)
 			if err != nil || !had {
 				return err
 			}
-			rowDay := dateIn(cur.UpdatedAt, loc)
-			if rowDay >= today {
+			if rowDay == today {
 				return nil
 			}
 			prior, err := s.ownerSpendableAsOf(ctx, o.a, o.c, o.m, rowDay)
@@ -386,7 +400,7 @@ func (s *Service) refreshMaturedCacheRows(ctx context.Context, loc *time.Locatio
 			// Stamp the same instant used to compute the cutoff even if the
 			// transaction itself straddles another midnight.
 			cur.UpdatedAt, cur.BalanceCents = now, domain.Cents(sum)
-			_, err = s.q(ctx).ExecContext(ctx, `UPDATE trust_balance_cache SET balance_cents=$1, updated_at=$2 WHERE id=$3`, sum, micro(now), cur.ID)
+			_, err = s.q(ctx).ExecContext(ctx, `UPDATE trust_balance_cache SET balance_cents=$1, updated_at=$2, balance_day=$3 WHERE id=$4`, sum, micro(now), today, cur.ID)
 			if err != nil || s.sink == nil {
 				return err
 			}
@@ -399,8 +413,8 @@ func (s *Service) refreshMaturedCacheRows(ctx context.Context, loc *time.Locatio
 	return nil
 }
 
-// balanceTx always locks trust before practice. If a practice writer
-// needs the pool, release the connection and re-read under a fresh lock.
+// If another practice writer needs the pool, release the connection and
+// re-read under a fresh trust lock.
 func (s *Service) balanceTx(ctx context.Context, fn func(context.Context) error) error {
 	for {
 		joined, err := s.tx(ctx, func(ctx context.Context) error {
@@ -465,11 +479,11 @@ func (s *Service) RebuildBalances(ctx context.Context) error {
 			return err
 		}
 		for _, o := range all {
-			old, had, err := s.cacheRow(ctx, o.a, o.c, o.m)
+			old, _, had, err := s.cacheRow(ctx, o.a, o.c, o.m)
 			if err != nil {
 				return err
 			}
-			row, err := s.cache(ctx, domain.SystemPrincipal(), o.a, o.c, o.m, o.v)
+			row, err := s.cache(ctx, domain.SystemPrincipal(), o.a, o.c, o.m, o.v, today)
 			if err != nil {
 				return err
 			}

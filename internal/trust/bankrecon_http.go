@@ -92,8 +92,13 @@ func (h *Handler) listBankLines(w http.ResponseWriter, r *http.Request, p domain
 		return
 	}
 	q := r.URL.Query()
+	cutoff, err := cutoffFromQuery(q)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	page, err := h.Svc.BankLines(r.Context(), p, pathID(r, "trust_account_id"), BankLineFilter{Status: q.Get("status"), FromDate: q.Get("from_date"),
-		ToDate: q.Get("to_date"), Cursor: q.Get("cursor"), Limit: limit})
+		ToDate: cutoff, Cursor: q.Get("cursor"), Limit: limit})
 	writePage(w, page, err)
 }
 

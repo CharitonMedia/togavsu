@@ -286,7 +286,9 @@ func (s *Service) matterKeys() []MatterKey {
 }
 
 // SetTrustRefresh connects the trust cache to reads of the practice copy.
-func (s *Service) SetTrustRefresh(fn func(context.Context) error) { s.trustRefresh = fn }
+func (s *Service) SetTrustRefresh(read func(context.Context) error, closeMatter func(context.Context, domain.ID) error) {
+	s.trustRefresh, s.trustCloseRefresh = read, closeMatter
+}
 
 func (s *Service) refreshTrust(ctx context.Context) error {
 	if s.trustRefresh == nil || ctx.Value(unitKey{}) != nil {
@@ -316,10 +318,6 @@ func (s *Service) PreviewClose(ctx context.Context, p domain.Principal, id domai
 
 // CloseMatter closes a matter. Unpaid invoices and leftover trust warn and do not block.
 func (s *Service) CloseMatter(ctx context.Context, p domain.Principal, id domain.ID, in CloseInput) (_ domain.Matter, _ CloseRecord, err error) {
-	// The trust sink takes the practice write lock. Refresh before starting the unit.
-	if err := s.refreshTrust(ctx); err != nil {
-		return domain.Matter{}, CloseRecord{}, err
-	}
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	if err := s.gateMatter(ctx, p, id, domain.ActionWrite); err != nil {
@@ -340,6 +338,12 @@ func (s *Service) CloseMatter(ctx context.Context, p domain.Principal, id domain
 	}
 	if prev.Status == StatusClosed {
 		return domain.Matter{}, CloseRecord{}, domain.Conflict("matter is already closed")
+	}
+	// A close may have waited across midnight for the practice write lock.
+	if s.trustCloseRefresh != nil {
+		if err := s.trustCloseRefresh(ctx, id); err != nil {
+			return domain.Matter{}, CloseRecord{}, err
+		}
 	}
 	warnings, err := s.closeWarnings(ctx, id)
 	if err != nil {

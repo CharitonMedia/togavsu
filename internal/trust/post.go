@@ -462,7 +462,7 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 	if err != nil {
 		return PostResult{}, err
 	}
-	cached, err := s.cache(ctx, who, e.TrustAccountID, e.ClientID, e.MatterID, bal.MatterCents)
+	cached, err := s.cache(ctx, who, e.TrustAccountID, e.ClientID, e.MatterID, bal.MatterCents, bal.day)
 	if err != nil {
 		return PostResult{}, err
 	}
@@ -535,7 +535,7 @@ func (s *Service) syncBalances(ctx context.Context, rows []domain.TrustBalance) 
 		}
 		seen[k] = true
 		err := s.balanceTx(ctx, func(ctx context.Context) error {
-			cur, ok, err := s.cacheRow(ctx, k.account, k.client, k.matter)
+			cur, _, ok, err := s.cacheRow(ctx, k.account, k.client, k.matter)
 			if err != nil || !ok {
 				return err
 			}

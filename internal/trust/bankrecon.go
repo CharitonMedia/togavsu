@@ -1346,10 +1346,8 @@ func (s *Service) BankLines(ctx context.Context, who domain.Principal, account d
 	default:
 		return Page[BankLine]{}, domain.Invalid("status", "status is matched, unmatched or all")
 	}
-	for k, v := range map[string]string{"from_date": f.FromDate, "to_date": f.ToDate} {
-		if v != "" && !validDate(v) {
-			return Page[BankLine]{}, domain.Invalid(k, "Enter the date as YYYY-MM-DD.")
-		}
+	if err := validateDateRange(f.FromDate, f.ToDate); err != nil {
+		return Page[BankLine]{}, err
 	}
 	b, _, err := s.readBook(ctx, who, account)
 	if err != nil {

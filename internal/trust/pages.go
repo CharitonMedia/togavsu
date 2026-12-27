@@ -852,11 +852,17 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	if v.Fee, err = h.Svc.FlatFeeStatus(ctx, p, id); err != nil {
+	if v.Cutoff == "" {
+		if err := h.Svc.RefreshBalances(ctx); err != nil {
+			h.fail(w, r, err)
+			return
+		}
+	}
+	if v.MatterBalance, err = h.matterTrustBalance(ctx, id, v.Matter.Client, v.Cutoff); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	if v.MatterBalance, err = h.matterTrustBalance(ctx, id, v.Matter.Client, v.Cutoff); err != nil {
+	if v.Fee, err = h.Svc.flatFeeAt(ctx, m, h.Svc.primaryClient(id), v.MatterBalance, v.Cutoff); err != nil {
 		h.fail(w, r, err)
 		return
 	}
