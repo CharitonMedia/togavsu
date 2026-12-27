@@ -685,7 +685,80 @@ func (d *DockerRuntime) StartModule(ctx context.Context, name string) error {
 	if err := d.clearHeld(ctx, name); err != nil {
 		slog.Warn("module started; its stopped mark stays until the supervisor's next start", "module", name, "err", err)
 	}
+	h, err := d.ModuleHealth(ctx, name)
+	if err != nil {
+		return err
+	}
+	if h.State != "running" && h.State != "healthy" {
+		if h.Error != "" {
+			return fmt.Errorf("%w: %s", ErrHealth, h.Error)
+		}
+		return fmt.Errorf("%w: module %s is %s", ErrHealth, name, h.State)
+	}
 	return nil
+}
+
+// ModuleHealth reports the owned container for name: missing, created, starting,
+// running, healthy, unhealthy, or exited.
+func (d *DockerRuntime) ModuleHealth(ctx context.Context, name string) (ModuleHealth, error) {
+	if err := safeModule(name); err != nil {
+		return ModuleHealth{}, err
+	}
+	found, err := d.list(ctx, map[string][]string{"label": {"togavsu.module=" + name}}, false)
+	if err != nil {
+		return ModuleHealth{}, err
+	}
+	var owned []ContainerInfo
+	for _, c := range found {
+		if d.ownsListedModule(c, name) {
+			owned = append(owned, c)
+		}
+	}
+	if len(owned) == 0 {
+		return ModuleHealth{Module: name, State: "missing", Error: "no container"}, nil
+	}
+	inspected, err := d.inspectModuleHealth(ctx, owned[0].ID)
+	if err != nil {
+		return ModuleHealth{}, err
+	}
+	return inspected, nil
+}
+
+func (d *DockerRuntime) inspectModuleHealth(ctx context.Context, id string) (ModuleHealth, error) {
+	var inspected struct {
+		State struct {
+			Status string `json:"Status"`
+			Health *struct {
+				Status string `json:"Status"`
+			} `json:"Health"`
+		} `json:"State"`
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"Config"`
+	}
+	if err := d.call(ctx, http.MethodGet, dockerAPI+"/containers/"+url.PathEscape(id)+"/json", nil, &inspected); err != nil {
+		return ModuleHealth{}, err
+	}
+	module := inspected.Config.Labels["togavsu.module"]
+	state := strings.ToLower(strings.TrimSpace(inspected.State.Status))
+	health := ""
+	if inspected.State.Health != nil {
+		health = strings.ToLower(strings.TrimSpace(inspected.State.Health.Status))
+	}
+	out := ModuleHealth{Module: module, State: state}
+	switch {
+	case health == "unhealthy":
+		out.State, out.Error = "unhealthy", "container reported unhealthy"
+	case health == "healthy" && state == "running":
+		out.State = "healthy"
+	case state == "created":
+		out.State = "starting"
+	case state == "restarting":
+		out.State = "starting"
+	case state == "":
+		out.State, out.Error = "missing", "no container"
+	}
+	return out, nil
 }
 
 func (d *DockerRuntime) StopModule(ctx context.Context, name string) error {

@@ -41,6 +41,8 @@ const (
 	StatusCancelled    = "cancelled"
 )
 
+// Startup states are declared in startup.go.
+
 // Deps wires the module runtime. DB is the core pool the audit store uses, so a state
 // change and its audit row commit together.
 type Deps struct {
@@ -344,7 +346,7 @@ type modRow struct {
 	ID, Name, Version, Status, Source, PackageID, PendingPackageID string
 	Enabled                                                        bool
 	TokenID, TokenSecret, WebhookSecret, DBRole, DBPassword        string
-	SchemaState, LastError, CreatedBy                              string
+	SchemaState, LastError, CreatedBy, StartupState                string
 	CreatedAt                                                      int64
 	// DataQuietSince is when the schema last stopped changing; 0 while the module can
 	// write to it (see migration 1001).
@@ -356,7 +358,7 @@ type modRow struct {
 	Price ManifestPrice
 }
 
-const modCols = `id, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, created_by, created_at, data_quiet_since, price_amount_cents, price_currency, price_interval, price_note, delete_backup_id`
+const modCols = `id, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, created_by, created_at, data_quiet_since, price_amount_cents, price_currency, price_interval, price_note, delete_backup_id, startup_state`
 
 func (s *Service) q(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.d.DB) }
 
@@ -365,7 +367,7 @@ func scanMod(sc audit.RowScanner) (modRow, error) {
 	var enabled int
 	err := sc.Scan(&r.ID, &r.Name, &r.Version, &r.Status, &enabled, &r.Source, &r.PackageID, &r.PendingPackageID, &r.TokenID,
 		&r.TokenSecret, &r.WebhookSecret, &r.DBRole, &r.DBPassword, &r.SchemaState, &r.LastError, &r.CreatedBy, &r.CreatedAt, &r.DataQuietSince,
-		&r.Price.AmountCents, &r.Price.Currency, &r.Price.Interval, &r.Price.Note, &r.DeleteBackupID)
+		&r.Price.AmountCents, &r.Price.Currency, &r.Price.Interval, &r.Price.Note, &r.DeleteBackupID, &r.StartupState)
 	r.Enabled = enabled == one
 	return r, err
 }
@@ -396,16 +398,16 @@ func b2i(b bool) int {
 func (s *Service) saveRow(ctx context.Context, r modRow) error {
 	at := s.now().UnixMicro()
 	price := r.Price.normalize()
-	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, version = EXCLUDED.version, status = EXCLUDED.status, enabled = EXCLUDED.enabled,
 source = EXCLUDED.source, package_id = EXCLUDED.package_id, pending_package_id = EXCLUDED.pending_package_id, token_id = EXCLUDED.token_id,
 token_secret = EXCLUDED.token_secret, webhook_secret = EXCLUDED.webhook_secret, db_role = EXCLUDED.db_role, db_password = EXCLUDED.db_password,
 schema_state = EXCLUDED.schema_state, last_error = EXCLUDED.last_error, data_quiet_since = EXCLUDED.data_quiet_since,
 price_amount_cents = EXCLUDED.price_amount_cents, price_currency = EXCLUDED.price_currency, price_interval = EXCLUDED.price_interval,
-price_note = EXCLUDED.price_note, delete_backup_id = EXCLUDED.delete_backup_id, updated_at = EXCLUDED.updated_at`,
+price_note = EXCLUDED.price_note, delete_backup_id = EXCLUDED.delete_backup_id, startup_state = EXCLUDED.startup_state, updated_at = EXCLUDED.updated_at`,
 		r.ID, r.Name, r.Version, r.Status, b2i(r.Enabled), r.Source, r.PackageID, r.PendingPackageID, r.TokenID, r.TokenSecret,
 		r.WebhookSecret, r.DBRole, r.DBPassword, r.SchemaState, r.LastError, r.CreatedBy, r.CreatedAt, r.DataQuietSince,
-		price.AmountCents, price.Currency, price.Interval, price.Note, r.DeleteBackupID, at)
+		price.AmountCents, price.Currency, price.Interval, price.Note, r.DeleteBackupID, r.StartupState, at)
 	return err
 }
 
@@ -561,6 +563,8 @@ type View struct {
 	Permissions []PermissionView `json:"permissions"`
 	Replaces    *string          `json:"replaces"`
 	Status      string           `json:"status"`
+	// Startup is the actual bring-up: pending_approval, installed, starting, running, or failed.
+	Startup string `json:"startup"`
 	// Price is the manifest price shown on the install screen (CORE-35). Never charged.
 	Price ManifestPrice `json:"price,omitempty"`
 	// PriceDisplay is the human text of Price for the admin install screen.
@@ -569,9 +573,8 @@ type View struct {
 	PublicPages []string `json:"public_pages,omitempty"`
 	// PublicOperations are manifest public_operations (CORE-32), shown at install.
 	PublicOperations []string `json:"public_operations,omitempty"`
-	// LastError is the last failed bring-up (help, widgets, sidebar or container), for
-	// the admin tab; the contract's Module has no field for it.
-	LastError string `json:"-"`
+	// LastError is the last failed bring-up (help, widgets, sidebar or container).
+	LastError string `json:"last_error"`
 	// BackupPaused is set while the module's latest resume after a backup failed, so
 	// it still holds its writes; the admin tab flags it.
 	BackupPaused *BackupPause `json:"-"`
@@ -583,7 +586,7 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 		return View{}, err
 	}
 	var settingSpecs []SettingSpec
-	v := View{Source: r.Source, ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, LastError: r.LastError,
+	v := View{Source: r.Source, ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, Startup: startupOf(r), LastError: r.LastError,
 		Price: r.Price, PriceDisplay: r.Price.Display(), BackupPaused: s.backupPause(r.ID)}
 	if r.PackageID != "" {
 		pkg, err := s.loadPackage(ctx, r.PackageID)
@@ -699,6 +702,7 @@ func (s *Service) List(ctx context.Context, p domain.Principal) ([]View, error) 
 	rows.Close()
 	out := []View{}
 	for _, r := range mods {
+		r = s.reconcile(ctx, r)
 		v, err := s.view(ctx, r)
 		if err != nil {
 			return nil, err
@@ -721,7 +725,7 @@ func (s *Service) Get(ctx context.Context, p domain.Principal, id string) (View,
 		// Removed and cancelled are history, not contract Module states.
 		return View{}, domain.NotFound("module")
 	}
-	return s.view(ctx, r)
+	return s.view(ctx, s.reconcile(ctx, r))
 }
 
 // --- install ---
@@ -903,7 +907,7 @@ func (s *Service) install(ctx context.Context, p domain.Principal, v marketplace
 				return err
 			}
 		}
-		r := modRow{ID: m.ID, Name: m.Name, Version: m.Version, Status: StatusAwaiting, Source: source, PackageID: pid,
+		r := modRow{ID: m.ID, Name: m.Name, Version: m.Version, Status: StatusAwaiting, StartupState: StartupPending, Source: source, PackageID: pid,
 			SchemaState: "none", CreatedBy: string(p.UserID), CreatedAt: s.now().UnixMicro(), Price: m.Price}
 		if existing.ID != "" {
 			r.SchemaState, r.DBRole, r.DataQuietSince = existing.SchemaState, existing.DBRole, existing.DataQuietSince
@@ -1113,7 +1117,7 @@ func (s *Service) decidePermissions(ctx context.Context, p domain.Principal, id 
 	if err != nil {
 		return View{}, err
 	}
-	return s.view(ctx, r)
+	return s.view(ctx, s.reconcile(ctx, r))
 }
 
 func (s *Service) approvedScopes(ctx context.Context, module string) ([]string, error) {
@@ -1211,7 +1215,7 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 	if r.DBPassword, err = s.seal(password); err != nil {
 		return err
 	}
-	r.Status, r.Enabled = StatusInstalled, true
+	r.Status, r.Enabled, r.StartupState = StatusInstalled, true, StartupStarting
 	if err := s.commit(ctx, func(ctx context.Context) error {
 		if err := s.saveRow(ctx, r); err != nil {
 			return err
@@ -1230,6 +1234,7 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 // live registrations: no core restart (PRD 9.3).
 func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m Manifest) error {
 	s.setInstalledID(r.ID, true)
+	_ = s.markStartup(ctx, &r, StartupStarting, "")
 	var errs []string
 	if err := s.SyncPublicPages(ctx, r.ID, m.PublicPages); err != nil {
 		errs = append(errs, "public_pages: "+err.Error())
@@ -1287,9 +1292,13 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 		}
 	}
 	if len(errs) == 0 {
+		if err := s.confirmRunning(ctx, &r); err != nil {
+			return s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
+		}
 		return nil
 	}
 	r.LastError = strings.Join(errs, "; ")
+	r.StartupState = StartupFailed
 	return s.commit(ctx, func(ctx context.Context) error { return s.saveRow(ctx, r) })
 }
 
@@ -1471,7 +1480,7 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 		}
 		r.DataQuietSince = int64(zero)
 	}
-	r.Status, r.Enabled, r.LastError = StatusInstalled, true, ""
+	r.Status, r.Enabled, r.LastError, r.StartupState = StatusInstalled, true, "", StartupStarting
 	if err := s.commit(ctx, func(ctx context.Context) error {
 		if err := s.saveRow(ctx, r); err != nil {
 			return err
@@ -1549,7 +1558,7 @@ func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (V
 		r.DataQuietSince = int64(zero)
 	}
 	token := r.TokenID
-	r.Status, r.Enabled, r.TokenID, r.TokenSecret = StatusDisabled, false, "", ""
+	r.Status, r.Enabled, r.TokenID, r.TokenSecret, r.StartupState = StatusDisabled, false, "", "", StartupInstalled
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), moduleRecoveryTimeout())
 	defer cancel()
 	if err := s.commit(ctx, func(ctx context.Context) error {
@@ -1826,7 +1835,7 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 			}
 		}()
 	}
-	r.Version, r.Name, r.PackageID, r.PendingPackageID, r.LastError, r.Price = pkg.Manifest.Version, pkg.Manifest.Name, pid, "", "", pkg.Manifest.Price
+	r.Version, r.Name, r.PackageID, r.PendingPackageID, r.LastError, r.Price, r.StartupState = pkg.Manifest.Version, pkg.Manifest.Name, pid, "", "", pkg.Manifest.Price, StartupStarting
 	if err := s.commit(ctx, func(ctx context.Context) error {
 		if err := s.saveRow(ctx, r); err != nil {
 			return err
@@ -2403,7 +2412,7 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 	// contract state, uninstalling, with the module disabled. The record then leaves List
 	// and Get (not_found), and module.removed has gone out with the commit.
 	v, err := s.view(ctx, r)
-	v.Status, v.Enabled = StatusUninstalling, false
+	v.Status, v.Enabled, v.Startup = StatusUninstalling, false, StartupInstalled
 	return v, err
 }
 
@@ -2650,5 +2659,9 @@ func (s *Service) Start(ctx context.Context) error {
 			return err
 		}
 	}
+	if _, err := s.q(ctx).ExecContext(ctx, `UPDATE core.modules SET startup_state = '' WHERE startup_state = $1`, StartupStarting); err != nil {
+		return err
+	}
+	s.reconcileAll(ctx)
 	return nil
 }

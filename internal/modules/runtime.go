@@ -46,6 +46,24 @@ type Runtime interface {
 	BaseURL(module string) string
 }
 
+// Health is the supervisor's current view of one module container (GET /v1/modules/{name}).
+func (s *Supervisor) Health(ctx context.Context, module string) (ModuleHealth, error) {
+	var h ModuleHealth
+	err := s.call(ctx, http.MethodGet, "/v1/modules/"+url.PathEscape(module), nil, &h)
+	if err != nil {
+		if errors.Is(err, ErrSupervisorTooOld) || errors.Is(err, errSupervisorNotFound) {
+			// A current supervisor answers 200 with state missing. A 404 means this
+			// supervisor has no health route yet.
+			return ModuleHealth{}, ErrSupervisorTooOld
+		}
+		return ModuleHealth{}, err
+	}
+	if h.Module == "" {
+		h.Module = module
+	}
+	return h, nil
+}
+
 // Leaser holds the supervisor's module lifecycle lock for a run of steps. The
 // supervisor client implements it: while the lease holds, no backup or restore
 // starts, so a backup never catches a module halfway through a change (the new

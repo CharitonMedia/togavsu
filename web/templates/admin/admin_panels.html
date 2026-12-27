@@ -142,7 +142,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 </details>
 {{if eq .Action "install"}}<form method="post" action="/admin/modules/install-listing" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="listing_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit">Install</button></form>
 {{else if eq .Action "update"}}<form method="post" action="/admin/modules/update" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit">Update to {{.Version}}</button></form>
-{{else if eq .Action "installed"}}<span class="muted">Installed</span>
+{{else if eq .Action "installed"}}<span class="muted">{{if eq .Startup "failed"}}Failed to start{{else if eq .Startup "starting"}}Starting{{else if eq .Startup "running"}}Running{{else}}Installed{{end}}</span>
 {{else if eq .Action "installed_newer"}}<span class="muted">Installed {{.InstalledVersion}}</span>
 {{else if eq .Action "browse"}}<span class="muted">Browse only in the public demo</span>{{end}}
 </article>{{else}}<p class="hint">No marketplace listings to show.</p>{{end}}{{end}}
@@ -157,8 +157,12 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{else if eq $id "installed-modules"}}
 {{with .Modules}}
 {{if .Modules}}{{range .Modules}}<article class="module" id="module-{{.ID}}">
-<h3>{{.Name}} <span class="muted">{{.ID}} {{.Version}}</span> <span class="tag">{{.Status}}</span>{{if .Replaces}} <span class="tag">replaces {{.Replaces}}</span>{{end}}</h3>
-{{if .LastError}}<p class="error" role="alert">{{.LastError}}</p>{{end}}
+<h3>{{.Name}} <span class="muted">{{.ID}} {{.Version}}</span> <span class="tag">{{.Status}}</span> <span class="tag" id="startup-{{.ID}}">{{.Startup}}</span>{{if .Replaces}} <span class="tag">replaces {{.Replaces}}</span>{{end}}</h3>
+{{if eq .Startup "pending_approval"}}<p class="muted" id="progress-{{.ID}}">Pending approval. Saved permission decisions stay on this card.</p>{{end}}
+{{if eq .Startup "starting"}}<p class="muted" id="progress-{{.ID}}">Starting {{.Name}}. Saved permissions stay in place while the container comes up.</p>{{end}}
+{{if eq .Startup "running"}}<p class="muted" id="progress-{{.ID}}">{{.Name}} is running.</p>{{end}}
+{{if .LastError}}<p class="error" role="alert" id="start-error-{{.ID}}">{{.LastError}}</p>{{end}}
+{{if eq .Startup "failed"}}<form method="post" action="/admin/modules/retry" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Retry start</button></form>{{end}}
 {{if .NotLinked}}<p class="muted" id="not-linked-{{.ID}}">Not linked: {{range $i, $f := .NotLinked}}{{if $i}}, {{end}}{{$f}}{{end}}. Some features are off. <a href="#links-{{.ID}}">See what it can link to</a></p>{{end}}
 {{if .BackupPaused}}<p class="error" role="alert" id="paused-{{.ID}}">Paused after a backup since {{when .BackupPaused.Since}}: it can't save until it answers. {{if .BackupPaused.Error}}Last answer: {{.BackupPaused.Error}}. {{end}}<a href="/help/topics/admin-module-reconnect">How to reconnect it</a></p>{{end}}
 {{if or .PublicPages .PublicOperations}}<p class="muted" id="public-{{.ID}}">Pages anyone can open without signing in: {{if .PublicPages}}{{range $i, $p := .PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}none{{end}}. Calls a visitor can make with the required core-signed public credential, sent as <code>Authorization: Bearer</code> or <code>X-Togavsu-Public-Step</code>: {{if .PublicOperations}}{{range $i, $o := .PublicOperations}}{{if $i}}, {{end}}<code>{{$o}}</code>{{end}}{{else}}none{{end}}.</p>{{end}}

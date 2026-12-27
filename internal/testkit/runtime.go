@@ -56,6 +56,12 @@ type Runtime struct {
 	DeployBusy int
 	// DeployFail, when set, is Deploy's error, which then starts nothing.
 	DeployFail error
+	// DeployHold, when set, is closed by the test to let Deploy continue, so a
+	// delayed pull stays visible as starting.
+	DeployHold <-chan struct{}
+	// HealthFail, when set for a module, is the health state Health reports
+	// after Deploy (exited, unhealthy, missing). Empty means running.
+	HealthFail map[string]string
 	// LeaseBusy and StopBusy are how many coming Lease and Stop calls answer
 	// modules.ErrSupervisorBusy. Set them only while no module call is running.
 	LeaseBusy int
@@ -136,9 +142,20 @@ func (f *Runtime) Deploy(ctx context.Context, d modules.Deployment) error {
 		return modules.ErrSupervisorBusy
 	}
 	f.noteLease(ctx, "deploy", d.Module)
-	if f.DeployFail != nil {
+	hold := f.DeployHold
+	fail := f.DeployFail
+	f.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	if fail != nil {
 		f.mu.Unlock()
-		return f.DeployFail
+		return fail
 	}
 	build, ok := f.handlers[d.Module]
 	if !ok {
@@ -178,6 +195,19 @@ func (f *Runtime) Deploy(ctx context.Context, d modules.Deployment) error {
 // the existing stopped Docker container again.
 func (f *Runtime) RecoverPrepared(ctx context.Context, d modules.Deployment) error {
 	return f.Deploy(ctx, d)
+}
+
+// Health implements modules.HealthReporter from the in-process servers.
+func (f *Runtime) Health(_ context.Context, module string) (modules.ModuleHealth, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if state := f.HealthFail[module]; state != "" {
+		return modules.ModuleHealth{Module: module, State: state, Error: "container is " + state}, nil
+	}
+	if f.servers[module] != nil {
+		return modules.ModuleHealth{Module: module, State: "running"}, nil
+	}
+	return modules.ModuleHealth{Module: module, State: "missing", Error: "no container"}, nil
 }
 
 // Lease implements modules.Leaser: one lease at a time, as the supervisor's lock.

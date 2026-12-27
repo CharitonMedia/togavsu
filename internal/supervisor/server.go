@@ -34,6 +34,7 @@ func NewMux(token string, ops *Operations, log *slog.Logger) http.Handler {
 	mux.HandleFunc("POST /v1/modules/lease", h.postLease)
 	mux.HandleFunc("PUT /v1/modules/{name}", h.putModule)
 	mux.HandleFunc("DELETE /v1/modules/{name}", h.deleteModule)
+	mux.HandleFunc("GET /v1/modules/{name}", h.getModule)
 	mux.HandleFunc("GET /v1/modules/{name}/data", h.getModuleData)
 	mux.HandleFunc("DELETE /v1/modules/{name}/data", h.deleteModuleData)
 	mux.HandleFunc("POST /v1/modules/{name}/start", h.module("start"))
@@ -83,7 +84,25 @@ func (h *handlers) health(w http.ResponseWriter, _ *http.Request) {
 
 // moduleCapabilities advertises support before a core-only update applies a module migration.
 func (h *handlers) moduleCapabilities(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{"data_dir": true, "registry_login": true})
+	writeJSON(w, http.StatusOK, map[string]bool{"data_dir": true, "registry_login": true, "module_health": true})
+}
+
+// getModule reports one module container's health so the core can show starting,
+// running, or failed after a start or a reconnect.
+func (h *handlers) getModule(w http.ResponseWriter, r *http.Request) {
+	rt, ok := h.ops.Runtime.(interface {
+		ModuleHealth(context.Context, string) (ModuleHealth, error)
+	})
+	if !ok {
+		writeErr(w, ErrNotFound)
+		return
+	}
+	health, err := rt.ModuleHealth(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, health)
 }
 
 func (h *handlers) postUpdate(w http.ResponseWriter, r *http.Request) {

@@ -35,8 +35,20 @@ func TestDockerStartAndMissingHealth(t *testing.T) {
 			"NetworkSettings": map[string]any{"Networks": map[string]any{"togavsu_default": map[string]any{}}},
 		}})
 	})
+	started := false
 	mux.HandleFunc("/v1.44/containers/mod1/start", func(w http.ResponseWriter, r *http.Request) {
+		started = true
 		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/v1.44/containers/mod1/json", func(w http.ResponseWriter, r *http.Request) {
+		state := "exited"
+		if started {
+			state = "running"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"State":  map[string]any{"Status": state},
+			"Config": map[string]any{"Labels": map[string]string{"togavsu.module": "clock"}},
+		})
 	})
 	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("name") != "togavsu-core-next" {
