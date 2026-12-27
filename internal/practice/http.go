@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
@@ -451,6 +452,17 @@ func (h *Handler) staticCSS(w http.ResponseWriter, r *http.Request) {
 	http.ServeFileFS(w, r, h.FS, "practice.css")
 }
 
+// SearchScope is one choice in the search form's scope picker: its value and label.
+type SearchScope struct {
+	ID    string
+	Label string
+}
+
+// searchScopeChoices is the search form's scope picker minus All, in form order.
+var searchScopeChoices = []SearchScope{
+	{ScopeMatters, "Matters"}, {ScopePeople, "People"}, {ScopeInvoices, "Invoices"}, {ScopeFiles, "Files"},
+}
+
 type page struct {
 	Title       string
 	CSRF        string
@@ -464,9 +476,17 @@ type page struct {
 	Timeline    []TimelineEntry
 	Warnings    []Warning
 	Search      SearchResult
-	Notes       []NoteLine
-	NoteNext    string
-	NoteMatter  string
+	// SearchScopes is the search form's scope choices: All plus the scopes the
+	// viewer may search, in form order (F01).
+	SearchScopes []SearchScope
+	// SearchTooShort is true when the query is shorter than search.min_chars, so the
+	// search screen drew its form without asking the service. SearchMinChars is that
+	// floor, for the form's hint.
+	SearchTooShort bool
+	SearchMinChars int
+	Notes          []NoteLine
+	NoteNext       string
+	NoteMatter     string
 	// NoteMatters is the notes filter's matter picker. NoteMatterPick is false when
 	// matters can't be listed, and the filter takes a typed matter id instead.
 	NoteMatters    MatterList
@@ -720,12 +740,58 @@ func (h *Handler) searchPage(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = ScopeAll
 	}
+	if !knownSearchScope(scope) {
+		writeErr(w, domain.Invalid("scope", "unknown scope"))
+		return
+	}
+	// F01: the screen enforces the same scopes the service would. A viewer the
+	// policy lets through no scope is refused outright, and a scope the role may
+	// not read is refused before the query's length is even considered.
+	allowed := h.Svc.AllowedSearchScopes(r.Context(), p)
+	if len(allowed) == 0 || (scope != ScopeAll && !containsScope(allowed, scope)) {
+		writeErr(w, domain.Forbidden(domain.ReasonRole))
+		return
+	}
+	scopes := make([]SearchScope, 0, len(allowed)+1)
+	scopes = append(scopes, SearchScope{ID: ScopeAll, Label: "All"})
+	for _, c := range searchScopeChoices {
+		if containsScope(allowed, c.ID) {
+			scopes = append(scopes, c)
+		}
+	}
+	q = strings.TrimSpace(q)
+	// A blank or short query is not a refusal: the screen keeps its search form and
+	// asks for more characters, the way the header search does. The service still
+	// enforces the roles of every scope once a real query runs.
+	if min := h.Svc.intSetting(r.Context(), "search.min_chars", domain.SearchMinChars); utf8.RuneCountInString(q) < min {
+		h.renderArranged(w, r, p, "search.html", page{Title: "Search", CSRF: h.csrf(w, r), Query: q, Scope: scope, SearchTooShort: true, SearchMinChars: min, SearchScopes: scopes})
+		return
+	}
 	result, err := h.Svc.Search(r.Context(), p, q, scope)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	h.renderArranged(w, r, p, "search.html", page{Title: "Search", CSRF: h.csrf(w, r), Query: q, Scope: scope, Search: result})
+	h.renderArranged(w, r, p, "search.html", page{Title: "Search", CSRF: h.csrf(w, r), Query: q, Scope: scope, Search: result, SearchScopes: scopes})
+}
+
+// containsScope reports whether list holds scope.
+func containsScope(list []string, scope string) bool {
+	for _, s := range list {
+		if s == scope {
+			return true
+		}
+	}
+	return false
+}
+
+// knownSearchScope reports whether scope is one of the search scopes.
+func knownSearchScope(scope string) bool {
+	switch scope {
+	case ScopeAll, ScopeMatters, ScopePeople, ScopeInvoices, ScopeFiles:
+		return true
+	}
+	return false
 }
 
 func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {

@@ -1,5 +1,21 @@
 {{template "practice-arranged" .Arranged}}
 
+{{/* The search form: always drawn, so a blank or short query still has a way to search.
+     The scope picker offers only the scopes the viewer may search (F01). */}}
+{{define "pp-practice-search-form"}}
+<form method="get" action="/practice/search" class="search-form">
+  <label for="practice-search-q">Search</label>
+  <input id="practice-search-q" name="q" type="search" value="{{.Query}}" autocomplete="off">
+  <label for="practice-search-scope">Scope</label>
+  <select id="practice-search-scope" name="scope">
+    {{$s := .Scope}}
+    {{range .SearchScopes}}<option value="{{.ID}}"{{if eq $s .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+  </select>
+  <button type="submit">Search</button>
+  {{if .SearchTooShort}}<p class="muted">A search needs at least {{.SearchMinChars}} characters.</p>{{end}}
+</form>
+{{end}}
+
 {{define "pp-practice-search-group"}}{{if .Group.Hits}}
   <ul>
   {{range .Group.Hits}}<li><a href="{{.TargetPath}}"{{if and (eq .RecordType "file") .RecordID}} data-file-id="{{.RecordID}}"{{end}}>{{.Title}}</a> <span class="muted">{{.Subtitle}}</span></li>{{end}}

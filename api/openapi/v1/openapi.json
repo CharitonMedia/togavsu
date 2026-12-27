@@ -49002,6 +49002,141 @@
         }
       }
     },
+    "/api/v1/pasu/assistant/stages/{stage_id}/resume": {
+      "post": {
+        "operationId": "resumePasuAssistantStage",
+        "summary": "Resume an interrupted stage from its unfinished checkpoint",
+        "description": "Continues the current attempt only when a started checkpoint already exists. Resume is refused when the stage has zero checkpoints; retry with execute instead. The unfinished checkpoint is reused, so a resume never creates a duplicate task, draft, or artifact. The stage state machine fences duplicates, so this operation refuses an Idempotency-Key.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "stage_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter stage_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasuAssistantStageRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-assistant"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_assistant:write",
+            "pasu_assistant:read",
+            "pasu_tasks:read",
+            "pasu_tasks:write",
+            "files:read",
+            "files:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "pasu_task.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "resumePasuAssistantStage",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasuAssistantExecute"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pasu/assistant/stages/{stage_id}/review": {
       "post": {
         "operationId": "reviewPasuAssistantStage",
@@ -97820,7 +97955,7 @@
       "post": {
         "operationId": "resumePasuBotRun",
         "summary": "Resume a bot run from its latest DB-authoritative checkpoint",
-        "description": "Resumes after a cold restart, failure, or approved model switch while rechecking live actor, bot, matter, and route authorization and never duplicating completed effects.",
+        "description": "Resumes after a cold restart, failure, or approved model switch while rechecking live actor, bot, matter, and route authorization and never duplicating completed effects. Resume is refused when the run has zero checkpoints; retry the run instead.",
         "tags": [
           "Pasu"
         ],
@@ -98253,6 +98388,500 @@
         "x-togavsu-mcp": {
           "parity": "required",
           "tool": "resumePasuBotRun",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "connection_id": {
+                    "type": "string"
+                  },
+                  "connection_revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "effort": {
+                    "type": "string",
+                    "description": "Provider-advertised effort option, or empty to omit the effort override."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/bots/runs/{run_id}/retry": {
+      "post": {
+        "operationId": "retryPasuBotRun",
+        "summary": "Retry a bot run that has no checkpoint",
+        "description": "Restarts a failed or cancelled run that never wrote a checkpoint. Retry is refused when a real checkpoint exists; resume that run instead. Rechecks live actor, bot, matter, and route authorization.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter run_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "bot_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "bot_kind": {
+                      "type": "string",
+                      "enum": [
+                        "personal",
+                        "firm"
+                      ]
+                    },
+                    "bot_name": {
+                      "type": "string"
+                    },
+                    "actor_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "initiator_source": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "background"
+                      ]
+                    },
+                    "matter_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "running",
+                        "awaiting_approval",
+                        "complete",
+                        "cancelled",
+                        "failed"
+                      ]
+                    },
+                    "input": {
+                      "type": "string",
+                      "maxLength": 16000
+                    },
+                    "connection_id": {
+                      "type": "string"
+                    },
+                    "connection_revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "effort": {
+                      "type": "string",
+                      "description": "Provider-advertised effort option, or empty to omit the effort override."
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "marker": {
+                      "type": "string"
+                    },
+                    "allowed_tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "allowed_scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "max_tokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "max_run_seconds": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "stages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "checkpoint_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "started_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "UTC timestamp."
+                          },
+                          "completed_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "UTC timestamp."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    "checkpoints": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "stage_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "stage_name": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "output": {
+                            "type": "string"
+                          },
+                          "effect_applied": {
+                            "type": "boolean"
+                          },
+                          "effect_key": {
+                            "type": "string"
+                          },
+                          "connection_id": {
+                            "type": "string"
+                          },
+                          "connection_revision": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "effort": {
+                            "type": "string",
+                            "description": "Provider-advertised effort option, or empty to omit the effort override."
+                          },
+                          "provider": {
+                            "type": "string"
+                          },
+                          "marker": {
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "UTC timestamp."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "seq",
+                          "stage_id",
+                          "stage_name",
+                          "status",
+                          "effect_applied",
+                          "created_at"
+                        ]
+                      }
+                    },
+                    "pending_approval": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "action": {
+                          "type": "string"
+                        },
+                        "summary": {
+                          "type": "string"
+                        },
+                        "target_namespace": {
+                          "type": "string"
+                        },
+                        "target_path": {
+                          "type": "string"
+                        },
+                        "payload": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "approved",
+                            "denied"
+                          ]
+                        },
+                        "decided_by": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "decided_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "UTC timestamp."
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "action",
+                        "summary",
+                        "status"
+                      ]
+                    },
+                    "output": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "metrics": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "heap_alloc_bytes": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "sys_bytes": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "active_at_admission": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "queued_at_admission": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "duration_ms": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "heap_alloc_bytes",
+                        "sys_bytes",
+                        "active_at_admission",
+                        "queued_at_admission"
+                      ]
+                    },
+                    "effect_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "started_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "completed_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "bot_id",
+                    "bot_kind",
+                    "bot_name",
+                    "actor_id",
+                    "initiator_source",
+                    "state",
+                    "input",
+                    "connection_id",
+                    "connection_revision",
+                    "model",
+                    "allowed_tools",
+                    "allowed_scopes",
+                    "max_tokens",
+                    "max_run_seconds",
+                    "stages",
+                    "checkpoints",
+                    "warnings",
+                    "metrics",
+                    "effect_count",
+                    "created_at",
+                    "updated_at"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "Retrying a bot run that has no checkpoint updates durable run state and audit log only.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "retryPasuBotRun",
           "transfer": {
             "shape": "path_query_body",
             "path": "Object of path parameters.",

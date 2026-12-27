@@ -10,18 +10,27 @@ import (
 )
 
 const pasuInterruptedBotError = "this assistant run was interrupted before it finished"
+const pasuInterruptedProjectError = "this project run was interrupted before it finished"
 
 // recoverPasuInterruptedInference settles turns that a previous process left
-// in a live state. Chat pending replies and bot runs marked running have no
-// in-memory worker after Open, so they become failed terminal results.
-// Queued bot runs stay queued for the next kick. D06 may later resume from
-// checkpoints; D05 only clears the stale running banner.
+// in a live state. Chat pending replies, bot runs, and office project runs
+// marked running have no in-memory worker after Open, so they become failed
+// terminal results. Queued bot runs stay queued for the next kick. D06 may
+// later resume from checkpoints; D05 only clears the stale running banner.
 func (a *App) recoverPasuInterruptedInference(ctx context.Context) {
 	if err := a.recoverPasuStaleBotRuns(ctx); err != nil {
 		log.Printf("core: could not settle interrupted assistant runs: %v", err)
 	}
 	if err := a.recoverPasuPendingChat(ctx); err != nil {
 		log.Printf("core: could not settle interrupted chat replies: %v", err)
+	}
+	if err := a.recoverPasuStaleProjectRuns(ctx); err != nil {
+		log.Printf("core: could not settle interrupted project runs: %v", err)
+	}
+	if a.PasuAssistant != nil {
+		if err := a.PasuAssistant.RecoverInterrupted(ctx); err != nil {
+			log.Printf("core: could not settle interrupted assistant stages: %v", err)
+		}
 	}
 }
 
@@ -60,6 +69,74 @@ func (a *App) recoverPasuStaleBotRuns(ctx context.Context) error {
 					cur.Stages[i].CompletedAt = at
 				}
 			}
+			return nil
+		})
+		if mutErr != nil {
+			return mutErr
+		}
+	}
+	return nil
+}
+
+func (a *App) recoverPasuStaleProjectRuns(ctx context.Context) error {
+	rows, err := a.pasuProjectRowsForContext(ctx)
+	if err != nil {
+		return err
+	}
+	entries, err := rows.getIndex(ctx)
+	if err != nil {
+		return err
+	}
+	at := domain.UnixMicroUTC(a.now())
+	for _, entry := range entries {
+		rec, found, getErr := rows.getProject(ctx, entry.ID)
+		if getErr != nil {
+			return getErr
+		}
+		if !found {
+			continue
+		}
+		running := false
+		actor := rec.CreatedBy
+		for _, run := range rec.Runs {
+			if run.State == "running" {
+				running = true
+				if actor.IsZero() {
+					actor = run.ActorID
+				}
+				break
+			}
+		}
+		if !running {
+			continue
+		}
+		if actor.IsZero() {
+			for _, run := range rec.Runs {
+				if run.State == "running" && !run.ActorID.IsZero() {
+					actor = run.ActorID
+					break
+				}
+			}
+		}
+		if actor.IsZero() {
+			continue
+		}
+		var noVersion int64
+		_, mutErr := rows.modifyProject(ctx, actor, rec.ID, noVersion, false, func(cur *pasuProjectRecord) error {
+			changed := false
+			for i := range cur.Runs {
+				if cur.Runs[i].State != "running" {
+					continue
+				}
+				cur.Runs[i].State = "failed"
+				cur.Runs[i].Error = pasuInterruptedProjectError
+				cur.Runs[i].UpdatedAt = at
+				changed = true
+			}
+			if !changed {
+				return nil
+			}
+			cur.Version += int64(oneTask)
 			return nil
 		})
 		if mutErr != nil {

@@ -43,6 +43,7 @@ func (a *App) pasuBotRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/pasu/bots/runs/{run_id}/cancel", a.pasuBotRunCancel)
 	m.HandleFunc("POST /api/v1/pasu/bots/runs/{run_id}/approve", a.pasuBotRunApprove)
 	m.HandleFunc("POST /api/v1/pasu/bots/runs/{run_id}/resume", a.pasuBotRunResume)
+	m.HandleFunc("POST /api/v1/pasu/bots/runs/{run_id}/retry", a.pasuBotRunRetry)
 	m.HandleFunc("GET /api/v1/pasu/bots/icm", a.pasuBotICMList)
 	m.HandleFunc("PUT /api/v1/pasu/bots/icm", a.pasuBotICMPut)
 	m.HandleFunc("GET /api/v1/pasu/bots/{bot_id}", a.pasuBotGet)
