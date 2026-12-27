@@ -3,6 +3,8 @@ package doctender
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -254,6 +256,30 @@ func TestD08CallRecordsAndSpendReconcile(t *testing.T) {
 	}
 }
 
+func TestD08ResolveCallPricing(t *testing.T) {
+	if got := ResolveCallPricing(PricingPriced, 0); got != PricingPriced {
+		t.Fatalf("stored priced: %s", got)
+	}
+	if got := ResolveCallPricing(PricingFree, 0); got != PricingFree {
+		t.Fatalf("stored free: %s", got)
+	}
+	if got := ResolveCallPricing(PricingUnpriced, 7); got != PricingUnpriced {
+		t.Fatalf("stored unpriced: %s", got)
+	}
+	if got := ResolveCallPricing("", 7); got != PricingPriced {
+		t.Fatalf("legacy 7 cents: %s", got)
+	}
+	if got := ResolveCallPricing("", 0); got != PricingUnpriced {
+		t.Fatalf("legacy 0 cents: %s", got)
+	}
+	if got := LegacyCallPricing(7); got != PricingPriced {
+		t.Fatalf("legacy fallback 7 cents: %s", got)
+	}
+	if got := LegacyCallPricing(0); got != PricingUnpriced {
+		t.Fatalf("legacy fallback 0 cents: %s", got)
+	}
+}
+
 func TestD08PriceCallKinds(t *testing.T) {
 	cost, kind, err := PriceCall(`{}`, "m", 1000, 2000)
 	if err != nil || cost != 0 || kind != PricingUnpriced {
@@ -320,6 +346,80 @@ func TestD08RoundedZeroCostStaysPriced(t *testing.T) {
 	got := matterSpend(t, e, e.second)
 	if got.PricedCalls != 1 || got.UnpricedCalls != 0 || got.CostCents != 0 {
 		t.Fatalf("positive-rate call that rounds to 0 cents: %+v", got)
+	}
+}
+
+func TestD08LegacyPricingAgreesOnSpend(t *testing.T) {
+	e := newEnvWithLaya(t, false)
+	insertLegacyCall(t, e, "legacy-priced", 7)
+	insertLegacyCall(t, e, "legacy-zero", 0)
+
+	priced := matterSpend(t, e, e.open)
+	if priced.PricedCalls != 1 || priced.UnpricedCalls != 1 || priced.CostCents != 7 {
+		t.Fatalf("legacy spend before a zero rate: %+v", priced)
+	}
+
+	e.set("ai.model_prices", `{"legacy-zero":{"input":0,"output":0},"legacy-priced":{"input":0,"output":0}}`)
+	afterZero := matterSpend(t, e, e.open)
+	if afterZero.PricedCalls != 1 || afterZero.UnpricedCalls != 1 || afterZero.FreeCalls != 0 {
+		t.Fatalf("adding a zero rate rewrote legacy spend: %+v", afterZero)
+	}
+	h := e.handler(t)
+	page := e.call(h, e.admin, "GET", "/admin/doc-tender", "")
+	if !strings.Contains(page.Body.String(), "mixed, includes unpriced") {
+		t.Fatalf("spend page hid mixed legacy pricing:\n%s", page.Body.String())
+	}
+}
+
+func insertLegacyCall(t *testing.T, e *env, model string, cost int64) {
+	t.Helper()
+	at := e.clock.t.UnixMicro()
+	if _, err := e.pool.ExecContext(e.ctx, `INSERT INTO ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens, cost_cents, pricing, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id)
+VALUES ($1,$2,$2,$3,'labeling','openai',$4,10,20,$5,'',0,'','',NULL,'',$6,NULL)`, string(id(t)), at, string(e.admin.UserID), model, cost, string(e.open)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestD08AdminPagesShowLoadedLayaModelFromHealth(t *testing.T) {
+	e := newEnvWithLaya(t, false)
+	const loaded = "laya/doc-categories-v4"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/health" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "model": loaded, "device": "cpu"})
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/categorize" {
+			var in struct{ Text string }
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			if strings.TrimSpace(in.Text) == "" {
+				http.Error(w, "no text", http.StatusUnprocessableEntity)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(layaAnswer{Category: "correspondence", Confidence: 0.99, Model: loaded, Device: "cpu"})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	e.set("doctender.laya_url", srv.URL)
+	e.set("ai.categorizing_model", "review-categorizing-fallback")
+	stages, err := e.svc.EffectiveStages(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cat StageChoice
+	for _, s := range stages {
+		if s.Task == TaskCategorizing && !s.Check {
+			cat = s
+		}
+	}
+	if cat.Provider != "laya" || cat.Model != loaded {
+		t.Fatalf("effective categorizing %+v, want laya/%s", cat, loaded)
+	}
+	h := e.handler(t)
+	page := e.call(h, e.admin, "GET", "/admin/doc-tender", "")
+	if !strings.Contains(page.Body.String(), "<code>"+loaded+"</code>") {
+		t.Fatalf("Doc Tender admin page did not show the loaded Laya model:\n%s", page.Body.String())
 	}
 }
 
@@ -440,28 +540,24 @@ func callModels(t *testing.T, e *env, file domain.ID) []string {
 
 func fileSpend(t *testing.T, e *env, file domain.ID) SpendRow {
 	t.Helper()
-	prices, err := e.svc.prices(e.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows, err := e.pool.QueryContext(e.ctx, `SELECT model, prompt_tokens, completion_tokens, cost_cents, COALESCE(pricing, '') FROM ai_call_log WHERE file_id = $1`, string(file))
+	rows, err := e.pool.QueryContext(e.ctx, `SELECT prompt_tokens, completion_tokens, cost_cents, COALESCE(pricing, '') FROM ai_call_log WHERE file_id = $1`, string(file))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	var acc SpendRow
 	for rows.Next() {
-		var model, pricing string
+		var pricing string
 		var prompt, completion int
 		var cost int64
-		if err := rows.Scan(&model, &prompt, &completion, &cost, &pricing); err != nil {
+		if err := rows.Scan(&prompt, &completion, &cost, &pricing); err != nil {
 			t.Fatal(err)
 		}
 		acc.Calls++
 		acc.PromptTokens += prompt
 		acc.CompletionTokens += completion
 		acc.CostCents += cost
-		switch recordedPricing(pricing, model, cost, prices) {
+		switch ResolveCallPricing(pricing, cost) {
 		case PricingPriced:
 			acc.PricedCalls++
 		case PricingFree:

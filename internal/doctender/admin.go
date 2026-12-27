@@ -303,10 +303,6 @@ func (s *Service) Spend(ctx context.Context, p domain.Principal, q SpendQuery) (
 		}
 		where, args = where+` AND c.matter_id = ?`, append(args, string(q.MatterID))
 	}
-	prices, err := s.prices(ctx)
-	if err != nil {
-		return nil, err
-	}
 	rows, err := s.query(ctx, `SELECT c.created_at, COALESCE(c.matter_id, ''), COALESCE(c.file_id, ''), COALESCE(f.extension, ''), c.model, c.prompt_tokens, c.completion_tokens, c.cost_cents, COALESCE(c.pricing, '')
 FROM ai_call_log c LEFT JOIN files f ON f.id = c.file_id WHERE `+where+` ORDER BY c.created_at`, args...)
 	if err != nil {
@@ -367,7 +363,7 @@ FROM ai_call_log c LEFT JOIN files f ON f.id = c.file_id WHERE `+where+` ORDER B
 		r.PromptTokens += c.prompt
 		r.CompletionTokens += c.completion
 		r.CostCents += c.cost
-		switch recordedPricing(c.pricing, c.model, c.cost, prices) {
+		switch ResolveCallPricing(c.pricing, c.cost) {
 		case PricingPriced:
 			r.PricedCalls++
 		case PricingFree:

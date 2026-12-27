@@ -1,7 +1,6 @@
 package doctender
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -142,12 +141,10 @@ func (r *Router) peekLayaModel(ctx context.Context, base string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	body, _ := json.Marshal(map[string]string{"name": "effective-model", "text": ""})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/categorize", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/health", nil)
 	if err != nil {
 		return ""
 	}
-	req.Header.Set("Content-Type", "application/json")
 	client := categoryHTTPClient(r.HTTP, wait, req.URL.Scheme == "https")
 	resp, err := client.Do(req)
 	if err != nil {
@@ -161,9 +158,14 @@ func (r *Router) peekLayaModel(ctx context.Context, base string) string {
 	if err != nil {
 		return ""
 	}
-	a := layaAnswer{Confidence: -1}
-	if err := json.Unmarshal(raw, &a); err != nil {
+	var health struct {
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal(raw, &health); err != nil {
 		return ""
 	}
-	return layaModel(a)
+	if strings.TrimSpace(health.Model) == "" {
+		return ""
+	}
+	return layaModel(layaAnswer{Model: health.Model})
 }

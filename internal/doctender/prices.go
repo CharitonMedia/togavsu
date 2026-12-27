@@ -60,20 +60,24 @@ func PriceCall(raw, model string, promptTokens, completionTokens int) (int64, st
 	return p.costCents(model, promptTokens, completionTokens), p.kind(model), nil
 }
 
-// recordedPricing is the call-time kind stored on the log row. Legacy rows with an
-// empty kind fall back to the persisted cost and, only then, the current price table.
-func recordedPricing(stored, model string, cost int64, prices modelPrices) string {
-	switch stored {
-	case PricingPriced, PricingFree, PricingUnpriced:
-		return stored
-	}
-	if cost > int64(zero) {
+// LegacyCallPricing is the rate-independent kind for a log row recorded before
+// call-time pricing was stored. A positive persisted cost is priced; a zero cost
+// is unpriced, even if a later price table lists a zero rate.
+func LegacyCallPricing(costCents int64) string {
+	if costCents > int64(zero) {
 		return PricingPriced
 	}
-	if prices.kind(model) == PricingFree {
-		return PricingFree
-	}
 	return PricingUnpriced
+}
+
+// ResolveCallPricing returns the stored call-time kind when present. Legacy rows
+// with an empty kind use LegacyCallPricing so Spend and the AI call log agree.
+func ResolveCallPricing(storedPricing string, costCents int64) string {
+	switch storedPricing {
+	case PricingPriced, PricingFree, PricingUnpriced:
+		return storedPricing
+	}
+	return LegacyCallPricing(costCents)
 }
 
 // prices reads the price table. A registry without the setting (a test's) reads empty.
