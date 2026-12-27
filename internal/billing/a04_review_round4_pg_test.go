@@ -1508,3 +1508,175 @@ func TestPGFindHashedIdemBinaryKeyParityWithMemory(t *testing.T) {
 		})
 	}
 }
+
+type countingAllAccounts struct {
+	*TrustLink
+	n int
+}
+
+func (c *countingAllAccounts) AllAccounts(ctx context.Context, p domain.Principal) ([]TrustAccount, error) {
+	c.n++
+	return c.TrustLink.AllAccounts(ctx, p)
+}
+
+func wrapAllAccounts(t *testing.T, r *realTrust) *countingAllAccounts {
+	t.Helper()
+	link, ok := r.svc.d.Trust.(*TrustLink)
+	if !ok {
+		t.Fatalf("trust seam %T, want *TrustLink", r.svc.d.Trust)
+	}
+	c := &countingAllAccounts{TrustLink: link}
+	r.svc.d.Trust = c
+	return c
+}
+
+func paymentListRows(t *testing.T, raw []byte) []map[string]any {
+	t.Helper()
+	got := decodeMap(t, raw)
+	rows, _ := got["data"].([]any)
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		m, _ := row.(map[string]any)
+		out = append(out, m)
+	}
+	return out
+}
+
+func TestPGPaymentListLoadsTrustAccountLabelsOnce(t *testing.T) {
+	r := realTrustFx(t)
+	a := newAPI(t, r.fx)
+	second, err := r.tr.CreateAccount(r.ctx, r.admin, trust.AccountInput{Bank: "Synthetic Bank", Name: "Second IOLTA", IOLTA: true, LastFour: "7777"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, client := r.matter("Label batch list", "hourly", 0, 0)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 40, nil)
+	inv := r.sent(m.ID)
+	r.depositOn(m.ID, client, r.account, 800_00)
+	r.depositOn(m.ID, client, second.ID, 20_00)
+	want := map[string]string{}
+	for i := 0; i < 25; i++ {
+		pay, _, err := r.svc.ApplyTrust(r.ctx, r.attorney, inv.ID, client, r.account, 20_00)
+		if err != nil {
+			t.Fatalf("apply %d: %v", i, err)
+		}
+		want[string(pay.ID)] = r.svc.TrustAccountLabel(r.ctx, r.account)
+	}
+	closed, _, err := r.svc.ApplyTrust(r.ctx, r.attorney, inv.ID, client, second.ID, 20_00)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	if _, err := r.tr.UpdateAccount(r.ctx, r.admin, second.ID, trust.AccountPatch{Active: &off}); err != nil {
+		t.Fatal(err)
+	}
+	closedLabel := r.svc.TrustAccountLabel(r.ctx, second.ID)
+	if closedLabel == "" || closedLabel == string(second.ID) {
+		t.Fatalf("deactivated account label %q", closedLabel)
+	}
+	want[string(closed.ID)] = closedLabel
+
+	counter := wrapAllAccounts(t, r)
+	code, raw, _ := a.do(r.attorney, http.MethodGet, "/api/v1/payments?limit=200", nil)
+	if code != 200 {
+		t.Fatalf("GET payments: %d %s", code, raw)
+	}
+	if counter.n > 1 {
+		t.Fatalf("payment list called AllAccounts %d times, want at most 1", counter.n)
+	}
+	if counter.n == 0 {
+		t.Fatal("payment list with trust payments never loaded account labels")
+	}
+	seen := 0
+	for _, row := range paymentListRows(t, raw) {
+		id, _ := row["id"].(string)
+		label, _ := row["trust_account_label"].(string)
+		if expect, ok := want[id]; ok {
+			seen++
+			if label != expect {
+				t.Fatalf("payment %s trust_account_label %q, want %q: %s", id, label, expect, raw)
+			}
+		}
+		if acct, _ := row["trust_account_id"].(string); acct != "" && label == "" {
+			t.Fatalf("trust payment missing label: %s", raw)
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("listed %d labeled trust payments, want %d: %s", seen, len(want), raw)
+	}
+
+	counter.n = 0
+	code, raw, _ = a.do(r.attorney, http.MethodGet, "/api/v1/payments?invoice_id="+string(inv.ID)+"&limit=200", nil)
+	if code != 200 {
+		t.Fatalf("GET invoice payments: %d %s", code, raw)
+	}
+	if counter.n > 1 {
+		t.Fatalf("invoice payment list called AllAccounts %d times, want at most 1", counter.n)
+	}
+	for _, row := range paymentListRows(t, raw) {
+		id, _ := row["id"].(string)
+		if expect, ok := want[id]; ok {
+			if label, _ := row["trust_account_label"].(string); label != expect {
+				t.Fatalf("invoice payment %s label %q, want %q", id, label, expect)
+			}
+		}
+	}
+
+	counter.n = 0
+	pageCode, paymentsPage := a.page(r.attorney, "/billing/payments")
+	if pageCode != 200 {
+		t.Fatalf("HTML payments: %d", pageCode)
+	}
+	if counter.n > 1 {
+		t.Fatalf("HTML payment list called AllAccounts %d times, want at most 1", counter.n)
+	}
+	if !strings.Contains(paymentsPage, want[string(closed.ID)]) {
+		t.Fatalf("HTML payments missing deactivated label %q", closedLabel)
+	}
+
+	counter.n = 0
+	invCode, invoicePage := a.page(r.attorney, "/billing/invoices/"+string(inv.ID))
+	if invCode != 200 {
+		t.Fatalf("HTML invoice: %d", invCode)
+	}
+	if counter.n > 1 {
+		t.Fatalf("HTML invoice detail called AllAccounts %d times, want at most 1", counter.n)
+	}
+	if !strings.Contains(invoicePage, closedLabel) {
+		t.Fatalf("HTML invoice missing deactivated label %q", closedLabel)
+	}
+}
+
+func TestPGOperatingPaymentListSkipsTrustAccountLabels(t *testing.T) {
+	r := realTrustFx(t)
+	a := newAPI(t, r.fx)
+	m, client := r.matter("Operating only list", "hourly", 0, 0)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 20, nil)
+	inv := r.sent(m.ID)
+	for i := 0; i < 3; i++ {
+		if _, err := r.svc.CreatePayment(r.ctx, r.staff, PaymentInput{ContactID: client, MatterID: m.ID, AmountCents: 10_00,
+			Destination: DestOperating, Method: "check", InvoiceID: inv.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counter := wrapAllAccounts(t, r)
+	code, raw, _ := a.do(r.attorney, http.MethodGet, "/api/v1/payments?limit=200", nil)
+	if code != 200 {
+		t.Fatalf("GET operating payments: %d %s", code, raw)
+	}
+	if counter.n != 0 {
+		t.Fatalf("operating-only payment list called AllAccounts %d times, want 0", counter.n)
+	}
+	for _, row := range paymentListRows(t, raw) {
+		if acct, _ := row["trust_account_id"].(string); acct != "" {
+			t.Fatalf("operating payment carried trust_account_id: %s", raw)
+		}
+	}
+	pageCode, _ := a.page(r.attorney, "/billing/payments")
+	if pageCode != 200 {
+		t.Fatalf("HTML operating payments: %d", pageCode)
+	}
+	if counter.n != 0 {
+		t.Fatalf("operating-only HTML payment list called AllAccounts %d times, want 0", counter.n)
+	}
+}

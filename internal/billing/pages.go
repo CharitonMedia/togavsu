@@ -197,6 +197,7 @@ var reportTitles = map[string]string{"unbilled-time": "Unbilled time", "time-by-
 func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	screen := func(pattern string, fn func(http.ResponseWriter, *http.Request, domain.Principal, *page) (string, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			r = r.WithContext(withTrustAccountLabelCache(r.Context()))
 			p, err := h.principal(r)
 			if err != nil {
 				writeErr(w, err)
@@ -229,6 +230,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	}
 	post := func(pattern string, fn func(*http.Request, domain.Principal) (string, string, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			r = r.WithContext(withTrustAccountLabelCache(r.Context()))
 			fail := func(err error) { formFail(w, err) }
 			defer func() {
 				if r.MultipartForm != nil {
@@ -281,6 +283,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	screen("GET /billing/reports/{report}", h.reportPage)
 	screen("GET /billing/types", h.typesPage)
 	mux.HandleFunc("GET /billing/invoices/{invoice_id}/pdf", func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(withTrustAccountLabelCache(r.Context()))
 		p, err := h.principal(r)
 		if err != nil {
 			writeErr(w, err)
@@ -419,19 +422,28 @@ func checkCSRF(r *http.Request) error {
 }
 
 func (h *Handler) fillTrustAccountLabels(ctx context.Context, pg *page, pays []Payment) error {
-	labels, err := h.Svc.trustAccountLabels(ctx)
-	if err != nil {
-		return err
-	}
-	for id, label := range labels {
-		pg.TrustAccountLabels[id] = label
-	}
+	need := false
 	for _, pay := range pays {
-		if pay.TrustAccountID.IsZero() {
-			continue
+		if !pay.TrustAccountID.IsZero() {
+			need = true
+			break
 		}
-		if pg.TrustAccountLabels[pay.TrustAccountID] == "" {
-			pg.TrustAccountLabels[pay.TrustAccountID] = h.Svc.TrustAccountLabel(ctx, pay.TrustAccountID)
+	}
+	if need {
+		labels, err := h.Svc.trustAccountLabels(ctx)
+		if err != nil {
+			return err
+		}
+		for id, label := range labels {
+			pg.TrustAccountLabels[id] = label
+		}
+		for _, pay := range pays {
+			if pay.TrustAccountID.IsZero() {
+				continue
+			}
+			if pg.TrustAccountLabels[pay.TrustAccountID] == "" {
+				pg.TrustAccountLabels[pay.TrustAccountID] = trustPaymentLabel(labels, nil, pay.TrustAccountID)
+			}
 		}
 	}
 	for _, src := range pg.Collections.Funded {

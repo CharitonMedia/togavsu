@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -589,10 +590,38 @@ func (s *Service) activeTrustAccounts(ctx context.Context) (map[domain.ID]bool, 
 	return out, true, nil
 }
 
+// trustLabelCacheKey holds a request-scoped label map so a payment list loads
+// AllAccounts at most once.
+type trustLabelCacheKey struct{}
+
+type trustLabelCache struct {
+	once   sync.Once
+	labels map[domain.ID]string
+	err    error
+}
+
+func withTrustAccountLabelCache(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(trustLabelCacheKey{}).(*trustLabelCache); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, trustLabelCacheKey{}, &trustLabelCache{})
+}
+
 // trustAccountLabels names each trust account, including deactivated ones. The read runs as
 // the system, as Balances does, so a staff member who may see billing gets the same labels
 // as an attorney. Two accounts that would otherwise share a label get a short id suffix.
+// When ctx carries a request cache, AllAccounts runs at most once for that request.
 func (s *Service) trustAccountLabels(ctx context.Context) (map[domain.ID]string, error) {
+	if c, _ := ctx.Value(trustLabelCacheKey{}).(*trustLabelCache); c != nil {
+		c.once.Do(func() {
+			c.labels, c.err = s.loadTrustAccountLabels(ctx)
+		})
+		return c.labels, c.err
+	}
+	return s.loadTrustAccountLabels(ctx)
+}
+
+func (s *Service) loadTrustAccountLabels(ctx context.Context) (map[domain.ID]string, error) {
 	out := map[domain.ID]string{}
 	rows, err := s.trustAccountRows(ctx)
 	if err != nil {
@@ -612,13 +641,10 @@ func (s *Service) trustAccountLabels(ctx context.Context) (map[domain.ID]string,
 	return out, nil
 }
 
-// TrustAccountLabel is the display name of one trust account, or the id when the seam
-// cannot list accounts.
-func (s *Service) TrustAccountLabel(ctx context.Context, id domain.ID) string {
+func trustPaymentLabel(labels map[domain.ID]string, err error, id domain.ID) string {
 	if id.IsZero() {
 		return ""
 	}
-	labels, err := s.trustAccountLabels(ctx)
 	if err != nil {
 		return string(id)
 	}
@@ -626,6 +652,16 @@ func (s *Service) TrustAccountLabel(ctx context.Context, id domain.ID) string {
 		return label
 	}
 	return string(id)
+}
+
+// TrustAccountLabel is the display name of one trust account, or the id when the seam
+// cannot list accounts.
+func (s *Service) TrustAccountLabel(ctx context.Context, id domain.ID) string {
+	if id.IsZero() {
+		return ""
+	}
+	labels, err := s.trustAccountLabels(ctx)
+	return trustPaymentLabel(labels, err, id)
 }
 
 // Summary is a matter's billing numbers for At a Glance and the close screen.

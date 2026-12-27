@@ -172,17 +172,32 @@ func applyTrustAccountLabel(ctx context.Context, s *Service, id domain.ID) strin
 		return ""
 	}
 	labels, err := s.trustAccountLabels(ctx)
-	if err != nil {
+	return applyTrustLabelFrom(labels, err, id)
+}
+
+func applyTrustLabelFrom(labels map[domain.ID]string, err error, id domain.ID) string {
+	if id.IsZero() || err != nil {
 		return ""
 	}
 	return labels[id]
 }
 
 func applyTrustReplayPaymentView(ctx context.Context, s *Service, p Payment) map[string]any {
+	return applyTrustReplayPaymentViewFrom(ctx, s, p, nil, nil)
+}
+
+func applyTrustReplayPaymentViewFrom(ctx context.Context, s *Service, p Payment, labels map[domain.ID]string, labelErr error) map[string]any {
 	if p.TrustAccountID.IsZero() {
 		p.TrustAccountID = s.recoverPaymentTrustAccountID(ctx, p)
 	}
-	raw, err := json.Marshal(s.labeledPaymentView(ctx, p))
+	viewJSON := paymentView(p)
+	if labels == nil && labelErr == nil && viewJSON.TrustAccountID != nil {
+		labels, labelErr = s.trustAccountLabels(ctx)
+	}
+	if viewJSON.TrustAccountID != nil {
+		viewJSON.TrustAccountLabel = trustPaymentLabel(labels, labelErr, *viewJSON.TrustAccountID)
+	}
+	raw, err := json.Marshal(viewJSON)
 	if err != nil {
 		return map[string]any{}
 	}
@@ -198,7 +213,7 @@ func applyTrustReplayPaymentView(ctx context.Context, s *Service, p Payment) map
 		return view
 	}
 	view["trust_account_id"] = string(p.TrustAccountID)
-	view["trust_account_label"] = applyTrustAccountLabel(ctx, s, p.TrustAccountID)
+	view["trust_account_label"] = applyTrustLabelFrom(labels, labelErr, p.TrustAccountID)
 	return view
 }
 
@@ -388,9 +403,12 @@ func (h *Handler) hydrateApplyTrustReplay(ctx context.Context, body json.RawMess
 		return nil, err
 	}
 	acct := h.Svc.recoverApplyTrustAccountID(ctx, saved, live)
+	var labels map[domain.ID]string
+	var labelErr error
 	if !acct.IsZero() {
+		labels, labelErr = h.Svc.trustAccountLabels(ctx)
 		saved["trust_account_id"] = string(acct)
-		saved["trust_account_label"] = applyTrustAccountLabel(ctx, h.Svc, acct)
+		saved["trust_account_label"] = applyTrustLabelFrom(labels, labelErr, acct)
 	} else if _, ok := saved["trust_account_label"].(string); !ok {
 		saved["trust_account_label"] = ""
 	}
@@ -432,7 +450,7 @@ func (h *Handler) hydrateApplyTrustReplay(ctx context.Context, body json.RawMess
 		if row.ID == primary.ID {
 			continue
 		}
-		payments = append(payments, applyTrustReplayPaymentView(ctx, h.Svc, row))
+		payments = append(payments, applyTrustReplayPaymentViewFrom(ctx, h.Svc, row, labels, labelErr))
 		applied += row.AmountCents
 	}
 	saved["payments"] = payments

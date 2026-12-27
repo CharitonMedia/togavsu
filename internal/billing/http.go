@@ -71,6 +71,7 @@ func (h *Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 	api := func(pattern string, fn func(http.ResponseWriter, *http.Request, domain.Principal)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			r = r.WithContext(withTrustAccountLabelCache(r.Context()))
 			p, err := h.principal(r)
 			if err != nil {
 				writeErr(w, err)
@@ -1388,7 +1389,11 @@ func (b paymentBody) input() (PaymentInput, error) {
 func (h *Handler) listPayments(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.Payments(r.Context(), p, PaymentFilter{MatterID: domain.ID(q(r, "matter_id")), InvoiceID: domain.ID(q(r, "invoice_id")),
 		FromDate: q(r, "from_date"), ToDate: q(r, "to_date"), Status: q(r, "status")})
-	h.list(w, r, "payments", anys(rows, func(row Payment) any { return h.Svc.labeledPaymentView(r.Context(), row) }), err)
+	if err != nil {
+		h.list(w, r, "payments", nil, err)
+		return
+	}
+	h.list(w, r, "payments", anys(h.Svc.labeledPaymentViews(r.Context(), rows), func(row paymentJSON) any { return row }), nil)
 }
 
 // moduleServiceCall is a module's own token with no viewer (CORE-01). Processor and
@@ -1434,7 +1439,7 @@ func (h *Handler) bulkPayments(w http.ResponseWriter, r *http.Request, p domain.
 			items = append(items, in)
 		}
 		rows, err := h.Svc.BulkPayments(r.Context(), p, items)
-		return http.StatusCreated, map[string]any{"data": anys(rows, func(row Payment) any { return h.Svc.labeledPaymentView(r.Context(), row) })}, err
+		return http.StatusCreated, map[string]any{"data": anys(h.Svc.labeledPaymentViews(r.Context(), rows), func(row paymentJSON) any { return row })}, err
 	})
 }
 

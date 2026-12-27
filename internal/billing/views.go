@@ -259,11 +259,34 @@ func paymentView(p Payment) paymentJSON {
 }
 
 func (s *Service) labeledPaymentView(ctx context.Context, p Payment) paymentJSON {
-	v := paymentView(p)
-	if v.TrustAccountID != nil {
-		v.TrustAccountLabel = s.TrustAccountLabel(ctx, *v.TrustAccountID)
+	views := s.labeledPaymentViews(ctx, []Payment{p})
+	if len(views) == 0 {
+		return paymentView(p)
 	}
-	return v
+	return views[0]
+}
+
+// labeledPaymentViews converts payments and loads trust account labels at most once,
+// and only when at least one payment names a trust account.
+func (s *Service) labeledPaymentViews(ctx context.Context, rows []Payment) []paymentJSON {
+	out := make([]paymentJSON, len(rows))
+	need := false
+	for i, row := range rows {
+		out[i] = paymentView(row)
+		if out[i].TrustAccountID != nil {
+			need = true
+		}
+	}
+	if !need {
+		return out
+	}
+	labels, err := s.trustAccountLabels(ctx)
+	for i := range out {
+		if out[i].TrustAccountID != nil {
+			out[i].TrustAccountLabel = trustPaymentLabel(labels, err, *out[i].TrustAccountID)
+		}
+	}
+	return out
 }
 
 type applyTrustJSON struct {
