@@ -396,6 +396,115 @@ func TestPGPasuF02HiddenFirmPanelStillShowsDeepLinkedCard(t *testing.T) {
 	}
 }
 
+func f02MoveStates(form string) []string {
+	re := regexp.MustCompile(`<select name="new_state">(.*?)</select>`)
+	m := re.FindStringSubmatch(form)
+	if len(m) != 2 {
+		return nil
+	}
+	var states []string
+	for _, opt := range regexp.MustCompile(`<option value="([^"]+)"`).FindAllStringSubmatch(m[1], -1) {
+		states = append(states, html.UnescapeString(opt[1]))
+	}
+	return states
+}
+
+func TestPGPasuF02HiddenMyBoardLinkedCardKeepsMoveDestinations(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	task := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "F02 hidden my-board linked card", "assignee_id": d.attyID,
+	}).json, "id")
+	d.admin.must(http.StatusOK, "POST", "/api/v1/users/"+d.attyID+"/deactivate", nil)
+	created := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json
+	returnTo := "/pasu?view=chat&conversation=" + str(t, created, "id")
+	d.staff.must(http.StatusOK, "POST", "/api/v1/me/layout/panels/my-board/hide?page=pasu", nil)
+
+	hiddenBoard := d.staff.must(http.StatusOK, "GET", "/pasu?view=my", nil).body
+	if strings.Contains(hiddenBoard, `data-panel="my-board"`) || strings.Contains(hiddenBoard, `data-task-id="`+task+`"`) {
+		t.Fatal("hiding My tasks left the board panel or linked card on the ordinary board page")
+	}
+
+	boardPath := "/pasu?view=my&card=" + url.QueryEscape(task) + "&return=" + url.QueryEscape(returnTo)
+	code, ctype, body := f02HTML(t, d.staff, boardPath)
+	if code != http.StatusOK || !strings.Contains(ctype, "text/html") {
+		t.Fatalf("hidden my-board linked card page: %d %s", code, ctype)
+	}
+	if !strings.Contains(body, `data-panel="my-board"`) {
+		t.Fatal("opening a linked card did not reveal the hidden My tasks panel")
+	}
+	if !strings.Contains(body, `data-task-id="`+task+`"`) || !strings.Contains(body, "F02 hidden my-board linked card") {
+		t.Fatal("hidden my-board page omitted the resolved linked card")
+	}
+	if !strings.Contains(body, `aria-current="true"`) || !f02HasReturnLink(body, returnTo) {
+		t.Fatal("hidden my-board page omitted the highlighted card or conversation return link")
+	}
+	for _, state := range []string{"open", "done", "waived"} {
+		if !strings.Contains(body, `data-state="`+state+`"`) {
+			t.Fatalf("revealed hidden board omitted the %s column: %s", state, body)
+		}
+	}
+
+	article := f02CardArticle(t, body, task)
+	move := f02Form(t, article, "/pasu/actions/move")
+	gotStates := f02MoveStates(move)
+	for _, state := range []string{"open", "done", "waived"} {
+		found := false
+		for _, got := range gotStates {
+			if got == state {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("Move to select omitted board state %s: %v from %s", state, gotStates, move)
+		}
+	}
+	if f02Hidden(move, "card") != task || f02Hidden(move, "return") != returnTo {
+		t.Fatalf("Move task form omitted the highlighted card or conversation return path: %s", move)
+	}
+
+	assign := f02Form(t, article, "/pasu/actions/assign")
+	keep := `value="` + d.attyID + `" selected>Keep current assignee (unavailable)`
+	if !strings.Contains(assign, keep) {
+		t.Fatalf("hidden-board card omitted the selected unavailable-assignee option: %s", assign)
+	}
+	if f02DefaultAssignee(assign) != d.attyID {
+		t.Fatalf("hidden-board assignment select defaulted to %q instead of the unavailable assignee", f02DefaultAssignee(assign))
+	}
+	if !strings.Contains(assign, `value="`+d.staffID+`"`) {
+		t.Fatalf("hidden-board assignment select omitted remaining staff: %s", assign)
+	}
+	send := f02Form(t, article, "/pasu/actions/send")
+	if !strings.Contains(send, `value="`+d.staffID+`"`) {
+		t.Fatalf("hidden-board handoff select omitted remaining staff: %s", send)
+	}
+
+	moved := d.staff.must(http.StatusSeeOther, "POST", "/pasu/actions/move", url.Values{
+		"view": {"my"}, "csrf": {d.staff.csrf},
+		"card": {f02Hidden(move, "card")}, "return": {f02Hidden(move, "return")},
+		"task_id": {task}, "version": {f02CardVersion(t, article)}, "new_state": {"done"},
+	})
+	movedQuery := f02RedirectQuery(t, moved.loc)
+	if movedQuery.Get("card") != task || movedQuery.Get("return") != returnTo {
+		t.Fatalf("hidden-board move redirect dropped card or return context: %s", moved.loc)
+	}
+	movedCode, _, movedBody := f02HTML(t, d.staff, moved.loc)
+	if movedCode != http.StatusOK {
+		t.Fatalf("followed hidden-board move redirect status %d: %s", movedCode, movedBody)
+	}
+	after := d.staff.must(http.StatusOK, "GET", pasuTaskPath+"/"+task, nil).json
+	if after["state"] != "done" {
+		t.Fatalf("hidden-board move left the task in state %v", after["state"])
+	}
+	movedArticle := f02CardArticle(t, movedBody, task)
+	if !strings.Contains(movedArticle, `aria-current="true"`) || !f02HasReturnLink(movedBody, returnTo) {
+		t.Fatal("followed hidden-board move lost the highlighted card or Return to conversation")
+	}
+	if !strings.Contains(movedBody, "Return to conversation") {
+		t.Fatal("followed hidden-board move omitted the Return to conversation label")
+	}
+}
+
 func TestPGPasuF02TaskCandidatesCursorReachesDuplicateTitles(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	first := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{

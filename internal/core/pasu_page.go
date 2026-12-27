@@ -742,7 +742,9 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 	if v.Selection.Tab == pasuFirm {
 		key = pasuFirmPanel
 	}
-	if !v.Layout.Visible(key) {
+	// A linked card reveals a hidden board for this request, so load the same
+	// columns, matter pickers, and cards the visible panel would have shown.
+	if !v.Layout.Visible(key) && v.Selection.Card == "" {
 		return nil
 	}
 	pickers, err := u.App.Practice.PickerMatters(ctx, p)
@@ -802,21 +804,7 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 	if err != nil {
 		return err
 	}
-	order := prefs["columns"]
-	if order == "" {
-		order = "open,done,waived"
-	}
-	for _, state := range strings.Split(order, ",") {
-		name := prefs["label_"+state]
-		if name == "" {
-			for _, option := range v.Options {
-				if state == option.ID {
-					name = option.Label
-				}
-			}
-		}
-		v.Columns = append(v.Columns, pasuColumn{State: state, Label: name})
-	}
+	v.initPasuBoardColumns(prefs)
 	for _, t := range tasks.Data {
 		for i := range v.Columns {
 			if v.Columns[i].State == t.State {
@@ -1340,6 +1328,53 @@ func (v pasuWorkspace) AssignedTo(card pasuCard, id domain.ID) bool {
 	return card.AssigneeID != nil && *card.AssigneeID == id
 }
 
+func (v *pasuWorkspace) pasuBoardPrefs() map[string]string {
+	if v == nil {
+		return nil
+	}
+	key := pasuMyPanel
+	if v.Selection.Tab == pasuFirm {
+		key = pasuFirmPanel
+	}
+	for _, pl := range v.Layout.Panels {
+		if pl.ID == key {
+			return pl.Filters
+		}
+	}
+	return nil
+}
+
+func (v *pasuWorkspace) initPasuBoardColumns(prefs map[string]string) {
+	if v == nil || len(v.Columns) > 0 {
+		return
+	}
+	order := ""
+	if prefs != nil {
+		order = prefs["columns"]
+	}
+	if order == "" {
+		order = "open,done,waived"
+	}
+	for _, state := range strings.Split(order, ",") {
+		name := ""
+		if prefs != nil {
+			name = prefs["label_"+state]
+		}
+		if name == "" {
+			for _, option := range v.Options {
+				if state == option.ID {
+					name = option.Label
+					break
+				}
+			}
+		}
+		if name == "" {
+			name = state
+		}
+		v.Columns = append(v.Columns, pasuColumn{State: state, Label: name})
+	}
+}
+
 func (u *UI) resolvePasuOpenCard(r *http.Request, p domain.Principal, v *pasuWorkspace) error {
 	id, err := domain.ParseID(v.Selection.Card)
 	if err != nil {
@@ -1377,6 +1412,9 @@ func (u *UI) resolvePasuOpenCard(r *http.Request, p domain.Principal, v *pasuWor
 			if m, matterErr := u.App.Practice.GetMatter(r.Context(), p, *task.MatterID); matterErr == nil {
 				item.MatterName = m.Matter.Name
 			}
+		}
+		if len(v.Columns) == 0 {
+			v.initPasuBoardColumns(v.pasuBoardPrefs())
 		}
 		placed := false
 		for i := range v.Columns {
