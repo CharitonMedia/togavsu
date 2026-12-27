@@ -390,6 +390,9 @@ func (u *UI) writePasuWorkspace(w http.ResponseWriter, r *http.Request, p domain
 	var page = pasuPageDefinition()
 	page.Tabs = slices.DeleteFunc(page.Tabs, func(t pagelayout.Tab) bool { return !pasuTabEnabled(sw, t.ID) })
 	page.Panels = slices.DeleteFunc(page.Panels, func(p pagelayout.Panel) bool { return !pasuTabEnabled(sw, p.Tab) })
+	if sel.Tab == "" && r != nil && strings.TrimSpace(r.URL.Query().Get("conversation")) != "" && pasuTabEnabled(sw, pasuChat) {
+		sel.Tab = pasuChat
+	}
 	if sel.Tab == "" && len(page.Tabs) > 0 {
 		sel.Tab = page.Tabs[0].ID
 	}
@@ -1428,7 +1431,7 @@ func pasuSafeReturnPath(raw string) string {
 	if conversation == "" {
 		return ""
 	}
-	if view := query.Get("view"); view != "" && view != pasuChat {
+	if query.Get("view") != pasuChat {
 		return ""
 	}
 	out := u.Path

@@ -282,6 +282,7 @@ async function boot(world) {
     clearTimeout,
     setInterval,
     clearInterval,
+    AbortController,
     Option: function Option(text, value) {
       const option = new Element("option", { value });
       option.textContent = text;

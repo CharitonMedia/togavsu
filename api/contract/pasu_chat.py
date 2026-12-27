@@ -3,6 +3,7 @@
 from contract.schemas import _dt, _null, _obj, _uuid
 
 _ID = _uuid()
+_FILING_ID = {**_ID, "minLength": 1}
 _STAMP = _dt()
 _AVAILABILITY = {"type": "string", "enum": ["available", "unavailable", "unknown"]}
 _EFFORT = {"type": "string", "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."}
@@ -158,16 +159,15 @@ def add_pasu_chat_routes(api) -> None:
             **write)
     api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/filing", operation_id="filePasuChatTranscript",
             summary="File the conversation transcript",
-            description="Owner only, and an API token also needs pasu_chat:read to export conversation content and files:write to file it. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access. A matter filing requires a non-null folder_id and is refused with 400 when the matter is closed or archived. An office filing takes no folder_id.",
+            description="Owner only, and an API token also needs pasu_chat:read to export conversation content and files:write to file it. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access. A matter filing requires a non-null folder_id and is refused with 400 when the matter is closed or archived. An office filing takes neither matter_id nor folder_id.",
             body_schema={"oneOf": [
                 _obj({
                     "destination": {"type": "string", "enum": ["office"]},
-                    "matter_id": _null(_ID),
                 }, ["destination"]),
                 _obj({
                     "destination": {"type": "string", "enum": ["matter"]},
-                    "matter_id": _ID,
-                    "folder_id": _ID,
+                    "matter_id": _FILING_ID,
+                    "folder_id": _FILING_ID,
                 }, ["destination", "matter_id", "folder_id"]),
             ]},
             response_schema=_obj({"created": {"type": "boolean"}, "filing": _FILING}, ["created", "filing"]),

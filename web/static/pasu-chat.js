@@ -67,6 +67,8 @@
   var taskLinkRender = 0;
   var matterFilingEligible = false;
   var matterFilingReason = "";
+  var folderSelectionInvalidated = false;
+  var taskSearchAbort = null;
 
   var me = null;
   var current = null;
@@ -88,7 +90,7 @@
   var usersCache = null;
   var picker = null;
 
-  async function api(method, path, body, apiBase) {
+  async function api(method, path, body, apiBase, signal) {
     var options = {method: method, credentials: "same-origin", headers: {Accept: "application/json"}};
     // The session gate requires the CSRF token on every unsafe method, with or
     // without a body (cancel, retry and share revocation send none).
@@ -99,6 +101,7 @@
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
     }
+    if (signal) options.signal = signal;
     var res = await fetch((apiBase || base) + path, options);
     var out = await res.json().catch(function () { return null; });
     if (!res.ok) {
@@ -192,7 +195,9 @@
     });
     if (previousFolder && stillThere) {
       filingFolderEl.value = previousFolder;
-    } else if (previousFolder && !stillThere) {
+      folderSelectionInvalidated = false;
+    } else if ((previousFolder && !stillThere) || folderSelectionInvalidated) {
+      folderSelectionInvalidated = true;
       filingFolderEl.replaceChildren();
       filingFolderEl.add(new Option("Choose a matter folder", ""));
       folders.forEach(function (folder) {
@@ -543,21 +548,41 @@
     }
   }
 
+  function invalidateTaskSearch() {
+    taskSearchSequence++;
+    if (taskSearchAbort) {
+      taskSearchAbort.abort();
+      taskSearchAbort = null;
+    }
+    if (taskResultsEl) taskResultsEl.replaceChildren();
+    if (taskMoreEl) taskMoreEl.hidden = true;
+  }
+
   async function searchTaskCards(append) {
     if (!current || !isOwner) return;
     var thread = current;
     var seq = ++taskSearchSequence;
+    if (taskSearchAbort) {
+      taskSearchAbort.abort();
+      taskSearchAbort = null;
+    }
+    var signal;
+    if (typeof AbortController === "function") {
+      taskSearchAbort = new AbortController();
+      signal = taskSearchAbort.signal;
+    }
     try {
       var q = taskSearchEl.value.trim();
       var path = "/conversations/" + encodeURIComponent(thread.id) + "/task-candidates?q=" + encodeURIComponent(q);
       if (append && taskNextCursor) path += "&cursor=" + encodeURIComponent(taskNextCursor);
-      var out = await api("GET", path);
+      var out = await api("GET", path, undefined, undefined, signal);
       if (seq !== taskSearchSequence || !current || current.id !== thread.id) return;
       renderTaskResults(out.cards || [], !!append);
       taskNextCursor = out.next_cursor || null;
       if (taskMoreEl) taskMoreEl.hidden = !taskNextCursor;
     } catch (e) {
       if (seq !== taskSearchSequence) return;
+      if (e && e.name === "AbortError") return;
       if (current && current.id === thread.id) notice(e.message);
     }
   }
@@ -661,10 +686,11 @@
     if (taskSearchEl) taskSearchEl.value = "";
     if (taskMoreEl) taskMoreEl.hidden = true;
     taskNextCursor = null;
-    taskSearchSequence++;
+    invalidateTaskSearch();
     taskLinkRender++;
     matterFilingEligible = false;
     matterFilingReason = "";
+    folderSelectionInvalidated = false;
     textEl.value = "";
     sharedEl.checked = false;
     sharesListEl.replaceChildren();
@@ -862,8 +888,9 @@
       filingFolderField.hidden = true;
       matterFilingEligible = false;
       matterFilingReason = "";
+      folderSelectionInvalidated = false;
       taskNextCursor = null;
-      taskSearchSequence++;
+      invalidateTaskSearch();
       clearTaskSelection();
       current = view;
       draftVersion = view.version;
@@ -1088,6 +1115,7 @@
     taskSearchEl.addEventListener("input", function () {
       clearTaskSelection();
       taskNextCursor = null;
+      invalidateTaskSearch();
       if (taskSearchTimer) clearTimeout(taskSearchTimer);
       taskSearchTimer = setTimeout(function () { searchTaskCards(false); }, 200);
     });
@@ -1097,7 +1125,10 @@
     taskMoreEl.addEventListener("click", function () { searchTaskCards(true); });
   }
   if (filingFolderEl) {
-    filingFolderEl.addEventListener("change", syncFilingDestination);
+    filingFolderEl.addEventListener("change", function () {
+      if (filingFolderEl.value) folderSelectionInvalidated = false;
+      syncFilingDestination();
+    });
   }
 
   taskLinkForm.addEventListener("submit", async function (e) {

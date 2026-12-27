@@ -252,7 +252,17 @@ async function boot(world) {
   async function fetch(path, options = {}) {
     const url = String(path);
     const method = String(options.method || "GET").toUpperCase();
+    if (options.signal && options.signal.aborted) {
+      const err = new Error("aborted");
+      err.name = "AbortError";
+      throw err;
+    }
     if (world.delay) await world.delay(url, method, options);
+    if (options.signal && options.signal.aborted) {
+      const err = new Error("aborted");
+      err.name = "AbortError";
+      throw err;
+    }
     if (url === "/api/v1/me") return jsonResponse(200, { id: world.me });
     if (url.startsWith("/api/v1/user-directory")) {
       return jsonResponse(200, { data: world.users || [], page: {} });
@@ -488,9 +498,116 @@ async function testClosedMatterFallsBackToOfficeFiling() {
   assert.match(explanation, /closed|archiv|office/i, "closed matter filing gave no explanation");
 }
 
+async function testDeletedFolderStaysClearedAcrossTwoRefreshes() {
+  const thread = conversation("matter-thread-deleted-folder", { matter_id: "matter-1" });
+  const world = {
+    me: "owner-1",
+    folders: [
+      { id: "folder-a", name: "Alpha pleadings" },
+      { id: "folder-b", name: "Beta exhibits" },
+    ],
+    matters: { "matter-1": { id: "matter-1", status: "open", archived: false } },
+    list() { return [thread]; },
+    detail() { return thread; },
+  };
+  const { nodes } = await boot(world);
+  await openFirst(nodes, thread.id);
+  nodes.filingDest.value = "matter";
+  nodes.filingDest.dispatch("change");
+  await waitFor(() => nodes.filingFolder.querySelectorAll("option").length >= 2, "matter folders");
+  nodes.filingFolder.value = "folder-b";
+  nodes.filingFolder.dispatch("change");
+  assert.equal(nodes.filingFolder.value, "folder-b");
+  assert.equal(nodes.filingSubmit.disabled, false, "filing stayed disabled after choosing a folder");
+
+  world.folders = [{ id: "folder-a", name: "Alpha pleadings" }];
+  nodes.refresh.dispatch("click");
+  await waitFor(() => nodes.filingFolder.value === "" || !nodes.filingFolder.querySelectorAll("option").some((o) => o.value === "folder-b"), "first refresh after folder delete");
+  await tick();
+  await tick();
+  assert.equal(nodes.filingFolder.value, "", "first refresh kept the deleted folder selected");
+  assert.equal(nodes.filingSubmit.disabled, true, "first refresh re-enabled filing after the selected folder disappeared");
+
+  nodes.refresh.dispatch("click");
+  await waitFor(() => nodes.filingFolder.querySelectorAll("option").length >= 1, "second refresh after folder delete");
+  await tick();
+  await tick();
+  assert.equal(nodes.filingFolder.value, "", "second refresh silently auto-selected the first remaining folder");
+  assert.equal(nodes.filingSubmit.disabled, true, "second refresh re-enabled filing without a replacement folder");
+  nodes.filing.dispatch("submit");
+  await tick();
+  await tick();
+  assert.equal((world.filings || []).length, 0, "filing posted after the selected folder disappeared");
+
+  nodes.filingFolder.value = "folder-a";
+  nodes.filingFolder.dispatch("change");
+  assert.equal(nodes.filingFolder.value, "folder-a");
+  assert.equal(nodes.filingSubmit.disabled, false, "choosing a replacement folder did not re-enable filing");
+}
+
+async function testStaleSearchDuringDebounceIsDiscarded() {
+  const thread = conversation("picker-thread-debounce");
+  let releaseFirst;
+  const firstHeld = new Promise((resolve) => { releaseFirst = resolve; });
+  const world = {
+    me: "owner-1",
+    cards: [],
+    list() { return [thread]; },
+    detail() { return thread; },
+    candidates(q) {
+      if (q === "Alpha") {
+        return { cards: [{ id: "card-a", title: "Alpha card", owner_name: "Sam Staff", matter_name: "General office" }], next_cursor: null };
+      }
+      if (q === "Bravo") {
+        return { cards: [{ id: "card-b", title: "Bravo card", owner_name: "Sam Staff", matter_name: "General office" }], next_cursor: null };
+      }
+      return { cards: [], next_cursor: null };
+    },
+    async delay(url) {
+      if (url.includes("/task-candidates") && url.includes("q=Alpha") && !world.alphaReleased) {
+        world.alphaStarted = true;
+        await firstHeld;
+      }
+      if (url.includes("/task-candidates") && url.includes("q=Bravo")) {
+        world.bravoStarted = true;
+      }
+    },
+  };
+  const { nodes } = await boot(world);
+  await openFirst(nodes, thread.id);
+  nodes.taskSearch.value = "Alpha";
+  nodes.taskSearch.dispatch("input");
+  await waitFor(() => world.alphaStarted, "held Alpha search");
+  nodes.taskSearch.value = "Bravo";
+  nodes.taskSearch.dispatch("input");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(!!world.bravoStarted, false, "Bravo search started before the 200 ms debounce elapsed");
+  releaseFirst();
+  world.alphaReleased = true;
+  await tick();
+  await tick();
+  await tick();
+  const duringDebounce = nodes.taskResults.querySelectorAll("button").map((b) => b.textContent || "").join(" | ");
+  assert.equal(duringDebounce.includes("Alpha card"), false, "stale Alpha search rendered during the Bravo debounce window");
+  const alphaButton = nodes.taskResults.querySelectorAll("button").find((b) => (b.textContent || "").includes("Alpha"));
+  if (alphaButton) {
+    alphaButton.dispatch("click");
+    nodes.taskLinkForm.dispatch("submit");
+    await tick();
+    await tick();
+  }
+  assert.equal((world.links || []).some((row) => row.task_id === "card-a"), false, "stale Alpha card was linked during the Bravo debounce window");
+  await waitFor(() => nodes.taskResults.querySelectorAll("button").some((b) => (b.textContent || "").includes("Bravo")), "Bravo results");
+  const visible = nodes.taskResults.querySelectorAll("button").map((b) => b.textContent || "").join(" | ");
+  assert.equal(visible.includes("Alpha card"), false, "stale Alpha search remained after Bravo results arrived");
+  assert.equal(visible.includes("Bravo card"), true, "current Bravo search results were lost");
+}
+
 await testRefreshPreservesNonFirstFolder();
 await testSearchClearsSelectionAndIgnoresStaleResults();
 await testRefreshDoesNotDuplicateLinkedCards();
 await testClosedMatterFallsBackToOfficeFiling();
+await testDeletedFolderStaysClearedAcrossTwoRefreshes();
+await testStaleSearchDuringDebounceIsDiscarded();
 
 console.log("pasu-f02-chat: ok");

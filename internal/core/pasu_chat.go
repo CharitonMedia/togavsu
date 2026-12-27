@@ -938,13 +938,24 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 		MatterID    json.RawMessage `json:"matter_id"`
 		FolderID    domain.ID       `json:"folder_id"`
 	}
-	if _, err := decodePasu(r, &in, "matter_id"); err != nil {
+	fields, err := decodePasu(r, &in, "matter_id")
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	if in.Destination != "matter" && in.Destination != "office" {
 		writeErr(w, domain.Invalid("destination", "choose matter or office"))
 		return
+	}
+	if in.Destination == "office" {
+		if _, ok := fields["matter_id"]; ok {
+			writeErr(w, domain.Invalid("matter_id", "an office filing takes no matter"))
+			return
+		}
+		if _, ok := fields["folder_id"]; ok {
+			writeErr(w, domain.Invalid("folder_id", "an office filing has no matter folder"))
+			return
+		}
 	}
 	var matterID domain.ID
 	if len(in.MatterID) > 0 && !bytesEqual(in.MatterID, []byte("null")) {

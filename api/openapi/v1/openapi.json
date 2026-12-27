@@ -91896,7 +91896,7 @@
       "post": {
         "operationId": "filePasuChatTranscript",
         "summary": "File the conversation transcript",
-        "description": "Owner only, and an API token also needs pasu_chat:read to export conversation content and files:write to file it. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access. A matter filing requires a non-null folder_id and is refused with 400 when the matter is closed or archived. An office filing takes no folder_id.",
+        "description": "Owner only, and an API token also needs pasu_chat:read to export conversation content and files:write to file it. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access. A matter filing requires a non-null folder_id and is refused with 400 when the matter is closed or archived. An office filing takes neither matter_id nor folder_id.",
         "tags": [
           "Pasu"
         ],
@@ -92077,18 +92077,6 @@
                         "enum": [
                           "office"
                         ]
-                      },
-                      "matter_id": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "format": "uuid",
-                            "description": "UUIDv7."
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
                       }
                     },
                     "required": [
@@ -92108,12 +92096,14 @@
                       "matter_id": {
                         "type": "string",
                         "format": "uuid",
-                        "description": "UUIDv7."
+                        "description": "UUIDv7.",
+                        "minLength": 1
                       },
                       "folder_id": {
                         "type": "string",
                         "format": "uuid",
-                        "description": "UUIDv7."
+                        "description": "UUIDv7.",
+                        "minLength": 1
                       }
                     },
                     "required": [

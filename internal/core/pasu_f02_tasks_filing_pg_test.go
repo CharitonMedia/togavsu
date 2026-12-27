@@ -260,6 +260,25 @@ func TestPGPasuF02OfficeAndMatterFiling(t *testing.T) {
 	d.acct.must(http.StatusForbidden, "POST", officeThread+"/filing", map[string]any{"destination": "office"})
 }
 
+func TestPGPasuF02OfficeFilingRejectsMatterAndFolderFields(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const convs = "/api/v1/pasu/chat/conversations"
+	office := d.staff.must(http.StatusCreated, "POST", convs, map[string]any{}).json
+	officeThread := convs + "/" + str(t, office, "id")
+	matter, _ := d.matter("Synthetic F02 office filing parity matter", "", nil)
+
+	d.staff.must(http.StatusOK, "POST", officeThread+"/filing", map[string]any{"destination": "office"})
+	d.staff.must(http.StatusBadRequest, "POST", officeThread+"/filing", map[string]any{
+		"destination": "office", "matter_id": matter,
+	})
+	d.staff.must(http.StatusBadRequest, "POST", officeThread+"/filing", map[string]any{
+		"destination": "office", "folder_id": "",
+	})
+	d.staff.must(http.StatusBadRequest, "POST", officeThread+"/filing", map[string]any{
+		"destination": "office", "matter_id": "",
+	})
+}
+
 func TestPasuF02SafeReturnPath(t *testing.T) {
 	ok := "/pasu?view=chat&conversation=01900000-0000-7000-8000-00000000f002"
 	if got := pasuSafeReturnPath(ok); got != ok {
@@ -275,8 +294,22 @@ func TestPasuF02SafeReturnPath(t *testing.T) {
 			t.Fatalf("unsafe return %q accepted as %q", raw, got)
 		}
 	}
-	if got := pasuSafeReturnPath("/pasu?conversation=01900000-0000-7000-8000-00000000f002"); got == "" {
-		t.Fatal("conversation-only Pasu return path was rejected")
+	if got := pasuSafeReturnPath("/pasu?conversation=01900000-0000-7000-8000-00000000f002"); got != "" {
+		t.Fatalf("conversation-only Pasu return path was accepted as %q", got)
+	}
+	if got := pasuSafeReturnPath("/pasu?view=chat&conversation=01900000-0000-7000-8000-00000000f002"); got == "" {
+		t.Fatal("chat conversation return path was rejected")
+	}
+}
+
+func TestPasuF02ReturnPathRequiresChatViewAndConversation(t *testing.T) {
+	id := "01900000-0000-7000-8000-00000000f002"
+	if got := pasuSafeReturnPath("/pasu?conversation=" + id); got != "" {
+		t.Fatalf("return path without view=chat was accepted as %q", got)
+	}
+	ok := "/pasu?view=chat&conversation=" + id
+	if got := pasuSafeReturnPath(ok); got != ok {
+		t.Fatalf("chat conversation return path = %q", got)
 	}
 }
 
@@ -422,6 +455,28 @@ func TestPGPasuF02DeletedCardKeepsConversationReturn(t *testing.T) {
 	_, _, chatOnly := f02HTML(t, d.staff, "/pasu?view=firm&card="+url.QueryEscape(task)+"&return="+url.QueryEscape("/pasu?view=chat"))
 	if strings.Contains(chatOnly, `href="/pasu?view=chat"`) {
 		t.Fatal("deleted-card 404 accepted a chat URL without conversation=")
+	}
+	looseConversation := "/pasu?conversation=" + id
+	_, _, conversationOnly := f02HTML(t, d.staff, "/pasu?view=firm&card="+url.QueryEscape(task)+"&return="+url.QueryEscape(looseConversation))
+	if strings.Contains(conversationOnly, `href="`+looseConversation+`"`) || strings.Contains(conversationOnly, "Return to conversation") {
+		t.Fatal("deleted-card 404 accepted /pasu?conversation=<id> without view=chat")
+	}
+}
+
+func TestPGPasuF02ConversationQueryOpensChatView(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	created := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json
+	id := str(t, created, "id")
+	code, ctype, body := f02HTML(t, d.staff, "/pasu?conversation="+id)
+	if code != http.StatusOK || !strings.Contains(ctype, "text/html") {
+		t.Fatalf("conversation query page: %d %s", code, ctype)
+	}
+	if !strings.Contains(body, "data-pasu-chat") {
+		t.Fatal("omitted view with conversation=<id> opened My Board instead of chat")
+	}
+	code, ctype, body = f02HTML(t, d.staff, "/pasu?view=chat&conversation="+id)
+	if code != http.StatusOK || !strings.Contains(ctype, "text/html") || !strings.Contains(body, "data-pasu-chat") {
+		t.Fatal("explicit view=chat&conversation=<id> did not open the chat surface")
 	}
 }
 
