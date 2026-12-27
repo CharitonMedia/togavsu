@@ -214,6 +214,35 @@ class InstallerBindingTests(unittest.TestCase):
             self.assertIn(f"https://localhost:{https_port}/", result.stdout)
             self.assertEqual(COMPOSE.read_bytes(), before)
 
+    def test_preflight_reads_exported_https_port_from_dotenv(self):
+        https_port = 18443
+        http_port = free_port()
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "compose.yaml").write_text(COMPOSE.read_text(encoding="utf-8"), encoding="utf-8")
+            (work / ".env").write_text(
+                f"{BIND}=127.0.0.1\n{HTTP}={http_port}\nexport {HTTPS}={https_port}\nTOGAVSU_DOMAIN=localhost\n",
+                encoding="utf-8",
+            )
+            try:
+                held = occupy("127.0.0.1", https_port)
+            except OSError as error:
+                self.skipTest(f"this host cannot occupy port {https_port}: {error}")
+            try:
+                blocked = run_preflight(cwd=work)
+                self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
+                self.assertIn(str(https_port), blocked.stderr)
+                self.assertNotIn("443", blocked.stderr.replace(str(https_port), ""))
+                err = blocked.stderr.lower()
+                self.assertTrue("in use" in err or "occupied" in err or "conflict" in err, blocked.stderr)
+            finally:
+                held.close()
+            result = run_preflight(cwd=work)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"HTTPS host port: {https_port}", result.stdout)
+            self.assertNotIn("HTTPS host port: 443", result.stdout)
+            self.assertIn(f"https://localhost:{https_port}/", result.stdout)
+
     def test_preflight_rejects_invalid_bind_and_ports(self):
         cases = [
             {BIND: "not-an-address"},

@@ -51,7 +51,7 @@ def load_dotenv(directory: Path) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         name, _, value = line.partition("=")
-        name = name.strip()
+        name = re.sub(r"^export\s+", "", name.strip())
         value = value.strip().strip("'").strip('"')
         if name:
             values[name] = value
