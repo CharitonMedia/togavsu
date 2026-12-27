@@ -2,6 +2,7 @@ package trust
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -100,7 +101,7 @@ func (s *Service) reconcileOne(ctx context.Context, who domain.Principal, in Rec
 	}
 	// The client side: each client's balance in this account on the statement date,
 	// summed client by client.
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT client_id, SUM(amount_cents) FROM trust_ledger WHERE trust_account_id = $1 AND created_at < $2 GROUP BY client_id`,
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT client_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE trust_account_id = $1 AND created_at < $2 GROUP BY client_id`,
 		string(in.TrustAccountID), end)
 	if err != nil {
 		return Reconciliation{}, err
@@ -108,12 +109,22 @@ func (s *Service) reconcileOne(ctx context.Context, who domain.Principal, in Rec
 	var clients int64
 	for rows.Next() {
 		var id string
-		var v int64
-		if err := rows.Scan(&id, &v); err != nil {
+		var raw sql.NullString
+		if err := rows.Scan(&id, &raw); err != nil {
 			rows.Close()
 			return Reconciliation{}, err
 		}
-		clients += v
+		v, err := ledgerSumInt64(raw)
+		if err != nil {
+			rows.Close()
+			return Reconciliation{}, err
+		}
+		next, err := addCents(clients, v)
+		if err != nil {
+			rows.Close()
+			return Reconciliation{}, err
+		}
+		clients = next
 	}
 	if err := rows.Close(); err != nil {
 		return Reconciliation{}, err

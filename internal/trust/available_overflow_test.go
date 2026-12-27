@@ -2,6 +2,7 @@ package trust
 
 import (
 	"math"
+	"math/big"
 	"testing"
 )
 
@@ -29,5 +30,34 @@ func TestDebitExceedsAvailableMinInt64(t *testing.T) {
 	}
 	if !addOverflows(math.MinInt64, -1) {
 		t.Fatal("MinInt64-1 must overflow")
+	}
+}
+
+func TestScopePartsTotalOverflow(t *testing.T) {
+	parts := scopeParts{"m1": math.MaxInt64, "m2": 2}
+	if _, err := parts.total(); err == nil {
+		t.Fatal("MaxInt64+2 client parts must not wrap to a negative total")
+	}
+	ok := scopeParts{"m1": math.MaxInt64, "m2": 0}
+	got, err := ok.total()
+	if err != nil || got != math.MaxInt64 {
+		t.Fatalf("MaxInt64 parts total %d %v", got, err)
+	}
+}
+
+func TestRefuseAggregateOverflow(t *testing.T) {
+	max := new(big.Int).SetInt64(math.MaxInt64)
+	if err := refuseAggregateOverflow("client", max, 2); err == nil {
+		t.Fatal("MaxInt64+2 must overflow the client aggregate")
+	}
+	if err := refuseAggregateOverflow("account", max, 0); err != nil {
+		t.Fatal(err)
+	}
+	over := new(big.Int).Add(max, big.NewInt(2))
+	if err := refuseMatterPost(over, -1); err == nil {
+		t.Fatal("withdrawing 1 from MaxInt64+2 must still overflow")
+	}
+	if err := refuseMatterPost(over, -3); err != nil {
+		t.Fatalf("withdrawing 3 from MaxInt64+2 should fit: %v", err)
 	}
 }

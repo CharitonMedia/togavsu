@@ -2,6 +2,7 @@ package trust
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -164,7 +165,7 @@ func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in App
 // fundedAccount is the account holding the client's funds on the matter. Two funded
 // accounts need an explicit trust_account_id.
 func (s *Service) fundedAccount(ctx context.Context, client, matter domain.ID) (domain.ID, error) {
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT trust_account_id, SUM(amount_cents) FROM trust_ledger WHERE client_id = $1 AND matter_id = $2 GROUP BY trust_account_id`, string(client), string(matter))
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT trust_account_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE client_id = $1 AND matter_id = $2 GROUP BY trust_account_id`, string(client), string(matter))
 	if err != nil {
 		return "", err
 	}
@@ -172,8 +173,12 @@ func (s *Service) fundedAccount(ctx context.Context, client, matter domain.ID) (
 	var funded domain.ID
 	for rows.Next() {
 		var id domain.ID
-		var v int64
-		if err := rows.Scan(&id, &v); err != nil {
+		var raw sql.NullString
+		if err := rows.Scan(&id, &raw); err != nil {
+			return "", err
+		}
+		v, err := ledgerSumInt64(raw)
+		if err != nil {
 			return "", err
 		}
 		if !positive(v) {

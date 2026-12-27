@@ -2,6 +2,7 @@ package trust
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log"
 	"regexp"
@@ -161,8 +162,16 @@ func (s *Service) Balances(ctx context.Context, who domain.Principal, f EntryFil
 			continue
 		}
 		rows = append(rows, BalanceRow{Scope: ScopeMatter, TrustAccountID: g.account, ClientID: g.client, MatterID: g.matter, BalanceCents: g.cents})
-		client[g.client] += g.cents
-		account[g.account] += g.cents
+		nextClient, err := addCents(client[g.client], g.cents)
+		if err != nil {
+			return nil, err
+		}
+		client[g.client] = nextClient
+		nextAccount, err := addCents(account[g.account], g.cents)
+		if err != nil {
+			return nil, err
+		}
+		account[g.account] = nextAccount
 	}
 	for k, v := range client {
 		rows = append(rows, BalanceRow{Scope: ScopeClient, ClientID: k, BalanceCents: v})
@@ -233,7 +242,7 @@ func (s *Service) MatterBalance(ctx context.Context, who domain.Principal, matte
 // VerifyBalances checks the cache invariant: every cached per-matter balance equals the
 // ledger sum for that client, matter and account, and every ledger owner has a cache row.
 func (s *Service) VerifyBalances(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT l.trust_account_id, l.client_id, l.matter_id, SUM(l.amount_cents), MAX(c.balance_cents), COUNT(c.id)
+	rows, err := s.db.QueryContext(ctx, `SELECT l.trust_account_id, l.client_id, l.matter_id, CAST(SUM(l.amount_cents) AS TEXT), MAX(c.balance_cents), COUNT(c.id)
 		FROM trust_ledger l LEFT JOIN trust_balance_cache c
 		  ON c.trust_account_id = l.trust_account_id AND c.client_id = l.client_id AND c.matter_id = l.matter_id
 		GROUP BY l.trust_account_id, l.client_id, l.matter_id`)
@@ -243,10 +252,14 @@ func (s *Service) VerifyBalances(ctx context.Context) error {
 	defer rows.Close()
 	for rows.Next() {
 		var a, c, m string
-		var sum int64
+		var raw sql.NullString
 		var cached *int64
 		var n int
-		if err := rows.Scan(&a, &c, &m, &sum, &cached, &n); err != nil {
+		if err := rows.Scan(&a, &c, &m, &raw, &cached, &n); err != nil {
+			return err
+		}
+		sum, err := ledgerSumInt64(raw)
+		if err != nil {
 			return err
 		}
 		if cached == nil || *cached != sum {
@@ -273,17 +286,24 @@ func (s *Service) RebuildBalances(ctx context.Context) error {
 		if err := s.lock(ctx); err != nil {
 			return err
 		}
-		rows, err := s.q(ctx).QueryContext(ctx, `SELECT trust_account_id, client_id, matter_id, SUM(amount_cents) FROM trust_ledger GROUP BY trust_account_id, client_id, matter_id`)
+		rows, err := s.q(ctx).QueryContext(ctx, `SELECT trust_account_id, client_id, matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger GROUP BY trust_account_id, client_id, matter_id`)
 		if err != nil {
 			return err
 		}
 		var all []rebuiltOwner
 		for rows.Next() {
 			var o rebuiltOwner
-			if err := rows.Scan(&o.a, &o.c, &o.m, &o.v); err != nil {
+			var raw sql.NullString
+			if err := rows.Scan(&o.a, &o.c, &o.m, &raw); err != nil {
 				rows.Close()
 				return err
 			}
+			v, err := ledgerSumInt64(raw)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			o.v = v
 			all = append(all, o)
 		}
 		if err := rows.Close(); err != nil {
@@ -369,6 +389,10 @@ func (s *Service) flagRebuilt(ctx context.Context) {
 			}
 			bal, err := s.balances(ctx, o.a, o.c, o.m)
 			if err != nil {
+				// A restored aggregate above MaxInt64 is not below zero, so it raises no flag.
+				if balanceOutOfRange(err) {
+					return nil
+				}
 				return err
 			}
 			open, err := s.openFlagScopes(ctx, o.a, o.c, o.m)

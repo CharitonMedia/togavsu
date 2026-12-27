@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -107,7 +108,7 @@ type balanceSum struct {
 // the only source; each group's matter is checked by the caller.
 func (s *Service) balanceSums(ctx context.Context, f EntryFilter) ([]balanceSum, error) {
 	where, args := entryWhere(f, s.zone(ctx))
-	q := `SELECT trust_account_id, client_id, matter_id, SUM(amount_cents) FROM trust_ledger`
+	q := `SELECT trust_account_id, client_id, matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger`
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, " AND ")
 	}
@@ -119,9 +120,15 @@ func (s *Service) balanceSums(ctx context.Context, f EntryFilter) ([]balanceSum,
 	var out []balanceSum
 	for rows.Next() {
 		var b balanceSum
-		if err := rows.Scan(&b.account, &b.client, &b.matter, &b.cents); err != nil {
+		var raw sql.NullString
+		if err := rows.Scan(&b.account, &b.client, &b.matter, &raw); err != nil {
 			return nil, err
 		}
+		cents, err := ledgerSumInt64(raw)
+		if err != nil {
+			return nil, err
+		}
+		b.cents = cents
 		out = append(out, b)
 	}
 	return out, rows.Err()
@@ -271,22 +278,63 @@ func (s *Service) lookupInvoice(ctx context.Context, id domain.ID) (matterID dom
 }
 
 // requireAvailable refuses a debit that would take this client's balance on this matter
-// in this account below zero. The check reads the ledger inside the locked posting
-// transaction, so two concurrent payouts cannot both spend the same funds, and one
-// matter or client cannot draw on another.
+// in this account below zero, and refuses any posting whose matter, client or account
+// aggregate would not fit in int64 cents. The check reads the ledger inside the locked
+// posting transaction, so two concurrent payouts cannot both spend the same funds, and
+// one matter or client cannot draw on another.
 func (s *Service) requireAvailable(ctx context.Context, e Entry) error {
-	available, err := s.sum(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
+	signed := int64(e.Signed)
+	matter, err := s.sumBig(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
 		string(e.TrustAccountID), string(e.ClientID), string(e.MatterID))
 	if err != nil {
 		return err
 	}
-	signed := int64(e.Signed)
-	if addOverflows(available, signed) {
+	if err := refuseMatterPost(matter, signed); err != nil {
+		return err
+	}
+	client, err := s.sumBig(ctx, `client_id = $1`, string(e.ClientID))
+	if err != nil {
+		return err
+	}
+	if err := refuseAggregateOverflow("client", client, signed); err != nil {
+		return err
+	}
+	account, err := s.sumBig(ctx, `trust_account_id = $1`, string(e.TrustAccountID))
+	if err != nil {
+		return err
+	}
+	return refuseAggregateOverflow("account", account, signed)
+}
+
+// refuseMatterPost refuses a posting whose new matter balance would overflow int64 or
+// take a debit below zero. Restored sums above MaxInt64 stay in big.Int so a later
+// posting cannot wrap them to a negative int64.
+func refuseMatterPost(available *big.Int, signed int64) error {
+	next := new(big.Int).Add(available, big.NewInt(signed))
+	if !next.IsInt64() {
 		return domain.Conflict("This posting would overflow the matter's trust balance.")
 	}
-	if debitExceedsAvailable(available, signed) {
+	if !negative(signed) {
+		return nil
+	}
+	if negative(int64(available.Sign())) || negative(int64(next.Sign())) {
+		shown := available
+		if !available.IsInt64() {
+			return domain.Conflict("This posting would overflow the matter's trust balance.")
+		}
 		return domain.Conflict(fmt.Sprintf("This matter has %s available in trust. Posting %s would draw more than that.",
-			domain.Cents(available), drawnAmount(signed)))
+			domain.Cents(shown.Int64()), drawnAmount(signed)))
+	}
+	return nil
+}
+
+// refuseAggregateOverflow refuses a posting whose new client or account total would not
+// fit in int64 cents. A matter can still hold funds while the client or account already
+// sits at MaxInt64.
+func refuseAggregateOverflow(scope string, available *big.Int, signed int64) error {
+	next := new(big.Int).Add(available, big.NewInt(signed))
+	if !next.IsInt64() {
+		return domain.Conflict("This posting would overflow the " + scope + " trust balance.")
 	}
 	return nil
 }
@@ -326,10 +374,74 @@ func drawnAmount(signed int64) string {
 }
 
 // sum runs one SUM over the ledger. The ledger is the source of truth for every balance.
+// PostgreSQL SUM(amount_cents) returns NUMERIC, so the value is read as text and refused
+// when it does not fit in int64 rather than wrapping to a negative balance.
 func (s *Service) sum(ctx context.Context, where string, args ...any) (int64, error) {
-	var v sql.NullInt64
-	err := s.q(ctx).QueryRowContext(ctx, `SELECT SUM(amount_cents) FROM trust_ledger WHERE `+where, args...).Scan(&v)
-	return v.Int64, err
+	n, err := s.sumBig(ctx, where, args...)
+	if err != nil {
+		return 0, err
+	}
+	return ledgerBigInt64(n)
+}
+
+// sumBig is sum without narrowing to int64. Posting uses it so a restored aggregate
+// already above MaxInt64 can still be compared with the new delta.
+func (s *Service) sumBig(ctx context.Context, where string, args ...any) (*big.Int, error) {
+	var v sql.NullString
+	err := s.q(ctx).QueryRowContext(ctx, `SELECT CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE `+where, args...).Scan(&v)
+	if err != nil {
+		return nil, err
+	}
+	return parseLedgerSum(v)
+}
+
+// parseLedgerSum reads a CAST(SUM(...) AS TEXT) value. A missing sum is zero.
+func parseLedgerSum(raw sql.NullString) (*big.Int, error) {
+	if !raw.Valid || raw.String == "" {
+		return big.NewInt(int64(0)), nil
+	}
+	// Base 0 reads a decimal CAST(... AS TEXT) sum, including values outside int64.
+	n, ok := new(big.Int).SetString(raw.String, int(0))
+	if !ok {
+		return nil, fmt.Errorf("trust: ledger sum %q is not an integer", raw.String)
+	}
+	return n, nil
+}
+
+func ledgerSumInt64(raw sql.NullString) (int64, error) {
+	n, err := parseLedgerSum(raw)
+	if err != nil {
+		return 0, err
+	}
+	return ledgerBigInt64(n)
+}
+
+// errBalanceRange is a ledger aggregate that does not fit in int64 cents. It is a
+// conflict so a live post is refused; a rebuild treats it as not below zero.
+var errBalanceRange = domain.Conflict("This trust balance does not fit in signed 64-bit cents.")
+
+func ledgerBigInt64(n *big.Int) (int64, error) {
+	if n == nil {
+		return 0, nil
+	}
+	if !n.IsInt64() {
+		return 0, errBalanceRange
+	}
+	return n.Int64(), nil
+}
+
+func balanceOutOfRange(err error) bool {
+	return err == errBalanceRange
+}
+
+// addCents adds two int64 balances or reports overflow. Client and account totals are
+// the sum of per-matter parts, and that addition must not wrap.
+func addCents(a, b int64) (int64, error) {
+	sum, err := domain.Cents(a).Add(domain.Cents(b))
+	if err != nil {
+		return 0, errBalanceRange
+	}
+	return int64(sum), nil
 }
 
 // scopeParts is the ledger sum per matter for one scope: every row for the client, or
@@ -338,15 +450,19 @@ func (s *Service) sum(ctx context.Context, where string, args ...any) (int64, er
 type scopeParts map[domain.ID]int64
 
 func (s *Service) parts(ctx context.Context, where string, args ...any) (scopeParts, error) {
-	return s.partsQuery(ctx, `SELECT matter_id, SUM(amount_cents) FROM trust_ledger WHERE `+where+` GROUP BY matter_id`, args...)
+	return s.partsQuery(ctx, `SELECT matter_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE `+where+` GROUP BY matter_id`, args...)
 }
 
-func (p scopeParts) total() int64 {
+func (p scopeParts) total() (int64, error) {
 	var t int64
 	for _, v := range p {
-		t += v
+		next, err := addCents(t, v)
+		if err != nil {
+			return 0, err
+		}
+		t = next
 	}
-	return t
+	return t, nil
 }
 
 // snapshot is the overall balances after a posting, with the per-matter parts behind the
@@ -368,7 +484,12 @@ func (s *Service) balances(ctx context.Context, account, client, matter domain.I
 	if b.account, err = s.parts(ctx, `trust_account_id = $1`, string(account)); err != nil {
 		return b, err
 	}
-	b.ClientCents, b.AccountCents = b.client.total(), b.account.total()
+	if b.ClientCents, err = b.client.total(); err != nil {
+		return b, err
+	}
+	if b.AccountCents, err = b.account.total(); err != nil {
+		return b, err
+	}
 	return b, nil
 }
 
@@ -380,7 +501,7 @@ func (s *Service) clientMatterCents(ctx context.Context, client, matter domain.I
 // PartyHolds names each trust account where client holds money on matter. It checks no
 // access: the caller already checked the matter.
 func (s *Service) PartyHolds(ctx context.Context, matter, client domain.ID) ([]string, error) {
-	held, err := s.partsQuery(ctx, `SELECT trust_account_id, SUM(amount_cents) FROM trust_ledger
+	held, err := s.partsQuery(ctx, `SELECT trust_account_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger
 		WHERE client_id = $1 AND matter_id = $2 GROUP BY trust_account_id HAVING SUM(amount_cents) <> 0 ORDER BY trust_account_id`,
 		string(client), string(matter))
 	if err != nil {
@@ -565,8 +686,12 @@ func (s *Service) partsQuery(ctx context.Context, q string, args ...any) (scopeP
 	out := scopeParts{}
 	for rows.Next() {
 		var m string
-		var v int64
-		if err := rows.Scan(&m, &v); err != nil {
+		var raw sql.NullString
+		if err := rows.Scan(&m, &raw); err != nil {
+			return nil, err
+		}
+		v, err := ledgerSumInt64(raw)
+		if err != nil {
 			return nil, err
 		}
 		out[domain.ID(m)] = v
