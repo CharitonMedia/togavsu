@@ -845,6 +845,7 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 	}
 	form := r.PostForm
 	sel := readPasuSelection(form)
+	sel.Return = pasuSafeReturnPath(sel.Return)
 	sw := pasu.ReadSurfaces(r.Context(), u.App.Settings)
 	if !pasuTabEnabled(sw, sel.Tab) {
 		pasuError(w, r, domain.Forbidden("This Pasu surface is turned off."))
@@ -1349,12 +1350,14 @@ func (u *UI) resolvePasuOpenCard(r *http.Request, p domain.Principal, v *pasuWor
 	}
 	if !found {
 		names := map[domain.ID]string{}
+		assignable := map[domain.ID]bool{}
 		for _, member := range v.Staff {
-			names[member.ID] = member.Name
+			names[member.ID], assignable[member.ID] = member.Name, true
 		}
 		item := pasuCard{Task: task, AssigneeName: "Unassigned", MatterName: "General office", ActionKey: pageKey()}
 		if task.AssigneeID != nil {
 			item.AssigneeName = names[*task.AssigneeID]
+			item.AssigneeUnavailable = !assignable[*task.AssigneeID]
 			if item.AssigneeName == "" {
 				item.AssigneeName = "Firm staff"
 			}

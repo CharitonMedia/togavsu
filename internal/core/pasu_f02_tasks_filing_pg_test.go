@@ -1,12 +1,14 @@
 package core
 
 import (
+	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -520,5 +522,225 @@ func TestPGPasuF02ClosedAndArchivedMattersRejectFiling(t *testing.T) {
 	})
 	if archivedFiling.code != http.StatusBadRequest && archivedFiling.code != http.StatusConflict {
 		t.Fatalf("archived matter filing status %d: %s", archivedFiling.code, archivedFiling.body)
+	}
+}
+
+func f02HasReturnLink(body, returnTo string) bool {
+	return strings.Contains(body, `href="`+returnTo+`"`) || strings.Contains(body, `href="`+html.EscapeString(returnTo)+`"`)
+}
+
+func f02CardArticle(t *testing.T, body, task string) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?s)<article class="pasu-card"[^>]*data-task-id="` + regexp.QuoteMeta(task) + `".*?</article>`)
+	got := re.FindString(body)
+	if got == "" {
+		t.Fatalf("board page omitted card %s", task)
+	}
+	return got
+}
+
+func f02Form(t *testing.T, article, action string) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?s)<form class="pasu-card-action"[^>]*action="` + regexp.QuoteMeta(action) + `".*?</form>`)
+	got := re.FindString(article)
+	if got == "" {
+		t.Fatalf("card omitted %s form", action)
+	}
+	return got
+}
+
+func f02Hidden(form, name string) string {
+	re := regexp.MustCompile(`<input type="hidden" name="` + regexp.QuoteMeta(name) + `" value="([^"]*)"`)
+	m := re.FindStringSubmatch(form)
+	if len(m) != 2 {
+		return ""
+	}
+	return html.UnescapeString(m[1])
+}
+
+func f02CardVersion(t *testing.T, article string) string {
+	t.Helper()
+	m := regexp.MustCompile(`data-version="([0-9]+)"`).FindStringSubmatch(article)
+	if len(m) != 2 {
+		t.Fatal("card omitted its version")
+	}
+	return m[1]
+}
+
+func f02DefaultAssignee(form string) string {
+	keep := regexp.MustCompile(`<option value="([^"]*)" selected>Keep current assignee \(unavailable\)</option>`).FindStringSubmatch(form)
+	if len(keep) == 2 {
+		return html.UnescapeString(keep[1])
+	}
+	selected := regexp.MustCompile(`<option value="([^"]*)"[^>]* selected>`).FindStringSubmatch(form)
+	if len(selected) == 2 {
+		return html.UnescapeString(selected[1])
+	}
+	return ""
+}
+
+func f02RedirectQuery(t *testing.T, loc string) url.Values {
+	t.Helper()
+	u, err := url.Parse(loc)
+	if err != nil {
+		t.Fatalf("redirect %q: %v", loc, err)
+	}
+	return u.Query()
+}
+
+func TestPGPasuF02InjectedUnavailableAssigneeKeepsAssignment(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	task := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "F02 injected unavailable assignee card", "assignee_id": d.attyID,
+	}).json, "id")
+	d.admin.must(http.StatusOK, "POST", "/api/v1/users/"+d.attyID+"/deactivate", nil)
+	created := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json
+	returnTo := "/pasu?view=chat&conversation=" + str(t, created, "id")
+
+	filtered := "/pasu?view=firm&filters=1&assignment=unassigned&card=" + url.QueryEscape(task) + "&return=" + url.QueryEscape(returnTo)
+	code, ctype, body := f02HTML(t, d.staff, filtered)
+	if code != http.StatusOK || !strings.Contains(ctype, "text/html") {
+		t.Fatalf("filtered linked card page: %d %s", code, ctype)
+	}
+	if strings.Contains(d.staff.must(http.StatusOK, "GET", "/pasu?view=firm&filters=1&assignment=unassigned", nil).body, `data-task-id="`+task+`"`) {
+		t.Fatal("unassigned filter still listed the assigned card, so the injected fallback was not exercised")
+	}
+	article := f02CardArticle(t, body, task)
+	if !strings.Contains(body, `aria-current="true"`) {
+		t.Fatal("filtered board did not highlight the injected linked card")
+	}
+	assign := f02Form(t, article, "/pasu/actions/assign")
+	keep := `value="` + d.attyID + `" selected>Keep current assignee (unavailable)`
+	if !strings.Contains(assign, keep) {
+		t.Fatalf("injected card omitted the selected unavailable-assignee option: %s", assign)
+	}
+	if f02DefaultAssignee(assign) != d.attyID {
+		t.Fatalf("injected assignment select defaulted to %q instead of the unavailable assignee", f02DefaultAssignee(assign))
+	}
+
+	d.staff.must(http.StatusSeeOther, "POST", "/pasu/actions/assign", url.Values{
+		"view": {"firm"}, "csrf": {d.staff.csrf}, "filters": {"1"}, "assignment": {"unassigned"},
+		"task_id": {task}, "version": {f02CardVersion(t, article)},
+		"assignee_id": {f02DefaultAssignee(assign)},
+	})
+	after := d.staff.must(http.StatusOK, "GET", pasuTaskPath+"/"+task, nil).json
+	if after["assignee_id"] != d.attyID {
+		t.Fatalf("saving the default assignment cleared the unavailable assignee: %v", after)
+	}
+}
+
+func TestPGPasuF02BoardActionsKeepCardAndReturnContext(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	task := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "F02 board action context card", "assignee_id": d.staffID,
+	}).json, "id")
+	created := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json
+	returnTo := "/pasu?view=chat&conversation=" + str(t, created, "id")
+	boardPath := "/pasu?view=my&card=" + url.QueryEscape(task) + "&return=" + url.QueryEscape(returnTo)
+
+	code, ctype, body := f02HTML(t, d.staff, boardPath)
+	if code != http.StatusOK || !strings.Contains(ctype, "text/html") {
+		t.Fatalf("linked my-board card page: %d %s", code, ctype)
+	}
+	if !strings.Contains(body, `aria-current="true"`) || !f02HasReturnLink(body, returnTo) {
+		t.Fatal("linked board page omitted the highlighted card or conversation return link")
+	}
+	article := f02CardArticle(t, body, task)
+	for _, action := range []string{"/pasu/actions/move", "/pasu/actions/assign"} {
+		form := f02Form(t, article, action)
+		if f02Hidden(form, "card") != task {
+			t.Fatalf("%s form omitted the highlighted card: %s", action, form)
+		}
+		if f02Hidden(form, "return") != returnTo {
+			t.Fatalf("%s form omitted the conversation return path: %s", action, form)
+		}
+	}
+
+	moved := d.staff.must(http.StatusSeeOther, "POST", "/pasu/actions/move", url.Values{
+		"view": {"my"}, "csrf": {d.staff.csrf}, "card": {f02Hidden(f02Form(t, article, "/pasu/actions/move"), "card")},
+		"return":  {f02Hidden(f02Form(t, article, "/pasu/actions/move"), "return")},
+		"task_id": {task}, "version": {f02CardVersion(t, article)}, "new_state": {"done"},
+	})
+	movedQuery := f02RedirectQuery(t, moved.loc)
+	if movedQuery.Get("card") != task || movedQuery.Get("return") != returnTo {
+		t.Fatalf("move redirect dropped card or return context: %s", moved.loc)
+	}
+	movedCode, _, movedBody := f02HTML(t, d.staff, moved.loc)
+	if movedCode != http.StatusOK {
+		t.Fatalf("followed move redirect status %d: %s", movedCode, movedBody)
+	}
+	movedArticle := f02CardArticle(t, movedBody, task)
+	if !strings.Contains(movedArticle, `aria-current="true"`) || !f02HasReturnLink(movedBody, returnTo) {
+		t.Fatal("followed move page lost the highlighted card or Back to chat return link")
+	}
+
+	assigned := d.staff.must(http.StatusSeeOther, "POST", "/pasu/actions/assign", url.Values{
+		"view": {"my"}, "csrf": {d.staff.csrf},
+		"card":    {f02Hidden(f02Form(t, movedArticle, "/pasu/actions/assign"), "card")},
+		"return":  {f02Hidden(f02Form(t, movedArticle, "/pasu/actions/assign"), "return")},
+		"task_id": {task}, "version": {f02CardVersion(t, movedArticle)}, "assignee_id": {d.staffID},
+	})
+	assignedQuery := f02RedirectQuery(t, assigned.loc)
+	if assignedQuery.Get("card") != task || assignedQuery.Get("return") != returnTo {
+		t.Fatalf("assignment redirect dropped card or return context: %s", assigned.loc)
+	}
+	assignedCode, _, assignedBody := f02HTML(t, d.staff, assigned.loc)
+	if assignedCode != http.StatusOK {
+		t.Fatalf("followed assignment redirect status %d: %s", assignedCode, assignedBody)
+	}
+	if !strings.Contains(f02CardArticle(t, assignedBody, task), `aria-current="true"`) || !f02HasReturnLink(assignedBody, returnTo) {
+		t.Fatal("followed assignment page lost the highlighted card or conversation return link")
+	}
+
+	unsafe := d.staff.must(http.StatusSeeOther, "POST", "/pasu/actions/assign", url.Values{
+		"view": {"my"}, "csrf": {d.staff.csrf}, "card": {task}, "return": {"https://evil.example/pasu"},
+		"task_id": {task}, "version": {f02CardVersion(t, f02CardArticle(t, assignedBody, task))}, "assignee_id": {d.staffID},
+	})
+	if strings.Contains(unsafe.loc, "evil.example") || strings.Contains(unsafe.loc, "https://") {
+		t.Fatalf("unsafe POSTed return was echoed in the redirect: %s", unsafe.loc)
+	}
+	if q := f02RedirectQuery(t, unsafe.loc); q.Get("return") != "" {
+		t.Fatalf("unsafe POSTed return survived as %q", q.Get("return"))
+	}
+}
+
+func TestPGPasuF02MovedFilteredCardKeepsUnavailableAssignee(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	task := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "F02 moved filtered unavailable card", "assignee_id": d.attyID,
+	}).json, "id")
+	d.admin.must(http.StatusOK, "POST", "/api/v1/users/"+d.attyID+"/deactivate", nil)
+	created := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json
+	returnTo := "/pasu?view=chat&conversation=" + str(t, created, "id")
+	boardPath := "/pasu?view=firm&filters=1&state=open&card=" + url.QueryEscape(task) + "&return=" + url.QueryEscape(returnTo)
+
+	code, _, body := f02HTML(t, d.staff, boardPath)
+	if code != http.StatusOK {
+		t.Fatalf("open-filter linked card page status %d: %s", code, body)
+	}
+	article := f02CardArticle(t, body, task)
+	moved := d.staff.must(http.StatusSeeOther, "POST", "/pasu/actions/move", url.Values{
+		"view": {"firm"}, "csrf": {d.staff.csrf}, "filters": {"1"}, "state": {"open"},
+		"card": {task}, "return": {returnTo}, "task_id": {task},
+		"version": {f02CardVersion(t, article)}, "new_state": {"done"},
+	})
+	q := f02RedirectQuery(t, moved.loc)
+	if q.Get("card") != task || q.Get("return") != returnTo {
+		t.Fatalf("filtered move redirect dropped card or return context: %s", moved.loc)
+	}
+	followedCode, _, followed := f02HTML(t, d.staff, moved.loc)
+	if followedCode != http.StatusOK {
+		t.Fatalf("followed filtered move status %d: %s", followedCode, followed)
+	}
+	if strings.Contains(d.staff.must(http.StatusOK, "GET", "/pasu?view=firm&filters=1&state=open", nil).body, `data-task-id="`+task+`"`) {
+		t.Fatal("open filter still listed the moved card")
+	}
+	movedArticle := f02CardArticle(t, followed, task)
+	if !strings.Contains(movedArticle, `aria-current="true"`) || !f02HasReturnLink(followed, returnTo) {
+		t.Fatal("moved filtered card lost highlight or conversation return")
+	}
+	assign := f02Form(t, movedArticle, "/pasu/actions/assign")
+	if !strings.Contains(assign, `value="`+d.attyID+`" selected>Keep current assignee (unavailable)`) {
+		t.Fatalf("moved injected card omitted the unavailable-assignee option: %s", assign)
 	}
 }

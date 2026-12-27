@@ -264,6 +264,8 @@
 {{if .Selection.Receipt}}<input type="hidden" name="focus_receipt" value="{{.Selection.Receipt}}">{{end}}
 {{if .Selection.UseFilters}}<input type="hidden" name="filters" value="1">{{end}}
 {{if .Selection.Member}}<input type="hidden" name="member" value="{{.Selection.Member}}">{{end}}
+{{if .Selection.Card}}<input type="hidden" name="card" value="{{.Selection.Card}}">{{end}}
+{{if .ReturnPath}}<input type="hidden" name="return" value="{{.ReturnPath}}">{{end}}
 {{end}}
 
 {{define "pasu-form-filters"}}
