@@ -63,7 +63,7 @@
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <input type="hidden" name="idempotency_key" value="{{$b.Key}}-sign">
   <input type="hidden" name="end" value="{{$b.End}}">
-  <input type="hidden" name="statement_balance" value="{{$b.BalanceText}}">
+  <input type="hidden" name="statement_balance" value="{{$b.SignBalanceText}}">
   <p class="wide">Signing saves this reconciliation and its report with the trust records. After that, matches in the period can't change unless an admin reopens it.</p>
   {{if not $b.Worksheet.Balanced}}<label class="wide">Why it doesn't balance <textarea name="explanation" rows="3" required></textarea></label>
   <p class="hint wide">Required. The explanation prints on the report.</p>{{end}}

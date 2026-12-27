@@ -764,3 +764,94 @@ func TestPGA03OpenSignedPageWorksheetLinkResolvesBalanceAfterImport(t *testing.T
 		t.Fatalf("already-open worksheet link did not require review after the corrected import: %s", stalePage)
 	}
 }
+
+func a03WorksheetOverride(t *testing.T, page []byte, account domain.ID) (string, []formField) {
+	t.Helper()
+	action := "/trust/bank/" + string(account) + "/worksheet"
+	forms := pageForms(t, page)[action]
+	if len(forms) != 1 {
+		t.Fatalf("worksheet form count %d: %s", len(forms), page)
+	}
+	for _, f := range forms[0] {
+		if f.name == "statement_balance" {
+			return f.value, forms[0]
+		}
+	}
+	t.Fatalf("worksheet form has no statement_balance: %v", forms[0])
+	return "", nil
+}
+
+// Opening a signed typed-balance worksheet by date alone must keep the signed
+// $360.25 figures without copying that balance into the editable override. Changing
+// only the end date then has to load the next month's imported statement balance.
+func TestPGA03SignedDateOnlyWorksheetKeepsOverrideBlank(t *testing.T) {
+	e := newEnv(t)
+	e.withReports()
+	dep := e.in(TypeDeposit, a03SignedCents)
+	dep.Description, dep.EffectiveOn, dep.Method, dep.CheckNumber = "Synthetic retainer", a03DepositOn, "ach", ""
+	e.post(e.staff, dep)
+	file := ofxFileNoLedgerBalance(a03End, ofxLine{"A03-BLANK", a03DepositOn, "360.25", "Synthetic retainer", ""})
+	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "a03-blank.ofx", ContentBase64: base64.StdEncoding.EncodeToString(file)}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+	a03HTTPSignTyped(t, attorney, e.account, a03End, "360.25")
+
+	const date2, date2On, date2Deposit, date2Balance = "2026-12-31", "2026-12-15", "410.00", "770.25"
+	later := e.in(TypeDeposit, 41000)
+	later.Description, later.EffectiveOn, later.Method, later.CheckNumber = "Synthetic December retainer", date2On, "ach", ""
+	e.post(e.staff, later)
+	next := ofxFile(date2, date2Balance, ofxLine{"A03-DEC", date2On, date2Deposit, "Synthetic December retainer", ""})
+	if _, err := e.svc.ImportStatement(e.ctx, e.staff, e.account, ImportInput{FileName: "a03-dec.ofx", ContentBase64: base64.StdEncoding.EncodeToString(next)}, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	code, page, _ := attorney.do("GET", "/trust/bank/"+string(e.account)+"/worksheet?end="+a03End, nil)
+	text := string(page)
+	if code != http.StatusOK {
+		t.Fatalf("signed date-only worksheet %d %s", code, page)
+	}
+	if strings.Contains(text, "No statement balance for this date") {
+		t.Fatalf("date-only signed worksheet lost the signed $360.25: %s", page)
+	}
+	if !strings.Contains(text, "360.25") || !strings.Contains(text, "Signed by Avery Attorney, version 1") {
+		t.Fatalf("date-only signed worksheet did not keep the signed $360.25 state: %s", page)
+	}
+	if strings.Contains(text, "Review required") {
+		t.Fatalf("unchanged signed worksheet falsely requires review: %s", page)
+	}
+	override, fields := a03WorksheetOverride(t, page, e.account)
+	if override != "" {
+		t.Fatalf("editable statement_balance override is %q, want blank so a later date change does not carry $360.25", override)
+	}
+
+	code, typedPage, _ := attorney.do("GET", "/trust/bank/"+string(e.account)+"/worksheet?end="+a03End+"&statement_balance=360.25", nil)
+	if code != http.StatusOK {
+		t.Fatalf("explicit typed override worksheet %d %s", code, typedPage)
+	}
+	typedOverride, _ := a03WorksheetOverride(t, typedPage, e.account)
+	if typedOverride != "360.25" {
+		t.Fatalf("explicit statement_balance override is %q, want 360.25", typedOverride)
+	}
+
+	vals := fill(t, fields, map[string]string{"end": date2})
+	if vals.Get("statement_balance") != "" {
+		t.Fatalf("submitted worksheet form carried statement_balance %q", vals.Get("statement_balance"))
+	}
+	code, nextPage, _ := attorney.do("GET", "/trust/bank/"+string(e.account)+"/worksheet?"+vals.Encode(), nil)
+	nextText := string(nextPage)
+	if code != http.StatusOK {
+		t.Fatalf("DATE2 worksheet after date-only form submit %d %s", code, nextPage)
+	}
+	if !strings.Contains(nextText, date2Balance) {
+		t.Fatalf("DATE2 worksheet did not load the imported $770.25 statement balance: %s", nextPage)
+	}
+	if strings.Contains(nextText, ">360.25<") || strings.Contains(nextText, `value="360.25"`) {
+		t.Fatalf("DATE2 worksheet carried DATE1's signed $360.25 override: %s", nextPage)
+	}
+	if !strings.Contains(nextText, "<strong>Balanced.</strong>") {
+		t.Fatalf("DATE2 imported statement worksheet is not balanced: %s", nextPage)
+	}
+}
