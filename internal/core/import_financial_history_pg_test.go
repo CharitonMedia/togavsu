@@ -145,21 +145,17 @@ func TestImportFinancialHistoryOnCore(t *testing.T) {
 		}
 	}
 
-	// Post a direct historical withdrawal on m1 that takes m1 below zero, verifying
-	// negative-balance flags stay intact and NO auto-adjustment entry is posted.
-	// Current m1 balance: +500_00 - 300_00 = +200_00. Withdraw 250_00 -> -50_00.
+	// Post a direct historical withdrawal of the remaining m1 balance, verifying
+	// NO auto-adjustment entry is posted. Current m1: +500_00 - 300_00 = +200_00.
 	wdResp := f.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{
 		"trust_account_id": f.account, "client_id": c1, "matter_id": m1,
-		"entry_type": "withdrawal", "amount_cents": 250_00, "method": "check",
+		"entry_type": "withdrawal", "amount_cents": 200_00, "method": "check",
 		"check_number": "4010", "effective_on": "2023-04-20", "description": "Historical disbursement",
 	})
 	wdEntry := wdResp.json["entry"].(map[string]any)
 	wdID := str(t, wdEntry, "id")
 	if wdEntry["effective_on"] != "2023-04-20" || wdEntry["check_number"] != "4010" {
 		t.Fatalf("withdrawal lost details: %s", wdResp.body)
-	}
-	if flags, _ := wdResp.json["flags"].([]any); len(flags) == 0 {
-		t.Fatalf("below-zero withdrawal did not raise flags: %s", wdResp.body)
 	}
 	if adj := f.count(`SELECT COUNT(*) FROM trust_ledger WHERE entry_type = 'adjustment'`); adj != 0 {
 		t.Fatalf("unexpected auto-adjustment entries posted: %d", adj)
@@ -200,7 +196,7 @@ func TestImportFinancialHistoryOnCore(t *testing.T) {
 	})
 
 	// Per-matter and per-account totals reconcile to exact integer cents:
-	//   m1 = +500_00 (dep) - 300_00 (transfer) - 250_00 (wd) + 250_00 (wd rev) + 300_00 (transfer rev) = +500_00
+	//   m1 = +500_00 (dep) - 300_00 (transfer) - 200_00 (wd) + 200_00 (wd rev) + 300_00 (transfer rev) = +500_00
 	//   m2 = +125_50
 	//   account = +625_50
 	bals := f.atty.must(http.StatusOK, "GET", "/api/v1/trust/balances?trust_account_id="+f.account, nil)

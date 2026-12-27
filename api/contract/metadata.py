@@ -36,7 +36,7 @@ _TRUST_FLAG = {
     "flag": "trust.flag_raised",
     "when": "balance_below_zero",
     "blocks": False,
-    "below_zero": "posts",
+    "below_zero": "blocks",
     "warning": True,
     "rollback": "no_event",
     "denied": "no_event",
@@ -593,8 +593,8 @@ _TRUST_POST = {
     "append_only": True,
     "exactly_once": True,
     "time_module_also_posts": False,
-    "below_zero": "posts",
-    "below_zero_blocks": False,
+    "below_zero": "blocks",
+    "below_zero_blocks": True,
     "original_edited": False,
 }
 
@@ -1698,8 +1698,8 @@ def publish_trust_flags(spec: dict) -> None:
         operation = operation_by_id(spec, operation_id)
         access = operation["x-togavsu-access"]
         access["trust_flag"] = {**_TRUST_FLAG, "metadata": list(_TRUST_FLAG["metadata"])}
-        if access.get("below_zero") not in (None, "posts"):
-            raise RuntimeError(f"{operation_id} blocks a below-zero trust balance")
+        if access.get("below_zero") not in (None, "blocks"):
+            raise RuntimeError(f"{operation_id} must refuse a below-zero trust debit")
         events = operation.setdefault("x-togavsu-events", [])
         for name in names:
             if name not in events:

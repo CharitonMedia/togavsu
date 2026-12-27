@@ -53,11 +53,8 @@ func TestModuleEventAccess(t *testing.T) {
 	}
 
 	open, openClient := x.matter("Open Event Estate", "open.events@client.example", nil)
-	// A withdrawal with nothing on deposit leaves the matter below zero: it posts and flags.
-	x.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{
-		"trust_account_id": x.account, "client_id": openClient, "matter_id": open,
-		"entry_type": "withdrawal", "amount_cents": 80_00, "method": "check", "check_number": "1001", "description": "draw",
-	})
+	// A restored withdrawal with nothing on deposit leaves the matter below zero and flags.
+	x.restoreBelowZero(open, openClient, -80_00)
 	x.admin.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{
 		"contact_id": openClient, "matter_id": open, "amount_cents": 25_00, "destination": "operating", "method": "check",
 	})

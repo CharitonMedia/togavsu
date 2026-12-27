@@ -32,8 +32,8 @@ events:
   - payment.refund_authorized
 `
 
-// TestCU03TrustRefundBelowZero: a trust payment refund that takes the client below zero
-// posts, raises trust.flag_raised and notifies the admins / responsible attorney (CU-03).
+// TestCU03TrustRefundBelowZero: a trust payment refund that would take the client below
+// zero is refused, and the payment, ledger and flags stay as they were (CU-03 / A01).
 func TestCU03TrustRefundBelowZero(t *testing.T) {
 	x := newExt(t, func(c *Config) { c.MailEvery = 50 * time.Millisecond })
 	matter, clientID := x.matter("Below Zero Refund", "bz-refund@client.example", nil)
@@ -48,28 +48,30 @@ func TestCU03TrustRefundBelowZero(t *testing.T) {
 	})
 
 	beforeFlags := x.count(`SELECT COUNT(*) FROM trust_flags`)
-	ref := x.atty.must(http.StatusCreated, "POST", "/api/v1/payments/"+payID+"/refunds", map[string]any{
+	beforeRows := x.count(`SELECT COUNT(*) FROM trust_ledger`)
+	ref := x.atty.do("POST", "/api/v1/payments/"+payID+"/refunds", map[string]any{
 		"amount_cents": 100_00, "reason": "full refund after draw", "status": "completed",
 	})
-	if ref.json["trust_entry_id"] == nil || ref.json["trust_entry_id"] == "" {
-		t.Fatalf("below-zero refund entry: %v", ref.json)
+	if ref.code != http.StatusConflict {
+		t.Fatalf("overdraft refund: %d %s", ref.code, ref.body)
 	}
-	if entries := x.count(`SELECT COUNT(*) FROM trust_ledger WHERE entry_type = 'refund' AND matter_id = $1`, matter); entries != 1 {
+	if entries := x.count(`SELECT COUNT(*) FROM trust_ledger WHERE entry_type = 'refund' AND matter_id = $1`, matter); entries != 0 {
 		t.Fatalf("refund ledger rows: %d", entries)
 	}
-	if x.count(`SELECT COUNT(*) FROM trust_flags`) <= beforeFlags {
-		t.Fatal("expected trust_flags after below-zero refund")
+	if x.count(`SELECT COUNT(*) FROM trust_ledger`) != beforeRows {
+		t.Fatal("the refused refund wrote a ledger row")
 	}
-	var notes int
-	if err := x.app.Pool.QueryRowContext(context.Background(),
-		`SELECT COUNT(*) FROM notifications WHERE matter_id = $1`, matter).Scan(&notes); err != nil {
-		t.Fatal(err)
+	if x.count(`SELECT COUNT(*) FROM trust_flags`) != beforeFlags {
+		t.Fatal("the refused refund raised a flag")
 	}
-	if notes == 0 {
-		t.Fatal("expected below-zero notifications for admins/attorney")
+	if str(t, x.atty.must(http.StatusOK, "GET", "/api/v1/payments/"+payID, nil).json, "status") != "completed" {
+		t.Fatal("the refused refund changed the payment")
 	}
-	if mail := x.count(`SELECT COUNT(*) FROM mail_outbox WHERE kind = $1`, "trust_flag"); mail == 0 {
-		t.Fatal("expected below-zero flag email queued for admins/attorney")
+	exact := x.atty.must(http.StatusCreated, "POST", "/api/v1/payments/"+payID+"/refunds", map[string]any{
+		"amount_cents": 20_00, "reason": "refund remaining trust", "status": "completed",
+	})
+	if exact.json["trust_entry_id"] == nil || exact.json["trust_entry_id"] == "" {
+		t.Fatalf("exact remaining refund: %v", exact.json)
 	}
 }
 

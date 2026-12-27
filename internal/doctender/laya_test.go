@@ -33,6 +33,10 @@ type fakeLaya struct {
 func newFakeLaya(t *testing.T) *fakeLaya {
 	f := &fakeLaya{answers: map[string]layaAnswer{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/health" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "model": "doc-categories-v4", "device": "cpu"})
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/categorize" {
 			http.NotFound(w, r)
 			return
@@ -40,6 +44,10 @@ func newFakeLaya(t *testing.T) *fakeLaya {
 		var in struct{ Name, Text string }
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if strings.TrimSpace(in.Text) == "" {
+			http.Error(w, "no text", http.StatusUnprocessableEntity)
 			return
 		}
 		f.mu.Lock()

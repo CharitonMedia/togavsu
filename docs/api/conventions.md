@@ -160,7 +160,7 @@ Codes from one area:
 
 `Retry-After` comes back on a 429 from public module pages, inbound hooks, and the editor (`5`), on the 503 during a restore (`5`), and on the web server's 503 `unavailable` (`10`). That 503 comes as `application/problem+json` with `code` and `message` for paths under `/api/` and `/mcp`, and as an HTML page for everything else.
 
-No trust write fails for going below zero; see [Below-zero flag](#below-zero-flag).
+A trust debit that would take this client's matter balance below zero returns 409 `conflict`. See [Below-zero flag](#below-zero-flag).
 
 ## Lists, writes, and bulk
 
@@ -245,7 +245,7 @@ A draft takes exactly one selector: `matter_id`, `matter_ids`, or `from_date` wi
 
 A trust post's bearer scope depends on its entry type (`entry_type_scopes`). `trust:write` posts a deposit. A withdrawal, transfer to operating, refund, or adjustment needs `trust:withdraw`. A deposit-only token is `scope_denied` on those types, inside a bulk request too, and the request writes nothing. Role checks still run.
 
-An adjustment amount is signed cents: positive credits the client, negative debits. Deposit, withdrawal, transfer, and refund amounts are zero or more, and the entry type sets the direction. A 1500 withdrawal against a 1000 balance posts at -500 and raises the flag.
+An adjustment amount is signed cents: positive credits the client, negative debits. Deposit, withdrawal, transfer, and refund amounts are zero or more, and the entry type sets the direction. A 1500 withdrawal against a 1000 balance is refused with 409 `conflict`.
 
 Balances: one matter total per client and matter across all trust accounts, one client total per client id, and one balance per account. A second opening for the same client and matter doesn't reset the matter total.
 
@@ -257,19 +257,19 @@ A payment create or bulk item without a status starts as `pending` and posts not
 
 A completed trust payment needs `trust:write` as well as `payments:write`, plus a `trust_account_id` for an active, authorized account at this firm. That applies to the first completion through `updatePaymentStatus` and to each such item in `bulkPayment`. A missing, inactive, unauthorized, mismatched, or other-firm account fails before any write, and one failed item rejects the request. Operating payments leave `trust_account_id` out. Each trust payment posts to its own account. Neither a repeated completion callback nor a reused `Idempotency-Key` ever inserts a second payment or trust row; a reused key with a different body returns `idempotency_conflict`.
 
-Correct a settled payment with `reversePayment`; setting status `failed` isn't a correction. A trust-linked reversal needs `trust:withdraw` before the status changes, and the trust handler appends one reversal on the same account. An operating reversal needs only `payments:write`. A reversal that takes a balance below zero still posts and flags.
+Correct a settled payment with `reversePayment`; setting status `failed` isn't a correction. A trust-linked reversal needs `trust:withdraw` before the status changes, and the trust handler appends one reversal on the same account. An operating reversal needs only `payments:write`. A reversal that would take this client's matter balance below zero returns 409 `conflict`.
 
 `payment.created` fires when the row is inserted, and never on a replay. `payment.completed` fires only when the status becomes completed, on create, a later status update, or each completed bulk item.
 
 ### Below-zero flag
 
-A trust entry that leaves a matter, client, or account balance below zero still posts, and `trust.flag_raised` fires once the row commits. That covers a single post, each bulk item in order, a deposit reversal, a trust transfer, a flat-fee apply, and processor compensation. The flag is a warning. Every active admin and the matter's responsible attorney get an email and an in-app notice. Rollback, denial, and replay emit neither the post nor the flag. A module gets `trust.flag_raised` through [Events](#events) and needs `trust:read` for it. The body adds `client_id`, `trust_account_id`, `balance_cents`, `trust_entry_id`, and `balance_scope` (which balance went negative), read from the flag row when the webhook goes out. A flag a trust module raised has no core row and goes out without those fields.
+A live trust debit that would take this client's matter balance below zero is refused. A single post, a deposit reversal, a trust transfer, a flat-fee apply, an invoice payment from trust, a refund, and processor compensation return 409 `conflict`. A bulk batch that includes such a debit rolls the whole batch back and returns 422 `batch_rejected`. Exact available funds post. Restored records can still leave a balance below zero; `trust.flag_raised` then fires, and the flag is a warning. Every active admin and the matter's responsible attorney get an email and an in-app notice. Rollback, denial, and replay emit neither the post nor the flag. A module gets `trust.flag_raised` through [Events](#events) and needs `trust:read` for it. The body adds `client_id`, `trust_account_id`, `balance_cents`, `trust_entry_id`, and `balance_scope` (which balance went negative), read from the flag row when the webhook goes out. A flag a trust module raised has no core row and goes out without those fields.
 
 ### Replaceable domains
 
 A module can take over time, trust, or calendar; the operations it can take over carry `x-togavsu-replaceable-domain`. The paths don't change. Live reads and writes go to the module that holds the domain.
 
-When a module holds the time domain, invoice and payment operations follow it. A billing post that moves trust still posts exactly one trust row through the trust handler, and the time module doesn't post a second. A trust module still posts a below-zero entry and raises `trust.flag_raised`.
+When a module holds the time domain, invoice and payment operations follow it. A billing post that moves trust still posts exactly one trust row through the trust handler, and the time module doesn't post a second. A trust module still refuses a debit that would take the matter below zero.
 
 ## Sending an invoice by email
 

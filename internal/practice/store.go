@@ -46,6 +46,10 @@ type Store interface {
 	Party(_ context.Context, id domain.ID) (domain.MatterParty, error)
 	Parties(matter, contact domain.ID) []domain.MatterParty
 	InsertArea(ctx context.Context, row domain.PracticeArea) error
+	// InsertAreaIfAbsent stores row unless a practice area with the same trimmed
+	// name already exists under Unicode case folding. The lookup and insert run
+	// together. The UI form uses this; CreateArea always inserts.
+	InsertAreaIfAbsent(ctx context.Context, row domain.PracticeArea) (domain.PracticeArea, bool, error)
 	UpdateArea(ctx context.Context, row domain.PracticeArea) error
 	Area(_ context.Context, id domain.ID) (domain.PracticeArea, error)
 	Areas() []domain.PracticeArea

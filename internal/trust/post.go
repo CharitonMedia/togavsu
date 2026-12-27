@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"strings"
 	"time"
 
@@ -25,7 +26,8 @@ type posting struct {
 }
 
 // Post appends one deposit, withdrawal, transfer to operating, refund or adjustment.
-// A balance below zero never blocks: the entry posts and the result carries the flags.
+// A debit that would take this client's matter balance below zero is refused. A
+// below-zero balance left by restored records still flags.
 // key is the Idempotency-Key; a replay returns the first result and emits nothing.
 func (s *Service) Post(ctx context.Context, who domain.Principal, in PostInput, key string) (PostResult, error) {
 	p, err := s.prepare(ctx, who, in)
@@ -53,7 +55,7 @@ func (s *Service) Post(ctx context.Context, who domain.Principal, in PostInput, 
 }
 
 // PostBulk posts items in order in one transaction. Each item sees the balance the item
-// before it left. Any invalid or denied item posts nothing. Below zero still posts.
+// before it left. Any invalid, denied or overdrawing item posts nothing.
 func (s *Service) PostBulk(ctx context.Context, who domain.Principal, items []PostInput, key string) ([]PostResult, error) {
 	if len(items) == 0 {
 		return nil, domain.Invalid("items", "at least one item is required")
@@ -180,8 +182,8 @@ func (s *Service) Reversals(ctx context.Context) (map[domain.ID]domain.ID, error
 
 // Reverse appends the compensating entry for id. The original row never changes. A
 // reversal cannot itself be reversed, and an entry is reversed at most once. Reversing a
-// deposit can leave a negative balance: it still posts and flags. An entry that paid an
-// invoice isn't reversed once its payment has a refund (Reversible).
+// deposit that would take this client's matter balance below zero is refused. An entry
+// that paid an invoice isn't reversed once its payment has a refund (Reversible).
 func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.ID, in ReverseInput, key string) (PostResult, error) {
 	if trimmed(in.Reason) == "" {
 		return PostResult{}, domain.Invalid("reason", "Type a reason for the reversal.")
@@ -441,6 +443,9 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 	if e.EffectiveOn == "" {
 		e.EffectiveOn = dateIn(e.CreatedAt, s.zone(ctx))
 	}
+	if err := s.requireAvailable(ctx, e); err != nil {
+		return PostResult{}, err
+	}
 	if err := s.insertEntry(ctx, e); err != nil {
 		return PostResult{}, err
 	}
@@ -642,6 +647,9 @@ func (c raiseCause) after(e Entry) string {
 }
 
 func absCents(c domain.Cents) domain.Cents {
+	if int64(c) == math.MinInt64 {
+		return c
+	}
 	if isDebit(c) {
 		return -c
 	}

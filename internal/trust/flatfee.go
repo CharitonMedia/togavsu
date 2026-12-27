@@ -2,6 +2,7 @@ package trust
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -35,6 +36,18 @@ func (s *Service) primaryClient(matter domain.ID) domain.ID {
 		}
 	}
 	return first
+}
+
+// primaryClientForMatter is the matter's primary client link. Unlike primaryClient, it
+// does not fall back to a non-primary client party. Matter Trust uses this so a deposit
+// cannot post until someone is marked primary.
+func (s *Service) primaryClientForMatter(matter domain.ID) domain.ID {
+	for _, p := range s.practice.Parties(matter, "") {
+		if p.Role == "client" && p.MatterID == matter && p.Primary {
+			return p.ContactID
+		}
+	}
+	return ""
 }
 
 func (s *Service) flatFee(ctx context.Context, m domain.Matter, client domain.ID) (FlatFee, error) {
@@ -81,8 +94,8 @@ func (s *Service) collected(ctx context.Context, matter domain.ID) (int64, error
 // ApplyFlatFee moves the confirmed flat fee from trust to operating: one
 // transfer_to_operating entry, recorded as the matter's flat-fee application, after which
 // the worklist shows Collected. The amount is required; the UI prefills the fee. An admin,
-// attorney or staff member may post it, as with any trust withdrawal. A balance below zero
-// still posts and flags.
+// attorney or staff member may post it, as with any trust withdrawal. An amount above
+// the matter's available trust funds is refused.
 // The payment row on the invoice is billing's: billing calls this inside its own
 // audit.WithTx transaction, writes the payment, and then calls Committed.
 func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in ApplyFlatFeeInput, key string) (PostResult, error) {
@@ -164,7 +177,7 @@ func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in App
 // fundedAccount is the account holding the client's funds on the matter. Two funded
 // accounts need an explicit trust_account_id.
 func (s *Service) fundedAccount(ctx context.Context, client, matter domain.ID) (domain.ID, error) {
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT trust_account_id, SUM(amount_cents) FROM trust_ledger WHERE client_id = $1 AND matter_id = $2 GROUP BY trust_account_id`, string(client), string(matter))
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT trust_account_id, CAST(SUM(amount_cents) AS TEXT) FROM trust_ledger WHERE client_id = $1 AND matter_id = $2 GROUP BY trust_account_id`, string(client), string(matter))
 	if err != nil {
 		return "", err
 	}
@@ -172,8 +185,12 @@ func (s *Service) fundedAccount(ctx context.Context, client, matter domain.ID) (
 	var funded domain.ID
 	for rows.Next() {
 		var id domain.ID
-		var v int64
-		if err := rows.Scan(&id, &v); err != nil {
+		var raw sql.NullString
+		if err := rows.Scan(&id, &raw); err != nil {
+			return "", err
+		}
+		v, err := ledgerSumInt64(raw)
+		if err != nil {
 			return "", err
 		}
 		if !positive(v) {
