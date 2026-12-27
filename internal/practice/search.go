@@ -112,6 +112,23 @@ func (s *Service) allowScope(ctx context.Context, p domain.Principal, scope stri
 	return err
 }
 
+// searchScopeOrder is the search form's order for the scope choices.
+var searchScopeOrder = []string{ScopeMatters, ScopePeople, ScopeInvoices, ScopeFiles}
+
+// AllowedSearchScopes is the search scopes p may search, in the form's order: the
+// scopes the firm's policy lets p read. The search screen offers only these and
+// refuses a scope outside them before it asks for characters (F01). A viewer the
+// policy lets through no scope gets none, and the screen refuses them outright.
+func (s *Service) AllowedSearchScopes(ctx context.Context, p domain.Principal) []string {
+	var out []string
+	for _, scope := range searchScopeOrder {
+		if s.allowScope(ctx, p, scope) == nil {
+			out = append(out, scope)
+		}
+	}
+	return out
+}
+
 func (s *Service) searchMatters(ctx context.Context, p domain.Principal, query string, limit int) []SearchHit {
 	q := strings.ToLower(query)
 	var rows []domain.Matter

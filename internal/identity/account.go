@@ -26,6 +26,12 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (Enrollment, error) 
 	if len([]rune(in.Password)) < minPassword() || len(in.BackupPassphrase) < minPassword() {
 		return Enrollment{}, domain.Invalid("password", "the password and the backup passphrase each need at least 12 characters")
 	}
+	if err := CheckCredential(in.Password, in.AdminEmail); err != nil {
+		return Enrollment{}, err
+	}
+	if err := CheckCredential(in.BackupPassphrase, ""); err != nil {
+		return Enrollment{}, domain.Invalid("backup_passphrase", "that backup passphrase is too weak; choose at least 12 characters that are not a common guess or a repeated character")
+	}
 	if _, err := domain.LoadZone(in.TimeZone); err != nil {
 		return Enrollment{}, domain.Invalid("time_zone", "time zone is not recognized")
 	}
@@ -411,6 +417,9 @@ func (s *Service) passwordGate(ctx context.Context, user domain.User, roles []do
 }
 
 func (s *Service) setPassword(ctx context.Context, user domain.User, roles []domain.Role, next, previous string) error {
+	if err := CheckCredential(next, user.Email); err != nil {
+		return err
+	}
 	hash, err := HashPassword(next)
 	if err != nil {
 		return err
@@ -540,14 +549,14 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email string) error 
 	if s.mail == nil {
 		return nil
 	}
-	return s.mail.SendPasswordReset(user.Email, token)
+	return s.mail.SendPasswordReset(ctx, user.Email, token)
 }
 
 // ConfirmPasswordReset sets a new password and revokes sessions.
 // The reset token is claimed before the password changes, so one token changes it once.
 func (s *Service) ConfirmPasswordReset(ctx context.Context, token, next string) error {
-	if len([]rune(next)) < minPassword() {
-		return domain.Invalid("password", "the password needs at least 12 characters")
+	if err := CheckCredential(next, ""); err != nil {
+		return err
 	}
 	_, sess, user, err := s.loadChallenge(ctx, token, purposePassword)
 	if err != nil {
@@ -555,6 +564,9 @@ func (s *Service) ConfirmPasswordReset(ctx context.Context, token, next string) 
 	}
 	roles, err := rolesOf(user)
 	if err != nil {
+		return err
+	}
+	if err := CheckCredential(next, user.Email); err != nil {
 		return err
 	}
 	cred, err := s.passwords.GetByUser(ctx, user.ID)

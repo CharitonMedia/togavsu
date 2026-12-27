@@ -4,6 +4,7 @@
 </nav>
 <div class="admin-main">
 {{if .DemoUnavailable}}<p role="status">{{.DemoUnavailable}}</p>{{end}}
+{{if .TabNotice}}<p role="status">{{.TabNotice}}</p>{{end}}
 
 {{if eq .Tab "files_storage"}}<p><a class="button" href="/files/admin/storage">Storage backends</a></p>{{end}}
 {{if eq .Tab "time_billing"}}<p><a class="button" href="/billing/types">Activity, expense, and fee types</a></p>{{end}}
