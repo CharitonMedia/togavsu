@@ -592,6 +592,7 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 		for _, m := range pickers.Pickable.Choices {
 			v.Matters = append(v.Matters, pasuOption{string(m.ID), m.Label})
 		}
+		u.keepPasuProposeMatter(ctx, p, v)
 		plans, err := u.App.PasuAssistant.List(ctx, p, domain.ID(v.Selection.Cursor), size)
 		if err != nil {
 			return err
@@ -918,7 +919,31 @@ func (u *UI) proposePasuPlanForm(r *http.Request, p domain.Principal) (string, e
 }
 
 func emptyProposeStages() []pasuProposeStageRow {
-	return []pasuProposeStageRow{{}, {}, {}}
+	return make([]pasuProposeStageRow, domain.PasuAssistantFormStageRows)
+}
+
+// keepPasuProposeMatter puts a submitted pickable matter back on the Bots
+// form when the initial picker cap left it out. Invisible, closed and unknown
+// matters stay off the rebuilt list.
+func (u *UI) keepPasuProposeMatter(ctx context.Context, p domain.Principal, v *pasuWorkspace) {
+	selected := v.ProposeDraft.Matter
+	if selected == "" {
+		return
+	}
+	id, err := domain.ParseID(selected)
+	if err != nil {
+		return
+	}
+	for _, option := range v.Matters {
+		if option.ID == selected {
+			return
+		}
+	}
+	view, err := u.App.Practice.GetMatter(ctx, p, id)
+	if err != nil || !practice.PickableMatter(view.Matter) {
+		return
+	}
+	v.Matters = appendPasuOption(v.Matters, pasuOption{selected, practice.MatterLabel(view.Matter)})
 }
 
 func proposeDraftFromForm(f url.Values, errMsg string) pasuProposeDraft {
@@ -941,7 +966,7 @@ func proposeDraftFromForm(f url.Values, errMsg string) pasuProposeDraft {
 		}
 		draft.Stages = append(draft.Stages, row)
 	}
-	for len(draft.Stages) < 3 {
+	for len(draft.Stages) < domain.PasuAssistantFormStageRows {
 		draft.Stages = append(draft.Stages, pasuProposeStageRow{})
 	}
 	return draft

@@ -141,16 +141,53 @@ func planKinds(objective string) []StageKind {
 }
 
 // ordinaryObjective reports whether an objective is a multi-word office
-// request. A single vague token such as "hello" stays unmatched so the
-// caller can pin an input or supply stages.
+// request. Greetings and conversational filler such as "hello" or
+// "hello there" stay unmatched so the caller can pin an input or supply
+// stages.
 func ordinaryObjective(objective string) bool {
-	return len(strings.Fields(objective)) >= 2
+	tokens := objectiveTokens(objective)
+	kept := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		if conversationalFiller(tok) {
+			continue
+		}
+		kept = append(kept, tok)
+	}
+	return len(kept) >= domain.PasuAssistantOrdinaryObjectiveMinWords
+}
+
+func objectiveTokens(objective string) []string {
+	fields := strings.Fields(strings.ToLower(objective))
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		tok := strings.TrimFunc(field, func(r rune) bool {
+			return unicode.IsPunct(r) || unicode.IsSpace(r)
+		})
+		if tok != "" {
+			out = append(out, tok)
+		}
+	}
+	return out
+}
+
+func conversationalFiller(tok string) bool {
+	switch tok {
+	case "hello", "hi", "hey", "howdy", "greetings", "hiya", "yo",
+		"thanks", "thank", "thankyou", "thx", "cheers",
+		"you", "there", "assistant", "please",
+		"good", "morning", "afternoon", "evening",
+		"ok", "okay", "welcome":
+		return true
+	default:
+		return false
+	}
 }
 
 // derivedKinds maps one objective to the bounded specialist stages used when
 // a proposal has no explicit stage list. Keyword matches keep their existing
-// order. An ordinary multi-word objective that matches none of those keywords
-// becomes a draft, so the same request always yields the same plan shape.
+// order. An ordinary multi-word office objective that matches none of those
+// keywords becomes a draft, so the same request always yields the same plan
+// shape. Greetings and conversational filler stay unmatched.
 func derivedKinds(objective string, pinned bool) []StageKind {
 	keyword := planKinds(objective)
 	kinds := slices.Clone(keyword)

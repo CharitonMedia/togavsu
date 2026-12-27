@@ -35,8 +35,26 @@ func TestDerivedKindsKeepsKeywordStages(t *testing.T) {
 }
 
 func TestDerivedKindsVagueObjectiveStaysEmpty(t *testing.T) {
-	if got := derivedKinds("hello", false); len(got) != 0 {
-		t.Fatalf("vague objective derived stages: %v", got)
+	for _, objective := range []string{
+		"hello",
+		"hello there",
+		"hi there",
+		"good morning",
+		"thanks",
+		"hey assistant",
+		"Hello there!",
+		"  thanks  ",
+	} {
+		if got := derivedKinds(objective, false); len(got) != 0 {
+			t.Fatalf("vague objective %q derived stages: %v", objective, got)
+		}
+	}
+}
+
+func TestDerivedKindsKeepsActionableObjectivesAfterGreetingWords(t *testing.T) {
+	got := derivedKinds("hello, list three items for an inventory test", false)
+	if !slices.Equal(got, []StageKind{Draft}) {
+		t.Fatalf("actionable objective after a greeting: %v", got)
 	}
 }
 

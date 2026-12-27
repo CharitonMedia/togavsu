@@ -39,6 +39,17 @@ func TestPGD07ObjectiveOnlyProposals(t *testing.T) {
 	if vague.code != http.StatusBadRequest || vague.json["message"] != "describe the work, pin an input file, or provide the stage list" {
 		t.Fatalf("vague objective: %d %s", vague.code, vague.body)
 	}
+
+	greeting := d.admin.do("POST", "/api/v1/pasu/assistant/plans", map[string]any{"objective": "hello there"})
+	if greeting.code != http.StatusBadRequest || greeting.json["message"] != "describe the work, pin an input file, or provide the stage list" {
+		t.Fatalf("greeting objective: %d %s", greeting.code, greeting.body)
+	}
+	listed := items(t, d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/plans", nil))
+	for _, row := range listed {
+		if row["objective"] == "hello there" {
+			t.Fatalf("greeting objective persisted a plan: %v", row)
+		}
+	}
 }
 
 func TestPGD07DraftAndDependentScheduling(t *testing.T) {
@@ -165,6 +176,32 @@ func TestPGD07BotsFormKeepsInputAndPersists(t *testing.T) {
 		t.Fatalf("failed propose missing recoverable prompt: %s", failed.body)
 	}
 
+	greetingKey, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	greeting := d.admin.do("POST", "/pasu/actions/propose", url.Values{
+		"view": {"bots"}, "csrf": {d.admin.csrf},
+		"idempotency_key": {string(greetingKey)},
+		"objective":       {"hello there"},
+		"title":           {"Keep greeting title"},
+	})
+	if greeting.code != http.StatusBadRequest {
+		t.Fatalf("greeting form propose: %d %s", greeting.code, greeting.body)
+	}
+	if !strings.Contains(greeting.body, "hello there") || !strings.Contains(greeting.body, "Keep greeting title") {
+		t.Fatalf("failed greeting propose lost the submitted input: %s", greeting.body)
+	}
+	if !strings.Contains(greeting.body, "describe the work, pin an input file, or provide the stage list") {
+		t.Fatalf("failed greeting propose missing recoverable prompt: %s", greeting.body)
+	}
+	afterGreeting := items(t, d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/plans", nil))
+	for _, row := range afterGreeting {
+		if row["objective"] == "hello there" {
+			t.Fatalf("greeting form propose persisted a plan: %v", row)
+		}
+	}
+
 	stageKey, err := domain.NewID()
 	if err != nil {
 		t.Fatal(err)
@@ -191,6 +228,96 @@ func TestPGD07BotsFormKeepsInputAndPersists(t *testing.T) {
 		t.Fatalf("form stages did not persist: %v", all)
 	}
 	assertDraftThenSchedule(t, staged)
+}
+
+func TestPGD07FailedProposeKeepsMatterBeyondPickerCap(t *testing.T) {
+	f := pasuAssistantSetup(t)
+	d := f.d
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
+
+	oldMatter, _ := d.matter("Hidden beyond picker cap", "", map[string]any{"opened_on": "2022-04-05"})
+	d.matter("Newer matter in picker", "", map[string]any{"opened_on": "2026-04-05"})
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.max_page_size", map[string]any{"value": 1})
+
+	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
+	if strings.Contains(pasuPlanMatterSelect(page), `value="`+oldMatter+`"`) {
+		t.Fatalf("initial picker already listed the matter beyond the cap: %s", pasuPlanMatterSelect(page))
+	}
+
+	failKey, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := d.admin.do("POST", "/pasu/actions/propose", url.Values{
+		"view": {"bots"}, "csrf": {d.admin.csrf},
+		"idempotency_key": {string(failKey)},
+		"matter_id":       {oldMatter},
+		"objective":       {"hello"},
+		"title":           {"Keep capped matter"},
+	})
+	if failed.code != http.StatusBadRequest {
+		t.Fatalf("capped matter form propose: %d %s", failed.code, failed.body)
+	}
+	if !strings.Contains(pasuPlanMatterSelect(failed.body), `value="`+oldMatter+`" selected`) {
+		t.Fatalf("failed propose dropped the selected matter beyond the picker cap: %s", pasuPlanMatterSelect(failed.body))
+	}
+	if !strings.Contains(failed.body, "Keep capped matter") || !strings.Contains(failed.body, "hello") {
+		t.Fatalf("failed propose lost the submitted input: %s", failed.body)
+	}
+
+	closed, _ := d.matter("Closed matter beyond picker", "", map[string]any{"opened_on": "2021-04-05"})
+	d.admin.must(http.StatusOK, "POST", "/api/v1/matters/"+closed+"/close", map[string]any{"reason": "done", "acknowledge": true})
+	closedKey, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedFail := d.admin.do("POST", "/pasu/actions/propose", url.Values{
+		"view": {"bots"}, "csrf": {d.admin.csrf},
+		"idempotency_key": {string(closedKey)},
+		"matter_id":       {closed},
+		"objective":       {"hello"},
+		"title":           {"Closed matter"},
+	})
+	if closedFail.code == http.StatusSeeOther {
+		t.Fatalf("closed matter propose succeeded: %d %s", closedFail.code, closedFail.body)
+	}
+	if strings.Contains(pasuPlanMatterSelect(closedFail.body), `value="`+closed+`"`) {
+		t.Fatalf("failed propose leaked a closed matter into the picker: %s", pasuPlanMatterSelect(closedFail.body))
+	}
+
+	unknown, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknownKey, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknownFail := d.admin.do("POST", "/pasu/actions/propose", url.Values{
+		"view": {"bots"}, "csrf": {d.admin.csrf},
+		"idempotency_key": {string(unknownKey)},
+		"matter_id":       {string(unknown)},
+		"objective":       {"hello"},
+		"title":           {"Unknown matter"},
+	})
+	if unknownFail.code == http.StatusSeeOther {
+		t.Fatalf("unknown matter propose succeeded: %d %s", unknownFail.code, unknownFail.body)
+	}
+	if strings.Contains(pasuPlanMatterSelect(unknownFail.body), `value="`+string(unknown)+`"`) {
+		t.Fatalf("failed propose leaked an unknown matter into the picker: %s", pasuPlanMatterSelect(unknownFail.body))
+	}
+}
+
+func pasuPlanMatterSelect(body string) string {
+	i := strings.Index(body, `id="pasu-plan-matter"`)
+	if i < 0 {
+		return body
+	}
+	sel := body[i:]
+	if j := strings.Index(sel, "</select>"); j >= 0 {
+		return sel[:j]
+	}
+	return sel
 }
 
 func assertDraftProposal(t *testing.T, plan map[string]any, objective string) {

@@ -133,6 +133,11 @@ const (
 	PasuAssistantOutputMaxChars = 64000
 	PasuAssistantStageLease     = 10 * time.Minute
 	PasuAssistantStageLinkCount = 2
+	// PasuAssistantOrdinaryObjectiveMinWords is how many remaining office words
+	// an objective needs before the planner treats it as ordinary work.
+	PasuAssistantOrdinaryObjectiveMinWords = 2
+	// PasuAssistantFormStageRows is how many optional stage rows the Bots form shows.
+	PasuAssistantFormStageRows = 3
 )
 
 // Pasu native chat wire bounds (PASU-06). Contract ceilings, not firm settings.
