@@ -784,6 +784,123 @@ func TestSingleNetworkEnvKeepsDefaultInstallationOutOfScope(t *testing.T) {
 	}
 }
 
+func TestInferredProjectKeepsLegacyModuleVolumeUntilPrefixIsSet(t *testing.T) {
+	t.Setenv("TOGAVSU_PROJECT", "")
+	t.Setenv("COMPOSE_PROJECT_NAME", "")
+	t.Setenv("TOGAVSU_MODULE_VOLUME_PREFIX", "")
+	engine := newFakeEngine()
+	engine.images["ghcr.io/example/client-portal@"+testModuleDigest] = true
+	legacyVol := "togavsu_mod_client-portal_data"
+	inferredVol := "firm-a_mod_client-portal_data"
+	engine.volumes = map[string]map[string]string{
+		legacyVol: {"togavsu.role": "module-data", "togavsu.module": "client-portal", "persisted": "client-portal-state"},
+	}
+	legacy := emptyModuleContainer("legacy", "togavsu-mod-client-portal", "client-portal", "firm-a_modules", "running")
+	legacy.labels["togavsu.module.data_dir"] = "/data"
+	legacy.body = map[string]any{"HostConfig": map[string]any{"Binds": []any{legacyVol + ":/data"}}}
+	engine.containers["legacy"] = legacy
+
+	docker := httptest.NewServer(engine)
+	t.Cleanup(docker.Close)
+	a := &DockerRuntime{
+		Client:        docker.Client(),
+		BaseURL:       docker.URL,
+		Network:       "firm-a_default",
+		ModuleNetwork: "firm-a_modules",
+		HelperImage:   "helper:synthetic",
+	}
+	if a.project() != "firm-a" {
+		t.Fatalf("inferred project %q", a.project())
+	}
+	if got := a.ModuleVolumeName("client-portal"); got != inferredVol {
+		t.Fatalf("inferred volume %q, want %q", got, inferredVol)
+	}
+
+	ctx := context.Background()
+	dep := moduleDep("client-portal", "tok-a")
+	dep.DataDir = "/data"
+	err := a.DeployModule(ctx, dep)
+	if err == nil {
+		t.Fatal("deploy silently switched the module volume")
+	}
+	if !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "TOGAVSU_MODULE_VOLUME_PREFIX=togavsu_mod_") {
+		t.Fatalf("recovery error %v", err)
+	}
+	if engine.containers["legacy"] == nil || engine.containers["legacy"].state != "running" {
+		t.Fatal("deploy removed or stopped the owned legacy container")
+	}
+	if engine.volumes[legacyVol]["persisted"] != "client-portal-state" {
+		t.Fatal("deploy lost persisted module data")
+	}
+	if _, created := engine.volumes[inferredVol]; created {
+		t.Fatal("deploy created an empty replacement volume")
+	}
+	if _, err := a.ListModuleVolumes(ctx); err == nil {
+		t.Fatal("listing silently dropped the owned legacy volume")
+	}
+
+	b := &DockerRuntime{
+		Client:        docker.Client(),
+		BaseURL:       docker.URL,
+		Network:       "firm-b_default",
+		ModuleNetwork: "firm-b_modules",
+		HelperImage:   "helper:synthetic",
+	}
+	if err := b.DeployModule(ctx, moduleDep("client-portal", "tok-b")); err != nil {
+		t.Fatalf("firm-b deploy beside firm-a legacy volume: %v", err)
+	}
+	if engine.containers["legacy"] == nil || engine.containers["legacy"].state != "running" {
+		t.Fatal("firm-b touched the firm-a legacy container")
+	}
+	if engine.volumes[legacyVol]["persisted"] != "client-portal-state" {
+		t.Fatal("firm-b changed the firm-a legacy volume")
+	}
+	bVols, err := b.ListModuleVolumes(ctx)
+	if err != nil {
+		t.Fatalf("firm-b listing: %v", err)
+	}
+	for _, v := range bVols {
+		if v.Volume == legacyVol {
+			t.Fatal("firm-b listed the firm-a legacy volume")
+		}
+	}
+
+	a.ModuleVolumePrefix = "togavsu_mod_"
+	vols, err := a.ListModuleVolumes(ctx)
+	if err != nil {
+		t.Fatalf("listing after prefix recovery: %v", err)
+	}
+	if len(vols) != 1 || vols[0].Module != "client-portal" || vols[0].Volume != legacyVol {
+		t.Fatalf("listing after prefix recovery: %+v", vols)
+	}
+	if err := a.DeployModule(ctx, dep); err != nil {
+		t.Fatalf("deploy after prefix recovery: %v", err)
+	}
+	if engine.containers["legacy"] != nil {
+		t.Fatal("recovered deploy left the legacy container in place")
+	}
+	upgraded := containerByName(engine, a.moduleRuntimeName("client-portal"))
+	if upgraded == nil {
+		t.Fatal("recovered deploy did not create the project-scoped container")
+	}
+	if binds, _ := upgraded.body["HostConfig"].(map[string]any)["Binds"].([]any); len(binds) != 1 || binds[0] != legacyVol+":/data" {
+		t.Fatalf("recovered deploy binds %v", upgraded.body["HostConfig"])
+	}
+	if engine.volumes[legacyVol]["persisted"] != "client-portal-state" {
+		t.Fatal("recovered deploy lost persisted module data")
+	}
+	if _, created := engine.volumes[inferredVol]; created {
+		t.Fatal("recovered deploy created the inferred empty volume")
+	}
+	vols, err = a.ListModuleVolumes(ctx)
+	if err != nil {
+		t.Fatalf("listing after recovered deploy: %v", err)
+	}
+	if len(vols) != 1 || vols[0].Volume != legacyVol {
+		t.Fatalf("listing after recovered deploy: %+v", vols)
+	}
+}
+
 func TestProjectAndModulePairsNeverShareContainerNames(t *testing.T) {
 	engine := newFakeEngine()
 	leftModule := "sales-b3405c69-mod-client-portal"

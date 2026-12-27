@@ -64,8 +64,8 @@ const (
 // ModuleContainerName is the network alias of a module; the core reaches it at
 // http://togavsu-mod-{id}:{port} (internal/core.ModuleURL). The Docker container
 // name is scoped to the installation (DockerRuntime.moduleRuntimeName). The
-// default project keeps togavsu-mod-{id}; every other project uses an injective
-// (project, module) name.
+// default project keeps togavsu-mod-{id}; every other project uses a
+// collision-resistant hash-disambiguated (project, module) name.
 func ModuleContainerName(name string) string { return "togavsu-mod-" + name }
 
 // ModuleImageRef pins the manifest image to its digest.
@@ -193,6 +193,9 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 		return err
 	}
 	if err := d.refuseBusyModuleTargets(ctx, dep.Module); err != nil {
+		return err
+	}
+	if err := d.refuseModuleVolumeSwitch(ctx, dep.Module, dep.DataDir); err != nil {
 		return err
 	}
 	if err := d.RemoveModule(ctx, dep.Module); err != nil {

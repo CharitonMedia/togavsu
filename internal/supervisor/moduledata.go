@@ -481,6 +481,9 @@ func (d *DockerRuntime) ModuleVolumeName(module string) string {
 }
 
 func (d *DockerRuntime) ensureModuleVolume(ctx context.Context, module string) (string, error) {
+	if err := d.refuseModuleVolumeSwitch(ctx, module, ""); err != nil {
+		return "", err
+	}
 	name := d.ModuleVolumeName(module)
 	body := map[string]any{
 		"Name":   name,
@@ -572,7 +575,108 @@ func (d *DockerRuntime) ListModuleVolumes(ctx context.Context) ([]ModuleVolume, 
 		}
 		out = append(out, ModuleVolume{Module: module, Volume: v.Name})
 	}
+	if err := d.refuseOwnedModuleVolumeMismatches(ctx); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// refuseOwnedModuleVolumeMismatches stops listing and backups from silently
+// dropping a volume an owned module container still mounts under another name.
+func (d *DockerRuntime) refuseOwnedModuleVolumeMismatches(ctx context.Context) error {
+	seen := map[string]bool{}
+	networks := []string{strings.TrimSpace(d.ModuleNetwork)}
+	if n := strings.TrimSpace(d.Network); n != networks[0] {
+		networks = append(networks, n)
+	}
+	for _, network := range networks {
+		if network == "" {
+			continue
+		}
+		found, err := d.listOnNetwork(ctx, map[string][]string{"label": {"togavsu.module"}}, false, network)
+		if err != nil {
+			return err
+		}
+		for _, c := range found {
+			if !d.ownsListedModule(c, "") {
+				continue
+			}
+			module := c.Labels["togavsu.module"]
+			if safeModule(module) != nil || seen[module] {
+				continue
+			}
+			seen[module] = true
+			if err := d.refuseModuleVolumeSwitch(ctx, module, ""); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// refuseModuleVolumeSwitch leaves an owned module container and its verified
+// data volume in place when this installation would otherwise mount a different
+// volume name. Inferring a project must not create an empty replacement volume.
+func (d *DockerRuntime) refuseModuleVolumeSwitch(ctx context.Context, module, dataDir string) error {
+	if err := safeModule(module); err != nil {
+		return err
+	}
+	found, err := d.list(ctx, map[string][]string{"label": {"togavsu.module=" + module}}, false)
+	if err != nil {
+		return err
+	}
+	want := d.ModuleVolumeName(module)
+	for _, c := range found {
+		inspected, err := d.inspectModuleContainer(ctx, c.ID)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !d.ownsInspectedModule(inspected, module) {
+			continue
+		}
+		got := moduleDataVolumeMount(inspected, dataDir)
+		if got == "" || got == want {
+			continue
+		}
+		if err := d.checkModuleVolume(ctx, got, module); err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, errForeignVolume) {
+			return err
+		}
+		return moduleVolumeRecoveryError(module, got, want)
+	}
+	return nil
+}
+
+func moduleDataVolumeMount(inspected moduleInspect, dataDir string) string {
+	dest := strings.TrimSpace(dataDir)
+	if dest == "" {
+		dest = strings.TrimSpace(inspected.Labels["togavsu.module.data_dir"])
+	}
+	if dest == "" {
+		dest = "/data"
+	}
+	for _, m := range inspected.Mounts {
+		if m.Destination != dest {
+			continue
+		}
+		if m.Name != "" {
+			return m.Name
+		}
+		if m.Source != "" {
+			return m.Source
+		}
+	}
+	return ""
+}
+
+func moduleVolumeRecoveryError(module, current, want string) error {
+	prefix := strings.TrimSuffix(current, module+"_data")
+	if prefix == current || prefix == "" {
+		return fmt.Errorf("%w: module %s still stores data in volume %s, not %s; migrate the volume before redeploying", ErrBusy, module, current, want)
+	}
+	return fmt.Errorf("%w: module %s still stores data in volume %s, not %s; set TOGAVSU_MODULE_VOLUME_PREFIX=%s or migrate the volume before redeploying", ErrBusy, module, current, want, prefix)
 }
 
 // helperRestart labels a module data helper with the module containers it stopped,
