@@ -218,6 +218,98 @@ func TestPGF03PersonalAndWorkerShowDifferentEffectiveNamespaces(t *testing.T) {
 	}
 }
 
+func TestPGF03FirmOnlyWorkerHidesWriteToolFromStaff(t *testing.T) {
+	p := newD05Provider(t)
+	d := d05Setup(t, p)
+	_ = d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil)
+	created := d.admin.must(http.StatusCreated, "POST", "/api/v1/pasu/bots", map[string]any{
+		"kind": "firm", "name": "F03 Firm-Only Worker", "published": true,
+		"allowed_tools": []string{"icm.write"}, "allowed_scopes": []string{"firm"},
+		"default_connection_id": "d05-conn", "default_connection_revision": 1, "default_model": d05Model,
+	}).json["bot"].(map[string]any)
+	workerID := str(t, created, "id")
+
+	staffGet := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/"+workerID, nil).json
+	if !f03Has(f03Strings(t, staffGet["allowed_tools"]), "icm.write") {
+		t.Fatalf("stored worker grant lost icm.write: %v", staffGet["allowed_tools"])
+	}
+	staffWrite := f03Strings(t, staffGet["effective_write_namespaces"])
+	staffRead := f03Strings(t, staffGet["effective_read_namespaces"])
+	staffTools := f03Strings(t, staffGet["effective_tools"])
+	if len(staffWrite) != 0 {
+		t.Fatalf("staff firm-only worker write namespaces = %v", staffWrite)
+	}
+	if f03Has(staffWrite, "firm") {
+		t.Fatalf("staff gained firm write through a firm-only worker: %v", staffWrite)
+	}
+	if f03Has(staffTools, "icm.write") {
+		t.Fatalf("staff effective_tools listed icm.write with empty write namespaces: tools=%v write=%v", staffTools, staffWrite)
+	}
+	if len(staffRead) == 0 && f03Has(staffTools, "icm.read") {
+		t.Fatalf("staff effective_tools listed icm.read with empty read namespaces: tools=%v read=%v", staffTools, staffRead)
+	}
+
+	var listed map[string]any
+	for _, b := range f03List(t, d.staff, false) {
+		if strOrEmpty(b, "id") == workerID {
+			listed = b
+			break
+		}
+	}
+	if listed == nil {
+		t.Fatal("staff list omitted the published firm-only worker")
+	}
+	if f03Has(f03Strings(t, listed["effective_tools"]), "icm.write") {
+		t.Fatalf("staff list effective_tools listed icm.write: %v", listed["effective_tools"])
+	}
+	if len(f03Strings(t, listed["effective_write_namespaces"])) != 0 {
+		t.Fatalf("staff list write namespaces = %v", listed["effective_write_namespaces"])
+	}
+
+	adminGet := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/bots/"+workerID, nil).json
+	adminTools := f03Strings(t, adminGet["effective_tools"])
+	adminWrite := f03Strings(t, adminGet["effective_write_namespaces"])
+	if !f03Has(adminTools, "icm.write") {
+		t.Fatalf("admin effective_tools omitted icm.write: %v", adminTools)
+	}
+	if !f03Has(adminWrite, "firm") {
+		t.Fatalf("admin write namespaces omitted firm: %v", adminWrite)
+	}
+}
+
+func TestPGF03StaffRuntimeOmitsHiddenAdminAwaitingApproval(t *testing.T) {
+	p := newD05Provider(t)
+	d := d05Setup(t, p)
+	_, workerID := d05PersonalAndWorker(t, d)
+	_ = d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil)
+
+	writeRun := d.admin.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+workerID+"/runs", map[string]any{
+		"input": "Write firm catalog from the published worker", "connection_id": "d05-conn", "connection_revision": 1, "model": d05Model,
+		"requested_action": "icm_write", "action_namespace": "firm", "action_path": "outputs/f03-admin-firm.md",
+	}).json
+	waiting := pasuBotWaitState(t, d.admin, str(t, writeRun, "id"), "awaiting_approval", "failed")
+	if str(t, waiting, "state") != "awaiting_approval" {
+		t.Fatalf("admin worker write skipped approval: %v", waiting)
+	}
+
+	staffRuns := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runs?bot_id="+workerID, nil).json["runs"].([]any)
+	if len(staffRuns) != 0 {
+		t.Fatalf("staff run list exposed the administrator run: %v", staffRuns)
+	}
+	staffCounts := f03Counts(t, d.staff)
+	if f03Int(t, staffCounts, "awaiting_approval") != 0 {
+		t.Fatalf("staff runtime counted a hidden administrator awaiting_approval run: %v", staffCounts)
+	}
+	adminCounts := f03Counts(t, d.admin)
+	if f03Int(t, adminCounts, "awaiting_approval") != 1 {
+		t.Fatalf("admin runtime awaiting_approval = %v", adminCounts)
+	}
+	adminRuns := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runs?bot_id="+workerID, nil).json["runs"].([]any)
+	if len(adminRuns) != 1 {
+		t.Fatalf("admin run list omitted the awaiting run: %v", adminRuns)
+	}
+}
+
 func TestPGF03LifecycleCountsMatchVisibleIdentitiesAfterReload(t *testing.T) {
 	p := newD05Provider(t)
 	d := d05Setup(t, p)
@@ -376,6 +468,9 @@ func TestPGF03BrowserRendersEffectivePermissionsAndLifecycleCounts(t *testing.T)
 	staffCounts := f03Counts(t, d.staff)
 	if f03Int(t, staffCounts, "archived_bots") != 1 || f03Int(t, staffCounts, "active_bots") != 1 {
 		t.Fatalf("persisted staff counts after browser archive = %v", staffCounts)
+	}
+	if f03Int(t, staffCounts, "published_bots") != 0 {
+		t.Fatalf("archived worker still counted as published: %v", staffCounts)
 	}
 	if !strings.Contains(string(browserOut), "after-archive") {
 		t.Fatalf("browser evidence omitted after-archive snapshot: %s", browserOut)

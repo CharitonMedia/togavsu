@@ -76,6 +76,7 @@ try {
   assert.match(worker.effective, /firm/);
   assert.equal(worker.writeTargets.includes("user"), false, "published worker offered user write target: " + JSON.stringify(worker));
   assert.notEqual(personal.effective, worker.effective);
+  assert.equal(worker.effective.includes("icm.write") && worker.writeTargets.length === 0, false, "staff worker listed icm.write with no write targets: " + JSON.stringify(worker));
 
   const beforeDisable = await snapshot(staff);
   writeEvidence("before-disable.json", beforeDisable);
@@ -110,8 +111,11 @@ try {
   const afterArchive = await snapshot(staff);
   writeEvidence("after-archive.json", afterArchive);
   assert.match(afterArchive.runtime, /1 active/);
+  assert.match(afterArchive.runtime, /0 published/);
   assert.match(afterArchive.runtime, /1 archived/);
   assert.match(afterArchive.list, /archived/);
+  assert.equal(afterArchive.list.includes("published · archived"), false, "archived worker still labeled published: " + afterArchive.list);
+  assert.match(afterArchive.list, /D05 Published Worker · Firm worker · archived/);
   console.log("after-archive", JSON.stringify(afterArchive));
 
   const adminView = await snapshot(admin);

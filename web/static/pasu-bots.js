@@ -164,9 +164,11 @@
       btn.dataset.botId = b.id;
       if (currentBot && currentBot.id === b.id) btn.setAttribute("aria-current", "true");
       var tags = [b.kind === "firm" ? "Firm worker" : (b.is_default ? "Default assistant" : "Personal")];
-      if (b.kind === "firm") tags.push(b.published ? "published" : "draft");
       if (b.archived) tags.push("archived");
-      else if (!b.enabled) tags.push("disabled");
+      else {
+        if (b.kind === "firm") tags.push(b.published ? "published" : "draft");
+        if (!b.enabled) tags.push("disabled");
+      }
       btn.textContent = b.name + " · " + tags.join(" · ");
       btn.addEventListener("click", function () { openBot(b.id); });
       li.appendChild(btn);

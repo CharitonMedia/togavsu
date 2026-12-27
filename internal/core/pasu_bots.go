@@ -158,9 +158,9 @@ func (a *App) pasuBotViewOf(ctx context.Context, p domain.Principal, rows *pasuB
 		v.ArchivedAt = domain.FormatUTC(time.UnixMicro(rec.ArchivedAt))
 	}
 	if pol, pErr := rows.getPolicy(ctx); pErr == nil {
-		v.EffectiveTools = pasuBotEffectiveTools(rec, pol)
-		v.EffectiveScopes = pasuBotEffectiveScopes(rec, pol)
 		v.EffectiveReadNamespaces, v.EffectiveWriteNamespaces = a.pasuBotEffectiveNamespaces(ctx, p, rec, pol)
+		v.EffectiveTools = pasuBotCallerEffectiveTools(rec, pol, v.EffectiveReadNamespaces, v.EffectiveWriteNamespaces)
+		v.EffectiveScopes = pasuBotEffectiveScopes(rec, pol)
 	}
 	if includeSelection {
 		sel := pasuBotPickerSelection{
@@ -267,6 +267,24 @@ func pasuBotEffectiveTools(bot pasuBotRecord, pol pasuBotPolicy) []string {
 	out := pasuBotIntersect(bot.AllowedTools, pol.AllowedTools)
 	if out == nil {
 		return []string{}
+	}
+	return out
+}
+
+// pasuBotCallerEffectiveTools keeps grant/policy tools that this caller can
+// actually use. icm.write is omitted when the caller has no write namespace,
+// and icm.read is omitted when the caller has no read namespace.
+func pasuBotCallerEffectiveTools(bot pasuBotRecord, pol pasuBotPolicy, read, write []string) []string {
+	tools := pasuBotEffectiveTools(bot, pol)
+	out := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		if tool == "icm.write" && len(write) == 0 {
+			continue
+		}
+		if tool == "icm.read" && len(read) == 0 {
+			continue
+		}
+		out = append(out, tool)
 	}
 	return out
 }
@@ -1174,6 +1192,11 @@ func (a *App) pasuBotRuntimeGet(w http.ResponseWriter, r *http.Request) {
 	activeRuns, queuedRuns, awaitingApproval := none, none, none
 	for _, run := range runs {
 		if !visible[run.BotID] {
+			continue
+		}
+		if !a.pasuBotRunVisible(r.Context(), p, pasuBotRunRecord{
+			ActorID: run.ActorID, BotKind: run.BotKind, MatterID: run.MatterID,
+		}) {
 			continue
 		}
 		switch run.State {
