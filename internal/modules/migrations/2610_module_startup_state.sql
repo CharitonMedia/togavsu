@@ -9,12 +9,15 @@ ALTER TABLE modules ADD COLUMN startup_state TEXT NOT NULL DEFAULT '';
 -- startup failure.
 ALTER TABLE modules ADD COLUMN startup_error TEXT NOT NULL DEFAULT '';
 
--- Legacy bringUp appended the deploy error last, after any registration
--- warnings. ImageDownloadError had its own message instead of the container
--- prefix. Leave all other text (including raw migration errors) alone.
+-- Through 2600, bringUp stored strings.Join(errs, "; ") in last_error.
+-- Only the five registration prefixes below could precede a deploy error.
+-- For these ambiguous rows, treat the first deploy marker as the split.
+-- PostgreSQL needs the optional group itself to be non-greedy (??) too.
+-- From 2610 on, bringUp stores warnings in last_error and deploy failures
+-- in startup_error without classifying their text.
 WITH legacy AS (
     SELECT id, regexp_match(last_error,
-        '^(?:(.*); )?((?:container: |Togavsu couldn''t download this module''s program from ).*)$') AS parts
+        '^(?:((?:public_pages|help|widgets|sidebar|layout pages): .*?); )??((?:container: |Togavsu couldn''t download this module''s program from ).*)$') AS parts
     FROM modules
     WHERE status = 'installed' AND last_error <> ''
 )

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -107,9 +109,10 @@ func TestB03UpgradeFailedUpdateUnlabeledOldContainer(t *testing.T) {
 
 func TestB03UpgradeWarningsUnlabeledHealthyContainer(t *testing.T) {
 	for name, warning := range map[string]string{
-		"help":       "help: the sample page didn't start with a heading",
-		"widgets":    "widgets: invalid source; check the manifest",
-		"migrations": "migrations: could not create index",
+		"help":          "help: the sample page didn't start with a heading",
+		"widgets":       "widgets: invalid source; check the manifest",
+		"migrations":    "migrations: could not create index",
+		"raw migration": "ERROR: cannot rename index; container: reserved name (SQLSTATE P0001)",
 	} {
 		t.Run(name, func(t *testing.T) {
 			testB03UpgradeUnlabeled(t, "1.1.0", warning, "")
@@ -125,10 +128,14 @@ func TestB03UpgradeWarningsAndFailedDeploy(t *testing.T) {
 	t.Run("registry", func(t *testing.T) {
 		testB03UpgradeUnlabeled(t, "1.0.0", warnings, "Togavsu couldn't download this module's program from ghcr.io. Check the private registry settings on this tab.")
 	})
+	t.Run("repeated container prefix", func(t *testing.T) {
+		testB03UpgradeUnlabeled(t, "1.1.0", "help: missing topic", "container: supervisor deploy failed; container: could not allocate requested port")
+	})
 }
 
 // Before 2610 bringUp appended a deploy failure after any registration warnings.
-// The supervisor cannot tell GET which version is running until Retry redeploys.
+// The first health report omits the version. A matching label or a retry can
+// then confirm recovery from a failed deploy.
 func testB03UpgradeUnlabeled(t *testing.T, runningVersion, warning, failure string) {
 	t.Helper()
 	legacy := warning
@@ -253,12 +260,30 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, "perm-b03-upgrade-"+scope, now, now, "
 		if v.Startup != modules.StartupRunning || v.LastError != warning {
 			t.Fatalf("healthy unlabeled container with warning: %+v", v)
 		}
+		req := httptest.NewRequest(http.MethodGet, "/admin?tab=modules", nil)
+		req.AddCookie(&http.Cookie{Name: identity.SessionCookie("").Name, Value: res.SessionToken})
+		tab := httptest.NewRecorder()
+		app.Handler().ServeHTTP(tab, req)
+		if tab.Code != http.StatusOK || !strings.Contains(tab.Body.String(), `id="startup-`+pkg.Manifest.ID+`">running`) || strings.Contains(tab.Body.String(), "Retry start") {
+			t.Fatalf("expected running module without Retry start on admin tab (HTTP %d)", tab.Code)
+		}
 		return
 	}
 	if v.Startup != modules.StartupFailed || v.LastError != legacy || v.Version != "1.1.0" {
 		t.Fatalf("unlabeled old container masked the failed update: %+v", v)
 	}
 	rt.HealthOmitVersion = nil
+	if runningVersion == v.Version {
+		v, err = app.Modules.Get(ctx, admin, pkg.Manifest.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Startup != modules.StartupRunning || v.LastError != warning {
+			t.Fatalf("healthy labeled container after recovery: %+v", v)
+		}
+		assertB03RunningWarning(t, app, pkg.Manifest.ID, warning)
+		return
+	}
 	beforeDeploy := 0
 	for _, d := range rt.Deployments() {
 		if d.Module == pkg.Manifest.ID {
@@ -285,5 +310,41 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, "perm-b03-upgrade-"+scope, now, now, "
 	}
 	if last.Version != "1.1.0" {
 		t.Fatalf("retry deployed %s, want 1.1.0", last.Version)
+	}
+}
+
+func TestB03HelpRegistrationWithContainerText(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Synthetic startup key", x.priv.Public().(ed25519.PublicKey))
+	super := x.superuser()
+	for _, q := range []string{
+		`CREATE FUNCTION core.refuse_help() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'missing topic; container: reserved'; END $$`,
+		`CREATE TRIGGER refuse_help BEFORE INSERT ON core.help_module_pages FOR EACH ROW EXECUTE FUNCTION core.refuse_help()`,
+	} {
+		if _, err := super.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	x.installSample()
+	v, err := x.app.Modules.Get(t.Context(), x.adminP(), "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const warning = "help: ERROR: missing topic; container: reserved (SQLSTATE P0001)"
+	if v.Startup != modules.StartupRunning || v.LastError != warning {
+		t.Fatalf("healthy container with help registration failure: %+v", v)
+	}
+	assertB03RunningWarning(t, x.app, "matter-clock", warning)
+}
+
+func assertB03RunningWarning(t *testing.T, app *App, id, warning string) {
+	t.Helper()
+	var state, startupErr, lastErr string
+	if err := app.Pool.QueryRowContext(t.Context(), `SELECT startup_state, startup_error, last_error FROM core.modules WHERE id = $1`, id).Scan(&state, &startupErr, &lastErr); err != nil {
+		t.Fatal(err)
+	}
+	if state != modules.StartupRunning || startupErr != "" || lastErr != warning {
+		t.Fatalf("stored startup=%q startup_error=%q last_error=%q, want running with only %q", state, startupErr, lastErr, warning)
 	}
 }
