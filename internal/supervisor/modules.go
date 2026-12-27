@@ -47,6 +47,15 @@ type ModuleRuntime interface {
 	RemoveModule(ctx context.Context, name string) error
 }
 
+// ModuleHealth is one module container's current state, for the core to report
+// starting, running, or failed after a start or a reconnect.
+type ModuleHealth struct {
+	Module  string `json:"module"`
+	State   string `json:"state"`
+	Error   string `json:"error,omitempty"`
+	Version string `json:"version,omitempty"`
+}
+
 // ModuleSecretsDir is where a module reads its secret files (the Docker secrets
 // convention the sample module's -secrets flag defaults to).
 const ModuleSecretsDir = "/run/secrets"
