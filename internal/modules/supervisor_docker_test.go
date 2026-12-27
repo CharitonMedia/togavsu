@@ -32,7 +32,7 @@ func TestModuleContainerOnDocker(t *testing.T) {
 	if socket == "" {
 		socket = "/var/run/docker.sock"
 	}
-	rt := &supervisor.DockerRuntime{Client: supervisor.DockerSocketClient(socket), Network: network, ModuleNetwork: network}
+	rt := &supervisor.DockerRuntime{Client: supervisor.DockerSocketClient(socket), Network: network, ModuleNetwork: network, Project: "togavsu"}
 	sup := httptest.NewServer(supervisor.NewMux("synthetic-supervisor-token", &supervisor.Operations{Runtime: rt}, nil))
 	defer sup.Close()
 	client := &modules.Supervisor{URL: sup.URL, Secret: "synthetic-supervisor-token", ModuleURL: "http://togavsu-mod-%s:%d", Ports: func(string) int { return 8080 }}
@@ -130,7 +130,7 @@ func TestModuleDataBackupRestoreOnDocker(t *testing.T) {
 	}
 	prefix := "togavsu-it-" + strconv.Itoa(os.Getpid()) + "_mod_"
 	rt := &supervisor.DockerRuntime{Client: supervisor.DockerSocketClient(socket), Network: network, ModuleNetwork: network,
-		ModuleVolumePrefix: prefix, HelperImage: "busybox:1.36"}
+		Project: "togavsu", ModuleVolumePrefix: prefix, HelperImage: "busybox:1.36"}
 	vol := rt.ModuleVolumeName("matter-clock")
 	sup := httptest.NewServer(supervisor.NewMux("synthetic-supervisor-token", &supervisor.Operations{Runtime: rt}, nil))
 	defer sup.Close()

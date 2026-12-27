@@ -1099,6 +1099,10 @@ func frameBridgeScript(moduleID string, staff bool) string {
 }
 
 func (h *Handler) tabPage(w http.ResponseWriter, r *http.Request, c Caller) {
+	if ClientOnly(c.Principal) {
+		writeErr(w, domain.NotFound("tab"))
+		return
+	}
 	in, err := h.Svc.Installed(r.Context(), r.PathValue("module_id"))
 	if err != nil || !in.Enabled {
 		writeErr(w, domain.NotFound("module"))
@@ -1129,6 +1133,10 @@ func (h *Handler) tabPage(w http.ResponseWriter, r *http.Request, c Caller) {
 // matterItemPage frames a module's matter-screen panel or action for one matter, with a
 // context token for the viewer scoped to that matter, the same way a matter tab is framed.
 func (h *Handler) matterItemPage(w http.ResponseWriter, r *http.Request, c Caller) {
+	if ClientOnly(c.Principal) {
+		writeErr(w, domain.NotFound("matter item"))
+		return
+	}
 	in, err := h.Svc.Installed(r.Context(), r.PathValue("module_id"))
 	if err != nil || !in.Enabled {
 		writeErr(w, domain.NotFound("module"))
@@ -1153,6 +1161,10 @@ func (h *Handler) matterItemPage(w http.ResponseWriter, r *http.Request, c Calle
 }
 
 func (h *Handler) widgetPage(w http.ResponseWriter, r *http.Request, c Caller) {
+	if ClientOnly(c.Principal) {
+		writeErr(w, domain.NotFound("widget"))
+		return
+	}
 	in, err := h.Svc.Installed(r.Context(), r.PathValue("module_id"))
 	if err != nil || !in.Enabled {
 		writeErr(w, domain.NotFound("module"))

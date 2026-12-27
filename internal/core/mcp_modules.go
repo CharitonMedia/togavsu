@@ -1583,10 +1583,71 @@ const moduleUpdatedAnswer = `{"code":"module_updated","status":409,"message":"Th
 // any of it reached the module.
 const moduleChangedAnswer = `{"code":"module_updated","status":409,"message":"The module was updated or turned off before this call reached it, so this call wasn't sent. List the tools again and call again."}`
 
+// bareMuxAnswer reports a plain ServeMux 404 or 405, the unmatched-route answers
+// that carry no problem+json code.
+func bareMuxAnswer(code int, body []byte) bool {
+	if code != http.StatusNotFound && code != http.StatusMethodNotAllowed {
+		return false
+	}
+	trim := strings.TrimSpace(string(body))
+	if trim == "" || strings.HasPrefix(trim, "{") {
+		return false
+	}
+	switch trim {
+	case "404 page not found", "Not Found", "Method Not Allowed", "405 method not allowed":
+		return true
+	}
+	return false
+}
+
+// handlerNotFound reports a mounted handler's http.NotFound answer. That body is
+// the same text a ServeMux miss writes, so it is not evidence of a routing miss.
+func handlerNotFound(code int, body []byte) bool {
+	if code != http.StatusNotFound {
+		return false
+	}
+	switch strings.TrimSpace(string(body)) {
+	case "404 page not found", "Not Found":
+		return true
+	}
+	return false
+}
+
+// missingRecordAnswer is the structured missing-record result for a mounted
+// handler that answered http.NotFound.
+func missingRecordAnswer() []byte {
+	b, _ := json.Marshal(map[string]any{"code": "not_found", "status": http.StatusNotFound, "message": "The module answered that the record was not found."})
+	return b
+}
+
+// unsupportedOperationAnswer is the structured replacement for a listed module
+// route the module did not serve.
+func unsupportedOperationAnswer(code int) []byte {
+	msg := "The module listed this operation but did not serve its route."
+	if code == http.StatusMethodNotAllowed {
+		msg = "The module listed this operation but did not serve that method on its route."
+	}
+	b, _ := json.Marshal(map[string]any{"code": "unsupported_operation", "status": code, "message": msg})
+	return b
+}
+
 // moduleResult is the module's answer as a tool result. It keeps the HTTP status.
 // A redirect is never reported as success: a screen that sends a write to its
 // sign-in page has not done the work, so the caller gets where it was sent.
+// A routing miss is JSON whose code is unsupported_operation. A mounted handler
+// that answers http.NotFound is a missing record, not a routing miss. A mounted
+// handler that answers 405 Method Not Allowed keeps that answer: plain 405 text
+// is not a routing-miss signal.
 func moduleResult(method string, code int, h http.Header, body []byte) map[string]any {
+	if handlerNotFound(code, body) {
+		body = missingRecordAnswer()
+		if h == nil {
+			h = http.Header{}
+		} else {
+			h = h.Clone()
+		}
+		h.Set("Content-Type", "application/json")
+	}
 	if code >= http.StatusMultipleChoices && code < http.StatusBadRequest {
 		problem := map[string]any{"code": "module_redirect", "status": code, "location": h.Get("Location"),
 			"message": "The module answered with a redirect instead of a result. Open the location to see where it sent the call."}

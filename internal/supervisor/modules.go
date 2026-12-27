@@ -61,8 +61,11 @@ const (
 	maxModuleSecretLen = 64 << 10
 )
 
-// ModuleContainerName is the container name and network alias of a module; the core
-// reaches it at http://togavsu-mod-{id}:{port} (internal/core.ModuleURL).
+// ModuleContainerName is the network alias of a module; the core reaches it at
+// http://togavsu-mod-{id}:{port} (internal/core.ModuleURL). The Docker container
+// name is scoped to the installation (DockerRuntime.moduleRuntimeName). The
+// default project keeps togavsu-mod-{id}; every other project uses a
+// collision-resistant hash-disambiguated (project, module) name.
 func ModuleContainerName(name string) string { return "togavsu-mod-" + name }
 
 // ModuleImageRef pins the manifest image to its digest.
@@ -172,7 +175,8 @@ func deploymentFingerprint(secrets map[string]string) string {
 
 // DeployModule replaces the module's container with one created from the pinned image,
 // with its secrets written as files and the alias togavsu-mod-{id} on the stack network.
-// The container is left created; POST /v1/modules/{name}/start runs it.
+// The container name is scoped to this installation. The container is left created;
+// POST /v1/modules/{name}/start runs it.
 //
 // ponytail: secrets live in the container's writable layer (removed with the container),
 // ceiling: they sit on the Docker host disk while the container exists, upgrade: a tmpfs
@@ -188,15 +192,26 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 	if err := d.ensureImage(ctx, ref, dep.RegistryLogin); err != nil {
 		return err
 	}
+	if err := d.refuseBusyModuleTargets(ctx, dep.Module); err != nil {
+		return err
+	}
+	if err := d.refuseModuleVolumeSwitch(ctx, dep.Module, dep.DataDir); err != nil {
+		return err
+	}
 	if err := d.RemoveModule(ctx, dep.Module); err != nil {
 		return err
 	}
-	name := ModuleContainerName(dep.Module)
+	if err := d.refuseBusyModuleTargets(ctx, dep.Module); err != nil {
+		return err
+	}
+	name := d.moduleRuntimeName(dep.Module)
+	alias := ModuleContainerName(dep.Module)
 	port := strconv.Itoa(dep.Port) + "/tcp"
 	labels := map[string]string{
 		"togavsu.role":           "module",
 		"togavsu.module":         dep.Module,
 		"togavsu.module.version": dep.Version,
+		moduleProjectLabel:       d.project(),
 		moduleDeploymentLabel:    deploymentFingerprint(dep.Secrets),
 	}
 	host := map[string]any{
@@ -221,7 +236,7 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 		"HostConfig":   host,
 		"NetworkingConfig": map[string]any{
 			"EndpointsConfig": map[string]any{
-				d.ModuleNetwork: map[string]any{"Aliases": []string{name}},
+				d.ModuleNetwork: map[string]any{"Aliases": []string{alias}},
 			},
 		},
 	}
@@ -245,8 +260,9 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 	return nil
 }
 
-// RemoveModule force-removes every container labelled for the module. A module with
-// no container is already removed.
+// RemoveModule force-removes every container this installation owns for the module.
+// A module with no container is already removed. An unrelated container is never
+// stopped or removed, even when it holds a legacy name.
 func (d *DockerRuntime) RemoveModule(ctx context.Context, name string) error {
 	if err := safeModule(name); err != nil {
 		return err
@@ -332,7 +348,7 @@ func (d *DockerRuntime) RecoverPreparedModule(ctx context.Context, dep ModuleDep
 		return fmt.Errorf("%w: expected one existing deployment of %s", ErrBusy, dep.Module)
 	}
 	c := found[0]
-	if c.Name != ModuleContainerName(dep.Module) || c.Image != ModuleImageRef(dep.Image, dep.Digest) ||
+	if !d.moduleContainerNameOK(c.Name, dep.Module) || c.Image != ModuleImageRef(dep.Image, dep.Digest) ||
 		c.Labels["togavsu.role"] != "module" ||
 		c.Labels["togavsu.module.version"] != dep.Version ||
 		c.Labels["togavsu.module.data_dir"] != dep.DataDir {

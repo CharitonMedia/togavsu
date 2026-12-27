@@ -26,7 +26,7 @@ import (
 const SupervisorURL = "http://supervisor:8081"
 
 // ModuleURL is a module container's in-stack address from its id and manifest port: the
-// supervisor names each module container togavsu-mod-{id} on the stack network.
+// supervisor puts the alias togavsu-mod-{id} on the stack network.
 const ModuleURL = "http://togavsu-mod-%s:%d"
 
 // The contact service gives module event delivery the child reads it checks contact
@@ -212,8 +212,10 @@ func (a *App) delegate(r *http.Request, p domain.Principal) (domain.Principal, e
 
 // extend wraps h in the module runtime's domain-replacement router and include= reader,
 // so a module switched in for calendar, time or trust takes those screens and APIs and
-// an include= read adds module rows the caller may see. A replaced domain's request
-// clears the core's own gates before it reaches the module (gateReplaced).
+// an include= read adds module rows the caller may see. A replaceable domain is resolved
+// once: passwordChangeGate runs first, a replaced request clears the core's own gates
+// (gateReplaced), every such request passes the client staff-screen gate, and Router
+// forwards that same module.
 func (a *App) extend(h http.Handler) http.Handler {
 	if a.ext == nil {
 		return h
@@ -237,11 +239,28 @@ func (a *App) extend(h http.Handler) http.Handler {
 			}
 		}
 		if d := modules.DomainOf(r.URL.Path); d != "" {
-			if module, err := a.ext.Modules.Replacement(r.Context(), d); err == nil && module != "" {
-				r = memoCaller(r)
+			module, err := a.ext.Modules.Replacement(r.Context(), d)
+			if err != nil {
+				log.Printf("modules: replacement lookup for %s: %v", d, err)
+				module = ""
+			}
+			r = r.WithContext(modules.WithResolvedReplacement(r.Context(), d, module))
+			r = memoCaller(r)
+			// passwordChangeGate runs before the staff-screen 404 and before
+			// Router can forward, including when this lookup found no replacement.
+			if a.holdPasswordChange(w, r) {
+				return
+			}
+			if module != "" {
 				if !a.gateReplaced(w, r) {
 					return
 				}
+			}
+			// The client staff-screen gate runs for every replaceable-domain
+			// request before Router can forward, including when this lookup
+			// found no replacement.
+			if a.refuseClientStaffScreen(w, r) {
+				return
 			}
 		}
 		routed.ServeHTTP(w, r)

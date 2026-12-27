@@ -33,6 +33,7 @@ jobs:
       full: ${{ github.event_name != 'pull_request' }}
       # A draft pull request gets no plan either, so no job below is selected for it.
       draft: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+      recursive: ${{ steps.plan.outputs.recursive }}
       go: ${{ steps.plan.outputs.go }}
       go_only: ${{ steps.plan.outputs.go_only }}
       suite: ${{ steps.plan.outputs.suite }}
@@ -396,7 +397,8 @@ jobs:
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
-  # Every package's tests, spread over shards by scripts/ci/go-test-shard.py; together the
+  # Six shards for direct PRs, twelve for recursive PRs. Full runs keep all packages in six.
+  # Within the selection, scripts/ci/go-test-shard.py balances the work. Together the
   # shards run every test once. A pull request that changes only Dockerfiles or deploy/ files
   # gets no shards: one job runs just the tests that read a changed file (go_only), if any do.
   core-go:
@@ -407,8 +409,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        total: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[6]' || needs.scope.outputs.go == 'true' && '[12]' || '[1]') }}
-        shard: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[1,2,3,4,5,6]' || needs.scope.outputs.go == 'true' && '[1,2,3,4,5,6,7,8,9,10,11,12]' || '[1]') }}
+        total: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[6]' || needs.scope.outputs.go == 'true' && needs.scope.outputs.recursive == 'false' && '[6]' || needs.scope.outputs.go == 'true' && '[12]' || '[1]') }}
+        shard: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[1,2,3,4,5,6]' || needs.scope.outputs.go == 'true' && needs.scope.outputs.recursive == 'false' && '[1,2,3,4,5,6]' || needs.scope.outputs.go == 'true' && '[1,2,3,4,5,6,7,8,9,10,11,12]' || '[1]') }}
     services:
       postgres:
         image: postgres:17-alpine
@@ -451,6 +453,7 @@ jobs:
           echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
       - name: Run this shard
         env:
+          TOGAVSU_PR_RECURSIVE: ${{ needs.scope.outputs.recursive }}
           TOGAVSU_GO_ONLY: ${{ needs.scope.outputs.go_only }}
         run: sh scripts/ci/test-core.sh ${{ needs.scope.outputs.full == 'true' && 'go' || needs.scope.outputs.go == 'true' && 'affected' || 'only' }} ${{ matrix.shard }} ${{ matrix.total }}
       - name: Clean up this job's leftovers

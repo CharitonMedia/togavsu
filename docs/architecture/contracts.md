@@ -24,7 +24,7 @@ The only environment variables are `TOGAVSU_DATABASE_URL`, `TOGAVSU_ENCRYPTION_K
 
 `settings.CheckModule` is a conservative source heuristic for AC-030, not acceptance of that criterion. It flags an integer literal used as configuration — a const, assignment, composite field, comparison, return, call, or switch case — even when the number is not today's registry default. Changing 5 to 4 does not hide it. Arithmetic, shifts, a leading minus, empty `len`/`cap` checks, loop counters, and `return 0, err` are not configuration. Other fixed rules are named by file and function in `fixedSite`; a different function in that file is still reported. A listed function can hide a later literal, which is recorded in `PONYTAIL-DEBT.md`. Product CI should run `go test ./internal/settings/`. Full AC-030 acceptance waits on the release build.
 
-Fixed rules are not settings: the trust ledger stays append-only, the audit log is kept, a below-zero trust entry is never blocked, and permission checks stay in the service layer.
+Fixed rules are not settings: the trust ledger stays append-only, the audit log is kept, a live debit that would take a matter below zero is refused, a restored below-zero balance still flags, and permission checks stay in the service layer.
 
 ## Repositories
 

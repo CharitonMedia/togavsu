@@ -17,7 +17,7 @@
   },
   {
     "id": "AC-005",
-    "requirement": "A trust withdrawal that takes a client below zero posts, raises a flag, and sends email to the admins and the responsible attorney."
+    "requirement": "A trust withdrawal that would take a client below zero is refused. A restored below-zero balance raises a flag and sends email to the admins and the responsible attorney."
   },
   {
     "id": "AC-006",

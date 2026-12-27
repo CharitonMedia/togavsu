@@ -11,10 +11,17 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
+// aiCallRow is one call-log line with the pricing kind distinguished from a zero cost.
+type aiCallRow struct {
+	modules.AICall
+	Pricing   string
+	CostLabel string
+}
+
 // aiCallLogPanel is the AI call log section of the AI and inference admin tab (PRD 8.7,
 // AC-052): one page of the log, newest first, filtered by task and provider.
 type aiCallLogPanel struct {
-	Calls     []modules.AICall
+	Calls     []aiCallRow
 	Task      string
 	Provider  string
 	Tasks     []string
@@ -44,7 +51,11 @@ func aiCallPanel(r *http.Request, p domain.Principal, svc *modules.Service, reg 
 	if err != nil {
 		return nil, err
 	}
-	v.Calls = calls
+	v.Calls = make([]aiCallRow, 0, len(calls))
+	for _, c := range calls {
+		kind := doctender.ResolveCallPricing(c.Pricing, c.CostMicroUSD)
+		v.Calls = append(v.Calls, aiCallRow{AICall: c, Pricing: kind, CostLabel: doctender.CallCostLabel(kind, c.CostMicroUSD)})
+	}
 	if next != "" {
 		older := url.Values{"tab": {settings.TabAI}, "cursor": {next}}
 		if v.Task != "" {
@@ -56,4 +67,9 @@ func aiCallPanel(r *http.Request, p domain.Principal, svc *modules.Service, reg 
 		v.Older = "/admin?" + older.Encode()
 	}
 	return v, nil
+}
+
+// effectiveStagePanel lists the Doc Tender routes processing will use.
+func effectiveStagePanel(r *http.Request, _ domain.Principal, reg *settings.Registry) (any, error) {
+	return (&doctender.Router{Settings: reg}).EffectiveStages(r.Context())
 }

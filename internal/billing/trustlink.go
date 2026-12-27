@@ -67,7 +67,8 @@ func (l *TrustLink) posted(joined bool, res trust.PostResult) TrustPosted {
 	return TrustPosted{EntryID: res.Entry.ID, Result: res, Pending: joined, Effects: res}
 }
 
-// Post appends one ledger entry as the caller. A below-zero balance posts and flags.
+// Post appends one ledger entry as the caller. A debit that would take the matter below
+// zero is refused by the trust service.
 func (l *TrustLink) Post(ctx context.Context, p domain.Principal, in TrustPosting) (TrustPosted, error) {
 	desc := in.Description
 	if !in.InvoiceID.IsZero() {
