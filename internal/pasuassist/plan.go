@@ -141,9 +141,9 @@ func planKinds(objective string) []StageKind {
 }
 
 // ordinaryObjective reports whether an objective is a multi-word office
-// request. Greetings and conversational filler such as "hello" or
-// "hello there" stay unmatched so the caller can pin an input or supply
-// stages.
+// request. Greetings and conversational small talk such as "hello",
+// "hello there" or "how are you" stay unmatched so the caller can pin an
+// input or supply stages.
 func ordinaryObjective(objective string) bool {
 	tokens := objectiveTokens(objective)
 	kept := make([]string, 0, len(tokens))
@@ -157,17 +157,119 @@ func ordinaryObjective(objective string) bool {
 }
 
 func objectiveTokens(objective string) []string {
-	fields := strings.Fields(strings.ToLower(objective))
+	text := strings.Map(func(r rune) rune {
+		switch r {
+		case '\u2018', '\u2019', '`':
+			return '\''
+		default:
+			return r
+		}
+	}, strings.ToLower(objective))
+	fields := strings.Fields(text)
 	out := make([]string, 0, len(fields))
 	for _, field := range fields {
 		tok := strings.TrimFunc(field, func(r rune) bool {
 			return unicode.IsPunct(r) || unicode.IsSpace(r)
 		})
-		if tok != "" {
-			out = append(out, tok)
+		if tok == "" {
+			continue
 		}
+		if expanded, ok := contractionTokens(tok); ok {
+			out = append(out, expanded...)
+			continue
+		}
+		tok = strings.ReplaceAll(tok, "'", "")
+		if tok == "" {
+			continue
+		}
+		if expanded, ok := contractionTokens(tok); ok {
+			out = append(out, expanded...)
+			continue
+		}
+		out = append(out, tok)
 	}
 	return out
+}
+
+func contractionTokens(tok string) ([]string, bool) {
+	switch tok {
+	case "what's", "whats":
+		return []string{"what", "is"}, true
+	case "how's", "hows":
+		return []string{"how", "is"}, true
+	case "it's":
+		return []string{"it", "is"}, true
+	case "that's":
+		return []string{"that", "is"}, true
+	case "there's":
+		return []string{"there", "is"}, true
+	case "here's":
+		return []string{"here", "is"}, true
+	case "who's":
+		return []string{"who", "is"}, true
+	case "i'm":
+		return []string{"i", "am"}, true
+	case "you're":
+		return []string{"you", "are"}, true
+	case "we're":
+		return []string{"we", "are"}, true
+	case "they're":
+		return []string{"they", "are"}, true
+	case "i've":
+		return []string{"i", "have"}, true
+	case "you've":
+		return []string{"you", "have"}, true
+	case "we've":
+		return []string{"we", "have"}, true
+	case "they've":
+		return []string{"they", "have"}, true
+	case "i'll":
+		return []string{"i", "will"}, true
+	case "you'll":
+		return []string{"you", "will"}, true
+	case "we'll":
+		return []string{"we", "will"}, true
+	case "they'll":
+		return []string{"they", "will"}, true
+	case "i'd":
+		return []string{"i", "would"}, true
+	case "you'd":
+		return []string{"you", "would"}, true
+	case "don't":
+		return []string{"do", "not"}, true
+	case "can't", "cannot":
+		return []string{"can", "not"}, true
+	case "won't":
+		return []string{"will", "not"}, true
+	case "isn't":
+		return []string{"is", "not"}, true
+	case "aren't":
+		return []string{"are", "not"}, true
+	case "wasn't":
+		return []string{"was", "not"}, true
+	case "weren't":
+		return []string{"were", "not"}, true
+	case "hasn't":
+		return []string{"has", "not"}, true
+	case "haven't":
+		return []string{"have", "not"}, true
+	case "hadn't":
+		return []string{"had", "not"}, true
+	case "doesn't":
+		return []string{"does", "not"}, true
+	case "didn't":
+		return []string{"did", "not"}, true
+	case "couldn't":
+		return []string{"could", "not"}, true
+	case "shouldn't":
+		return []string{"should", "not"}, true
+	case "wouldn't":
+		return []string{"would", "not"}, true
+	case "let's":
+		return []string{"let", "us"}, true
+	default:
+		return nil, false
+	}
 }
 
 func conversationalFiller(tok string) bool {
@@ -176,7 +278,19 @@ func conversationalFiller(tok string) bool {
 		"thanks", "thank", "thankyou", "thx", "cheers",
 		"you", "there", "assistant", "please",
 		"good", "morning", "afternoon", "evening",
-		"ok", "okay", "welcome":
+		"ok", "okay", "welcome",
+		"how", "what", "why", "who", "whom", "whose", "when", "where", "which",
+		"up", "going", "hear", "doing", "saying", "say", "said",
+		"just", "so", "much", "well", "um", "uh",
+		"ping", "testing",
+		"i", "we", "they", "he", "she", "it", "me", "us", "them", "him", "her",
+		"my", "your", "our", "their", "mine", "yours",
+		"this", "that", "these", "those", "here",
+		"am", "is", "are", "was", "were", "be", "been", "being",
+		"do", "does", "did", "done",
+		"have", "has", "had", "having",
+		"can", "could", "will", "would", "shall", "should", "may", "might", "must",
+		"not", "let":
 		return true
 	default:
 		return false

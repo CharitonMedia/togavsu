@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"strings"
@@ -50,6 +51,66 @@ func TestPGD07ObjectiveOnlyProposals(t *testing.T) {
 			t.Fatalf("greeting objective persisted a plan: %v", row)
 		}
 	}
+}
+
+func TestPGD07SmallTalkObjectivesRejected(t *testing.T) {
+	f := pasuAssistantSetup(t)
+	d := f.d
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
+
+	smallTalk := []string{
+		"Hello, how are you?",
+		"What's up?",
+		"How's it going?",
+		"hello there",
+		"hello",
+	}
+	for _, objective := range smallTalk {
+		api := d.admin.do("POST", "/api/v1/pasu/assistant/plans", map[string]any{"objective": objective})
+		if api.code != http.StatusBadRequest || api.json["message"] != "describe the work, pin an input file, or provide the stage list" {
+			t.Fatalf("API small-talk %q: %d %s", objective, api.code, api.body)
+		}
+
+		key, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		form := d.admin.do("POST", "/pasu/actions/propose", url.Values{
+			"view": {"bots"}, "csrf": {d.admin.csrf},
+			"idempotency_key": {string(key)},
+			"objective":       {objective},
+			"title":           {"Keep small-talk title"},
+		})
+		if form.code != http.StatusBadRequest {
+			t.Fatalf("form small-talk %q: %d %s", objective, form.code, form.body)
+		}
+		if !strings.Contains(form.body, html.EscapeString(objective)) || !strings.Contains(form.body, "Keep small-talk title") {
+			t.Fatalf("form small-talk %q lost the submitted input: %s", objective, form.body)
+		}
+		if !strings.Contains(form.body, "describe the work, pin an input file, or provide the stage list") {
+			t.Fatalf("form small-talk %q missing recoverable prompt: %s", objective, form.body)
+		}
+	}
+
+	listed := items(t, d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/assistant/plans", nil))
+	for _, row := range listed {
+		for _, objective := range smallTalk {
+			if row["objective"] == objective {
+				t.Fatalf("small-talk objective persisted a plan: %v", row)
+			}
+		}
+	}
+
+	list := d.admin.do("POST", "/api/v1/pasu/assistant/plans", map[string]any{"objective": d07ListObjective})
+	if list.code != http.StatusCreated {
+		t.Fatalf("list objective: %d %s", list.code, list.body)
+	}
+	assertDraftProposal(t, list.json, d07ListObjective)
+
+	draft := d.admin.must(http.StatusCreated, "POST", "/api/v1/pasu/assistant/plans", map[string]any{
+		"objective": d07DraftObjective,
+	}).json
+	assertDraftProposal(t, draft, d07DraftObjective)
 }
 
 func TestPGD07DraftAndDependentScheduling(t *testing.T) {
