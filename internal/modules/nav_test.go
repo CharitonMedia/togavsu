@@ -156,4 +156,17 @@ func TestNavEntriesEffectiveRoles(t *testing.T) {
 	if es := entries(m); !same(es[0].Roles, []domain.Role{domain.RoleAdmin, domain.RoleAccountant}) || es[0].Section != dashboard.SectionMoney {
 		t.Fatalf("sidebar link roles: %+v", es[0])
 	}
+	// Dashboard widgets targeting a home tab inherit its effective capability roles
+	// so the dashboard never offers a click-through widget whose target tab 403s.
+	wBase := modules.Widget{ID: "hours", Title: "Hours", Path: "/widget", Size: modules.Size{W: 4, H: 2}, Target: &modules.Target{Tab: "hours"}}
+	ws, err := (modules.Manifest{ID: "clock", Tabs: home, Permissions: scopes("matters:read", "time:read"), Widgets: []modules.Widget{wBase}}).DashboardWidgets()
+	if err != nil || len(ws) != 1 || !same(ws[0].Roles, []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff}) {
+		t.Fatalf("unrestricted widget on case-work tab: %+v %v", ws, err)
+	}
+	wBroad := wBase
+	wBroad.Roles = []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff, domain.RoleAccountant}
+	ws, err = (modules.Manifest{ID: "clock", Tabs: home, Permissions: scopes("matters:read"), Widgets: []modules.Widget{wBroad}}).DashboardWidgets()
+	if err != nil || len(ws) != 1 || !same(ws[0].Roles, []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff}) {
+		t.Fatalf("broad widget on case-work tab: %+v %v", ws, err)
+	}
 }

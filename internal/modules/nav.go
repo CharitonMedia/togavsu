@@ -272,6 +272,39 @@ func homeTabRoles(m Manifest, tabID string) []domain.Role {
 	return out
 }
 
+// widgetEffectiveRoles is the staff roles allowed to see and open w: when w clicks
+// through to a home tab of m, its roles are bounded by that tab's effective roles
+// (homeTabRoles), so a dashboard widget never offers a link that tabPage refuses.
+func widgetEffectiveRoles(m Manifest, w Widget) []domain.Role {
+	if w.Target == nil || w.Target.Tab == "" {
+		return w.Roles
+	}
+	tab, ok := m.Tab(w.Target.Tab)
+	if !ok || tab.Placement != "home" {
+		return w.Roles
+	}
+	tabRoles := homeTabRoles(m, tab.ID)
+	if tabRoles == nil {
+		return w.Roles
+	}
+	if len(w.Roles) == 0 {
+		return tabRoles
+	}
+	out := make([]domain.Role, 0, len(w.Roles))
+	for _, r := range w.Roles {
+		for _, tr := range tabRoles {
+			if r == tr {
+				out = append(out, r)
+				break
+			}
+		}
+	}
+	if len(out) == 0 {
+		return tabRoles
+	}
+	return out
+}
+
 // badgeCacheKey is one viewer and sidebar entry for the 30-second badge cache (CORE-08).
 type badgeCacheKey struct {
 	module, entry, user string

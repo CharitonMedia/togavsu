@@ -1192,9 +1192,10 @@ func (h *Handler) widgetPage(w http.ResponseWriter, r *http.Request, c Caller) {
 		writeScreenRefusal(w, r, c.Principal, screenNotFound, id, domain.NotFound("widget"))
 		return
 	}
-	// The dashboard hides a role-gated widget from a role it doesn't name; the frame
-	// page refuses the same role instead of opening for whoever knows the address.
-	if !staffLinkAllowed(c.Principal, wd.Roles) {
+	// The dashboard hides a role-gated widget from a role it doesn't name (or whose
+	// target home tab is closed to that role); the frame page refuses the same role
+	// instead of opening for whoever knows the address.
+	if !staffLinkAllowed(c.Principal, widgetEffectiveRoles(in.Manifest, wd)) {
 		writeScreenRefusal(w, r, c.Principal, screenPermission, id, domain.Forbidden("this role cannot open this widget"))
 		return
 	}
@@ -1284,7 +1285,7 @@ func (h *Handler) staffFrameContextToken(w http.ResponseWriter, r *http.Request,
 		}
 		// F01: the frame bridge refreshes only the widgets the viewer may open; the
 		// widget page refuses the same roles.
-		if !staffLinkAllowed(c.Principal, wd.Roles) {
+		if !staffLinkAllowed(c.Principal, widgetEffectiveRoles(in.Manifest, wd)) {
 			writeErr(w, domain.Forbidden("this role cannot open this widget"))
 			return
 		}
