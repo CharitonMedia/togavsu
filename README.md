@@ -46,7 +46,7 @@ An admin restores a backup and adds backup destinations on the admin page, under
 
 Each backup carries the field encryption key, sealed with that passphrase. The key locks saved secrets such as the mail server password, AI provider keys, and module secrets, so a backup restored onto new hardware opens them. Anyone holding a backup and its passphrase can read them too.
 
-## A firm's install needs Docker on Windows or Linux and ports 80 and 443
+## A firm's install needs Docker on Windows or Linux and free HTTP and HTTPS host ports
 
 A Mac with Docker Desktop is fine for a trial run.
 
