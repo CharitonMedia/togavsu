@@ -134,9 +134,16 @@ type view struct {
 }
 
 func reportCSV(name string, account domain.ID) string {
+	return reportCSVCutoff(name, account, "")
+}
+
+func reportCSVCutoff(name string, account domain.ID, cutoff string) string {
 	query := url.Values{"format": {"csv"}}
 	if !account.IsZero() {
 		query.Set("trust_account_id", string(account))
+	}
+	if cutoff != "" {
+		query.Set("to_date", cutoff)
 	}
 	return "/api/v1/reports/" + name + "?" + query.Encode()
 }
@@ -604,9 +611,14 @@ func (h *Handler) balancesPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.ReportAccount = qID(r, "trust_account_id")
-	v.ReportCSV = reportCSV("trust-balances", v.ReportAccount)
+	cutoff, err := cutoffFromQuery(r.URL.Query())
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	v.ReportCSV = reportCSVCutoff("trust-balances", v.ReportAccount, cutoff)
 	v.Accounts, _ = h.Svc.accounts(r.Context())
-	rep, err := h.Svc.BalancesReport(r.Context(), p, v.ReportAccount, "")
+	rep, err := h.Svc.BalancesReport(r.Context(), p, v.ReportAccount, cutoff)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -623,6 +635,9 @@ func (h *Handler) balancesPage(w http.ResponseWriter, r *http.Request) {
 			more := url.Values{"from": {strconv.Itoa(from + n)}}
 			if a := qID(r, "trust_account_id"); !a.IsZero() {
 				more.Set("trust_account_id", string(a))
+			}
+			if cutoff != "" {
+				more.Set("to_date", cutoff)
 			}
 			v.Balances, v.MoreBalances = v.Balances[:n], "/trust/balances?"+more.Encode()
 		}

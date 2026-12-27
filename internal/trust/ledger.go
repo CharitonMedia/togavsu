@@ -286,8 +286,10 @@ func (s *Service) VerifyBalances(ctx context.Context) error {
 
 // refreshMaturedCacheRows rewrites only those cache rows whose own firm day is
 // before today and whose cached balance still matches that prior day's spendable
-// ledger sum. A same-day row, or a stale row that was already wrong on its own
-// day, stays untouched so VerifyBalances can report the discrepancy.
+// ledger sum. A same-day row stays untouched. A stale row that was already wrong
+// on its own day is a verification mismatch even when today's newly matured
+// ledger happens to equal the tampered number, and that corrupt row is left
+// unchanged.
 func (s *Service) refreshMaturedCacheRows(ctx context.Context) error {
 	today := s.spendableToday(ctx)
 	loc := s.zone(ctx)
@@ -319,7 +321,9 @@ func (s *Service) refreshMaturedCacheRows(ctx context.Context) error {
 	if len(stale) == 0 {
 		return nil
 	}
+	var pushed []domain.TrustBalance
 	_, err = s.tx(ctx, func(ctx context.Context) error {
+		pushed = nil
 		if err := s.lock(ctx); err != nil {
 			return err
 		}
@@ -340,7 +344,7 @@ func (s *Service) refreshMaturedCacheRows(ctx context.Context) error {
 				return err
 			}
 			if int64(cur.BalanceCents) != prior {
-				continue
+				return fmt.Errorf("trust: cached balance for account %s client %s matter %s does not match the ledger (%d)", o.a, o.c, o.m, prior)
 			}
 			nowSum, err := s.ownerSpendableAsOf(ctx, o.a, o.c, o.m, today)
 			if err != nil {
@@ -349,13 +353,18 @@ func (s *Service) refreshMaturedCacheRows(ctx context.Context) error {
 			if int64(cur.BalanceCents) == nowSum {
 				continue
 			}
-			if _, err := s.cache(ctx, domain.SystemPrincipal(), o.a, o.c, o.m, nowSum); err != nil {
+			row, err := s.cache(ctx, domain.SystemPrincipal(), o.a, o.c, o.m, nowSum)
+			if err != nil {
 				return err
 			}
+			pushed = append(pushed, row)
 		}
 		return nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	return s.syncBalances(ctx, pushed)
 }
 
 func (s *Service) ownerSpendableAsOf(ctx context.Context, account, client, matter domain.ID, asOf string) (int64, error) {

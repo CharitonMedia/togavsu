@@ -358,12 +358,32 @@ func (h *Handler) reverseEntry(w http.ResponseWriter, r *http.Request, p domain.
 	writeResult(w, http.StatusCreated, res, err)
 }
 
-func reportCutoff(r *http.Request) string {
-	q := r.URL.Query()
-	if v := q.Get("to_date"); v != "" {
-		return v
+func reportCutoff(r *http.Request) (string, error) {
+	return cutoffFromQuery(r.URL.Query())
+}
+
+func cutoffFromQuery(q map[string][]string) (string, error) {
+	toDate := ""
+	asOf := ""
+	if vs := q["to_date"]; len(vs) > 0 {
+		toDate = vs[0]
 	}
-	return q.Get("as_of")
+	if vs := q["as_of"]; len(vs) > 0 {
+		asOf = vs[0]
+	}
+	if toDate != "" && !validDate(toDate) {
+		return "", domain.Invalid("to_date", "use YYYY-MM-DD")
+	}
+	if asOf != "" && !validDate(asOf) {
+		return "", domain.Invalid("as_of", "use YYYY-MM-DD")
+	}
+	if toDate != "" && asOf != "" && toDate != asOf {
+		return "", domain.Invalid("to_date", "to_date and as_of must name the same day")
+	}
+	if toDate != "" {
+		return toDate, nil
+	}
+	return asOf, nil
 }
 
 func (h *Handler) balances(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -372,9 +392,12 @@ func (h *Handler) balances(w http.ResponseWriter, r *http.Request, p domain.Prin
 		writeErr(w, err)
 		return
 	}
-	if f.ToDate == "" {
-		f.ToDate = r.URL.Query().Get("as_of")
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
+	f.ToDate = cutoff
 	rows, err := h.Svc.Balances(r.Context(), p, f)
 	if err != nil {
 		writeErr(w, err)
@@ -572,18 +595,33 @@ func writeReport(w http.ResponseWriter, r *http.Request, rep Report, err error) 
 }
 
 func (h *Handler) reportBalances(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	rep, err := h.Svc.BalancesReport(r.Context(), p, qID(r, "trust_account_id"), reportCutoff(r))
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		writeReport(w, r, Report{}, err)
+		return
+	}
+	rep, err := h.Svc.BalancesReport(r.Context(), p, qID(r, "trust_account_id"), cutoff)
 	writeReport(w, r, rep, err)
 }
 
 func (h *Handler) reportClient(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	rep, err := h.Svc.ClientLedger(r.Context(), p, qID(r, "client_id"), qID(r, "matter_id"), reportCutoff(r))
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		writeReport(w, r, Report{}, err)
+		return
+	}
+	rep, err := h.Svc.ClientLedger(r.Context(), p, qID(r, "client_id"), qID(r, "matter_id"), cutoff)
 	writeReport(w, r, rep, err)
 }
 
 func (h *Handler) reportAccount(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	q := r.URL.Query()
-	rep, err := h.Svc.AccountLedger(r.Context(), p, qID(r, "trust_account_id"), q.Get("from_date"), q.Get("to_date"))
+	cutoff, err := reportCutoff(r)
+	if err != nil {
+		writeReport(w, r, Report{}, err)
+		return
+	}
+	rep, err := h.Svc.AccountLedger(r.Context(), p, qID(r, "trust_account_id"), q.Get("from_date"), cutoff)
 	writeReport(w, r, rep, err)
 }
 

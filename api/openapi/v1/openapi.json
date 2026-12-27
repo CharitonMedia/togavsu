@@ -34349,7 +34349,7 @@
       "get": {
         "operationId": "reportTrustBalances",
         "summary": "Trust balances report",
-        "description": "Report rows. format=csv returns text/csv with every matching row. Trust balances by client. to_date is the inclusive book-date cutoff; omitted, the report uses the firm's today.",
+        "description": "Report rows. format=csv returns text/csv with every matching row. Trust balances by client. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
         "tags": [
           "Reports"
         ],
@@ -34373,6 +34373,17 @@
               "description": "Calendar date, YYYY-MM-DD."
             },
             "description": "Inclusive end date."
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Report as-of date."
           },
           {
             "name": "format",
@@ -34532,7 +34543,7 @@
       "get": {
         "operationId": "reportTrustClientLedger",
         "summary": "Trust client ledger report",
-        "description": "Report rows. format=csv returns text/csv with every matching row. One client's ledger. to_date is the inclusive book-date cutoff; omitted, the report uses the firm's today.",
+        "description": "Report rows. format=csv returns text/csv with every matching row. One client's ledger. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
         "tags": [
           "Reports"
         ],
@@ -34565,6 +34576,17 @@
               "description": "Calendar date, YYYY-MM-DD."
             },
             "description": "Inclusive end date."
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Report as-of date."
           },
           {
             "name": "format",
@@ -34724,7 +34746,7 @@
       "get": {
         "operationId": "reportTrustAccountLedger",
         "summary": "Trust account ledger report",
-        "description": "Report rows. format=csv returns text/csv with every matching row. One trust account's ledger.",
+        "description": "Report rows. format=csv returns text/csv with every matching row. One trust account's ledger. to_date or as_of is the inclusive book-date cutoff; omitted, the report uses the firm's today. to_date and as_of must agree when both are supplied.",
         "tags": [
           "Reports"
         ],
@@ -34759,6 +34781,17 @@
               "description": "Calendar date, YYYY-MM-DD."
             },
             "description": "Inclusive end date."
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Report as-of date."
           },
           {
             "name": "format",
@@ -36920,7 +36953,7 @@
       "get": {
         "operationId": "getTrustBalances",
         "summary": "Trust balances",
-        "description": "One row per balance. A matter row names client_id, matter_id, and trust_account_id, a client row names client_id, and an account row names trust_account_id. The three-amount snapshot on a posted entry is TrustBalances, a different shape. to_date, when supplied, is the inclusive book-date cutoff; omitted, balances are current spendable funds as of the firm's today.",
+        "description": "One row per balance. A matter row names client_id, matter_id, and trust_account_id, a client row names client_id, and an account row names trust_account_id. The three-amount snapshot on a posted entry is TrustBalances, a different shape. to_date or as_of, when supplied, is the inclusive book-date cutoff; omitted, balances are current spendable funds as of the firm's today. to_date and as_of must agree when both are supplied.",
         "tags": [
           "Trust"
         ],
@@ -36983,6 +37016,17 @@
               "description": "Calendar date, YYYY-MM-DD."
             },
             "description": "Inclusive end date."
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Calendar date, YYYY-MM-DD."
+            },
+            "description": "Report as-of date."
           }
         ],
         "responses": {

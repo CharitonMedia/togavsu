@@ -201,7 +201,8 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionTrustWithdraw, orig.MatterID); err != nil {
 		return PostResult{}, err
 	}
-	if effective != "" && orig.EffectiveOn != "" && effective < orig.EffectiveOn {
+	origOn := entryBookOn(orig, s.zone(ctx))
+	if effective != "" && effective < origOn {
 		return PostResult{}, domain.Invalid("effective_on", "reversal effective_on cannot be before the original entry's effective_on")
 	}
 	matter, err := s.practice.Matter(ctx, orig.MatterID)

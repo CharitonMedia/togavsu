@@ -100,7 +100,7 @@ func (s *Service) AccountLedger(ctx context.Context, who domain.Principal, accou
 	var opening int64
 	var in []Entry
 	for _, e := range entries {
-		if from != "" && micro(e.CreatedAt) < dayStart(from, loc) {
+		if from != "" && entryBookOn(e, loc) < from {
 			opening += int64(e.Signed)
 			continue
 		}

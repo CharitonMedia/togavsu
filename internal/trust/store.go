@@ -319,6 +319,9 @@ func (s *Service) requireAvailable(ctx context.Context, e Entry) error {
 	if err := refuseMatterPost(matter, signed); err != nil {
 		return err
 	}
+	if err := s.requireBookBalanceThroughToday(ctx, e); err != nil {
+		return err
+	}
 	client, err := s.sumBig(ctx, `client_id = $1`, string(e.ClientID))
 	if err != nil {
 		return err
@@ -331,6 +334,64 @@ func (s *Service) requireAvailable(ctx context.Context, e Entry) error {
 		return err
 	}
 	return refuseAggregateOverflow("account", account, signed)
+}
+
+// requireBookBalanceThroughToday refuses a backdated debit, or a credit reversal,
+// that would take the owner's book-date running balance below zero on the entry's
+// book date or any later book date through today. Current spendable funds are
+// still checked separately so a leftover future debit cannot hide behind today's
+// book total.
+func (s *Service) requireBookBalanceThroughToday(ctx context.Context, e Entry) error {
+	if !isDebit(e.Signed) {
+		return nil
+	}
+	today := s.spendableToday(ctx)
+	from := e.EffectiveOn
+	if from == "" {
+		from = today
+	}
+	needWalk := from < today
+	if e.ReversesEntryID != nil {
+		orig, err := s.entry(ctx, *e.ReversesEntryID)
+		if err != nil {
+			return err
+		}
+		if positive(int64(orig.Signed)) {
+			needWalk = true
+		}
+	}
+	if !needWalk {
+		return nil
+	}
+	if from > today {
+		return nil
+	}
+	loc := s.zone(ctx)
+	rows, err := s.entries(ctx, EntryFilter{TrustAccountID: e.TrustAccountID, ClientID: e.ClientID, MatterID: e.MatterID})
+	if err != nil {
+		return err
+	}
+	for d := from; d <= today; d = nextDate(d) {
+		sum := new(big.Int)
+		for _, row := range rows {
+			if entryBookOn(row, loc) <= d {
+				sum.Add(sum, big.NewInt(int64(row.Signed)))
+			}
+		}
+		if err := refuseMatterPost(sum, int64(e.Signed)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func nextDate(d string) string {
+	t, err := time.Parse(time.DateOnly, d)
+	if err != nil {
+		return d
+	}
+	y, m, day := t.Date()
+	return time.Date(y, m, day+1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
 }
 
 // refuseUnsupportedSchedule refuses a check or slip date after today in the firm's
@@ -346,6 +407,9 @@ func (s *Service) refuseUnsupportedSchedule(ctx context.Context, e Entry) error 
 		origOn := orig.EffectiveOn
 		if origOn == "" {
 			origOn = dateIn(orig.CreatedAt, s.zone(ctx))
+		}
+		if e.EffectiveOn != "" && e.EffectiveOn < origOn {
+			return domain.Invalid("effective_on", "reversal effective_on cannot be before the original entry's effective_on")
 		}
 		if origOn > today {
 			// A leftover future original may be reversed on its own date or earlier,
