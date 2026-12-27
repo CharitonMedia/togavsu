@@ -126,6 +126,12 @@ def payment_reversal_decision(operation: dict, call: dict) -> dict:
         compensation = _reversal_compensation(call, account_id)
         if compensation is None:
             return _denied("validation_failed")
+        posted = compensation["entry"]
+        signed = posted.get("amount_cents")
+        opening = call.get("opening") if isinstance(call.get("opening"), dict) else {"matter_cents": 0, "client_cents": 0, "account_cents": 0}
+        available = opening.get("matter_cents", 0)
+        if isinstance(signed, int) and not isinstance(signed, bool) and signed < 0 and available < -signed and not compensation.get("idempotent"):
+            return {**_denied("conflict"), "events": [], "trust_entry": None, "trust_post": None}
     entry = branch.get("trust_entry") or {}
     idempotent = bool((compensation or {}).get("idempotent"))
     events: list[dict] = []
@@ -2520,7 +2526,7 @@ def _ledger_delta(item: dict) -> int | None:
 def trust_ledger_events(operation: dict, items: list[dict], *, committed: bool, replay: bool = False, denied: bool = False) -> list[dict]:
     """Post every committed ledger row. Raise trust.flag_raised only when that row's resulting balance is below zero."""
     rule = (operation.get("x-togavsu-access") or {}).get("trust_flag") or {}
-    if rule.get("selection") != "resulting_balance" or rule.get("blocks") or rule.get("below_zero") == "blocks":
+    if rule.get("selection") != "resulting_balance":
         return []
     if not committed or replay or denied:
         return []
@@ -4234,6 +4240,8 @@ def trust_debit_decision(call: dict) -> dict:
     amount = call.get("amount_cents")
     debit = abs(amount) if isinstance(amount, int) and not isinstance(amount, bool) else 0
     opening = _trust_openings(row)
+    if opening["matter_cents"] < debit:
+        return {"result": "conflict", **denied, "below_zero": False}
     events = trust_ledger_events(
         {
             "operationId": "trustDebit",

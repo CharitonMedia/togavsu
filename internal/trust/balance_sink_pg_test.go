@@ -56,6 +56,7 @@ func TestPGBalanceSinkOutOfOrderKeepsNewest(t *testing.T) {
 // in, the last sink value equals the ledger balance.
 func TestPGBalanceSinkConcurrentPostsEndAtLedger(t *testing.T) {
 	e := newEnv(t)
+	e.post(e.staff, e.in(TypeDeposit, 100000))
 	var wg sync.WaitGroup
 	errs := make(chan error, 12)
 	for i := 0; i < 12; i++ {
@@ -82,7 +83,7 @@ func TestPGBalanceSinkConcurrentPostsEndAtLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	last, n := e.lastSunk()
-	if n != 12 || int64(last) != want {
+	if n != 13 || int64(last) != want {
 		t.Fatalf("last sink %s after %d calls, ledger %d", last, n, want)
 	}
 }
@@ -105,11 +106,11 @@ func TestPGFlagEmailGivesEveryRecipientTheDetails(t *testing.T) {
 	if _, err := e.reg.Set(e.ctx, "trust.flag_email_extra", "bookkeeper@example.test", e.admin); err != nil {
 		t.Fatal(err)
 	}
-	r := e.post(e.attorney, e.in(TypeWithdrawal, 2500))
-	if len(r.Flags) != 3 {
-		t.Fatalf("flags %+v", r.Flags)
+	flags := e.restoreBelowZero(e.matter.ID, -2500)
+	if len(flags) != 3 {
+		t.Fatalf("flags %+v", flags)
 	}
-	mail, err := e.svc.Outbox(e.ctx, r.Flags[0].ID)
+	mail, err := e.svc.Outbox(e.ctx, flags[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}

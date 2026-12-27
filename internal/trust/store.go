@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -266,6 +267,27 @@ func (s *Service) lookupInvoice(ctx context.Context, id domain.ID) (matterID dom
 		}
 	}
 	return "", "", err
+}
+
+// requireAvailable refuses a debit that would take this client's balance on this matter
+// in this account below zero. The check reads the ledger inside the locked posting
+// transaction, so two concurrent payouts cannot both spend the same funds, and one
+// matter or client cannot draw on another.
+func (s *Service) requireAvailable(ctx context.Context, e Entry) error {
+	if !isDebit(e.Signed) {
+		return nil
+	}
+	available, err := s.sum(ctx, `trust_account_id = $1 AND client_id = $2 AND matter_id = $3`,
+		string(e.TrustAccountID), string(e.ClientID), string(e.MatterID))
+	if err != nil {
+		return err
+	}
+	need := -int64(e.Signed)
+	if available < need {
+		return domain.Conflict(fmt.Sprintf("This matter has %s available in trust. Posting %s would draw more than that.",
+			domain.Cents(available), domain.Cents(need)))
+	}
+	return nil
 }
 
 // sum runs one SUM over the ledger. The ledger is the source of truth for every balance.

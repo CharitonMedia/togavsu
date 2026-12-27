@@ -81,8 +81,8 @@ func (s *Service) collected(ctx context.Context, matter domain.ID) (int64, error
 // ApplyFlatFee moves the confirmed flat fee from trust to operating: one
 // transfer_to_operating entry, recorded as the matter's flat-fee application, after which
 // the worklist shows Collected. The amount is required; the UI prefills the fee. An admin,
-// attorney or staff member may post it, as with any trust withdrawal. A balance below zero
-// still posts and flags.
+// attorney or staff member may post it, as with any trust withdrawal. An amount above
+// the matter's available trust funds is refused.
 // The payment row on the invoice is billing's: billing calls this inside its own
 // audit.WithTx transaction, writes the payment, and then calls Committed.
 func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in ApplyFlatFeeInput, key string) (PostResult, error) {
