@@ -1,6 +1,7 @@
 package billing
 
 import (
+	"context"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -211,6 +212,7 @@ type paymentJSON struct {
 	Status                 string     `json:"status"`
 	InvoiceID              *domain.ID `json:"invoice_id"`
 	TrustAccountID         *domain.ID `json:"trust_account_id"`
+	TrustAccountLabel      string     `json:"trust_account_label,omitempty"`
 	TrustEntryID           *domain.ID `json:"trust_entry_id"`
 	Source                 string     `json:"source"`
 	ReceivedOn             *string    `json:"received_on"`
@@ -251,9 +253,51 @@ func paymentView(p Payment) paymentJSON {
 		}
 	}
 	return paymentJSON{p.FeeType, p.IsProBono, metaOf(p.Meta), p.ContactID, idOrNil(p.MatterID), int64(p.AmountCents), p.Destination, p.Method, p.ReferenceNumber,
-		p.Status, idOrNil(p.InvoiceID), idOrNil(acct), idOrNil(p.TrustEntryID), p.Source, received, p.ReceivedOnUnknown,
+		p.Status, idOrNil(p.InvoiceID), idOrNil(acct), "", idOrNil(p.TrustEntryID), p.Source, received, p.ReceivedOnUnknown,
 		int64(p.RefundedCents), state, idOrNil(p.ReplenishmentRequestID), p.Imported,
 		idOrNil(p.PlanID), p.PlanApplications, int64(p.UnappliedCents), reversedAt, reason, idOrNil(p.ReversalEntry)}
+}
+
+func (s *Service) labeledPaymentView(ctx context.Context, p Payment) paymentJSON {
+	v := paymentView(p)
+	if v.TrustAccountID != nil {
+		v.TrustAccountLabel = s.TrustAccountLabel(ctx, *v.TrustAccountID)
+	}
+	return v
+}
+
+type applyTrustJSON struct {
+	paymentJSON
+	Payments     []paymentJSON `json:"payments"`
+	AppliedCents int64         `json:"applied_cents"`
+}
+
+func (s *Service) applyTrustView(ctx context.Context, res ApplyTrustResult) applyTrustJSON {
+	out := applyTrustJSON{paymentJSON: s.labeledPaymentView(ctx, res.Payment), AppliedCents: int64(res.AppliedCents)}
+	for _, pay := range res.Payments {
+		out.Payments = append(out.Payments, s.labeledPaymentView(ctx, pay))
+	}
+	if out.Payments == nil {
+		out.Payments = []paymentJSON{}
+	}
+	return out
+}
+
+type applyTrustOptionJSON struct {
+	TrustAccountID domain.ID `json:"trust_account_id"`
+	Label          string    `json:"label"`
+	MatterID       domain.ID `json:"matter_id"`
+	MatterLabel    string    `json:"matter_label"`
+	AvailableCents int64     `json:"available_cents"`
+	ClientID       domain.ID `json:"client_id"`
+	ClientName     string    `json:"client_name"`
+}
+
+type invoiceApplyTrustJSON struct {
+	InvoiceID      domain.ID              `json:"invoice_id"`
+	NeedChoice     bool                   `json:"need_choice"`
+	SuggestedCents int64                  `json:"suggested_cents"`
+	Options        []applyTrustOptionJSON `json:"options"`
 }
 
 type feeItemJSON struct {

@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -492,8 +493,15 @@ func (s *Service) CollectionsFor(ctx context.Context, p domain.Principal, inv In
 	if err != nil {
 		return Collections{}, err
 	}
+	active, listed, err := s.activeTrustAccounts(ctx)
+	if err != nil {
+		return Collections{}, err
+	}
 	for _, b := range bals {
 		if positive(int64(b.BalanceCents)) && s.isClient(inv.MatterID, b.ClientID) {
+			if listed && !active[b.AccountID] {
+				continue
+			}
 			label := labels[b.AccountID]
 			if label == "" {
 				label = string(b.AccountID)
@@ -525,32 +533,81 @@ func matterLabel(inv Invoice) string {
 }
 
 func trustAccountLabel(a TrustAccount) string {
+	var parts []string
+	if a.Bank != "" {
+		parts = append(parts, a.Bank)
+	}
 	switch {
 	case a.Name != "" && a.LastFour != "":
-		return a.Name + " ****" + a.LastFour
+		parts = append(parts, a.Name+" ****"+a.LastFour)
 	case a.Name != "":
-		return a.Name
+		parts = append(parts, a.Name)
 	case a.LastFour != "":
-		return "****" + a.LastFour
-	default:
+		parts = append(parts, "****"+a.LastFour)
+	}
+	if len(parts) == 0 {
 		return string(a.ID)
 	}
+	return strings.Join(parts, " · ")
 }
 
-// trustAccountLabels names each active trust account. The read runs as the system, as
-// Balances does, so a staff member who may see billing gets the same labels as an attorney.
-func (s *Service) trustAccountLabels(ctx context.Context) (map[domain.ID]string, error) {
-	out := map[domain.ID]string{}
+func shortAccountID(id domain.ID) string {
+	s := string(id)
+	suffix := "12345678"
+	if len(s) > len(suffix) {
+		return s[len(s)-len(suffix):]
+	}
+	return s
+}
+
+// trustAccountRows lists every named account the seam can read, including deactivated ones.
+func (s *Service) trustAccountRows(ctx context.Context) ([]TrustAccount, error) {
+	if all, ok := s.d.Trust.(AllTrustAccounts); ok {
+		return all.AllAccounts(ctx, domain.SystemPrincipal())
+	}
+	if ta, ok := s.d.Trust.(TrustAccounts); ok {
+		return ta.Accounts(ctx, domain.SystemPrincipal())
+	}
+	return nil, nil
+}
+
+// activeTrustAccounts is the set of accounts that may fund an invoice. listed is false
+// when the trust seam cannot name accounts, in which case eligibility stays on balances.
+func (s *Service) activeTrustAccounts(ctx context.Context) (map[domain.ID]bool, bool, error) {
 	ta, ok := s.d.Trust.(TrustAccounts)
 	if !ok {
-		return out, nil
+		return nil, false, nil
 	}
 	rows, err := ta.Accounts(ctx, domain.SystemPrincipal())
 	if err != nil {
+		return nil, true, err
+	}
+	out := map[domain.ID]bool{}
+	for _, a := range rows {
+		out[a.ID] = true
+	}
+	return out, true, nil
+}
+
+// trustAccountLabels names each trust account, including deactivated ones. The read runs as
+// the system, as Balances does, so a staff member who may see billing gets the same labels
+// as an attorney. Two accounts that would otherwise share a label get a short id suffix.
+func (s *Service) trustAccountLabels(ctx context.Context) (map[domain.ID]string, error) {
+	out := map[domain.ID]string{}
+	rows, err := s.trustAccountRows(ctx)
+	if err != nil {
 		return nil, err
 	}
+	counts := map[string]int{}
 	for _, a := range rows {
-		out[a.ID] = trustAccountLabel(a)
+		label := trustAccountLabel(a)
+		out[a.ID] = label
+		counts[label]++
+	}
+	for _, a := range rows {
+		if !onlyOne(counts[out[a.ID]]) {
+			out[a.ID] = out[a.ID] + " · " + shortAccountID(a.ID)
+		}
 	}
 	return out, nil
 }

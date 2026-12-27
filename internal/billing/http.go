@@ -148,6 +148,7 @@ func (h *Handler) Routes() http.Handler {
 	api("POST /api/v1/invoices/{invoice_id}/send", h.send)
 	api("GET /api/v1/invoices/{invoice_id}/pdf", h.pdf)
 	api("POST /api/v1/invoices/{invoice_id}/void", h.void)
+	api("GET /api/v1/invoices/{invoice_id}/apply-trust", h.getApplyTrust)
 	api("POST /api/v1/invoices/{invoice_id}/apply-trust", h.applyTrust)
 	api("POST /api/v1/invoices/{invoice_id}/write-off", h.writeOff)
 	api("POST /api/v1/invoices/{invoice_id}/replenishment-requests", h.replenish)
@@ -313,6 +314,29 @@ func (t *txn) bindKey(id string, rec idemRecord) error {
 		}
 	}
 	return t.s.d.Store.Put(t.ctx, kindIdem, id, rec)
+}
+
+// beginApplyTrustClaim binds the request's Idempotency-Key at the start of the apply-trust
+// transaction, so a concurrent first request with the same key writes nothing.
+func (t *txn) beginApplyTrustClaim() error {
+	claim, _ := t.ctx.Value(idemClaimKey{}).(*idemClaim)
+	if claim == nil {
+		return nil
+	}
+	return t.bindKey(claim.ID, idemRecord{Fingerprint: claim.Fingerprint, Status: http.StatusOK, Body: json.RawMessage("null")})
+}
+
+// finishApplyTrustClaim stores the apply-trust result on the key this transaction already bound.
+func (t *txn) finishApplyTrustClaim(body any) error {
+	claim, _ := t.ctx.Value(idemClaimKey{}).(*idemClaim)
+	if claim == nil {
+		return nil
+	}
+	enc, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return t.s.d.Store.Put(t.ctx, kindIdem, claim.ID, idemRecord{Fingerprint: claim.Fingerprint, Status: http.StatusOK, Body: enc})
 }
 
 // write decodes the body into dst and runs fn once per Idempotency-Key: a replay with the same
@@ -1160,15 +1184,36 @@ func (b trustBody) amount() (domain.Cents, error) {
 	return *b.AmountCents, nil
 }
 
+func (h *Handler) getApplyTrust(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	inv, err := h.Svc.Invoice(r.Context(), p, domain.ID(r.PathValue("invoice_id")))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	col, err := h.Svc.CollectionsFor(r.Context(), p, inv)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	out := invoiceApplyTrustJSON{InvoiceID: inv.ID, NeedChoice: col.NeedChoice(), SuggestedCents: int64(col.Suggested), Options: []applyTrustOptionJSON{}}
+	for _, src := range col.Funded {
+		out.Options = append(out.Options, applyTrustOptionJSON{
+			TrustAccountID: src.AccountID, Label: src.AccountLabel, MatterID: inv.MatterID, MatterLabel: src.MatterLabel,
+			AvailableCents: int64(src.BalanceCents), ClientID: src.ClientID, ClientName: src.ClientName,
+		})
+	}
+	respond(w, http.StatusOK, out, nil)
+}
+
 func (h *Handler) applyTrust(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body invoiceTrustBody
-	h.write(w, r, p, &body, func() (int, any, error) {
+	h.writeClaimed(w, r, p, &body, func(ctx context.Context) (int, any, error) {
 		amount, err := body.amount()
 		if err != nil {
 			return 0, nil, err
 		}
-		pay, _, err := h.Svc.ApplyTrustOn(r.Context(), p, domain.ID(r.PathValue("invoice_id")), body.ClientID, body.TrustAccountID, amount, body.EffectiveOn, body.PaidAt)
-		return http.StatusOK, paymentView(pay), err
+		res, err := h.Svc.ApplyTrustResultOn(ctx, p, domain.ID(r.PathValue("invoice_id")), body.ClientID, body.TrustAccountID, amount, body.EffectiveOn, body.PaidAt)
+		return http.StatusOK, h.Svc.applyTrustView(ctx, res), err
 	})
 }
 
@@ -1277,7 +1322,7 @@ func (b paymentBody) input() (PaymentInput, error) {
 func (h *Handler) listPayments(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.Payments(r.Context(), p, PaymentFilter{MatterID: domain.ID(q(r, "matter_id")), InvoiceID: domain.ID(q(r, "invoice_id")),
 		FromDate: q(r, "from_date"), ToDate: q(r, "to_date"), Status: q(r, "status")})
-	h.list(w, r, "payments", anys(rows, paymentView), err)
+	h.list(w, r, "payments", anys(rows, func(row Payment) any { return h.Svc.labeledPaymentView(r.Context(), row) }), err)
 }
 
 // moduleServiceCall is a module's own token with no viewer (CORE-01). Processor and
@@ -1305,7 +1350,7 @@ func (h *Handler) createPayment(w http.ResponseWriter, r *http.Request, p domain
 		} else {
 			row, err = h.Svc.CreatePayment(r.Context(), p, in)
 		}
-		return http.StatusCreated, paymentView(row), err
+		return http.StatusCreated, h.Svc.labeledPaymentView(r.Context(), row), err
 	})
 }
 
@@ -1323,13 +1368,13 @@ func (h *Handler) bulkPayments(w http.ResponseWriter, r *http.Request, p domain.
 			items = append(items, in)
 		}
 		rows, err := h.Svc.BulkPayments(r.Context(), p, items)
-		return http.StatusCreated, map[string]any{"data": anys(rows, paymentView)}, err
+		return http.StatusCreated, map[string]any{"data": anys(rows, func(row Payment) any { return h.Svc.labeledPaymentView(r.Context(), row) })}, err
 	})
 }
 
 func (h *Handler) getPayment(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.Payment(r.Context(), p, domain.ID(r.PathValue("payment_id")))
-	respond(w, http.StatusOK, paymentView(row), err)
+	respond(w, http.StatusOK, h.Svc.labeledPaymentView(r.Context(), row), err)
 }
 
 func (h *Handler) paymentStatus(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -1356,13 +1401,13 @@ func (h *Handler) paymentStatus(w http.ResponseWriter, r *http.Request, p domain
 				return 0, nil, err
 			}
 			row, err := h.Svc.UpdateProcessorPaymentStatus(r.Context(), p, grant, id, body.Status)
-			return http.StatusOK, paymentView(row), err
+			return http.StatusOK, h.Svc.labeledPaymentView(r.Context(), row), err
 		}
 		if moduleServiceCall(p) {
 			return 0, nil, domain.Forbidden("a processor authorization is required")
 		}
 		row, err := h.Svc.UpdatePaymentStatus(r.Context(), p, id, body.Status)
-		return http.StatusOK, paymentView(row), err
+		return http.StatusOK, h.Svc.labeledPaymentView(r.Context(), row), err
 	})
 }
 
@@ -1387,7 +1432,7 @@ func (h *Handler) reversePayment(w http.ResponseWriter, r *http.Request, p domai
 			}
 		}
 		row, err := h.Svc.ReversePaymentOn(r.Context(), p, payID, body.Reason, body.EffectiveOn)
-		return http.StatusOK, paymentView(row), err
+		return http.StatusOK, h.Svc.labeledPaymentView(r.Context(), row), err
 	})
 }
 

@@ -100,6 +100,7 @@
 {{define "bp-invoice-collections"}}{{$inv := .Invoice}}{{if .CanTrust}}
 <form method="post" action="/billing/invoices/{{$inv.ID}}/apply-trust">
   {{template "csrf" .CSRF}}
+  <input type="hidden" name="idempotency_key" value="{{$.ApplyTrustKey}}">
   <h3>Apply trust</h3>
   {{if .Collections.Funded}}
   <p class="muted">Each choice names the client, trust account, matter, and available funds.{{if .Collections.NeedChoice}} Pick the funding account before you apply.{{end}}</p>

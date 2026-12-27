@@ -129,7 +129,9 @@ type page struct {
 	Clients     map[domain.ID]string
 	// TrustAccountLabels names each trust account shown as a funding source, receipt, or history row.
 	TrustAccountLabels map[domain.ID]string
-	Payments           []Payment
+	// ApplyTrustKey is the invoice Apply trust form's idempotency key, new on each render.
+	ApplyTrustKey string
+	Payments      []Payment
 	// Pay is the payment page's payment and actions, and SplitPays the listed payments whose
 	// trust entry is reversed though they are still completed.
 	Pay       paymentScreen
@@ -495,6 +497,9 @@ func (h *Handler) invoicePage(_ http.ResponseWriter, r *http.Request, p domain.P
 		return "invoice.html", nil
 	}
 	pg.Title, pg.Invoice, pg.Staff = "Invoice "+inv.Number, inv, true
+	if key, err := domain.NewID(); err == nil {
+		pg.ApplyTrustKey = string(key)
+	}
 	if pg.Collections, err = h.Svc.CollectionsFor(ctx, p, inv); err != nil {
 		return "", err
 	}
@@ -636,7 +641,12 @@ func (h *Handler) invoiceAction(r *http.Request, p domain.Principal) (string, st
 		if strings.TrimSpace(client) == "" || strings.TrimSpace(acct) == "" {
 			return back, "", domain.Invalid("funds", "Choose a funding account.")
 		}
+		ctx, claim := withFormClaim(r, p, id)
 		_, _, err = h.Svc.ApplyTrust(ctx, p, id, domain.ID(client), domain.ID(acct), amount)
+		if errors.Is(err, errIdemClaimed) {
+			notice, repeatErr := h.Svc.formRepeat(ctx, claim)
+			return back, notice, repeatErr
+		}
 		return back, "Trust funds applied to this invoice.", err
 	case "payment":
 		amount, err := formCents(r, "amount")
