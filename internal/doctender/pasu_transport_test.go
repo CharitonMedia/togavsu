@@ -565,6 +565,85 @@ func TestPasuTransportKeepsCapWhenMaxCompletionTokensValueRejected(t *testing.T)
 	}
 }
 
+func TestPasuTransportKeepsCapWhenMaxCompletionTokensUnsupportedValueRejected(t *testing.T) {
+	var bodies []map[string]any
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		bodies = append(bodies, body)
+		if _, ok := body["max_tokens"]; ok {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.","type":"invalid_request_error","param":"max_tokens","code":"unsupported_parameter"}}`))
+			return
+		}
+		if _, ok := body["max_completion_tokens"]; ok {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":"invalid_value","message":"Unsupported value: max_completion_tokens does not support 8 with this model."}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"model":"reasoner","choices":[{"message":{"content":"uncapped"}}]}`))
+	}))
+	defer server.Close()
+	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
+	ans, _, err := tr.Call(t.Context(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "reasoner"},
+		func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}, MaxTokens: 8})
+	if err == nil {
+		t.Fatalf("unsupported-value rejection of max_completion_tokens succeeded: %#v bodies=%v", ans, bodies)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("provider calls = %d, want 2 (no uncapped third request): %v", len(bodies), bodies)
+	}
+	if bodies[0]["max_tokens"] != float64(8) {
+		t.Fatalf("first request omitted configured max_tokens: %v", bodies[0])
+	}
+	if bodies[1]["max_completion_tokens"] != float64(8) {
+		t.Fatalf("retry omitted supported max_completion_tokens cap: %v", bodies[1])
+	}
+}
+
+func TestPasuTransportRetriesUnknownMaxCompletionTokensParameter(t *testing.T) {
+	var bodies []map[string]any
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		bodies = append(bodies, body)
+		if _, ok := body["max_tokens"]; ok {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.","type":"invalid_request_error","param":"max_tokens","code":"unsupported_parameter"}}`))
+			return
+		}
+		if _, ok := body["max_completion_tokens"]; ok {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"unknown parameter 'max_completion_tokens'","type":"invalid_request_error","param":"max_completion_tokens","code":"unknown_parameter"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"model":"reasoner","choices":[{"message":{"content":"synthetic answer"}}]}`))
+	}))
+	defer server.Close()
+	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
+	ans, _, err := tr.Call(t.Context(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "reasoner"},
+		func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}, MaxTokens: 512})
+	if err != nil || ans.Text != "synthetic answer" {
+		t.Fatalf("unknown max_completion_tokens retry = %#v err %v", ans, err)
+	}
+	if len(bodies) != 3 {
+		t.Fatalf("provider calls = %d, want 3 after both token-cap fields were rejected: %v", len(bodies), bodies)
+	}
+	if bodies[1]["max_completion_tokens"] != float64(512) {
+		t.Fatalf("retry omitted max_completion_tokens: %v", bodies[1])
+	}
+	if _, present := bodies[2]["max_tokens"]; present {
+		t.Fatalf("uncapped retry still sent max_tokens: %v", bodies[2])
+	}
+	if _, present := bodies[2]["max_completion_tokens"]; present {
+		t.Fatalf("uncapped retry still sent max_completion_tokens: %v", bodies[2])
+	}
+}
+
 func TestPasuTransportRejectsMalformedLaterChoiceContent(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"model":"fixture","choices":[{"message":{"content":"52"}},{"message":{"content":true}}]}`))

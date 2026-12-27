@@ -609,7 +609,7 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 		if err != nil {
 			return Response{}, err
 		}
-		if i == 0 {
+		if i == zero {
 			text = got
 		}
 	}
@@ -626,35 +626,166 @@ func chatUnsupportedTokenParam(err error, param string) bool {
 	if !strings.HasPrefix(msg, "400 ") {
 		return false
 	}
-	lower := strings.ToLower(msg)
-	if !strings.Contains(lower, strings.ToLower(param)) {
+	_, body, found := strings.Cut(msg, ": ")
+	if !found {
+		body = msg
+	}
+	body = strings.TrimSpace(body)
+	code, _, message, errParam := parseChatErrorFields(body)
+	text := message
+	if text == "" {
+		text = body
+	}
+	lowerText := strings.ToLower(text)
+	lowerBody := strings.ToLower(body)
+	lowerParam := strings.ToLower(param)
+	if !strings.Contains(lowerBody, lowerParam) && !strings.EqualFold(errParam, param) {
 		return false
 	}
 	// Value-range and validation 400s keep the supported cap; they are not
 	// unsupported-field rejections of the parameter name itself.
+	if chatValueValidationCode(code) || chatValueRejectionMessage(lowerText) {
+		return false
+	}
+	if chatUnsupportedParamCode(code) {
+		return true
+	}
+	return chatUnsupportedParamMessage(lowerText, lowerParam)
+}
+
+func parseChatErrorFields(body string) (code, typ, message, param string) {
+	var envelope struct {
+		Error   json.RawMessage `json:"error"`
+		Code    json.RawMessage `json:"code"`
+		Type    string          `json:"type"`
+		Message string          `json:"message"`
+		Param   string          `json:"param"`
+	}
+	if err := json.Unmarshal([]byte(body), &envelope); err != nil {
+		return "", "", "", ""
+	}
+	if len(bytes.TrimSpace(envelope.Error)) > 0 && string(bytes.TrimSpace(envelope.Error)) != "null" {
+		var obj struct {
+			Code    json.RawMessage `json:"code"`
+			Type    string          `json:"type"`
+			Message string          `json:"message"`
+			Param   string          `json:"param"`
+		}
+		if json.Unmarshal(envelope.Error, &obj) == nil && (obj.Message != "" || obj.Type != "" || obj.Param != "" || len(bytes.TrimSpace(obj.Code)) > 0) {
+			return chatErrorCode(obj.Code), obj.Type, obj.Message, obj.Param
+		}
+		var text string
+		if json.Unmarshal(envelope.Error, &text) == nil {
+			return "", "", text, ""
+		}
+	}
+	return chatErrorCode(envelope.Code), envelope.Type, envelope.Message, envelope.Param
+}
+
+func chatErrorCode(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	return strings.Trim(string(raw), `"`)
+}
+
+func chatValueValidationCode(code string) bool {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "invalid_value", "out_of_range", "value_error":
+		return true
+	default:
+		return false
+	}
+}
+
+func chatUnsupportedParamCode(code string) bool {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "unsupported_parameter", "unknown_parameter", "extra_forbidden", "unrecognized_request_argument":
+		return true
+	default:
+		return false
+	}
+}
+
+func chatValueRejectionMessage(lower string) bool {
 	for _, phrase := range []string{
-		"must be at least",
+		"unsupported value",
+		"invalid value",
+		"must be",
 		"minimum",
 		"maximum",
+		"at least",
+		"at most",
+		"between",
 		"range",
 		"greater than",
 		"less than",
 		"exceeds",
 	} {
 		if strings.Contains(lower, phrase) {
-			return false
+			return true
 		}
 	}
-	return strings.Contains(lower, "unsupported") ||
-		strings.Contains(lower, "not supported") ||
-		strings.Contains(lower, "unrecognized") ||
-		strings.Contains(lower, "unknown") ||
-		strings.Contains(lower, "extra_forbidden") ||
-		strings.Contains(lower, "unexpected") ||
-		strings.Contains(lower, "invalid parameter") ||
-		strings.Contains(lower, "forbidden") ||
-		strings.Contains(lower, "use 'max_completion_tokens'") ||
-		strings.Contains(lower, `use "max_completion_tokens"`)
+	return chatDoesNotSupportValue(lower)
+}
+
+func chatDoesNotSupportValue(lower string) bool {
+	const phrase = "does not support"
+	rest := lower
+	for {
+		i := strings.Index(rest, phrase)
+		if i < zero {
+			return false
+		}
+		after := strings.TrimSpace(rest[i+len(phrase):])
+		if after != "" {
+			trimmed := strings.TrimLeft(after, `"'`)
+			if trimmed != "" {
+				c := trimmed[0]
+				if (c >= '0' && c <= '9') || c == '-' {
+					return true
+				}
+			}
+			if strings.HasPrefix(after, `"`) || strings.HasPrefix(after, `'`) {
+				return true
+			}
+		}
+		rest = rest[i+len(phrase):]
+	}
+}
+
+func chatUnsupportedParamMessage(lower, param string) bool {
+	for _, phrase := range []string{
+		"unsupported parameter",
+		"unknown parameter",
+		"unrecognized request argument",
+		"unrecognized field",
+		"unrecognized parameter",
+		"unexpected field",
+		"unexpected parameter",
+		"extra inputs are not permitted",
+		"invalid parameter",
+		"use 'max_completion_tokens'",
+		`use "max_completion_tokens"`,
+		"'" + param + "' is not supported",
+		`"` + param + `" is not supported`,
+		param + " is not supported",
+		param + " is unsupported",
+		param + " unsupported",
+		"unsupported " + param,
+		"unsupported '" + param + "'",
+		`unsupported "` + param + `"`,
+	} {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return strings.Contains(lower, "not supported") && strings.Contains(lower, param)
 }
 
 // chatContentText accepts the OpenAI string form and the later content-part
