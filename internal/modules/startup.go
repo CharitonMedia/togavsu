@@ -350,6 +350,12 @@ func (s *Service) confirmRunning(ctx context.Context, r *modRow) error {
 }
 
 func (s *Service) alreadyHealthy(ctx context.Context, r modRow) bool {
+	// A failed resume after a backup leaves the container running at the expected
+	// version while the module still holds writes. Reconnect must redeploy and
+	// resume that module; the idempotent shortcut would return without doing either.
+	if s.backupPause(r.ID) != nil {
+		return false
+	}
 	r = s.reconcile(ctx, r)
 	if !r.Enabled || r.Status != StatusInstalled {
 		return false

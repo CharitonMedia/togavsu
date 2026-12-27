@@ -1487,6 +1487,7 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 	if err := s.requireRegistryLogin(ctx, pkg.Manifest); err != nil {
 		return View{}, err
 	}
+	paused := s.backupPause(id) != nil
 	if s.alreadyHealthy(ctx, r) {
 		return s.Get(ctx, p, id)
 	}
@@ -1524,6 +1525,11 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 	}
 	if err := s.bringUp(ctx, p, r, pkg.Manifest); err != nil {
 		return View{}, err
+	}
+	if paused {
+		if _, err := s.Quiesce(ctx, QuiesceActionResume, "", []string{id}); err != nil {
+			log.Printf("modules: resume %s after reconnect: %v", id, err)
+		}
 	}
 	return s.Get(ctx, p, id)
 }

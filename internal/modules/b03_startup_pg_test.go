@@ -5,18 +5,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
@@ -469,6 +473,131 @@ func TestPGRetryAndConcurrentEnableAreIdempotentWhenHealthy(t *testing.T) {
 	if err != nil || v.Startup != modules.StartupRunning {
 		t.Fatalf("after concurrent Enable: %+v %v", v, err)
 	}
+}
+
+// A failed resume after a backup can leave the container running at the expected
+// version while the module still holds writes. Reconnect (Enable) must redeploy
+// that module, resume it, and clear BackupPause. An ordinary healthy module
+// still takes the idempotent shortcut.
+func TestPGReconnectRecoversAModulePausedAfterABackup(t *testing.T) {
+	e := newEnv(t)
+	var failing atomic.Bool
+	e.rt.Serve("matter-clock", func(m testkit.Module) http.Handler {
+		clock := matterclock.New(matterclock.Config{Core: m.CoreURL, Token: m.Token, WebhookSecret: m.WebhookSecret, DB: m.DB, SkewSeconds: 300}).Handler()
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && r.URL.Path == "/quiesce" && failing.Load() {
+				body, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				if strings.Contains(string(body), `"resume"`) {
+					http.Error(w, "still writing the index", http.StatusServiceUnavailable)
+					return
+				}
+			}
+			clock.ServeHTTP(w, r)
+		})
+	})
+	e.installWithQuiesce()
+	t.Cleanup(func() {
+		failing.Store(false)
+		_, _ = e.svc.Quiesce(e.ctx, modules.QuiesceActionResume, "bk-1", []string{"matter-clock"})
+	})
+	if n := countDeployments(e, "matter-clock"); n != 1 {
+		t.Fatalf("initial deployments %d", n)
+	}
+
+	got, err := e.svc.Quiesce(e.ctx, modules.QuiesceActionQuiesce, "bk-1", []string{"matter-clock"})
+	if err != nil || len(got) != 1 || got[0].State != modules.QuiesceQuiet {
+		t.Fatalf("quiesce: %+v %v", got, err)
+	}
+	failing.Store(true)
+	got, err = e.svc.Quiesce(e.ctx, modules.QuiesceActionResume, "bk-1", []string{"matter-clock"})
+	if err != nil || len(got) != 1 || got[0].State != modules.QuiesceFailed {
+		t.Fatalf("failed resume: %+v %v", got, err)
+	}
+	paused, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paused.BackupPaused == nil || paused.Startup != modules.StartupRunning {
+		t.Fatalf("paused module: %+v", paused)
+	}
+	startup, _, _ := storedStartup(t, e, "matter-clock")
+	if startup != modules.StartupRunning {
+		t.Fatalf("stored startup %q, want running", startup)
+	}
+
+	failing.Store(false)
+	recovered, err := e.svc.Enable(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countDeployments(e, "matter-clock"); n != 2 {
+		t.Fatalf("Reconnect skipped redeploy of a backup-paused module: deployments %d, want 2: %+v", n, recovered)
+	}
+	if recovered.BackupPaused != nil {
+		t.Fatalf("BackupPause still set after Reconnect: %+v", recovered.BackupPaused)
+	}
+	if recovered.Startup != modules.StartupRunning {
+		t.Fatalf("after Reconnect startup %s: %+v", recovered.Startup, recovered)
+	}
+	if code := moduleWriteStatus(t, e, "matter-clock"); code != http.StatusUnauthorized {
+		t.Fatalf("write after Reconnect status %d, want 401 from the module handler", code)
+	}
+
+	before := countDeployments(e, "matter-clock")
+	again, err := e.svc.Enable(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countDeployments(e, "matter-clock"); n != before {
+		t.Fatalf("ordinary healthy Enable redeployed %d times, want %d: %+v", n, before, again)
+	}
+	if again.BackupPaused != nil || again.Startup != modules.StartupRunning {
+		t.Fatalf("ordinary retry: %+v", again)
+	}
+}
+
+func TestPGHealthyEnableKeepsIdempotentShortcutWithARegistrationWarning(t *testing.T) {
+	e := newEnv(t)
+	e.installSample()
+	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.modules SET last_error = $1 WHERE id = $2`,
+		"help: covers refused", "matter-clock"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countDeployments(e, "matter-clock"); n != 1 {
+		t.Fatalf("initial deployments %d", n)
+	}
+	enabled, err := e.svc.Enable(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countDeployments(e, "matter-clock"); n != 1 {
+		t.Fatalf("healthy Enable with a registration warning deployed %d times, want 1: %+v", n, enabled)
+	}
+	if enabled.BackupPaused != nil {
+		t.Fatalf("healthy module flagged paused: %+v", enabled.BackupPaused)
+	}
+}
+
+func moduleWriteStatus(t *testing.T, e *env, module string) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(e.ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.rt.BaseURL(module)+"/targets", strings.NewReader("monthly_target_tenths=1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return http.StatusServiceUnavailable
+		}
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
 }
 
 func TestPGFailedMigrationPreservedAcrossPermissionRedeploy(t *testing.T) {
