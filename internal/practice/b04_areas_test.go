@@ -60,3 +60,36 @@ func TestB04EmptyPracticeAreaGuidesFirstMatter(t *testing.T) {
 		t.Fatalf("staff created a practice area: %d %s areas=%d", code, body, len(db.Areas()))
 	}
 }
+
+// TestB04PracticeAreaReplayKeepsOneRow: submitting Family twice, including a
+// case-and-space variant, stores exactly one Family row.
+func TestB04PracticeAreaReplayKeepsOneRow(t *testing.T) {
+	svc, db := newSvc(t)
+	admin := person(tid(1), domain.RoleAdmin)
+	putUser(t, db, admin, "Ann Admin")
+
+	token, cookie := csrf(t, svc, admin, "/practice/areas")
+	form := url.Values{"csrf": {token}, "name": {"Family"}, "stages": {"Intake"}}
+	code, body := postForm(t, svc, admin, "/practice/areas", form, cookie)
+	if code != http.StatusSeeOther {
+		t.Fatalf("first Family create: %d %s", code, body)
+	}
+	code, body = postForm(t, svc, admin, "/practice/areas", form, cookie)
+	if code != http.StatusSeeOther && code != http.StatusUnprocessableEntity {
+		t.Fatalf("replayed Family create: %d %s", code, body)
+	}
+	code, body = postForm(t, svc, admin, "/practice/areas", url.Values{"csrf": {token}, "name": {" family "}, "stages": {"Intake"}}, cookie)
+	if code != http.StatusSeeOther && code != http.StatusUnprocessableEntity {
+		t.Fatalf("trimmed Family create: %d %s", code, body)
+	}
+
+	var family int
+	for _, area := range db.Areas() {
+		if strings.EqualFold(strings.TrimSpace(area.Name), "Family") {
+			family++
+		}
+	}
+	if family != 1 {
+		t.Fatalf("Family rows after replay: %d areas=%+v", family, db.Areas())
+	}
+}

@@ -477,11 +477,10 @@ func TestPGTRC01Forms(t *testing.T) {
 			set["matter_id"] = string(e.matter.ID)
 		}
 		code, body, h := attorney.do("POST", "/trust/ledger", fill(t, fields, set))
-		shown := string(body)
-		if code == http.StatusSeeOther {
-			shown = h.Get("Location")
+		if code != http.StatusOK {
+			t.Fatalf("%s without a number: %d %s %v", page, code, body, h)
 		}
-		if !strings.Contains(shown, "Type the check number") && !strings.Contains(shown, "Type+the+check+number") {
+		if !strings.Contains(string(body), "Type the check number") {
 			t.Fatalf("%s without a number: %d %s %v", page, code, body, h)
 		}
 		if !strings.Contains(string(body), "12.50") || !strings.Contains(string(body), "Recording fee") {

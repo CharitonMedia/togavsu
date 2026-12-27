@@ -144,7 +144,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
       <option value="adjustment"{{if eq .Prefill.EntryType "adjustment"}} selected{{end}}>Adjustment</option>{{end}}
     </select></label>
   {{if .CanWithdraw}}<label>Adjustment direction
-    <select name="adjustment_direction"><option value="credit">Credit</option><option value="debit">Debit</option></select></label>{{end}}
+    <select name="adjustment_direction"><option value="credit"{{if ne .Prefill.AdjustmentDirection "debit"}} selected{{end}}>Credit</option><option value="debit"{{if eq .Prefill.AdjustmentDirection "debit"}} selected{{end}}>Debit</option></select></label>{{end}}
   <label>Amount <input name="amount" inputmode="decimal" required placeholder="0.00" value="{{.Prefill.Amount}}"></label>
   <label>Method
     <select name="method">{{range $m := methods}}<option{{if eq $m $.Prefill.Method}} selected{{end}}>{{$m}}</option>{{end}}</select></label>

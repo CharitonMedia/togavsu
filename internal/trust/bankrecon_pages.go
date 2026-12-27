@@ -91,7 +91,7 @@ type entryPrefill struct {
 	MatterID                               domain.ID
 	EntryType, Amount, Method, Description string
 	CheckNumber, EffectiveOn, BankLineID   string
-	IdempotencyKey                         string
+	IdempotencyKey, AdjustmentDirection    string
 }
 
 func (h *Handler) bankPageRoutes(mux *http.ServeMux) {

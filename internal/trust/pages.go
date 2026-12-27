@@ -379,7 +379,16 @@ func (h *Handler) ledgerPost(w http.ResponseWriter, r *http.Request) {
 		ClientID: domain.ID(r.FormValue("client_id")), EntryType: r.FormValue("entry_type"), AmountCents: amount,
 		Method: r.FormValue("method"), Description: r.FormValue("description"),
 		CheckNumber: r.FormValue("check_number"), EffectiveOn: r.FormValue("effective_on")}
-	if in.ClientID.IsZero() && !in.MatterID.IsZero() {
+	if r.FormValue("return") == "matter" && !in.MatterID.IsZero() {
+		primary := h.Svc.primaryClientForMatter(in.MatterID)
+		if in.ClientID.IsZero() {
+			in.ClientID = primary
+		}
+		if primary.IsZero() || in.ClientID != primary {
+			h.refusePost(w, r, p, ret, draft, domain.Invalid("client_id", "This matter needs a primary client before a trust deposit can post. Add the client as a primary party on the matter."))
+			return
+		}
+	} else if in.ClientID.IsZero() && !in.MatterID.IsZero() {
 		in.ClientID = h.Svc.primaryClient(in.MatterID)
 	}
 	if msg := missingPostPrerequisite(in); msg != "" {
@@ -406,6 +415,9 @@ func (h *Handler) ledgerPost(w http.ResponseWriter, r *http.Request) {
 		notice += h.matchBankLine(r.Context(), p, in.TrustAccountID, line, res.Entry.ID)
 		ret = "/trust/bank/" + string(in.TrustAccountID)
 	}
+	if r.FormValue("return") == "matter" {
+		h.clearMatterDraft(p, in.MatterID)
+	}
 	back(w, r, ret, nil, notice)
 }
 
@@ -415,7 +427,37 @@ func draftFromForm(r *http.Request) entryPrefill {
 		EntryType: r.FormValue("entry_type"), Amount: r.FormValue("amount"), Method: r.FormValue("method"),
 		Description: r.FormValue("description"), CheckNumber: r.FormValue("check_number"), EffectiveOn: r.FormValue("effective_on"),
 		BankLineID: r.FormValue("bank_line_id"), IdempotencyKey: r.FormValue("idempotency_key"),
+		AdjustmentDirection: r.FormValue("adjustment_direction"),
 	}
+}
+
+func matterDraftKey(p domain.Principal, matter domain.ID) string {
+	return string(p.UserID) + ":" + string(matter)
+}
+
+func (h *Handler) keepMatterDraft(p domain.Principal, draft entryPrefill) {
+	if draft.MatterID.IsZero() {
+		return
+	}
+	h.draftsMu.Lock()
+	defer h.draftsMu.Unlock()
+	if h.pendingDrafts == nil {
+		h.pendingDrafts = map[string]entryPrefill{}
+	}
+	h.pendingDrafts[matterDraftKey(p, draft.MatterID)] = draft
+}
+
+func (h *Handler) matterDraft(p domain.Principal, matter domain.ID) (entryPrefill, bool) {
+	h.draftsMu.Lock()
+	defer h.draftsMu.Unlock()
+	draft, ok := h.pendingDrafts[matterDraftKey(p, matter)]
+	return draft, ok
+}
+
+func (h *Handler) clearMatterDraft(p domain.Principal, matter domain.ID) {
+	h.draftsMu.Lock()
+	defer h.draftsMu.Unlock()
+	delete(h.pendingDrafts, matterDraftKey(p, matter))
 }
 
 func missingPostPrerequisite(in PostInput) string {
@@ -454,6 +496,7 @@ func namedPostError(err error) string {
 
 func (h *Handler) refusePost(w http.ResponseWriter, r *http.Request, p domain.Principal, ret string, draft entryPrefill, err error) {
 	if strings.HasPrefix(ret, "/trust/matters/") {
+		h.keepMatterDraft(p, draft)
 		h.showMatterPost(w, r, p, namedPostError(err), draft)
 		return
 	}
@@ -742,7 +785,7 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, notFound(err, "matter"))
 		return
 	}
-	v.Matter = matterOption{ID: m.ID, Label: m.Number + " " + m.Name, Client: h.Svc.primaryClient(m.ID)}
+	v.Matter = matterOption{ID: m.ID, Label: m.Number + " " + m.Name, Client: h.Svc.primaryClientForMatter(m.ID)}
 	v.Title = "Trust: " + v.Matter.Label
 	if v.Fee, err = h.Svc.FlatFeeStatus(ctx, p, id); err != nil {
 		h.fail(w, r, err)
@@ -771,6 +814,9 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Accounts = h.activeAccounts(ctx)
 	h.labels(ctx, v, v.Matter.Client)
+	if draft, ok := h.matterDraft(p, id); ok {
+		v.Prefill = draft
+	}
 	if err := h.ensurePostKey(v); err != nil {
 		h.fail(w, r, err)
 		return
@@ -805,7 +851,7 @@ func (h *Handler) showMatterPost(w http.ResponseWriter, r *http.Request, p domai
 	v.Error = msg
 	v.Prefill = draft
 	v.Path = "/trust/matters/" + string(id)
-	v.Matter = matterOption{ID: m.ID, Label: m.Number + " " + m.Name, Client: h.Svc.primaryClient(m.ID)}
+	v.Matter = matterOption{ID: m.ID, Label: m.Number + " " + m.Name, Client: h.Svc.primaryClientForMatter(m.ID)}
 	v.Title = "Trust: " + v.Matter.Label
 	if v.Fee, err = h.Svc.FlatFeeStatus(ctx, p, id); err != nil {
 		h.fail(w, r, err)

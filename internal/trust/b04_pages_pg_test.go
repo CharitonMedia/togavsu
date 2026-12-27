@@ -102,6 +102,203 @@ func TestPGB04MissingPrimaryClientKeepsACHDraft(t *testing.T) {
 	}
 }
 
+// TestPGB04NonPrimaryClientDoesNotPostDeposit: a matter whose only client party is
+// not primary still names the primary-client prerequisite, refuses a $1,000.25 ACH
+// deposit, writes no ledger row, and keeps the typed draft.
+func TestPGB04NonPrimaryClientDoesNotPostDeposit(t *testing.T) {
+	e := newEnv(t)
+	matter := e.matterWithoutClient("2026-0101", "Non Primary Only")
+	now := time.Now().UTC()
+	if err := e.practice.InsertParty(e.ctx, domain.MatterParty{
+		Meta:     domain.Meta{ID: mustID(t), CreatedAt: now, UpdatedAt: now, CreatedBy: domain.SystemUserID},
+		MatterID: matter.ID, ContactID: e.clientID, Role: "client", Primary: false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv := e.server(t)
+	staff := e.as(t, srv, "staff")
+
+	code, page, _ := staff.do("GET", "/trust/matters/"+string(matter.ID), nil)
+	if code != http.StatusOK {
+		t.Fatalf("matter trust page %d %s", code, page)
+	}
+	if !strings.Contains(strings.ToLower(string(page)), "primary client") {
+		t.Fatalf("matter with only a non-primary client does not name the primary-client prerequisite:\n%s", page)
+	}
+	forms := pageForms(t, page)["/trust/ledger"]
+	if len(forms) != 1 {
+		t.Fatalf("matter trust entry forms: %d", len(forms))
+	}
+	if got := formValues(forms[0]).Get("client_id"); got != "" {
+		t.Fatalf("matter trust filled client_id %q from a non-primary party", got)
+	}
+
+	before := e.count("trust_ledger")
+	draft := fill(t, forms[0], map[string]string{
+		"trust_account_id": string(e.account),
+		"entry_type":       "deposit",
+		"amount":           "1000.25",
+		"method":           "ach",
+		"description":      "Synthetic ACH retainer",
+		"effective_on":     e.svc.now().Format("2006-01-02"),
+	})
+	code, body, h := staff.do("POST", "/trust/ledger", draft)
+	shown := string(body)
+	if code == http.StatusSeeOther {
+		loc := h.Get("Location")
+		if strings.Contains(loc, "notice=Posted") {
+			t.Fatalf("non-primary client posted a deposit: %s", loc)
+		}
+		_, followed, _ := staff.do("GET", loc, nil)
+		shown = string(followed)
+	}
+	if !strings.Contains(strings.ToLower(shown), "primary client") {
+		t.Fatalf("non-primary deposit was not refused as a missing primary client:\n%s", shown)
+	}
+	if !strings.Contains(shown, "1000.25") || !strings.Contains(shown, "Synthetic ACH retainer") {
+		t.Fatalf("ACH draft was discarded after a non-primary refusal:\n%s", shown)
+	}
+	if e.count("trust_ledger") != before {
+		t.Fatalf("non-primary deposit wrote %d ledger rows", e.count("trust_ledger")-before)
+	}
+}
+
+// TestPGB04ACHDraftSurvivesPrimaryClientCorrection: after a refused Matter Trust
+// deposit, adding the primary client and reopening Matter Trust restores the ACH
+// draft, including the same idempotency key, so the deposit posts once.
+func TestPGB04ACHDraftSurvivesPrimaryClientCorrection(t *testing.T) {
+	e := newEnv(t)
+	matter := e.matterWithoutClient("2026-0102", "Draft Survives Link")
+	srv := e.server(t)
+	staff := e.as(t, srv, "staff")
+
+	code, page, _ := staff.do("GET", "/trust/matters/"+string(matter.ID), nil)
+	if code != http.StatusOK {
+		t.Fatalf("matter trust page %d %s", code, page)
+	}
+	forms := pageForms(t, page)["/trust/ledger"]
+	if len(forms) != 1 {
+		t.Fatalf("matter trust entry forms: %d", len(forms))
+	}
+	key := formValues(forms[0]).Get("idempotency_key")
+	if key == "" {
+		t.Fatal("matter trust form has no idempotency key")
+	}
+	draft := fill(t, forms[0], map[string]string{
+		"trust_account_id": string(e.account),
+		"entry_type":       "deposit",
+		"amount":           "1000.25",
+		"method":           "ach",
+		"description":      "Synthetic ACH retainer",
+		"effective_on":     e.svc.now().Format("2006-01-02"),
+	})
+	before := e.count("trust_ledger")
+	code, body, _ := staff.do("POST", "/trust/ledger", draft)
+	if code == http.StatusSeeOther {
+		t.Fatalf("missing primary client redirected instead of keeping the draft: %d", code)
+	}
+	if e.count("trust_ledger") != before {
+		t.Fatalf("refused ACH wrote %d ledger rows", e.count("trust_ledger")-before)
+	}
+	if !strings.Contains(string(body), "1000.25") {
+		t.Fatalf("refused post discarded the ACH draft:\n%s", body)
+	}
+
+	now := time.Now().UTC()
+	if err := e.practice.InsertParty(e.ctx, domain.MatterParty{
+		Meta:     domain.Meta{ID: mustID(t), CreatedAt: now, UpdatedAt: now, CreatedBy: domain.SystemUserID},
+		MatterID: matter.ID, ContactID: e.clientID, Role: "client", Primary: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, restored, _ := staff.do("GET", "/trust/matters/"+string(matter.ID), nil)
+	if code != http.StatusOK {
+		t.Fatalf("reopened matter trust %d %s", code, restored)
+	}
+	forms = pageForms(t, restored)["/trust/ledger"]
+	if len(forms) != 1 {
+		t.Fatalf("reopened matter trust entry forms: %d", len(forms))
+	}
+	vals := formValues(forms[0])
+	if vals.Get("amount") != "1000.25" || vals.Get("method") != "ach" || vals.Get("description") != "Synthetic ACH retainer" {
+		t.Fatalf("reopened Matter Trust lost the ACH draft: amount=%q method=%q description=%q\n%s", vals.Get("amount"), vals.Get("method"), vals.Get("description"), restored)
+	}
+	if vals.Get("idempotency_key") != key {
+		t.Fatalf("reopened Matter Trust idempotency key %q, want %q", vals.Get("idempotency_key"), key)
+	}
+
+	code, body, h := staff.do("POST", "/trust/ledger", fill(t, forms[0], nil))
+	if code != http.StatusSeeOther || strings.Contains(h.Get("Location"), "error=") {
+		t.Fatalf("restored ACH post %d %s %v", code, body, h)
+	}
+	if e.count("trust_ledger") != before+1 {
+		t.Fatalf("restored ACH posted %d rows", e.count("trust_ledger")-before)
+	}
+	code, body, h = staff.do("POST", "/trust/ledger", fill(t, forms[0], nil))
+	if code != http.StatusSeeOther {
+		t.Fatalf("replay restored ACH %d %s %v", code, body, h)
+	}
+	if e.count("trust_ledger") != before+1 {
+		t.Fatalf("replay posted a second ledger row")
+	}
+}
+
+// TestPGB04DebitAdjustmentKeepsDirection: a refused debit adjustment keeps debit
+// selected, so correcting only the amount posts -1000 cents.
+func TestPGB04DebitAdjustmentKeepsDirection(t *testing.T) {
+	e := newEnv(t)
+	e.post(e.staff, e.in(TypeDeposit, 500_00))
+	srv := e.server(t)
+	attorney := e.as(t, srv, "attorney")
+
+	code, page, _ := attorney.do("GET", "/trust/ledger", nil)
+	if code != http.StatusOK {
+		t.Fatalf("ledger page %d", code)
+	}
+	forms := pageForms(t, page)["/trust/ledger"]
+	if len(forms) != 1 {
+		t.Fatalf("ledger entry forms: %d", len(forms))
+	}
+	before := e.count("trust_ledger")
+	bad := fill(t, forms[0], map[string]string{
+		"trust_account_id":     string(e.account),
+		"matter_id":            string(e.matter.ID),
+		"entry_type":           "adjustment",
+		"adjustment_direction": "debit",
+		"amount":               "not-an-amount",
+		"method":               "other",
+		"description":          "Synthetic debit adjustment",
+		"effective_on":         e.svc.now().Format("2006-01-02"),
+	})
+	code, refused, _ := attorney.do("POST", "/trust/ledger", bad)
+	if code != http.StatusOK {
+		t.Fatalf("invalid debit adjustment %d %s", code, refused)
+	}
+	if e.count("trust_ledger") != before {
+		t.Fatalf("invalid debit adjustment wrote %d ledger rows", e.count("trust_ledger")-before)
+	}
+	forms = pageForms(t, refused)["/trust/ledger"]
+	if len(forms) != 1 {
+		t.Fatalf("refused ledger entry forms: %d", len(forms))
+	}
+	if got := formValues(forms[0]).Get("adjustment_direction"); got != "debit" {
+		t.Fatalf("refused debit adjustment came back as %q:\n%s", got, refused)
+	}
+
+	code, body, h := attorney.do("POST", "/trust/ledger", fill(t, forms[0], map[string]string{"amount": "10.00"}))
+	if code != http.StatusSeeOther || strings.Contains(h.Get("Location"), "error=") {
+		t.Fatalf("corrected debit adjustment %d %s %v", code, body, h)
+	}
+	var cents int64
+	if err := e.db.QueryRowContext(e.ctx, `SELECT amount_cents FROM trust_ledger WHERE description = $1`, "Synthetic debit adjustment").Scan(&cents); err != nil {
+		t.Fatal(err)
+	}
+	if cents != -1000 {
+		t.Fatalf("corrected debit adjustment stored %d cents, want -1000", cents)
+	}
+}
+
 func (e *env) matterWithoutClient(number, name string) domain.Matter {
 	e.t.Helper()
 	now := time.Now().UTC()
