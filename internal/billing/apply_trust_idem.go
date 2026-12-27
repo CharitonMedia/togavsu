@@ -203,87 +203,133 @@ func applyTrustHTMLLegacyID(user domain.ID, invoiceID, key string) string {
 }
 
 func (s *Service) applyTrustInvoiceIDs(ctx context.Context) ([]string, error) {
-	invs, err := listOf[Invoice](ctx, s.d.Store, kindInvoice)
+	_, ids, err := s.d.Store.Find(ctx, kindInvoice, Where{Head: true})
 	if err != nil {
 		return nil, err
-	}
-	ids := make([]string, 0, len(invs))
-	for _, inv := range invs {
-		if !inv.ID.IsZero() {
-			ids = append(ids, string(inv.ID))
-		}
 	}
 	return ids, nil
 }
 
-// otherApplyTrustAPILegacy finds a prior-release apply-trust claim for key on any invoice
-// other than current. The saved id hashes the concrete invoice URL, so lookup has to
-// recompute that hash for every invoice.
-func (s *Service) otherApplyTrustAPILegacy(ctx context.Context, p domain.Principal, key, current string) (idemRecord, bool, error) {
+func (s *Service) idempotencyIDs(ctx context.Context) (map[string]struct{}, error) {
+	_, ids, err := s.d.Store.Find(ctx, kindIdem, Where{})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		out[id] = struct{}{}
+	}
+	return out, nil
+}
+
+func (s *Service) findLegacyApplyTrustClaim(ctx context.Context, current string, idForInvoice func(invoiceID string) string) (idemRecord, bool, error) {
+	held, err := s.idempotencyIDs(ctx)
+	if err != nil {
+		return idemRecord{}, false, err
+	}
+	if len(held) == 0 {
+		return idemRecord{}, false, nil
+	}
 	ids, err := s.applyTrustInvoiceIDs(ctx)
 	if err != nil {
 		return idemRecord{}, false, err
 	}
 	for _, invoiceID := range ids {
-		if invoiceID == current {
+		if invoiceID == "" || invoiceID == current {
 			continue
 		}
-		rec, found, err := s.idemRecord(ctx, idemID(p.UserID, p.TokenID, p.ModuleID, http.MethodPost, applyTrustAPILegacyPath(invoiceID), key))
-		if err != nil {
-			return idemRecord{}, false, err
+		id := idForInvoice(invoiceID)
+		if _, ok := held[id]; !ok {
+			continue
 		}
-		if found {
-			return rec, true, nil
-		}
+		return s.idemRecord(ctx, id)
 	}
 	return idemRecord{}, false, nil
 }
 
+// otherApplyTrustAPILegacy finds a prior-release apply-trust claim for key on any invoice
+// other than current. The saved id hashes the concrete invoice URL, so lookup recomputes
+// that hash against the idempotency ids loaded in one query.
+func (s *Service) otherApplyTrustAPILegacy(ctx context.Context, p domain.Principal, key, current string) (idemRecord, bool, error) {
+	return s.findLegacyApplyTrustClaim(ctx, current, func(invoiceID string) string {
+		return idemID(p.UserID, p.TokenID, p.ModuleID, http.MethodPost, applyTrustAPILegacyPath(invoiceID), key)
+	})
+}
+
 func (s *Service) otherApplyTrustHTMLLegacy(ctx context.Context, user domain.ID, key, current string) (idemRecord, bool, error) {
-	ids, err := s.applyTrustInvoiceIDs(ctx)
-	if err != nil {
-		return idemRecord{}, false, err
+	return s.findLegacyApplyTrustClaim(ctx, current, func(invoiceID string) string {
+		return applyTrustHTMLLegacyID(user, invoiceID, key)
+	})
+}
+
+func savedApplyTrustAmount(saved map[string]any) domain.Cents {
+	switch v := saved["amount_cents"].(type) {
+	case float64:
+		return domain.Cents(v)
+	case json.Number:
+		n, _ := v.Int64()
+		return domain.Cents(n)
+	case int64:
+		return domain.Cents(v)
+	default:
+		return noCents
 	}
-	for _, invoiceID := range ids {
-		if invoiceID == current {
-			continue
-		}
-		rec, found, err := s.idemRecord(ctx, applyTrustHTMLLegacyID(user, invoiceID, key))
-		if err != nil {
-			return idemRecord{}, false, err
-		}
-		if found {
-			return rec, true, nil
-		}
-	}
-	return idemRecord{}, false, nil
 }
 
 func (h *Handler) hydrateApplyTrustReplay(ctx context.Context, body json.RawMessage, requested domain.Cents) (json.RawMessage, error) {
 	if !applyTrustReplayNeedsHydration(body) {
 		return body, nil
 	}
-	var stored struct {
-		ID             domain.ID `json:"id"`
-		TrustAccountID domain.ID `json:"trust_account_id"`
-		AmountCents    int64     `json:"amount_cents"`
-	}
-	if err := json.Unmarshal(body, &stored); err != nil || stored.ID.IsZero() {
+	var saved map[string]any
+	if err := json.Unmarshal(body, &saved); err != nil {
 		return body, nil
 	}
-	pay, err := h.Svc.payment(ctx, stored.ID)
+	id, _ := saved["id"].(string)
+	if id == "" {
+		return body, nil
+	}
+	label, _ := saved["trust_account_label"].(string)
+	if label == "" {
+		if acct, _ := saved["trust_account_id"].(string); acct != "" {
+			saved["trust_account_label"] = h.Svc.TrustAccountLabel(ctx, domain.ID(acct))
+		}
+	}
+	live, err := h.Svc.payment(ctx, domain.ID(id))
 	if err != nil {
 		return nil, err
 	}
-	pays, err := h.Svc.applyTrustReplayPayments(ctx, pay, requested)
+	// The live row supplies MatterFee and CreatedAt for split matching. Saved
+	// amount_cents stays the original applied amount even if the row later changed.
+	primary := live
+	if amount := savedApplyTrustAmount(saved); positive(int64(amount)) {
+		primary.AmountCents = amount
+	}
+	pays, err := h.Svc.applyTrustReplayPayments(ctx, primary, requested)
 	if err != nil {
 		return nil, err
 	}
-	applied := noCents
+	primaryView := make(map[string]any, len(saved)+1)
+	for k, v := range saved {
+		if k == "payments" || k == "applied_cents" {
+			continue
+		}
+		primaryView[k] = v
+	}
+	if _, ok := primaryView["trust_account_label"]; !ok || primaryView["trust_account_label"] == "" {
+		primaryView["trust_account_label"] = saved["trust_account_label"]
+	}
+	payments := []any{primaryView}
+	applied := savedApplyTrustAmount(saved)
 	for _, row := range pays {
+		if row.ID == primary.ID {
+			continue
+		}
+		payments = append(payments, h.Svc.labeledPaymentView(ctx, row))
 		applied += row.AmountCents
 	}
-	enc, err := json.Marshal(h.Svc.applyTrustView(ctx, ApplyTrustResult{Payment: pay, Payments: pays, AppliedCents: applied}))
+	saved["payments"] = payments
+	saved["applied_cents"] = int64(applied)
+	enc, err := json.Marshal(saved)
 	if err != nil {
 		return nil, err
 	}
