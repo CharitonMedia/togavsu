@@ -256,9 +256,11 @@ func (h *Handler) paymentRoutes(post func(string, func(*http.Request, domain.Pri
 // formClaim is a screen form's idempotency key. The first write made with its context binds
 // the key in its own transaction (claimForm), so a second submit writes nothing.
 type formClaim struct {
-	id   string
-	rec  idemRecord
-	used bool
+	id       string
+	legacyID string
+	legacyFP string
+	rec      idemRecord
+	used     bool
 }
 
 type formClaimKey struct{}
@@ -279,8 +281,18 @@ func withFormClaim(r *http.Request, p domain.Principal, record domain.ID) (conte
 	// Encoding strings can't fail, and a map's keys encode in order.
 	sent, _ := json.Marshal(fields)
 	body, _ := json.Marshal(map[string]domain.ID{"id": record})
-	claim := &formClaim{id: digest([]byte("form|" + string(p.UserID) + "|" + r.URL.Path + "|" + key)),
-		rec: idemRecord{Fingerprint: digest(sent), Status: http.StatusSeeOther, Body: body}}
+	scope := r.URL.Path
+	fp := digest(sent)
+	legacyID, legacyFP := "", ""
+	if applyTrustHTML(r) {
+		scope = applyTrustHTMLScope
+		legacyID = digest([]byte("form|" + string(p.UserID) + "|" + r.URL.Path + "|" + key))
+		legacyFP = fp
+		fp = digest(append(append([]byte{}, sent...), []byte("|"+string(record))...))
+	}
+	claim := &formClaim{id: digest([]byte("form|" + string(p.UserID) + "|" + scope + "|" + key)),
+		legacyID: legacyID, legacyFP: legacyFP,
+		rec: idemRecord{Fingerprint: fp, Status: http.StatusSeeOther, Body: body}}
 	return context.WithValue(r.Context(), formClaimKey{}, claim), claim
 }
 
@@ -297,17 +309,33 @@ func (t *txn) claimForm() error {
 		return nil
 	}
 	claim.used = true
+	if claim.legacyID != "" {
+		if _, found, err := t.s.idemRecord(t.ctx, claim.legacyID); err != nil {
+			return err
+		} else if found {
+			return errIdemClaimed
+		}
+	}
 	return t.bindKey(claim.id, claim.rec)
 }
 
 // formRepeat answers a form whose key is already bound: the same details changed nothing
 // this time, and different ones are refused.
 func (s *Service) formRepeat(ctx context.Context, claim *formClaim) (string, error) {
-	var held idemRecord
-	if err := s.d.Store.Get(ctx, kindIdem, claim.id, &held); err != nil {
+	held, found, err := s.idemRecord(ctx, claim.id)
+	if err != nil {
 		return "", err
 	}
-	if held.Fingerprint != claim.rec.Fingerprint {
+	if !found && claim.legacyID != "" {
+		held, found, err = s.idemRecord(ctx, claim.legacyID)
+		if err != nil {
+			return "", err
+		}
+	}
+	if !found {
+		return "", ErrNotFound
+	}
+	if !fingerprintMatches(held.Fingerprint, claim.rec.Fingerprint, claim.legacyFP) {
 		return "", domain.Conflict("This form was already sent with other details. Check the payment before you send it again.")
 	}
 	return "Already saved. Sending the form again changed nothing.", nil

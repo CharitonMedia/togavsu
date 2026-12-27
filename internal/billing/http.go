@@ -3,9 +3,7 @@ package billing
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -365,24 +363,43 @@ func (h *Handler) writeClaimed(w http.ResponseWriter, r *http.Request, p domain.
 		respond(w, code, body, err)
 		return
 	}
-	id := idemID(p.UserID, p.TokenID, p.ModuleID, r.Method, r.URL.Path, key)
-	sumBody := sha256.Sum256(raw)
-	fp := hex.EncodeToString(sumBody[:])
+	id, legacyID, fp, legacyFP := applyTrustAPILookup(p, r, key, raw)
 	var rec idemRecord
-	if err := h.Svc.d.Store.Get(r.Context(), kindIdem, id, &rec); err == nil {
-		h.replay(w, r, p, rec, fp)
-		return
-	} else if !errors.Is(err, ErrNotFound) {
+	if held, found, err := h.Svc.idemRecord(r.Context(), id); err != nil {
 		writeErr(w, err)
+		return
+	} else if found {
+		rec = held
+		h.replay(w, r, p, rec, fp, legacyFP)
+		return
+	}
+	if held, found, err := h.Svc.idemRecord(r.Context(), legacyID); err != nil {
+		writeErr(w, err)
+		return
+	} else if found {
+		rec = held
+		h.replay(w, r, p, rec, fp, legacyFP)
 		return
 	}
 	code, body, err := fn(context.WithValue(r.Context(), idemClaimKey{}, &idemClaim{ID: id, Fingerprint: fp}))
 	if errors.Is(err, errIdemClaimed) {
-		if err := h.Svc.d.Store.Get(r.Context(), kindIdem, id, &rec); err != nil {
+		held, found, getErr := h.Svc.idemRecord(r.Context(), id)
+		if getErr != nil {
+			writeErr(w, getErr)
+			return
+		}
+		if !found {
+			held, found, getErr = h.Svc.idemRecord(r.Context(), legacyID)
+			if getErr != nil {
+				writeErr(w, getErr)
+				return
+			}
+		}
+		if !found {
 			writeErr(w, err)
 			return
 		}
-		h.replay(w, r, p, rec, fp)
+		h.replay(w, r, p, held, fp, legacyFP)
 		return
 	}
 	if err != nil {
@@ -430,8 +447,8 @@ func (h *Handler) writeClaimed(w http.ResponseWriter, r *http.Request, p domain.
 // replay answers a request whose Idempotency-Key is already bound to rec: a conflict for
 // another body, the stored result for the same one, or, for an autopay checkout, the
 // module's page opened again for the same initialization after the caller is checked again.
-func (h *Handler) replay(w http.ResponseWriter, r *http.Request, p domain.Principal, rec idemRecord, fp string) {
-	if rec.Fingerprint != fp {
+func (h *Handler) replay(w http.ResponseWriter, r *http.Request, p domain.Principal, rec idemRecord, fp string, altFP ...string) {
+	if !fingerprintMatches(rec.Fingerprint, append([]string{fp}, altFP...)...) {
 		writeJSON(w, http.StatusConflict, domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different body"})
 		return
 	}
@@ -451,9 +468,18 @@ func (h *Handler) replay(w http.ResponseWriter, r *http.Request, p domain.Princi
 		w.WriteHeader(rec.Status)
 		return
 	}
+	body := rec.Body
+	if applyTrustAPI(r) {
+		hydrated, err := h.hydrateApplyTrustReplay(r.Context(), rec.Body)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		body = hydrated
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(rec.Status)
-	_, _ = w.Write(rec.Body)
+	_, _ = w.Write(body)
 }
 
 // pageOf slices items by the opaque cursor and limit. The cap is api.max_page_size.
@@ -1185,8 +1211,16 @@ func (b trustBody) amount() (domain.Cents, error) {
 }
 
 func (h *Handler) getApplyTrust(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	inv, err := h.Svc.Invoice(r.Context(), p, domain.ID(r.PathValue("invoice_id")))
+	inv, err := h.Svc.invoice(r.Context(), domain.ID(r.PathValue("invoice_id")))
 	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := h.Svc.readInvoice(r.Context(), p, inv); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := h.Svc.allowApplyTrustOptions(r.Context(), p, inv); err != nil {
 		writeErr(w, err)
 		return
 	}
