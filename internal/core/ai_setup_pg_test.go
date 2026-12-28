@@ -202,7 +202,7 @@ func TestPGAIKeyIsTestedBeforeItIsSaved(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		fmt.Fprint(w, `{"data":[{"id":"models/m-1"},{"id":"text-embed-1"}]}`)
+		fmt.Fprint(w, `{"data":[{"id":"models/m-1"},{"id":"text-embed-1"},{"id":"office-image-reader"}]}`)
 	}))
 	defer server.Close()
 	f := newFin(t, pasuTestTrust(server))
@@ -232,7 +232,12 @@ func TestPGAIKeyIsTestedBeforeItIsSaved(t *testing.T) {
 	if rt, err := f.app.aiRouter().Route(t.Context(), doctender.TaskOCR, false); err != nil || rt.Model != "m-1" {
 		t.Fatalf("%v %v", rt, err)
 	}
-	if picker := f.admin.must(http.StatusOK, "GET", "/api/v1/pasu/chat/models", nil); strings.Contains(picker.body, "text-embed-1") || !strings.Contains(picker.body, `"m-1"`) {
+	if picker := f.admin.must(http.StatusOK, "GET", "/api/v1/pasu/chat/models", nil); strings.Contains(picker.body, "text-embed-1") || !strings.Contains(picker.body, `"m-1"`) || !strings.Contains(picker.body, "office-image-reader") {
+		t.Fatal(picker.body)
+	}
+	// A model that the administrator gives a job is offered whatever its name.
+	f.admin.must(http.StatusOK, "PUT", aiPath+"/jobs", map[string]any{"choices": map[string]any{"chat": map[string]any{"connection_id": id, "model": "text-embed-1", "effort": ""}}})
+	if picker := f.admin.must(http.StatusOK, "GET", "/api/v1/pasu/chat/models", nil); !strings.Contains(picker.body, "text-embed-1") {
 		t.Fatal(picker.body)
 	}
 	// A key that stops working is named on the screen as soon as a call hits it.

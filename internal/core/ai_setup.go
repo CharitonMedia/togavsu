@@ -402,9 +402,16 @@ type aiNew struct {
 	names    map[string]string
 	efforts  map[string][]string
 	complete bool
+	// keep, for a sign-in, runs before anything is saved and stops one that was cancelled.
+	keep func() error
 }
 
 func (a *App) saveAIConnection(ctx context.Context, actor domain.Principal, n aiNew) (string, error) {
+	if n.keep != nil {
+		if err := n.keep(); err != nil {
+			return "", err
+		}
+	}
 	var saved inference.Connection
 	err := a.changeAI(ctx, actor, "Connected "+n.name, func(ctx context.Context, _ *inference.Store, r *inference.Registry) (map[string]string, error) {
 		used := map[string]int{}
@@ -550,7 +557,7 @@ func (a *App) addAIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.onceAI(w, r, actor, "addAiKey", raw, func(ctx context.Context) (any, error) {
-		id, err := a.newAIKey(ctx, actor, in.Card, strings.TrimSpace(in.Key), in.Address, strings.TrimSpace(in.Name), in.ConnectionID)
+		id, err := a.newAIKey(ctx, actor, in.Card, strings.TrimSpace(in.Key), in.Address, strings.TrimSpace(in.Name), in.ConnectionID, nil)
 		return aiSaved(id), err
 	})
 }
@@ -592,7 +599,7 @@ func (a *App) aiDigest(op string, raw []byte) []byte {
 	return h.Sum(nil)
 }
 
-func (a *App) newAIKey(ctx context.Context, actor domain.Principal, cardID, key, address, name, replace string) (string, error) {
+func (a *App) newAIKey(ctx context.Context, actor domain.Principal, cardID, key, address, name, replace string, keep func() error) (string, error) {
 	card, err := aiCardOf(cardID)
 	if err != nil {
 		return "", err
@@ -652,7 +659,7 @@ func (a *App) newAIKey(ctx context.Context, actor domain.Principal, cardID, key,
 	if err != nil {
 		return "", err
 	}
-	n.id, n.name, n.replace, n.files = id, cmp.Or(name, shown), replace, card.ID == "local"
+	n.id, n.name, n.replace, n.files, n.keep = id, cmp.Or(name, shown), replace, card.ID == "local", keep
 	return a.saveAIConnection(ctx, actor, n)
 }
 
@@ -812,8 +819,8 @@ func (a *App) startAISignIn(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.NotFound("sign-in"))
 		return
 	}
-	flow, err := a.harness.SignIn(audit.Detach(r.Context()), in.Service, string(actor.UserID), func(ctx context.Context, info harness.Info, secret string) (string, error) {
-		return a.finishAISignIn(ctx, actor, info, secret)
+	flow, err := a.harness.SignIn(audit.Detach(r.Context()), in.Service, string(actor.UserID), func(ctx context.Context, info harness.Info, secret string, keep func() error) (string, error) {
+		return a.finishAISignIn(ctx, actor, info, secret, keep)
 	})
 	if err != nil {
 		writeErr(w, aiSetupErr(err))
@@ -825,7 +832,7 @@ func (a *App) startAISignIn(w http.ResponseWriter, r *http.Request) {
 
 // finishAISignIn saves the connection once the account has shown its models. Each service
 // has one account, so signing in again renews its connection.
-func (a *App) finishAISignIn(ctx context.Context, actor domain.Principal, info harness.Info, secret string) (string, error) {
+func (a *App) finishAISignIn(ctx context.Context, actor domain.Principal, info harness.Info, secret string, keep func() error) (string, error) {
 	if err := a.pasuStillAdmin(ctx, actor); err != nil {
 		return "", err
 	}
@@ -842,13 +849,13 @@ func (a *App) finishAISignIn(ctx context.Context, actor domain.Principal, info h
 		if _, err := aiConnection(r, id); err != nil {
 			id = ""
 		}
-		return a.newAIKey(ctx, actor, string(info.Service), secret, "", info.Name, id)
+		return a.newAIKey(ctx, actor, string(info.Service), secret, "", info.Name, id, keep)
 	}
 	n, err := a.probeAI(ctx, inference.Connection{Provider: inference.Harness, Mode: "sign_in", EndpointID: info.Endpoint}, "")
 	if err != nil {
 		return "", err
 	}
-	n.id, n.name = string(info.Service), info.Name
+	n.id, n.name, n.keep = string(info.Service), info.Name, keep
 	for _, old := range r.Connections {
 		if old.Enabled && old.Provider == inference.Harness && old.EndpointID == info.Endpoint {
 			n.replace = old.ID

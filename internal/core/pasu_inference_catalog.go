@@ -14,10 +14,15 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 )
 
-// textModel leaves out the models that a provider lists beside its chat models.
-func textModel(id string) bool {
+// textModel leaves out the models that a provider lists beside its chat models. A server of
+// one's own gives its models any name, so there only the plain cases are left out.
+func textModel(p inference.Provider, id string) bool {
 	id = strings.ToLower(id)
-	for _, other := range []string{"embed", "whisper", "tts", "transcribe", "dall-e", "image", "imagen", "veo", "sora", "moderation", "realtime", "rerank", "guard"} {
+	others := []string{"embed", "whisper", "tts", "transcribe", "rerank"}
+	if p != inference.Local {
+		others = append(others, "dall-e", "image", "imagen", "veo", "sora", "moderation", "realtime", "guard")
+	}
+	for _, other := range others {
 		if strings.Contains(id, other) {
 			return false
 		}
@@ -153,7 +158,11 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 					return nil, err
 				}
 				for model := range catalog {
-					if textModel(model) {
+					// What the administrator chose for a job is offered whatever its name.
+					chosen := slices.ContainsFunc([]string{aiJobChat, aiJobAssistant}, func(job string) bool {
+						return registry.Jobs[job].ConnectionID == c.ID && registry.Jobs[job].Model == model
+					})
+					if chosen || textModel(c.Provider, model) {
 						models = append(models, model)
 					}
 				}

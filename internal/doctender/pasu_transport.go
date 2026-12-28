@@ -80,6 +80,18 @@ func (p PasuTransport) harnessContext(ctx context.Context) (context.Context, con
 	return context.WithTimeout(ctx, max(p.Timeout, domain.HarnessMinCall))
 }
 
+// withinTokens cuts an answer that ran past the caller's limit, as an API does. A sign-in
+// program takes no limit of its own; the time limit is what stops it.
+func withinTokens(got harness.Reply, limit int) string {
+	if limit <= zero || got.OutputTokens > zero && got.OutputTokens <= limit {
+		return got.Text
+	}
+	if words := []rune(got.Text); len(words) > limit*domain.HarnessCharsPerToken {
+		return strings.TrimSpace(string(words[:limit*domain.HarnessCharsPerToken]))
+	}
+	return got.Text
+}
+
 // callHarness asks an account's own program. The program holds the sign-in, so no
 // credential passes through here; the same live checks and the same record of intent run
 // right before the question leaves.
@@ -127,6 +139,7 @@ func (p PasuTransport) callHarness(ctx context.Context, d inference.Dispatch, au
 	if req.JSON {
 		got.Text = unfence(got.Text)
 	}
+	got.Text = withinTokens(got, req.MaxTokens)
 	return Response{Text: got.Text, Provider: string(inference.Harness), Model: d.Model, PromptTokens: got.InputTokens, CompletionTokens: got.OutputTokens}, facts, nil
 }
 

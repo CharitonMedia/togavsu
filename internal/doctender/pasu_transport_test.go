@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/harness"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
 
@@ -817,5 +818,19 @@ func TestPasuTransportSilenceAndRefusedKey(t *testing.T) {
 	}
 	if err := ask("old-key", Request{Parts: []Part{{Text: "synthetic"}}}); !errors.Is(err, ErrKeyRefused) || !errors.Is(err, inference.ErrProvider) {
 		t.Fatal(err)
+	}
+}
+
+func TestAccountAnswerKeepsToTheTokenLimit(t *testing.T) {
+	long := strings.Repeat("word ", 100)
+	for _, tc := range []struct {
+		name          string
+		tokens, limit int
+		cut           bool
+	}{{"no limit", 0, 0, false}, {"within", 40, 50, false}, {"over", 125, 50, true}, {"tokens unknown", 0, 50, true}, {"mostly thinking", 900, 200, false}} {
+		got := withinTokens(harness.Reply{Text: long, OutputTokens: tc.tokens}, tc.limit)
+		if cut := got != long; cut != tc.cut || cut && len(got) > tc.limit*4 {
+			t.Errorf("%s: %d characters", tc.name, len(got))
+		}
 	}
 }
