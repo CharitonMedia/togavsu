@@ -209,3 +209,28 @@ func (m *Manager) askWhose(ctx context.Context, page, token string) (string, err
 	names := slices.DeleteFunc([]string{who.Login, who.Email}, func(s string) bool { return s == "" })
 	return shownAccount(strings.Join(names, ", ")), err
 }
+
+// AskWhose asks the provider whose account a connection is, when the sign-in did not say so
+// here and the provider has a page for it. Whose has the answer afterwards. It asks once for
+// each server start.
+func (m *Manager) AskWhose(ctx context.Context, endpoint string) {
+	own, mark := cut(endpoint)
+	provider, _ := strings.CutPrefix(own, openCodeEndpoint)
+	if accountPages[provider] == "" || m.Whose(ctx, endpoint) != "" {
+		return
+	}
+	m.mu.Lock()
+	again := m.whoseAsked[endpoint]
+	if m.whoseAsked == nil {
+		m.whoseAsked = map[string]bool{}
+	}
+	m.whoseAsked[endpoint] = true
+	m.mu.Unlock()
+	if again {
+		return
+	}
+	// Listing the models renews a token that ran out.
+	if _, err := m.openCodeModels(ctx, mark, provider); err != nil {
+		m.logger().Warn("ask whose account this is", "provider", provider, "error", err)
+	}
+}

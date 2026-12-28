@@ -177,3 +177,25 @@ func prompt(link string) (string, error) {
 	}
 	return u.Query().Get("prompt"), nil
 }
+
+// An account that was signed in before Togavsu asked for names gets its name later, once.
+func TestAskWhoseOlderAccount(t *testing.T) {
+	m := manager(t)
+	m.Vault = &memory{values: map[string][]byte{"": []byte(`[{"id":"a","integrationID":"xai","label":"SuperGrok Subscription","value":{"access":"token-account-1"}}]`)}}
+	fakeOpenCode(t, m)
+	asked := 0
+	m.HTTP = &http.Client{Transport: answer(func(*http.Request) (*http.Response, error) {
+		asked++
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"email":"pat@example.com"}`))}, nil
+	})}
+	at := openCodeEndpoint + "xai"
+	if got := m.Whose(t.Context(), at); got != "" {
+		t.Fatalf("named %q before anyone asked", got)
+	}
+	for range 2 {
+		m.AskWhose(t.Context(), at)
+	}
+	if got := m.Whose(t.Context(), at); got != "pat@example.com" || asked != 1 {
+		t.Fatalf("%q after %d questions", got, asked)
+	}
+}

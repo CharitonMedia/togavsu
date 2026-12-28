@@ -189,7 +189,9 @@ type Manager struct {
 	flows    map[string]*flow
 	turns    map[Service]chan struct{} // the end of each service's latest sign-in
 	installs map[string]*install
-	servers  map[string]*server // OpenCode, one for each account mark
+	// whoseAsked holds the endpoints that AskWhose has handled.
+	whoseAsked map[string]bool
+	servers    map[string]*server // OpenCode, one for each account mark
 	// gemini guards the saved Google token while a run copies or renews it.
 	gemini  sync.RWMutex
 	runDir  string

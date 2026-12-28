@@ -445,6 +445,9 @@ func fakeOpenCode(t *testing.T, m *Manager) {
 		defer mu.Unlock()
 		list = slices.DeleteFunc(list, func(c openCodeCredential) bool { return c.ID == r.PathValue("id") })
 	})
+	mux.HandleFunc("GET /api/model", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[{"id":"grok-test","providerID":"xai","name":"Grok Test","enabled":true}]}`)
+	})
 	mux.HandleFunc("POST /api/integration/xai/connect/oauth", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"data":{"attemptID":"a","url":"https://accounts.x.ai/device","mode":"auto"}}`)
 	})
