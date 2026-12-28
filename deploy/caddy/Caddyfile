@@ -4,6 +4,13 @@
 	# The explicit HTTP routes below own readiness and redirects. Automatic
 	# redirect routes would precede those catch-all rules.
 	auto_https disable_redirects
+	# With another web server in front, the client's address is the one that server
+	# reports. entrypoint.sh fills this in from TOGAVSU_TRUSTED_PROXY; strict reads the
+	# list from the right, so an address the client made up is never the one used.
+	servers {
+		trusted_proxies static {$TOGAVSU_TRUSTED_PROXY_RANGES:127.0.0.1/32}
+		trusted_proxies_strict
+	}
 	# Runtime proxy errors can include the request URI. Redact setup credentials
 	# and the secret in a file share link's path (CORE-44).
 	log {
@@ -70,7 +77,10 @@ https://{$TOGAVSU_DOMAIN:localhost} {
 		respond "ok" 200
 	}
 	handle {
-		reverse_proxy {$CORE_UPSTREAM:core:8080}
+		reverse_proxy {$CORE_UPSTREAM:core:8080} {
+			# One address: the core takes the right-most hop as the client's.
+			header_up X-Forwarded-For {client_ip}
+		}
 	}
 	# When the core can't be reached (stopped for a restore or an update, or
 	# still starting), answer with a maintenance page instead of a bare 502.

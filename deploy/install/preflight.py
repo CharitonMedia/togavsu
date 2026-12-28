@@ -18,6 +18,7 @@ import sys
 BIND = "TOGAVSU_BIND_ADDRESS"
 HTTP = "TOGAVSU_HTTP_PORT"
 HTTPS = "TOGAVSU_HTTPS_PORT"
+PUBLIC_HTTPS = "TOGAVSU_PUBLIC_HTTPS_PORT"
 DOMAIN = "TOGAVSU_DOMAIN"
 DEFAULT_BIND = "0.0.0.0"
 DEFAULT_HTTP = "80"
@@ -64,13 +65,13 @@ def setting(name: str, default: str, dotenv: dict[str, str]) -> str:
     # Port values stay exact: Compose and Caddy reject leading or trailing spaces.
     if name in os.environ:
         value = os.environ[name]
-        if name in (HTTP, HTTPS):
+        if name in (HTTP, HTTPS, PUBLIC_HTTPS):
             return default if value == "" else value
         value = value.strip()
         return value if value else default
     if name in dotenv:
         value = dotenv[name]
-        if name in (HTTP, HTTPS):
+        if name in (HTTP, HTTPS, PUBLIC_HTTPS):
             return default if value == "" else value
         value = value.strip()
         return value if value else default
@@ -315,6 +316,9 @@ def main() -> int:
     bind = parse_bind(setting(BIND, DEFAULT_BIND, dotenv))
     http_port = parse_port(HTTP, setting(HTTP, DEFAULT_HTTP, dotenv))
     https_port = parse_port(HTTPS, setting(HTTPS, DEFAULT_HTTPS, dotenv))
+    # The port in the address staff type. It differs from the host port only when another
+    # web server on the way in passes requests to Togavsu.
+    public_port = parse_port(PUBLIC_HTTPS, setting(PUBLIC_HTTPS, str(https_port), dotenv))
     domain = setting(DOMAIN, DEFAULT_DOMAIN, dotenv)
     if http_port == https_port:
         fail(
@@ -324,7 +328,7 @@ def main() -> int:
         )
     probe(bind, http_port, HTTP)
     probe(bind, https_port, HTTPS)
-    url = public_url(domain, https_port)
+    url = public_url(domain, public_port)
     print(f"bind address: {bind}")
     print(f"HTTP host port: {http_port}")
     print(f"HTTPS host port: {https_port}")
