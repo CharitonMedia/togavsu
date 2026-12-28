@@ -21,6 +21,9 @@ services:
       - backupkey:/backupkey
       - marketsecrets:/marketsecrets
       - scannersecrets:/scannersecrets
+      # Only to see whether a database exists yet: until one does, a corrected
+      # TOGAVSU_DOMAIN replaces the recorded one.
+      - pgdata:/pgdata:ro
     restart: "no"
 
   postgres:

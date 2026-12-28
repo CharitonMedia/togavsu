@@ -180,6 +180,8 @@ if set(svc.get("togavsu-marketplace-scanner", ([], []))[1]) != allowed_scanner_v
 boot_vols = svc.get("bootstrap", ([], []))[1]
 if not any(v.split(":")[0] == "marketsecrets" for v in boot_vols):
     problems.append("bootstrap does not mount marketsecrets")
+if "pgdata:/pgdata:ro" not in boot_vols:
+    problems.append("bootstrap does not mount pgdata read-only")
 if "scannersecrets:/scannersecrets" not in boot_vols:
     problems.append("bootstrap does not mount scannersecrets")
 

@@ -116,6 +116,28 @@ if len(key) != 32:
 ' "$work/appsecrets/field_key"
 test "$(sudo cat "$work/appsecrets/domain")" = "localhost"
 
+# A first start that stopped before Postgres made a database (a busy port, say) records
+# the address and nothing else. A corrected address is taken then, with every secret kept;
+# once a database exists, a different one is refused.
+sed "s#/pgdata#$work/pgdata#g" "$work/bootstrap.sh" > "$work/bootstrap-pgdata.sh"
+rename() { sudo env TOGAVSU_DOMAIN="$1" sh "$2" 2>&1; }
+if rename togavsu.example.org "$work/bootstrap-pgdata.sh"; then
+  echo "bootstrap took a new address without being able to see the database volume" >&2
+  exit 1
+fi
+mkdir "$work/pgdata"
+rename togavsu.example.org "$work/bootstrap-pgdata.sh" | grep -q "the address is now togavsu.example.org (was localhost)"
+test "$(sudo cat "$work/appsecrets/domain")" = "togavsu.example.org"
+test "$(sudo stat -c '%u:%g %a' "$work/appsecrets/domain")" = "0:65532 640"
+test "$pass1" = "$(sudo cat "$work/pgsecrets/postgres_password")"
+echo 17 > "$work/pgdata/PG_VERSION"
+if rename other.example.org "$work/bootstrap-pgdata.sh" > "$work/refused"; then
+  echo "bootstrap changed the address of an install that has a database" >&2
+  exit 1
+fi
+grep -q "domain file does not match TOGAVSU_DOMAIN: this install was first started as togavsu.example.org" "$work/refused"
+test "$(sudo cat "$work/appsecrets/domain")" = "togavsu.example.org"
+
 hexwork=$(mktemp -d)
 chmod 755 "$hexwork"
 mkdir -p "$hexwork/pgsecrets" "$hexwork/appsecrets" "$hexwork/adminsecrets" "$hexwork/backupkey" "$hexwork/marketsecrets" "$hexwork/scannersecrets"
