@@ -194,9 +194,12 @@ for (const pg of plan.pages) {
         if (r.width < 1 || r.height < 1) continue;
         const style = window.getComputedStyle(el);
         if (style.visibility === "hidden" || style.display === "none") continue;
-        // Skip controls inside a closed <details> (Advanced closed).
-        const details = el.closest("details");
-        if (details && !details.open && !details.querySelector(":scope > summary")?.contains(el)) continue;
+        // Skip controls inside a closed <details> (Advanced closed), however deep.
+        let folded = false;
+        for (let d = el.closest("details"); d && !folded; d = d.parentElement?.closest("details")) {
+          folded = !d.open && !d.querySelector(":scope > summary")?.contains(el);
+        }
+        if (folded) continue;
         if (r.right > vw + 1 || r.left < -1) {
           out.push(`control unreachable horizontally: ${el.tagName}#${el.id || el.name || ""} at right=${r.right.toFixed(0)} vw=${vw}`);
           break;
