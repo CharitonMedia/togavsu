@@ -1255,10 +1255,15 @@ func (a *App) pasuBotPolicyUpdate(w http.ResponseWriter, r *http.Request) {
 		MaxPersonalBotsWarning int      `json:"max_personal_bots_warning"`
 		AllowedTools           []string `json:"allowed_tools"`
 		AllowedScopes          []string `json:"allowed_scopes"`
+		SkillLearning          string   `json:"skill_learning"`
 		AllowBackground        bool     `json:"allow_background"`
 	}
 	if _, err := decodePasu(r, &in); err != nil {
 		writeErr(w, err)
+		return
+	}
+	if !slices.Contains([]string{"", "automatic", "ask", "off"}, in.SkillLearning) {
+		writeErr(w, domain.Invalid("skill_learning", "choose automatic, ask or off"))
 		return
 	}
 	if in.MaxConcurrentJobs < domain.PasuBotMinConcurrentJobs || in.MaxConcurrentJobs > domain.PasuBotMaxConcurrentJobs {
@@ -1319,7 +1324,7 @@ func (a *App) pasuBotPolicyUpdate(w http.ResponseWriter, r *http.Request) {
 		MaxPersonalBotsWarning: in.MaxPersonalBotsWarning,
 		AllowedTools:           validTools,
 		AllowedScopes:          validScopes,
-		AllowBackground:        in.AllowBackground,
+		SkillLearning:          in.SkillLearning, AllowBackground: in.AllowBackground,
 	})
 	if err != nil {
 		writeErr(w, err)

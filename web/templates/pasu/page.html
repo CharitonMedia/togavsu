@@ -116,6 +116,10 @@
           <details class="pasu-bots-policy">
             <summary>Runtime budgets and grants</summary>
             <form class="pasu-bots-form" data-bots-policy-form>
+              <label>Private skill learning
+                <select name="skill_learning"><option value="automatic">Automatic</option><option value="ask">Ask first</option><option value="off">Off</option></select>
+              </label>
+              <p>Reviews can use additional model calls after corrections, complex tasks, successful retries and every 20 eligible office turns. Off also stops applying learned skills.</p>
               <label>Max concurrent jobs <input type="number" name="max_concurrent_jobs" min="1" max="16" required></label>
               <label>Memory warning (MiB) <input type="number" name="memory_warn_mb" min="0" max="65536" required></label>
               <label>Memory budget (MiB) <input type="number" name="memory_budget_mb" min="64" max="65536" required></label>
@@ -123,7 +127,7 @@
               <label>Max tokens per run <input type="number" name="max_tokens_per_run" min="256" max="128000" required></label>
               <label>Max run seconds <input type="number" name="max_run_seconds" min="5" max="3600" required></label>
               <label><input type="checkbox" name="allow_background"> Allow revocable background grants</label>
-              <button type="submit">Save budgets</button>
+              <button type="submit">Save budgets and learning settings</button>
             </form>
           </details>
           {{end}}
@@ -171,6 +175,13 @@
             </details>
             <button type="submit" data-bot-run-submit>Run turn</button>
           </form>
+          <details data-learned>
+            <summary>My learned skills</summary>
+            <p>Private to you and this bot. Review any lesson before copying it to the administrator for firm publication.</p>
+            <button type="button" data-learned-refresh>Refresh learned skills</button>
+            <p data-learned-status role="status"></p>
+            <div data-learned-items></div>
+          </details>
           <h4>Runs and queue</h4>
           <ol class="pasu-bots-runs" data-bot-runs role="list" aria-label="Bot runs"></ol>
           <p class="muted" data-bot-runs-empty hidden>No runs yet for this bot.</p>

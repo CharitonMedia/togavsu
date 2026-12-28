@@ -68,6 +68,7 @@ _POLICY = _obj({
     "max_personal_bots_warning": {"type": "integer", "minimum": 0, "maximum": 500},
     "allowed_tools": {"type": "array", "items": {"type": "string"}},
     "allowed_scopes": {"type": "array", "items": {"type": "string"}},
+    "skill_learning": {"type": "string", "enum": ["automatic", "ask", "off"]},
     "allow_background": {"type": "boolean"},
     "updated_at": {"type": "integer", "minimum": 0},
 }, ["version", "max_concurrent_jobs", "max_cpu_percent", "memory_budget_mb", "memory_warn_mb", "vram_budget_mb", "max_tokens_per_run", "max_run_seconds", "max_personal_bots_warning", "allowed_tools", "allowed_scopes", "allow_background"])
@@ -317,6 +318,7 @@ def add_pasu_bots_routes(api) -> None:
                 "max_personal_bots_warning": {"type": "integer", "minimum": 0, "maximum": 500},
                 "allowed_tools": {"type": "array", "items": {"type": "string"}},
                 "allowed_scopes": {"type": "array", "items": {"type": "string"}},
+                "skill_learning": {"type": "string", "enum": ["automatic", "ask", "off"]},
                 "allow_background": {"type": "boolean"},
             }, ["expected_version", "max_concurrent_jobs", "max_cpu_percent", "memory_budget_mb", "memory_warn_mb", "vram_budget_mb", "max_tokens_per_run", "max_run_seconds", "max_personal_bots_warning", "allowed_tools", "allowed_scopes", "allow_background"]),
             response_schema=_POLICY, **{**write, "roles": ["admin"]})
@@ -393,30 +395,38 @@ def add_pasu_bots_routes(api) -> None:
             }),
             response_schema=_RUN, **write)
 
+    learned = _obj({
+        "namespace": {"type":"string","enum":["learned"]}, "scope_id": _ID,
+        "documents": {"type":"array","items":_ICM_DOC},
+        "learning": _obj({"version":{"type":"integer"}, "status":{"type":"string"},
+            "skills":{"type":"object","additionalProperties":_obj({
+                "text":{"type":"string"}, "pending":{"type":"string"},
+                "history":{"type":"array","items":{"type":"string"}}})}}, ["version","skills"])
+    }, ["namespace","scope_id","learning"])
     api.add("get", "/api/v1/pasu/bots/icm", operation_id="listPasuBotICM",
             summary="List versioned ICM documents in a logical namespace",
-            description="Reads access-checked native ICM namespaces (firm, user, matter, run) including AGENTS.md catalogs and CONTEXT.md contracts.",
-            response_schema=_obj({
-                "namespace": {"type": "string", "enum": ["firm", "user", "matter", "run"]},
+            description="Reads access-checked native ICM namespaces (firm, user, matter, run) including AGENTS.md catalogs and CONTEXT.md contracts. The learned namespace requires a signed-in user and bot ID in scope_id.",
+            response_schema={"oneOf":[learned,_obj({
+                "namespace": {"type": "string", "enum": ["firm", "user", "matter", "run", "learned"]},
                 "scope_id": {"type": "string"},
                 "documents": {"type": "array", "items": _ICM_DOC},
-            }, ["namespace", "documents"]),
+            }, ["namespace", "documents"])]},
             query=["limit"], extra_parameters=[
                 _CURSOR,
-                {"in": "query", "name": "namespace", "required": True, "schema": {"type": "string", "enum": ["firm", "user", "matter", "run"]}},
+                {"in": "query", "name": "namespace", "required": True, "schema": {"type": "string", "enum": ["firm", "user", "matter", "run", "learned"]}},
                 {"in": "query", "name": "scope_id", "required": False, "schema": {"type": "string"}},
                 {"in": "query", "name": "path", "required": False, "schema": {"type": "string", "maxLength": 180}},
             ], **read)
 
     api.add("put", "/api/v1/pasu/bots/icm", operation_id="putPasuBotICM",
             summary="Write a versioned ICM document in a logical namespace",
-            description="Stores a versioned virtual document (such as AGENTS.md or CONTEXT.md) inside firm, user, matter, or run storage while denying traversal, symlinks, and unauthorized cross-scope writes. Administrators assign firm skills/name/SKILL.md documents with skill_bot_ids. Updates require expected_version. Missing or empty assignments disable the skill.",
+            description="Stores a versioned virtual document (such as AGENTS.md or CONTEXT.md) inside firm, user, matter, or run storage while denying traversal, symlinks, and unauthorized cross-scope writes. Administrators assign firm skills/name/SKILL.md documents with skill_bot_ids. Updates require expected_version. Missing or empty assignments disable the skill. For learned skills use scope_id as bot ID, path as skill name, expected_version from the private view and content as approve, reject, rollback or forget.",
             body_schema=_obj({
-                "namespace": {"type": "string", "enum": ["firm", "user", "matter", "run"]},
+                "namespace": {"type": "string", "enum": ["firm", "user", "matter", "run", "learned"]},
                 "scope_id": {"type": "string"},
                 "path": {"type": "string", "maxLength": 180},
                 "content": {"type": "string", "maxLength": 32000},
                 "expected_version": {"type": "integer", "minimum": 0},
                 "skill_bot_ids": {"type": "array", "uniqueItems": True, "items": _ID},
             }, ["namespace", "path", "content"]),
-            response_schema=_ICM_DOC, **write)
+            response_schema={"oneOf":[learned,_ICM_DOC]}, **write)

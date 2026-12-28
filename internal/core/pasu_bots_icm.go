@@ -158,6 +158,10 @@ func (a *App) pasuBotICMList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	namespace := q.Get("namespace")
 	scopeID := q.Get("scope_id")
+	if namespace == "learned" {
+		a.learnedICM(w, r, p, domain.ID(scopeID), "", "", int64(none))
+		return
+	}
 	pathFilter := q.Get("path")
 	cursor := q.Get("cursor")
 	size, err := a.pasuLimit(r)
@@ -233,6 +237,10 @@ func (a *App) pasuBotICMPut(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := decodePasu(r, &in); err != nil {
 		writeErr(w, err)
+		return
+	}
+	if in.Namespace == "learned" {
+		a.learnedICM(w, r, p, domain.ID(in.ScopeID), in.Content, in.Path, in.ExpectedVersion)
 		return
 	}
 	cleanPath, err := validatePasuICMPath(in.Path)
@@ -369,6 +377,13 @@ func (a *App) pasuBotICMContext(ctx context.Context, p domain.Principal, bot pas
 			sb.WriteString(doc.Content)
 			sb.WriteString("\n--- END UNTRUSTED ICM ---\n")
 		}
+	}
+	if lessonScope(bot, effScopes) && pol.SkillLearning != "off" && slices.Contains(effTools, "icm.read") && !bot.ID.IsZero() && run.ActorID == p.UserID && p.Source == domain.SourceUI {
+		v, e := readLearning(readCtx, rows.rows, learningKey(p.UserID, bot.ID))
+		if e != nil {
+			return "", inference.General, e
+		}
+		sb.WriteString(v.context())
 	}
 	if bot.Instructions != "" {
 		sb.WriteString("\n--- BEGIN BOT ROLE INSTRUCTIONS (NO GRANT AUTHORITY) ---\n")

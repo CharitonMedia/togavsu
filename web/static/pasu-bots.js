@@ -148,6 +148,7 @@
         policyForm.elements.vram_budget_mb.value = pol.vram_budget_mb;
         policyForm.elements.max_tokens_per_run.value = pol.max_tokens_per_run;
         policyForm.elements.max_run_seconds.value = pol.max_run_seconds;
+        policyForm.elements.skill_learning.value = pol.skill_learning || "automatic";
         policyForm.elements.allow_background.checked = !!pol.allow_background;
       }
     } catch (e) {
@@ -270,6 +271,7 @@
       var bot = await api("GET", "/" + encodeURIComponent(id));
       if (seq !== openSeq) return;
       currentBot = bot;
+      if (learned && learned.open) loadLearning();
       detailEl.hidden = false;
       renderBotList();
       renderBotHeader();
@@ -441,6 +443,73 @@
       } while (true);
       return rows;
     }
+  var learned = root.querySelector("[data-learned]");
+  var learningSeq = 0;
+  async function loadLearning(action, name, version) {
+    if (!currentBot || !learned) return;
+    var seq = ++learningSeq, id = currentBot.id;
+    var items = learned.querySelector("[data-learned-items]");
+    var status = learned.querySelector("[data-learned-status]");
+    items.replaceChildren();
+    status.textContent = "Loading…";
+    try {
+      var response = action ? await api("PUT", "/icm", {
+        namespace: "learned", scope_id: id, path: name, content: action, expected_version: version
+      }) : await api("GET", "/icm?namespace=learned&scope_id=" + encodeURIComponent(id));
+      if (seq !== learningSeq || currentBot.id !== id) return;
+      var state = response.learning;
+      status.textContent = "Learning mode: " + (loadedPolicy && loadedPolicy.skill_learning || "automatic") +
+        ". " + (state.status || "No review yet.");
+      Object.entries(state.skills).forEach(function (entry) {
+        var slug = entry[0], skill = entry[1];
+        var card = document.createElement("section");
+        function line(tag, text) {
+          var el = document.createElement(tag);
+          el.textContent = text;
+          card.appendChild(el);
+          return el;
+        }
+        function button(label, command) {
+          var el = line("button", label);
+          el.type = "button";
+          el.addEventListener("click", function () {
+            if (command === "forget" && !window.confirm("Forget this skill and its history?")) return;
+            loadLearning(command, slug, state.version);
+          });
+        }
+        line("h4", slug);
+        if (skill.text) line("p", skill.text).style.whiteSpace = "pre-wrap";
+        if (skill.pending) {
+          line("strong", "Proposed change");
+          line("p", skill.pending).style.whiteSpace = "pre-wrap";
+          button("Approve", "approve");
+          button("Reject", "reject");
+        }
+        if (skill.history && skill.history.length) {
+          var versions = line("details", "");
+          var summary = document.createElement("summary");
+          summary.textContent = "Earlier versions (newest first)";
+          versions.appendChild(summary);
+          skill.history.forEach(function (text) {
+            var old = document.createElement("p");
+            old.textContent = text;
+            versions.appendChild(old);
+          });
+          button("Restore previous version", "rollback");
+        }
+        button("Forget", "forget");
+        items.appendChild(card);
+      });
+      if (!items.children.length) items.textContent = "No learned skills yet.";
+    } catch (err) {
+      if (seq === learningSeq) status.textContent = err.message;
+    }
+  }
+  if (learned) {
+    learned.addEventListener("toggle", function () { if (learned.open) loadLearning(); });
+    learned.querySelector("[data-learned-refresh]").addEventListener("click", function () { loadLearning(); });
+  }
+
   var library = root.querySelector("[data-skills]");
   if (isAdmin && library) {
     var editor = library.querySelector("[data-skill-form]");
@@ -630,6 +699,7 @@
           max_personal_bots_warning: cur.max_personal_bots_warning != null ? cur.max_personal_bots_warning : 10,
           allowed_tools: Array.isArray(cur.allowed_tools) ? cur.allowed_tools.slice() : ["icm.read", "icm.write", "task.read"],
           allowed_scopes: Array.isArray(cur.allowed_scopes) ? cur.allowed_scopes.slice() : ["user", "matter", "firm"],
+          skill_learning: policyForm.elements.skill_learning.value,
           allow_background: policyForm.elements.allow_background.checked
         });
         loadedPolicy = saved;

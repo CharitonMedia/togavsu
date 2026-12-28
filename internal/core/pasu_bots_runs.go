@@ -24,12 +24,14 @@ import (
 // restart recovers cleanly from the latest checkpoint without duplicating
 // completed stages or effects.
 type pasuBotRuntime struct {
-	mu         sync.Mutex
-	dispatchMu sync.Mutex
-	closed     bool
-	active     map[domain.ID]context.CancelFunc
-	wg         sync.WaitGroup
-	memBytes   func() uint64 // optional test hook for deterministic memory pressure tests
+	learningQueue  []domain.ID
+	learningCancel context.CancelFunc
+	mu             sync.Mutex
+	dispatchMu     sync.Mutex
+	closed         bool
+	active         map[domain.ID]context.CancelFunc
+	wg             sync.WaitGroup
+	memBytes       func() uint64 // optional test hook for deterministic memory pressure tests
 }
 
 func newPasuBotRuntime() *pasuBotRuntime {
@@ -39,6 +41,9 @@ func newPasuBotRuntime() *pasuBotRuntime {
 func (rt *pasuBotRuntime) close() {
 	rt.mu.Lock()
 	rt.closed = true
+	if rt.learningCancel != nil {
+		rt.learningCancel()
+	}
 	cancels := make([]context.CancelFunc, 0, len(rt.active))
 	for _, cancel := range rt.active {
 		cancels = append(cancels, cancel)
@@ -610,6 +615,7 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 		ActorID:                p.UserID,
 		ActorRoles:             slices.Clone(p.Roles),
 		ActorSource:            p.Source,
+		LearningPolicyVersion:  pol.Version,
 		ActorTokenID:           p.TokenID,
 		ActorScopes:            slices.Clone(p.Scopes),
 		InitiatorSource:        source,
@@ -912,6 +918,9 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if updated.State == "complete" {
+		a.queueLearning(updated.ID)
 	}
 	pasuResult(w, pasuBotRunViewFor(p, *updated), nil)
 }
@@ -1680,7 +1689,10 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 		})
 		return persistErr
 	}
-	if persist() != nil {
-		_ = persist()
+	if persist() != nil && persist() != nil {
+		return
+	}
+	if runErr == nil && run.RequestedAction == "" {
+		a.queueLearning(run.ID)
 	}
 }

@@ -456,3 +456,15 @@ func (c NotificationChannels) InAppEnabled(kind string) bool {
 	}
 	return slices.Contains(c.InApp, kind)
 }
+
+// Pasu private learning review and retention bounds.
+const (
+	PasuLearningInterval  = 20
+	PasuLessonHistory     = 5
+	PasuLessonLimit       = 24
+	PasuLessonChars       = 1200
+	PasuCueLimit          = 64
+	PasuReviewTokens      = 800
+	PasuComplexWords      = 400
+	PasuLearningSlotRetry = 250 * time.Millisecond
+)

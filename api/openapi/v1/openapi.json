@@ -97719,6 +97719,14 @@
                             "type": "string"
                           }
                         },
+                        "skill_learning": {
+                          "type": "string",
+                          "enum": [
+                            "automatic",
+                            "ask",
+                            "off"
+                          ]
+                        },
                         "allow_background": {
                           "type": "boolean"
                         },
@@ -97991,6 +97999,14 @@
                         "type": "string"
                       }
                     },
+                    "skill_learning": {
+                      "type": "string",
+                      "enum": [
+                        "automatic",
+                        "ask",
+                        "off"
+                      ]
+                    },
                     "allow_background": {
                       "type": "boolean"
                     },
@@ -98156,6 +98172,14 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "skill_learning": {
+                    "type": "string",
+                    "enum": [
+                      "automatic",
+                      "ask",
+                      "off"
+                    ]
                   },
                   "allow_background": {
                     "type": "boolean"
@@ -102025,7 +102049,7 @@
       "get": {
         "operationId": "listPasuBotICM",
         "summary": "List versioned ICM documents in a logical namespace",
-        "description": "Reads access-checked native ICM namespaces (firm, user, matter, run) including AGENTS.md catalogs and CONTEXT.md contracts.",
+        "description": "Reads access-checked native ICM namespaces (firm, user, matter, run) including AGENTS.md catalogs and CONTEXT.md contracts. The learned namespace requires a signed-in user and bot ID in scope_id.",
         "tags": [
           "Pasu"
         ],
@@ -102061,7 +102085,8 @@
                 "firm",
                 "user",
                 "matter",
-                "run"
+                "run",
+                "learned"
               ]
             }
           },
@@ -102094,119 +102119,277 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "namespace": {
-                      "type": "string",
-                      "enum": [
-                        "firm",
-                        "user",
-                        "matter",
-                        "run"
-                      ]
-                    },
-                    "scope_id": {
-                      "type": "string"
-                    },
-                    "documents": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "properties": {
-                          "skill_bot_ids": {
-                            "type": "array",
-                            "items": {
-                              "type": "string",
-                              "format": "uuid",
-                              "description": "UUIDv7."
-                            }
-                          },
-                          "namespace": {
-                            "type": "string",
-                            "enum": [
-                              "firm",
-                              "user",
-                              "matter",
-                              "run"
-                            ]
-                          },
-                          "scope_id": {
-                            "type": "string"
-                          },
-                          "path": {
-                            "type": "string",
-                            "maxLength": 180
-                          },
-                          "version": {
-                            "type": "integer",
-                            "minimum": 1
-                          },
-                          "sha256": {
-                            "type": "string"
-                          },
-                          "content": {
-                            "type": "string",
-                            "maxLength": 32000
-                          },
-                          "updated_by": {
-                            "type": "string",
-                            "format": "uuid",
-                            "description": "UUIDv7."
-                          },
-                          "updated_at": {
-                            "type": "string",
-                            "format": "date-time",
-                            "description": "UTC timestamp."
-                          },
-                          "history": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "additionalProperties": false,
-                              "properties": {
-                                "version": {
-                                  "type": "integer",
-                                  "minimum": 1
-                                },
-                                "sha256": {
-                                  "type": "string"
-                                },
-                                "updated_by": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "namespace": {
+                          "type": "string",
+                          "enum": [
+                            "learned"
+                          ]
+                        },
+                        "scope_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "documents": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "skill_bot_ids": {
+                                "type": "array",
+                                "items": {
                                   "type": "string",
                                   "format": "uuid",
                                   "description": "UUIDv7."
-                                },
-                                "updated_at": {
-                                  "type": "integer",
-                                  "minimum": 0
                                 }
                               },
-                              "required": [
-                                "version",
-                                "sha256",
-                                "updated_by",
-                                "updated_at"
-                              ]
-                            }
+                              "namespace": {
+                                "type": "string",
+                                "enum": [
+                                  "firm",
+                                  "user",
+                                  "matter",
+                                  "run"
+                                ]
+                              },
+                              "scope_id": {
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string",
+                                "maxLength": 180
+                              },
+                              "version": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "sha256": {
+                                "type": "string"
+                              },
+                              "content": {
+                                "type": "string",
+                                "maxLength": 32000
+                              },
+                              "updated_by": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "updated_at": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "UTC timestamp."
+                              },
+                              "history": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "version": {
+                                      "type": "integer",
+                                      "minimum": 1
+                                    },
+                                    "sha256": {
+                                      "type": "string"
+                                    },
+                                    "updated_by": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "description": "UUIDv7."
+                                    },
+                                    "updated_at": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "version",
+                                    "sha256",
+                                    "updated_by",
+                                    "updated_at"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "namespace",
+                              "path",
+                              "version",
+                              "sha256",
+                              "content",
+                              "updated_by",
+                              "updated_at"
+                            ]
                           }
                         },
-                        "required": [
-                          "namespace",
-                          "path",
-                          "version",
-                          "sha256",
-                          "content",
-                          "updated_by",
-                          "updated_at"
-                        ]
-                      }
+                        "learning": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "version": {
+                              "type": "integer"
+                            },
+                            "status": {
+                              "type": "string"
+                            },
+                            "skills": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "text": {
+                                    "type": "string"
+                                  },
+                                  "pending": {
+                                    "type": "string"
+                                  },
+                                  "history": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "skills"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "namespace",
+                        "scope_id",
+                        "learning"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "namespace": {
+                          "type": "string",
+                          "enum": [
+                            "firm",
+                            "user",
+                            "matter",
+                            "run",
+                            "learned"
+                          ]
+                        },
+                        "scope_id": {
+                          "type": "string"
+                        },
+                        "documents": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "skill_bot_ids": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                }
+                              },
+                              "namespace": {
+                                "type": "string",
+                                "enum": [
+                                  "firm",
+                                  "user",
+                                  "matter",
+                                  "run"
+                                ]
+                              },
+                              "scope_id": {
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string",
+                                "maxLength": 180
+                              },
+                              "version": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "sha256": {
+                                "type": "string"
+                              },
+                              "content": {
+                                "type": "string",
+                                "maxLength": 32000
+                              },
+                              "updated_by": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "updated_at": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "UTC timestamp."
+                              },
+                              "history": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "version": {
+                                      "type": "integer",
+                                      "minimum": 1
+                                    },
+                                    "sha256": {
+                                      "type": "string"
+                                    },
+                                    "updated_by": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "description": "UUIDv7."
+                                    },
+                                    "updated_at": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "version",
+                                    "sha256",
+                                    "updated_by",
+                                    "updated_at"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "namespace",
+                              "path",
+                              "version",
+                              "sha256",
+                              "content",
+                              "updated_by",
+                              "updated_at"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "namespace",
+                        "documents"
+                      ]
                     }
-                  },
-                  "required": [
-                    "namespace",
-                    "documents"
                   ]
                 }
               }
@@ -102282,7 +102465,7 @@
       "put": {
         "operationId": "putPasuBotICM",
         "summary": "Write a versioned ICM document in a logical namespace",
-        "description": "Stores a versioned virtual document (such as AGENTS.md or CONTEXT.md) inside firm, user, matter, or run storage while denying traversal, symlinks, and unauthorized cross-scope writes. Administrators assign firm skills/name/SKILL.md documents with skill_bot_ids. Updates require expected_version. Missing or empty assignments disable the skill.",
+        "description": "Stores a versioned virtual document (such as AGENTS.md or CONTEXT.md) inside firm, user, matter, or run storage while denying traversal, symlinks, and unauthorized cross-scope writes. Administrators assign firm skills/name/SKILL.md documents with skill_bot_ids. Updates require expected_version. Missing or empty assignments disable the skill. For learned skills use scope_id as bot ID, path as skill name, expected_version from the private view and content as approve, reject, rollback or forget.",
         "tags": [
           "Pasu"
         ],
@@ -102305,94 +102488,251 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "skill_bot_ids": {
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "format": "uuid",
-                        "description": "UUIDv7."
-                      }
-                    },
-                    "namespace": {
-                      "type": "string",
-                      "enum": [
-                        "firm",
-                        "user",
-                        "matter",
-                        "run"
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "namespace": {
+                          "type": "string",
+                          "enum": [
+                            "learned"
+                          ]
+                        },
+                        "scope_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "documents": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "skill_bot_ids": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                }
+                              },
+                              "namespace": {
+                                "type": "string",
+                                "enum": [
+                                  "firm",
+                                  "user",
+                                  "matter",
+                                  "run"
+                                ]
+                              },
+                              "scope_id": {
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string",
+                                "maxLength": 180
+                              },
+                              "version": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "sha256": {
+                                "type": "string"
+                              },
+                              "content": {
+                                "type": "string",
+                                "maxLength": 32000
+                              },
+                              "updated_by": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "updated_at": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "UTC timestamp."
+                              },
+                              "history": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "version": {
+                                      "type": "integer",
+                                      "minimum": 1
+                                    },
+                                    "sha256": {
+                                      "type": "string"
+                                    },
+                                    "updated_by": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "description": "UUIDv7."
+                                    },
+                                    "updated_at": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "version",
+                                    "sha256",
+                                    "updated_by",
+                                    "updated_at"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "namespace",
+                              "path",
+                              "version",
+                              "sha256",
+                              "content",
+                              "updated_by",
+                              "updated_at"
+                            ]
+                          }
+                        },
+                        "learning": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "version": {
+                              "type": "integer"
+                            },
+                            "status": {
+                              "type": "string"
+                            },
+                            "skills": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "text": {
+                                    "type": "string"
+                                  },
+                                  "pending": {
+                                    "type": "string"
+                                  },
+                                  "history": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "skills"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "namespace",
+                        "scope_id",
+                        "learning"
                       ]
                     },
-                    "scope_id": {
-                      "type": "string"
-                    },
-                    "path": {
-                      "type": "string",
-                      "maxLength": 180
-                    },
-                    "version": {
-                      "type": "integer",
-                      "minimum": 1
-                    },
-                    "sha256": {
-                      "type": "string"
-                    },
-                    "content": {
-                      "type": "string",
-                      "maxLength": 32000
-                    },
-                    "updated_by": {
-                      "type": "string",
-                      "format": "uuid",
-                      "description": "UUIDv7."
-                    },
-                    "updated_at": {
-                      "type": "string",
-                      "format": "date-time",
-                      "description": "UTC timestamp."
-                    },
-                    "history": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "properties": {
-                          "version": {
-                            "type": "integer",
-                            "minimum": 1
-                          },
-                          "sha256": {
-                            "type": "string"
-                          },
-                          "updated_by": {
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "skill_bot_ids": {
+                          "type": "array",
+                          "items": {
                             "type": "string",
                             "format": "uuid",
                             "description": "UUIDv7."
-                          },
-                          "updated_at": {
-                            "type": "integer",
-                            "minimum": 0
                           }
                         },
-                        "required": [
-                          "version",
-                          "sha256",
-                          "updated_by",
-                          "updated_at"
-                        ]
-                      }
+                        "namespace": {
+                          "type": "string",
+                          "enum": [
+                            "firm",
+                            "user",
+                            "matter",
+                            "run"
+                          ]
+                        },
+                        "scope_id": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string",
+                          "maxLength": 180
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "sha256": {
+                          "type": "string"
+                        },
+                        "content": {
+                          "type": "string",
+                          "maxLength": 32000
+                        },
+                        "updated_by": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "updated_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "UTC timestamp."
+                        },
+                        "history": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "version": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "sha256": {
+                                "type": "string"
+                              },
+                              "updated_by": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "updated_at": {
+                                "type": "integer",
+                                "minimum": 0
+                              }
+                            },
+                            "required": [
+                              "version",
+                              "sha256",
+                              "updated_by",
+                              "updated_at"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "namespace",
+                        "path",
+                        "version",
+                        "sha256",
+                        "content",
+                        "updated_by",
+                        "updated_at"
+                      ]
                     }
-                  },
-                  "required": [
-                    "namespace",
-                    "path",
-                    "version",
-                    "sha256",
-                    "content",
-                    "updated_by",
-                    "updated_at"
                   ]
                 }
               }
@@ -102490,7 +102830,8 @@
                       "firm",
                       "user",
                       "matter",
-                      "run"
+                      "run",
+                      "learned"
                     ]
                   },
                   "scope_id": {
