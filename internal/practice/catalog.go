@@ -249,7 +249,7 @@ func (s *Service) GetConflict(ctx context.Context, p domain.Principal, id domain
 	return s.redactConflict(ctx, p, row), nil
 }
 
-func (s *Service) UpdateConflict(ctx context.Context, p domain.Principal, id domain.ID, in ConflictInput) (_ domain.ConflictRecord, err error) {
+func (s *Service) updateConflict(ctx context.Context, p domain.Principal, id domain.ID, in conflictPatch) (_ domain.ConflictRecord, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	prev, err := s.db.Conflict(ctx, id)
@@ -263,29 +263,75 @@ func (s *Service) UpdateConflict(ctx context.Context, p domain.Principal, id dom
 		return domain.ConflictRecord{}, err
 	}
 	next := prev
-	if strings.TrimSpace(in.Name) != "" {
-		next.Name = strings.TrimSpace(in.Name)
+	applyConflictField(&next.MatterID, in.MatterID)
+	if next.MatterID != prev.MatterID {
+		if !next.MatterID.IsZero() {
+			if _, err := s.db.Matter(ctx, next.MatterID); err != nil {
+				return domain.ConflictRecord{}, missing(err, "matter")
+			}
+		}
+		if !next.MatterID.IsZero() && !s.visibleMatter(ctx, p, next.MatterID) {
+			return domain.ConflictRecord{}, domain.NotFound("matter")
+		}
+		if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionWrite, MatterID: next.MatterID}); err != nil {
+			return domain.ConflictRecord{}, err
+		}
 	}
-	if in.Relationship != "" {
-		next.Relationship = in.Relationship
+	if in.Name != nil {
+		next.Name = strings.TrimSpace(*in.Name)
 	}
-	if in.Scope != "" {
-		next.Scope = in.Scope
+	if in.Relationship != nil {
+		next.Relationship = *in.Relationship
 	}
-	if in.Reason != "" {
+	next.Relationship = canonicalRelationship(next.Relationship)
+	if in.Scope != nil {
+		next.Scope = *in.Scope
+	}
+	if in.Aliases != nil {
+		next.Aliases = encodeConflictAliases(in.Aliases)
+	}
+	applyConflictField(&next.DateOfBirth, in.DateOfBirth)
+	applyConflictField(&next.StartsOn, in.FromDate)
+	applyConflictField(&next.EndsOn, in.ToDate)
+	if in.Source != nil {
+		next.Source = *in.Source
+		if p.Source == domain.SourceService && p.ModuleID != "" && p.UserID.IsZero() {
+			next.Source = string(domain.SourceService)
+		}
+	}
+	if in.Reason != nil {
 		if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionWrite, MatterID: prev.MatterID}); err != nil {
 			return domain.ConflictRecord{}, err
 		}
-		next.Reason = strings.TrimSpace(in.Reason)
+		if next.MatterID != prev.MatterID {
+			if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionWrite, MatterID: next.MatterID}); err != nil {
+				return domain.ConflictRecord{}, err
+			}
+		}
+		next.Reason = strings.TrimSpace(*in.Reason)
+	}
+	if err := validateConflict(next.Name, next.Relationship, next.Scope, next.DateOfBirth, next.StartsOn, next.EndsOn); err != nil {
+		return domain.ConflictRecord{}, err
 	}
 	next.UpdatedAt = s.clock()
 	if err := s.db.UpdateConflict(ctx, next); err != nil {
 		return domain.ConflictRecord{}, err
 	}
 	var changes []change
-	if prev.Name != next.Name {
-		changes = append(changes, change{MatterID: next.MatterID, Entity: "conflict_record", EntityID: next.ID, Field: "name", Old: prev.Name, New: next.Name, Kind: "update"})
+	track := func(field, old, value string) {
+		if old != value {
+			changes = append(changes, change{MatterID: next.MatterID, Entity: "conflict_record", EntityID: next.ID, Field: field, Old: old, New: value, Kind: "update"})
+		}
 	}
+	track("name", prev.Name, next.Name)
+	track("relationship", prev.Relationship, next.Relationship)
+	track("scope", prev.Scope, next.Scope)
+	track("aliases", prev.Aliases, next.Aliases)
+	track("date_of_birth", prev.DateOfBirth, next.DateOfBirth)
+	track("from_date", prev.StartsOn, next.StartsOn)
+	track("to_date", prev.EndsOn, next.EndsOn)
+	track("source", prev.Source, next.Source)
+	track("matter_id", string(prev.MatterID), string(next.MatterID))
 	if prev.Reason != next.Reason {
 		changes = append(changes, change{
 			MatterID: next.MatterID, Entity: "conflict_record", EntityID: next.ID, Field: "reason",

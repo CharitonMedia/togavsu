@@ -22,33 +22,21 @@ func (s *Service) CreateConflict(ctx context.Context, p domain.Principal, in Con
 			return domain.ConflictRecord{}, missing(err, "matter")
 		}
 	}
+	in.Relationship = canonicalRelationship(in.Relationship)
+	if in.Relationship == "" {
+		in.Relationship = "other"
+	}
+	if in.Scope == "" {
+		in.Scope = "client"
+	}
 	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		return domain.ConflictRecord{}, domain.Invalid("name", "name is required")
-	}
-	switch in.Relationship {
-	case "prior client", "opposing party", "related_party", "other", "":
-		if in.Relationship == "" {
-			in.Relationship = "other"
-		}
-	default:
-		return domain.ConflictRecord{}, domain.Invalid("relationship", "unknown relationship")
-	}
-	switch in.Scope {
-	case "client", "matter", "":
-		if in.Scope == "" {
-			in.Scope = "client"
-		}
-	default:
-		return domain.ConflictRecord{}, domain.Invalid("scope", "unknown scope")
+	if err := validateConflict(name, in.Relationship, in.Scope, in.DateOfBirth, in.StartsOn, in.EndsOn); err != nil {
+		return domain.ConflictRecord{}, err
 	}
 	if strings.TrimSpace(in.Reason) != "" {
 		if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionWrite, MatterID: in.MatterID}); err != nil {
 			return domain.ConflictRecord{}, err
 		}
-	}
-	if !validDate(in.DateOfBirth) || !validDate(in.StartsOn) || !validDate(in.EndsOn) {
-		return domain.ConflictRecord{}, domain.Invalid("date", "use YYYY-MM-DD")
 	}
 	meta, err := s.meta(p)
 	if err != nil {
@@ -160,7 +148,7 @@ func (s *Service) RunConflictCheck(ctx context.Context, p domain.Principal, matt
 			continue
 		}
 		consider("conflict_record", record.ID, record.Name, record.DateOfBirth, record.Reason)
-		for _, alias := range splitAliases(record.Aliases) {
+		for _, alias := range decodeConflictAliases(record.Aliases) {
 			consider("conflict_record", record.ID, alias, record.DateOfBirth, record.Reason)
 		}
 	}
@@ -583,4 +571,30 @@ func soundexCode(b byte) byte {
 	default:
 		return '0'
 	}
+}
+
+func canonicalRelationship(v string) string {
+	switch v {
+	case "prior client", "opposing party", "related party":
+		return strings.ReplaceAll(v, " ", "_")
+	}
+	return v
+}
+
+func validateConflict(name, rel, scope, dob, start, end string) error {
+	if name == "" {
+		return domain.Invalid("name", "name is required")
+	}
+	switch rel {
+	case "prior_client", "opposing_party", "related_party", "other":
+	default:
+		return domain.Invalid("relationship", "unknown relationship")
+	}
+	if scope != "client" && scope != "matter" {
+		return domain.Invalid("scope", "unknown scope")
+	}
+	if !validDate(dob) || !validDate(start) || !validDate(end) {
+		return domain.Invalid("date", "use YYYY-MM-DD")
+	}
+	return nil
 }

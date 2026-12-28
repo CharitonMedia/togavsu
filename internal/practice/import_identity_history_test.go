@@ -314,7 +314,7 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 			map[string]any{"name": "Bulk Prior", "relationship": "prior client", "scope": "client"},
 		},
 	}, "")
-	if code != http.StatusCreated || !strings.Contains(body, `"related_party"`) || !strings.Contains(body, `"prior client"`) {
+	if code != http.StatusCreated || !strings.Contains(body, `"related_party"`) || !strings.Contains(body, `"prior_client"`) {
 		t.Fatalf("bulk conflict records: %d %s", code, body)
 	}
 	run, err := svc.RunConflictCheck(ctx, staff, matter.ID, "Jordan Related")

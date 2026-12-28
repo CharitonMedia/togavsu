@@ -364,7 +364,7 @@ func (w conflictWrite) input() ConflictInput {
 		in.Name = *w.Name
 	}
 	if w.Aliases != nil {
-		in.Aliases = joinAKA(w.Aliases)
+		in.Aliases = encodeConflictAliases(w.Aliases)
 	}
 	if w.DateOfBirth != nil {
 		in.DateOfBirth = *w.DateOfBirth
@@ -542,8 +542,8 @@ func conflictDoc(row domain.ConflictRecord) map[string]any {
 	}
 	return map[string]any{
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
-		"name": row.Name, "aliases": splitAKA(row.Aliases), "date_of_birth": row.DateOfBirth,
-		"relationship": row.Relationship, "scope": row.Scope, "reason": reason,
+		"name": row.Name, "aliases": decodeConflictAliases(row.Aliases), "date_of_birth": row.DateOfBirth,
+		"relationship": canonicalRelationship(row.Relationship), "scope": row.Scope, "reason": reason,
 		"matter_id": idOrNil(row.MatterID), "from_date": row.StartsOn, "to_date": row.EndsOn, "source": row.Source,
 	}
 }
@@ -696,4 +696,62 @@ func referralDoc(row domain.ReferralSource) map[string]any {
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
 		"name": row.Name, "kind": row.Kind, "contact_id": idOrNil(row.ContactID), "active": row.Active,
 	}
+}
+
+type conflictPatch struct {
+	Name         *string             `json:"name"`
+	Aliases      []string            `json:"aliases"`
+	DateOfBirth  nullable[string]    `json:"date_of_birth"`
+	Relationship *string             `json:"relationship"`
+	Scope        *string             `json:"scope"`
+	Reason       *string             `json:"reason"`
+	MatterID     nullable[domain.ID] `json:"matter_id"`
+	FromDate     nullable[string]    `json:"from_date"`
+	ToDate       nullable[string]    `json:"to_date"`
+	Source       *string             `json:"source"`
+}
+
+func applyConflictField[T any](dst *T, field nullable[T]) {
+	if field.present {
+		var zero T
+		*dst = zero
+		if field.value != nil {
+			*dst = *field.value
+		}
+	}
+}
+
+// Keep ordinary aliases compatible with existing rows and retry keys.
+// Encode lists containing delimiters so a single name stays a single match.
+const aliasListPrefix = "conflict-aliases:v1:"
+
+func encodeConflictAliases(names []string) string {
+	var clean []string
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" {
+			clean = append(clean, name)
+		}
+	}
+	for _, name := range clean {
+		if strings.ContainsAny(name, ",;\n") || strings.HasPrefix(name, aliasListPrefix) {
+			data, _ := json.Marshal(clean)
+			return aliasListPrefix + string(data)
+		}
+	}
+	return joinAKA(clean)
+}
+func decodeConflictAliases(raw string) []string {
+	if data, ok := strings.CutPrefix(raw, aliasListPrefix); ok {
+		var names []string
+		if json.Unmarshal([]byte(data), &names) == nil && names != nil {
+			return names
+		}
+	}
+	out := []string{}
+	for _, name := range splitAliases(raw) {
+		if name = strings.TrimSpace(name); name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
 }

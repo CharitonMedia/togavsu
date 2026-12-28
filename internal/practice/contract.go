@@ -294,11 +294,11 @@ func (h *Handler) conflictJSON(w http.ResponseWriter, r *http.Request, p domain.
 }
 
 func (h *Handler) updateConflictJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	var body conflictWrite
+	var body conflictPatch
 	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
-	row, err := h.Svc.UpdateConflict(r.Context(), p, domain.ID(r.PathValue("conflict_record_id")), body.input())
+	row, err := h.Svc.updateConflict(r.Context(), p, domain.ID(r.PathValue("conflict_record_id")), body)
 	writeDoc(w, http.StatusOK, row, err, conflictDoc)
 }
 
