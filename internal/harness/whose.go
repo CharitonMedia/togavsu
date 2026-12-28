@@ -126,10 +126,10 @@ func (c openCodeCredential) whose() string {
 			Email string `json:"email"`
 		} `json:"https://api.openai.com/profile"`
 	}
-	if part := strings.Split(token.Access, "."); len(part) == len([]string{"header", "claims", "signature"}) {
-		if raw, err := base64.RawURLEncoding.DecodeString(part[1]); err == nil {
-			_ = json.Unmarshal(raw, &claims)
-		}
+	_, rest, _ := strings.Cut(token.Access, ".")
+	body, _, signed := strings.Cut(rest, ".")
+	if raw, err := base64.RawURLEncoding.DecodeString(body); signed && err == nil {
+		_ = json.Unmarshal(raw, &claims)
 	}
 	return shownAccount(cmp.Or(claims.Profile.Email, claims.Email))
 }

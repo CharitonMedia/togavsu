@@ -462,6 +462,9 @@ func fakeOpenCode(t *testing.T, m *Manager) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	t.Cleanup(m.serverFor("").stop)
+	m.HTTP = &http.Client{Transport: answer(func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("no test goes to " + r.URL.Host)
+	})}
 	m.Programs[programOpenCode] = script(t, `echo "listening on `+srv.URL+`"; sleep 60`)
 }
 

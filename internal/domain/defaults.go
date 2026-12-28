@@ -485,6 +485,7 @@ const (
 	HarnessListTries      = 10
 	HarnessBeginTries     = 3
 	HarnessCharsPerToken  = 4
+	HarnessFirstAccount   = 1
 	HarnessListPause      = time.Second
 	HarnessLocalIdleConns = 8
 	// HarnessCatalogAge is how long a signed-in account's model list is used before opening a
