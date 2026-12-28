@@ -7,7 +7,7 @@ a{color:inherit}
 .visually-hidden,.skip:not(:focus){position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .skip:focus{position:fixed;top:4px;left:4px;z-index:10;background:var(--surface);padding:6px}
 .icon{width:20px;height:20px;fill:currentColor;flex:none}
-body.shell{display:grid;grid-template-columns:var(--sidebar-w) 1fr;grid-template-rows:56px 1fr;grid-template-areas:"side top" "side main";min-height:100vh}
+body.shell{display:grid;grid-template-columns:var(--sidebar-w) minmax(0,1fr);grid-template-rows:56px 1fr;grid-template-areas:"side top" "side main";min-height:100vh}
 body.sidebar-collapsed{--sidebar-w:64px}
 .sidebar{grid-area:side;background:var(--sidebar);color:var(--sidebar-text);display:flex;flex-direction:column;min-height:100vh;position:sticky;top:0;overflow-y:auto}
 .brand{display:flex;flex-direction:column;padding:16px 18px;text-decoration:none;border-bottom:1px solid rgba(255,255,255,.12)}
@@ -30,13 +30,13 @@ body.sidebar-collapsed .brand .firm{font-size:.9rem;overflow:hidden;text-overflo
 .report textarea{width:100%;margin:6px 0}
 .who{padding:12px 18px;border-top:1px solid rgba(255,255,255,.12);display:flex;flex-direction:column;font-size:.85rem}
 .who .role{opacity:.75}
-.topbar{grid-area:top;background:var(--header);color:var(--header-text);display:flex;align-items:center;gap:8px;padding:0 12px;position:sticky;top:0;z-index:5}
+.topbar{grid-area:top;min-width:0;background:var(--header);color:var(--header-text);display:flex;align-items:center;gap:8px;padding:0 12px;position:sticky;top:0;z-index:5}
 .icon-btn{display:inline-flex;align-items:center;gap:6px;background:none;border:0;color:inherit;padding:8px;border-radius:6px;cursor:pointer;text-decoration:none;font:inherit;list-style:none}
 .icon-btn:hover,.icon-btn:focus-visible{background:rgba(255,255,255,.12)}
 summary.icon-btn::-webkit-details-marker,summary.chip::-webkit-details-marker{display:none}
 .topbar .count{background:var(--accent);color:#000;border-radius:10px;padding:0 7px;font-size:.75rem;font-weight:700}
-.search{position:relative;flex:1;display:flex;gap:6px;max-width:640px}
-.search input{flex:1;padding:8px 10px;border-radius:6px;border:1px solid transparent;font:inherit}
+.search{min-width:0;position:relative;flex:1;display:flex;gap:6px;max-width:640px}
+.search input{min-width:0;flex:1;padding:8px 10px;border-radius:6px;border:1px solid transparent;font:inherit}
 .search select{border-radius:6px;font:inherit;padding:0 6px}
 .search-results{position:absolute;top:100%;left:0;right:0;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:0 0 8px 8px;box-shadow:0 8px 24px rgba(0,0,0,.18);max-height:70vh;overflow:auto;display:none}
 .search-results:not(:empty){display:block}
@@ -191,6 +191,11 @@ tr.changed td:first-child{border-left:3px solid var(--accent)}
 .client-preview{grid-column:1/-1;padding:14px;border-radius:8px;color:#fff}
 .tabbar{display:none}
 :root[data-mode=dark] .search-results a.selected{background:#2a313b}
+/* Leave room for the sidebar and account controls at tablet widths. */
+@media (min-width:701px) and (max-width:1100px){
+  .topbar .icon-btn .label{display:none}
+  .topbar .search select{max-width:34%}
+}
 @media (max-width:700px){
   body.shell{grid-template-columns:1fr;grid-template-areas:"top" "main";max-width:100%}
   .sidebar{display:none}
@@ -332,6 +337,9 @@ fieldset.plain{border:0;margin:0 0 1em;padding:0;min-width:0}
 .hidden-panels li{padding:4px 0}
 .find-person{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
 .table-wrap{overflow-x:auto}
+/* Contain absolutely positioned accessible labels inside wide tables. */
+.area-trust .table-wrap,.dt-grid .scroll{position:relative;min-width:0;max-width:100%;overflow-x:auto}
+.dt-grid>*,.dt-grid .panel{min-width:0;max-width:100%}
 @media (max-width:800px){.matter-grid{grid-template-columns:minmax(0,1fr)}.glance-grid{grid-template-columns:1fr 1fr}.field-row{grid-template-columns:minmax(0,1fr) auto}.field-label{grid-column:1/-1}}
 /* Contacts: the new contact form and the contact page panels. */
 .contact-kind{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:0 0 14px;background:var(--surface)}
