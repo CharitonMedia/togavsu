@@ -136,10 +136,16 @@ type Ready func(ctx context.Context, info Info, secret string, keep func() error
 // saves anything, and stops if that fails: the sign-in was cancelled or replaced. secret is
 // the key that a provider without a program made. Until ready returns, the account that was
 // in use stays in use.
-func (m *Manager) SignIn(ctx context.Context, service Service, owner string, ready Ready) (Flow, error) {
+// endpoint names the account to sign in to; empty means the service's first.
+func (m *Manager) SignIn(ctx context.Context, service Service, endpoint, owner string, ready Ready) (Flow, error) {
 	info, ok := Lookup(service)
 	if !ok {
 		return Flow{}, ErrFlow
+	}
+	if endpoint != "" {
+		if info, ok = ForEndpoint(endpoint); !ok || info.Service != service {
+			return Flow{}, ErrFlow
+		}
 	}
 	run := map[Service]func(context.Context, *flow, Info) error{Claude: m.claudeSignIn, Gemini: m.geminiSignIn, OpenRouter: m.openRouterSignIn}[service]
 	if run == nil {

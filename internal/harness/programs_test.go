@@ -226,9 +226,9 @@ func TestOpenCodeProgram(t *testing.T) {
 	}
 	// A saved sign-in comes back after a restart, and never lies on disk in the clear.
 	saved := `[{"id":"cred_test1","integrationID":"xai","label":"x","active":true,"value":{"type":"key","key":"synthetic-key-mark"}}]`
-	m.server.stop()
-	m.Vault = &memory{value: []byte(saved)}
-	if err := m.openCode(t.Context(), func(s openCodeAPI) error {
+	m.serverFor("").stop()
+	m.Vault = &memory{values: map[string][]byte{"": []byte(saved)}}
+	if err := m.openCode(t.Context(), "", func(s openCodeAPI) error {
 		list, err := s.credentials(t.Context())
 		if err != nil || len(list) != 1 || list[0].Integration != "xai" {
 			t.Errorf("%+v %v", list, err)
@@ -239,7 +239,7 @@ func TestOpenCodeProgram(t *testing.T) {
 	}
 	// A second sign-in that fails leaves the first in use; one that works replaces it.
 	accounts := func() (list []openCodeCredential) {
-		if err := m.openCode(t.Context(), func(s openCodeAPI) (err error) { list, err = s.credentials(t.Context()); return err }); err != nil {
+		if err := m.openCode(t.Context(), "", func(s openCodeAPI) (err error) { list, err = s.credentials(t.Context()); return err }); err != nil {
 			t.Fatal(err)
 		}
 		return list
@@ -247,10 +247,10 @@ func TestOpenCodeProgram(t *testing.T) {
 	before := accounts()
 	second := openCodeCredential{ID: "cred_test2", Integration: "xai", Label: "y", Active: true, Value: json.RawMessage(`{"type":"key","key":"synthetic-key-two"}`)}
 	for _, keep := range []bool{false, true} {
-		if err := m.openCode(t.Context(), func(s openCodeAPI) error { return s.add(t.Context(), second) }); err != nil {
+		if err := m.openCode(t.Context(), "", func(s openCodeAPI) error { return s.add(t.Context(), second) }); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.settleOpenCode(t.Context(), "xai", before, keep); err != nil {
+		if err := m.settleOpenCode(t.Context(), m.serverFor(""), "xai", before, keep); err != nil {
 			t.Fatal(err)
 		}
 		want := map[bool]string{false: "cred_test1", true: "cred_test2"}[keep]
@@ -261,7 +261,7 @@ func TestOpenCodeProgram(t *testing.T) {
 	if err := m.SignOut(t.Context(), openCodeEndpoint+"xai"); err != nil {
 		t.Fatal(err)
 	}
-	if left, _ := m.Vault.Load(t.Context()); len(left) != 0 {
+	if left, _ := m.Vault.Load(t.Context(), ""); len(left) != 0 {
 		t.Errorf("the sign-in is still saved: %s", left)
 	}
 	noTrace(t, m)

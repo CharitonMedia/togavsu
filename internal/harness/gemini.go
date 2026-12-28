@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,6 +24,7 @@ import (
 const (
 	geminiData     = "antigravity-cli"
 	geminiTokenDir = "antigravity-acp"
+	geminiToken    = geminiData + "/antigravity-oauth-token"
 	geminiRedirect = "https://antigravity.google/oauth-callback"
 	// geminiSettings refuses every tool the program has a rule for: files, commands, web
 	// pages and connected servers.
@@ -59,7 +61,10 @@ func geminiLink(line string) (string, string, bool) {
 	if u.Hostname() != "accounts.google.com" || q.Get("redirect_uri") != geminiRedirect || q.Get("response_type") != "code" {
 		return "", "", false
 	}
-	return link, q.Get("state"), true
+	// Google offers the account this browser used last; ask it to let the person choose.
+	q.Set("prompt", strings.Join(append([]string{"select_account"}, slices.DeleteFunc(strings.Fields(q.Get("prompt")), func(s string) bool { return s == "select_account" || s == "none" })...), " "))
+	u.RawQuery = q.Encode()
+	return u.String(), q.Get("state"), true
 }
 
 // geminiInput checks what the person pasted: the code, or the whole address of the last page.
@@ -85,7 +90,7 @@ func geminiInput(pasted, state string) (string, error) {
 	return pasted, nil
 }
 
-func (m *Manager) geminiSignIn(ctx context.Context, f *flow, _ Info) error {
+func (m *Manager) geminiSignIn(ctx context.Context, f *flow, info Info) error {
 	program, err := m.program(ctx, programGemini)
 	if err != nil {
 		return err
@@ -151,18 +156,19 @@ func (m *Manager) geminiSignIn(ctx context.Context, f *flow, _ Info) error {
 	if p.err != nil {
 		return failure("Google did not accept that sign-in. Start again.")
 	}
-	home, err := m.newAccount(geminiAccounts)
+	_, mark := cut(info.Endpoint)
+	home, err := m.newAccount(geminiAccounts + mark)
 	if err != nil {
 		return err
 	}
-	f.stage(staged{geminiAccounts, home})
+	f.stage(staged{geminiAccounts + mark, home})
 	return copyProfile(profile, home)
 }
 
-func (m *Manager) geminiSignOut() error {
+func (m *Manager) geminiSignOut(account string) error {
 	m.gemini.Lock()
 	defer m.gemini.Unlock()
-	return os.RemoveAll(filepath.Join(m.Dir, geminiAccounts))
+	return os.RemoveAll(filepath.Join(m.Dir, account))
 }
 
 // copyProfile copies the sign-in without the conversations, logs and caches.
@@ -221,13 +227,13 @@ func (s geminiSession) option(category string) (string, []Model, string) {
 
 // geminiOpen starts one conversation in a folder that is removed afterwards. A renewed
 // Google token is kept.
-func (m *Manager) geminiOpen(ctx context.Context, system string) (*rpc, geminiSession, func(), error) {
+func (m *Manager) geminiOpen(ctx context.Context, account, system string) (*rpc, geminiSession, func(), error) {
 	var session geminiSession
 	program, err := m.program(ctx, programGemini)
 	if err != nil {
 		return nil, session, nil, err
 	}
-	home, err := m.account(ctx, geminiAccounts)
+	home, err := m.account(ctx, account)
 	if err != nil {
 		return nil, session, nil, err
 	}
@@ -283,13 +289,21 @@ func (m *Manager) geminiOpen(ctx context.Context, system string) (*rpc, geminiSe
 	return c, session, done, nil
 }
 
-// geminiTokens reads the sign-in files of a profile.
+// geminiTokens reads the sign-in files of a profile, by their place in it.
 func geminiTokens(profile string) map[string]string {
 	out := map[string]string{}
+	places := []string{filepath.FromSlash(geminiToken)}
 	entries, _ := os.ReadDir(filepath.Join(profile, geminiTokenDir))
 	for _, e := range entries {
-		if raw, err := os.ReadFile(filepath.Join(profile, geminiTokenDir, e.Name())); err == nil && e.Type().IsRegular() {
-			out[e.Name()] = string(raw)
+		places = append(places, filepath.Join(geminiTokenDir, e.Name()))
+	}
+	for _, at := range places {
+		info, err := os.Lstat(filepath.Join(profile, at))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if raw, err := os.ReadFile(filepath.Join(profile, at)); err == nil {
+			out[at] = string(raw)
 		}
 	}
 	return out
@@ -305,15 +319,15 @@ func (m *Manager) keepGeminiToken(profile, home string, before map[string]string
 		if fresh == "" || fresh == before[name] || saved[name] != before[name] {
 			continue
 		}
-		at := filepath.Join(home, geminiTokenDir, name)
+		at := filepath.Join(home, name)
 		if os.WriteFile(at+".new", []byte(fresh), 0o600) == nil {
 			_ = os.Rename(at+".new", at)
 		}
 	}
 }
 
-func (m *Manager) geminiModels(ctx context.Context) ([]Model, error) {
-	c, session, done, err := m.geminiOpen(ctx, geminiNoTools)
+func (m *Manager) geminiModels(ctx context.Context, account string) ([]Model, error) {
+	c, session, done, err := m.geminiOpen(ctx, account, geminiNoTools)
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +388,7 @@ func geminiStep(raw json.RawMessage) (string, error) {
 
 var errTool = errors.New("the model tried to use a tool")
 
-func (m *Manager) geminiCall(ctx context.Context, req Request) (Reply, error) {
+func (m *Manager) geminiCall(ctx context.Context, account string, req Request) (Reply, error) {
 	// The first block is never the person's text: the program reads a leading "/word" there
 	// as one of its own commands.
 	blocks := []map[string]any{{"type": "text", "text": "Answer the message below."}}
@@ -388,7 +402,7 @@ func (m *Manager) geminiCall(ctx context.Context, req Request) (Reply, error) {
 			return Reply{}, ErrPart
 		}
 	}
-	c, session, done, err := m.geminiOpen(ctx, strings.TrimSpace(geminiNoTools+"\n\n"+req.System))
+	c, session, done, err := m.geminiOpen(ctx, account, strings.TrimSpace(geminiNoTools+"\n\n"+req.System))
 	if err != nil {
 		return Reply{}, err
 	}

@@ -31,20 +31,23 @@ func TestMain(m *testing.M) {
 }
 
 type memory struct {
-	mu    sync.Mutex
-	value []byte
+	mu     sync.Mutex
+	values map[string][]byte
 }
 
-func (v *memory) Load(context.Context) ([]byte, error) {
+func (v *memory) Load(_ context.Context, mark string) ([]byte, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.value, nil
+	return v.values[mark], nil
 }
 
-func (v *memory) Save(_ context.Context, value []byte) error {
+func (v *memory) Save(_ context.Context, mark string, value []byte) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.value = value
+	if v.values == nil {
+		v.values = map[string][]byte{}
+	}
+	v.values[mark] = value
 	return nil
 }
 
@@ -97,7 +100,7 @@ func TestClaudeSignIn(t *testing.T) {
 	m := manager(t)
 	m.Programs[programClaude] = script(t, fakeClaude)
 	checked := false
-	f, err := m.SignIn(t.Context(), Claude, "pat", func(ctx context.Context, _ Info, _ string, _ func() error) (string, error) {
+	f, err := m.SignIn(t.Context(), Claude, "", "pat", func(ctx context.Context, _ Info, _ string, _ func() error) (string, error) {
 		checked = m.claudeSignedIn(ctx, m.Programs[programClaude], must(m.account(ctx, claudeAccounts)))
 		return "claude", nil
 	})
@@ -111,7 +114,7 @@ func TestClaudeSignIn(t *testing.T) {
 	if _, err := m.SignInStatus(f.ID, "someone else"); !errors.Is(err, ErrFlow) {
 		t.Fatalf("another person read the sign-in: %v", err)
 	}
-	if _, err := m.SignIn(t.Context(), Claude, "someone else", fine); !errors.Is(err, ErrBusy) {
+	if _, err := m.SignIn(t.Context(), Claude, "", "someone else", fine); !errors.Is(err, ErrBusy) {
 		t.Fatalf("a second sign-in started: %v", err)
 	}
 	if _, err := m.SubmitCode(f.ID, "pat", " good-code#s1 "); err != nil {
@@ -142,7 +145,7 @@ func TestSignInFailures(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := manager(t)
 			m.Programs[programClaude] = script(t, tc.program)
-			f, err := m.SignIn(t.Context(), Claude, "pat", fine)
+			f, err := m.SignIn(t.Context(), Claude, "", "pat", fine)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -171,7 +174,7 @@ func TestCancelStopsTheProgram(t *testing.T) {
 	m := manager(t)
 	pid := filepath.Join(t.TempDir(), "pid")
 	m.Programs[programClaude] = script(t, `echo $$ > `+pid+`; echo "https://claude.ai/login"; sleep 60`)
-	f, err := m.SignIn(t.Context(), Claude, "pat", fine)
+	f, err := m.SignIn(t.Context(), Claude, "", "pat", fine)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,10 +197,10 @@ func TestCancelStopsTheProgram(t *testing.T) {
 
 func TestGeminiSignInKeepsOnlyTheAccount(t *testing.T) {
 	m := manager(t)
-	const link = "https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s1"
+	const link = "https://accounts.google.com/o/oauth2/auth?prompt=select_account&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=s1"
 	m.Programs[programGemini] = script(t, `echo "Visit `+link+` now"; read code; mkdir -p "$HOME/antigravity-acp" "$HOME/antigravity-cli/brain" "$HOME/antigravity-cli/log"
 echo "$code" > "$HOME/antigravity-acp/token"; echo secret > "$HOME/antigravity-cli/brain/t"; echo secret > "$HOME/antigravity-cli/log/l"`)
-	f, err := m.SignIn(t.Context(), Gemini, "pat", fine)
+	f, err := m.SignIn(t.Context(), Gemini, "", "pat", fine)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +302,7 @@ func TestUnprovenSignInChangesNothing(t *testing.T) {
 	m.Programs[programClaude] = script(t, fakeClaude)
 	signIn := func(ready Ready, want Phase) {
 		t.Helper()
-		f, err := m.SignIn(t.Context(), Claude, "pat", ready)
+		f, err := m.SignIn(t.Context(), Claude, "", "pat", ready)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -338,7 +341,7 @@ func TestCancelDuringTheCheck(t *testing.T) {
 	m.Programs[programClaude] = script(t, fakeClaude)
 	begin := func(ready Ready) Flow {
 		t.Helper()
-		f, err := m.SignIn(t.Context(), Claude, "pat", ready)
+		f, err := m.SignIn(t.Context(), Claude, "", "pat", ready)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -428,6 +431,15 @@ func fakeOpenCode(t *testing.T, m *Manager) {
 		in.Active = in.Activate
 		add(in.openCodeCredential)
 	})
+	mux.HandleFunc("PATCH /api/credential/{id}", func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		for i := range list {
+			if list[i].ID == r.PathValue("id") {
+				_ = json.NewDecoder(r.Body).Decode(&list[i])
+			}
+		}
+	})
 	mux.HandleFunc("DELETE /api/credential/{id}", func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -440,12 +452,13 @@ func fakeOpenCode(t *testing.T, m *Manager) {
 		mu.Lock()
 		defer mu.Unlock()
 		made++
-		add(openCodeCredential{ID: fmt.Sprint("account-", made), Integration: "xai", Active: true, Value: json.RawMessage(`{}`)})
+		id := fmt.Sprint("account-", made)
+		add(openCodeCredential{ID: id, Integration: "xai", Label: "SuperGrok Subscription", Active: true, Value: json.RawMessage(`{"access":"token-` + id + `"}`)})
 		_, _ = io.WriteString(w, `{"data":{"status":"complete"}}`)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	t.Cleanup(m.server.stop)
+	t.Cleanup(m.serverFor("").stop)
 	m.Programs[programOpenCode] = script(t, `echo "listening on `+srv.URL+`"; sleep 60`)
 }
 
@@ -455,11 +468,11 @@ type failing struct {
 	broken atomic.Bool
 }
 
-func (v *failing) Save(ctx context.Context, value []byte) error {
+func (v *failing) Save(ctx context.Context, mark string, value []byte) error {
 	if v.broken.Load() {
 		return errors.New("disk full")
 	}
-	return v.memory.Save(ctx, value)
+	return v.memory.Save(ctx, mark, value)
 }
 
 func TestOpenCodeSavesOnlyProvenAccounts(t *testing.T) {
@@ -468,7 +481,7 @@ func TestOpenCodeSavesOnlyProvenAccounts(t *testing.T) {
 	m.Vault = vault
 	fakeOpenCode(t, m)
 	saved := func() (ids []string) {
-		raw, _ := vault.Load(t.Context())
+		raw, _ := vault.Load(t.Context(), "")
 		var list []openCodeCredential
 		_ = json.Unmarshal(raw, &list)
 		for _, c := range list {
@@ -478,9 +491,9 @@ func TestOpenCodeSavesOnlyProvenAccounts(t *testing.T) {
 	}
 	signIn := func(want Phase, fail error, seen ...string) {
 		t.Helper()
-		f, err := m.SignIn(t.Context(), Grok, "pat", func(ctx context.Context, _ Info, _ string, keep func() error) (string, error) {
+		f, err := m.SignIn(t.Context(), Grok, "", "pat", func(ctx context.Context, _ Info, _ string, keep func() error) (string, error) {
 			// Any call may save the accounts while this one is still being checked.
-			if err := m.openCode(ctx, func(openCodeAPI) error { return nil }); err != nil {
+			if err := m.openCode(ctx, "", func(openCodeAPI) error { return nil }); err != nil {
 				t.Error(err)
 			}
 			if got := saved(); !slices.Equal(got, seen) {
@@ -527,13 +540,13 @@ func TestGeminiKeepsTheNewestToken(t *testing.T) {
 		}
 		return dir
 	}
-	started := map[string]string{"token": "one"}
+	started := map[string]string{filepath.Join(geminiTokenDir, "token"): "one"}
 	home := folder("one")
 	m.keepGeminiToken(folder("one"), home, started)
 	m.keepGeminiToken(folder("two"), home, started)
 	m.keepGeminiToken(folder("one"), home, started)
 	m.keepGeminiToken(folder("late"), home, started)
-	if got := geminiTokens(home)["token"]; got != "two" {
+	if got := geminiTokens(home)[filepath.Join(geminiTokenDir, "token")]; got != "two" {
 		t.Fatalf("saved token is %q", got)
 	}
 }
