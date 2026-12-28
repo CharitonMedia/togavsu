@@ -252,7 +252,7 @@
       try {
         var out = await api("POST", "/keys", { card: c.id, key: key.value.trim(), address: address.value.trim(), name: name.value.trim(), connection_id: existing ? existing.id : "" });
         key.value = "";
-        if (existing) { close(); await load(); } else await connected(name.value.trim() || c.name, out.connection_id);
+        if (existing) { await load(); close(); } else await connected(name.value.trim() || c.name, out.connection_id);
       } finally { go.textContent = existing ? "Save key" : "Connect"; }
     }));
     open(existing ? (existing.replace.indexOf("add_key") !== -1 ? "Add a key to " : "Replace the key for ") + existing.name : "Connect " + c.name, [form]);
@@ -265,8 +265,8 @@
     var form = el("form", { novalidate: true }, [el("label", {}, ["Name", name]), line.node, el("div", { "class": "ai-actions" }, [go, button("Cancel", close)])]);
     form.addEventListener("submit", busy(go, line.show, async function () {
       await api("PATCH", "/connections/" + encodeURIComponent(c.id), { name: name.value.trim() });
+      await load(); // first, so no row changes under a click once the dialog is gone
       close();
-      await load();
     }));
     open("Rename " + c.name, [form]);
   }
