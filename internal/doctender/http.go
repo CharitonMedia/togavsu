@@ -461,6 +461,19 @@ func (h *Handler) Routes() *http.ServeMux {
 	}))
 	m.HandleFunc("GET /api/v1/doc-tender/categories", h.op(ok, func(r *http.Request, p domain.Principal) (any, error) {
 		rows, err := h.Svc.Categories(r.Context(), p)
+		if err == nil && r.URL.Query().Has("active") {
+			value := r.URL.Query().Get("active")
+			if value != "true" && value != "false" {
+				return nil, domain.Invalid("active", "use true or false")
+			}
+			filtered := make([]Category, 0, len(rows))
+			for _, row := range rows {
+				if row.Active == (value == "true") {
+					filtered = append(filtered, row)
+				}
+			}
+			rows = filtered
+		}
 		return paged(rows, "", len(rows)), err
 	}))
 	m.HandleFunc("POST /api/v1/doc-tender/categories", h.op(created, func(r *http.Request, p domain.Principal) (any, error) {
