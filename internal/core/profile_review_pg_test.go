@@ -117,3 +117,16 @@ func TestMeProfileFileID(t *testing.T) {
 		t.Fatal("null profile_file_id did not remove the picture")
 	}
 }
+
+func TestMeProfileReadAfterPatch(t *testing.T) {
+	f := newFin(t)
+	for _, phone := range []string{"314-555-0199", ""} {
+		patch := f.admin.must(http.StatusOK, "PATCH", "/api/v1/me", map[string]any{"phone": phone, "initials": "jt"}).json
+		read := f.admin.must(http.StatusOK, "GET", "/api/v1/me", nil).json
+		for _, row := range []map[string]any{patch, read} {
+			if _, ok := row["linked_contact_id"]; !ok || row["initials"] != "JT" || row["phone"] != phone {
+				t.Fatalf("inconsistent profile: %v", row)
+			}
+		}
+	}
+}

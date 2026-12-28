@@ -292,9 +292,17 @@ func (a *App) updateMeJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, profileJSON(me))
+}
+
+func profileJSON(me dashboard.MyProfile) map[string]any {
 	out := userJSON(me.User)
 	out["phone"], out["initials"] = me.Phone, me.Initials
-	writeJSON(w, http.StatusOK, out)
+	out["linked_contact_id"] = nil
+	if !me.User.ContactID.IsZero() {
+		out["linked_contact_id"] = me.User.ContactID
+	}
+	return out
 }
 
 // pictureFromFile reads the current version of a file the caller may see, through the
