@@ -80,6 +80,7 @@ func pasuBotRunsMatchIdem(existing, incoming pasuBotRunRecord) bool {
 // pasuBotPolicy holds the admin-configurable resource budgets and grant
 // ceilings for the bot runtime.
 type pasuBotPolicy struct {
+	SkillLearning          string   `json:"skill_learning"`
 	Version                int64    `json:"version"`
 	MaxConcurrentJobs      int      `json:"max_concurrent_jobs"`
 	MaxCPUPercent          int      `json:"max_cpu_percent"`
@@ -97,6 +98,7 @@ type pasuBotPolicy struct {
 
 func defaultPasuBotPolicy() pasuBotPolicy {
 	return pasuBotPolicy{
+		SkillLearning:          "automatic",
 		Version:                int64(domain.PasuBotVersionInitial),
 		MaxConcurrentJobs:      domain.PasuBotDefaultConcurrentJobs,
 		MaxCPUPercent:          domain.PasuBotDefaultCPUPercent,
@@ -222,6 +224,7 @@ type pasuBotRunMetrics struct {
 
 // pasuBotRunRecord is the durable DB-authoritative state for one bot turn.
 type pasuBotRunRecord struct {
+	LearningPolicyVersion  int64                     `json:"learning_policy_version,omitempty"`
 	ID                     domain.ID                 `json:"id"`
 	BotID                  domain.ID                 `json:"bot_id"`
 	BotKind                string                    `json:"bot_kind"`
@@ -352,7 +355,7 @@ func (s *pasuBotStore) getPolicy(ctx context.Context) (pasuBotPolicy, error) {
 	if !found {
 		return defaultPasuBotPolicy(), nil
 	}
-	var pol pasuBotPolicy
+	pol := defaultPasuBotPolicy()
 	if err := json.Unmarshal([]byte(raw), &pol); err != nil {
 		return pasuBotPolicy{}, err
 	}
@@ -374,6 +377,9 @@ func (s *pasuBotStore) updatePolicy(ctx context.Context, actor domain.ID, expect
 		}
 		if expectedVersion != cur.Version {
 			return domain.Conflict("bot policy changed; reload the current version and retry")
+		}
+		if next.SkillLearning == "" {
+			next.SkillLearning = cur.SkillLearning
 		}
 		next.Version = cur.Version + int64(oneTask)
 		next.UpdatedAt = domain.UnixMicroUTC(s.now())

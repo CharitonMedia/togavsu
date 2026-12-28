@@ -21,3 +21,15 @@ Use GET and PUT on `/api/v1/pasu/bots/icm`. For example, an administrator can cr
 ```
 
 Read with `?namespace=firm&path=skills/discovery-review/SKILL.md`. When updating, include the returned version as expected_version and the complete list of authorized bot IDs as skill_bot_ids. A stale version requires reloading and reviewing the current skill. Omitting assignments clears them.
+
+## Autonomous learning
+
+In **Pasu → Bots → Runtime budgets and grants**, administrators can set **Private skill learning** to Automatic (default), Ask first or Off. This setting is independent of permission to start unattended bot runs. Off stops both learning and use of private learned skills. Previously saved skills remain available for inspection and deletion. Assigned firm skills are managed separately.
+
+A successful signed-in Office bot turn can trigger a review after a correction, successful retry, approved effect, multi-stage job or lengthy response (400 words). Otherwise the review runs after 20 eligible turns since the last review. Matter-linked and protected runs, explicit skill drafts and API token calls are excluded. The bot needs both ICM tools and its appropriate namespace (user for personal, firm for workers). Learning is private to the combination of user and bot, even on a shared worker.
+
+One review runs at a time per runtime and consumes a regular inference slot. Reviews use the triggering turn’s approved model and can incur additional provider charges. Each request uses up to 800 output tokens within bot and policy limits. Reviews are best effort. Shutdown can drop queued reviews. Changing the policy while work is underway can invalidate a review.
+
+The reviewer gets a restricted vocabulary of procedural cues in order from eligible inputs and outputs, plus current learned instructions. It does not receive the raw transcript, files or contact records. This reduces exposure but loses nuance. Review learned guidance for accuracy. Use Ask first for manual verification. The reviewer may propose one new procedure, revise a matching one, or save nothing.
+
+Open **My learned skills** for the selected bot and refresh after the turn. In Ask first mode, approve or reject proposed changes here. Rollback restores the most recent prior text and discards any pending change. Forget removes a skill and its history. Each user and bot pair can retain 24 skills, each with up to 1,200 characters and five previous versions. Learned instructions are advisory. They grant no tools or permissions. Only an administrator can publish reviewed text through the firm skills library.
