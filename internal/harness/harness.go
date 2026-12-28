@@ -27,6 +27,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // Service is one thing a person can sign in to.
@@ -57,7 +59,7 @@ var accountMark = regexp.MustCompile(`_[0-9]+$`)
 
 // Account names the endpoint of a service's nth account.
 func (i Info) Account(n int) string {
-	if n <= 1 {
+	if n <= domain.HarnessFirstAccount {
 		return i.Endpoint
 	}
 	return fmt.Sprintf("%s_%d", i.Endpoint, n)
