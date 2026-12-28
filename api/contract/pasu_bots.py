@@ -162,6 +162,7 @@ _ICM_REF = _obj({
 }, ["version", "sha256", "updated_by", "updated_at"])
 
 _ICM_DOC = _obj({
+    "skill_bot_ids": {"type": "array", "items": _ID},
     "namespace": {"type": "string", "enum": ["firm", "user", "matter", "run"]},
     "scope_id": {"type": "string"},
     "path": {"type": "string", "maxLength": 180},
@@ -409,12 +410,13 @@ def add_pasu_bots_routes(api) -> None:
 
     api.add("put", "/api/v1/pasu/bots/icm", operation_id="putPasuBotICM",
             summary="Write a versioned ICM document in a logical namespace",
-            description="Stores a versioned virtual document (such as AGENTS.md or CONTEXT.md) inside firm, user, matter, or run storage while denying traversal, symlinks, and unauthorized cross-scope writes.",
+            description="Stores a versioned virtual document (such as AGENTS.md or CONTEXT.md) inside firm, user, matter, or run storage while denying traversal, symlinks, and unauthorized cross-scope writes. Administrators assign firm skills/name/SKILL.md documents with skill_bot_ids. Updates require expected_version. Missing or empty assignments disable the skill.",
             body_schema=_obj({
                 "namespace": {"type": "string", "enum": ["firm", "user", "matter", "run"]},
                 "scope_id": {"type": "string"},
                 "path": {"type": "string", "maxLength": 180},
                 "content": {"type": "string", "maxLength": 32000},
                 "expected_version": {"type": "integer", "minimum": 0},
+                "skill_bot_ids": {"type": "array", "uniqueItems": True, "items": _ID},
             }, ["namespace", "path", "content"]),
             response_schema=_ICM_DOC, **write)

@@ -102115,6 +102115,14 @@
                         "type": "object",
                         "additionalProperties": false,
                         "properties": {
+                          "skill_bot_ids": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "UUIDv7."
+                            }
+                          },
                           "namespace": {
                             "type": "string",
                             "enum": [
@@ -102274,7 +102282,7 @@
       "put": {
         "operationId": "putPasuBotICM",
         "summary": "Write a versioned ICM document in a logical namespace",
-        "description": "Stores a versioned virtual document (such as AGENTS.md or CONTEXT.md) inside firm, user, matter, or run storage while denying traversal, symlinks, and unauthorized cross-scope writes.",
+        "description": "Stores a versioned virtual document (such as AGENTS.md or CONTEXT.md) inside firm, user, matter, or run storage while denying traversal, symlinks, and unauthorized cross-scope writes. Administrators assign firm skills/name/SKILL.md documents with skill_bot_ids. Updates require expected_version. Missing or empty assignments disable the skill.",
         "tags": [
           "Pasu"
         ],
@@ -102300,6 +102308,14 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
+                    "skill_bot_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUIDv7."
+                      }
+                    },
                     "namespace": {
                       "type": "string",
                       "enum": [
@@ -102491,6 +102507,15 @@
                   "expected_version": {
                     "type": "integer",
                     "minimum": 0
+                  },
+                  "skill_bot_ids": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    }
                   }
                 },
                 "required": [

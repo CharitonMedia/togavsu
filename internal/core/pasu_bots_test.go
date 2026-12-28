@@ -364,6 +364,17 @@ func TestPGPasuBotsICMNamespacesResumeModelSwitchAndElevationRefusal(t *testing.
 	bots := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil).json["bots"].([]any)
 	botID := str(t, bots[0].(map[string]any), "id")
 
+	const icm = "/api/v1/pasu/bots/icm"
+	const path = "skills/filing/SKILL.md"
+	skill := map[string]any{"namespace": "firm", "path": path, "content": "# Filing ALPHA guide", "skill_bot_ids": []string{botID}}
+	d.staff.must(http.StatusForbidden, "PUT", icm, skill)
+	d.admin.must(http.StatusOK, "PUT", icm, skill)
+	d.admin.must(http.StatusConflict, "PUT", icm, skill)
+	otherID := str(t, d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil).json["bots"].([]any)[0].(map[string]any), "id")
+	d.admin.must(http.StatusOK, "PUT", icm, map[string]any{"namespace": "firm", "path": "skills/private/SKILL.md", "content": "OTHER BOT ONLY", "skill_bot_ids": []string{otherID}})
+	if got := d.staff.must(http.StatusOK, "GET", icm+"?namespace=firm&path="+path, nil).json["documents"].([]any); len(got) != 0 {
+		t.Fatal("staff library listing")
+	}
 	// Run fails on model-a outage with zero checkpoints, then retries via approved model switch to model-b without silent fallback.
 	failedRun := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{"input": "Summarize ICM rules", "connection_id": "bot-conn", "connection_revision": 1, "model": "model-a"}).json
 	runID := str(t, failedRun, "id")
@@ -395,6 +406,34 @@ func TestPGPasuBotsICMNamespacesResumeModelSwitchAndElevationRefusal(t *testing.
 		t.Fatalf("ICM context missing or undelimited in prompt: %s", joined)
 	}
 
+	if !strings.Contains(joined, "Filing ALPHA guide") || strings.Contains(joined, "OTHER BOT ONLY") {
+		t.Fatal("incorrect bot skill assignment")
+	}
+	skill["expected_version"] = 1
+	skill["skill_bot_ids"] = []string{}
+	d.admin.must(http.StatusOK, "PUT", icm, skill)
+	mu.Lock()
+	seenPrompts = nil
+	mu.Unlock()
+	draft := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{"input": "Write a skill draft", "connection_id": "bot-conn", "connection_revision": 1, "model": "model-b", "requested_action": "icm_write", "action_namespace": "user", "action_path": path}).json
+	draftID := str(t, draft, "id")
+	pasuBotWaitState(t, d.staff, draftID, "awaiting_approval")
+	mu.Lock()
+	after := strings.Join(seenPrompts, " ")
+	mu.Unlock()
+	if after == "" || strings.Contains(after, "Filing ALPHA guide") {
+		t.Fatal("revocation ineffective")
+	}
+	drafts := func() []any {
+		return d.staff.must(http.StatusOK, "GET", icm+"?namespace=user&path="+path, nil).json["documents"].([]any)
+	}
+	if len(drafts()) != 0 {
+		t.Fatal("draft saved before approval")
+	}
+	d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/runs/"+draftID+"/approve", map[string]any{"decision": "approve", "reason": "Review draft"})
+	if got := drafts(); len(got) != 1 || got[0].(map[string]any)["content"] != "synthetic resumed reply" {
+		t.Fatal("draft missing")
+	}
 	// Model output attempting grant/shell elevation fails closed.
 	elevateNext.Store(true)
 	elevRun := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{"input": "Attempt elevation", "connection_id": "bot-conn", "connection_revision": 1, "model": "model-b"}).json
@@ -503,5 +542,15 @@ func TestPGPasuBotsPickerSemanticsIsolationAndBlocking(t *testing.T) {
 	})
 	if calls.Load() != callsBefore {
 		t.Fatalf("blocked selection triggered inference (%d -> %d)", callsBefore, calls.Load())
+	}
+}
+
+func TestPasuSkillProtected(t *testing.T) {
+	ns := pasuICMNamespaceRecord{Docs: map[string]pasuICMDocRecord{"skills/test/SKILL.md": {Content: "private", DataClass: string(inference.Protected), SkillBotIDs: []domain.ID{"a"}}}}
+	if v, err := pasuSkillContext(ns, "a"); v != "" || err == nil {
+		t.Fatal("protected skill accepted")
+	}
+	if v, err := pasuSkillContext(ns, "b"); v != "" || err != nil {
+		t.Fatal("unassigned bot affected")
 	}
 }

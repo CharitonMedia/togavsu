@@ -119,20 +119,21 @@ func (a *App) pasuBotICMScope(ctx context.Context, p domain.Principal, namespace
 }
 
 type pasuICMDocView struct {
-	Namespace string              `json:"namespace"`
-	ScopeID   string              `json:"scope_id,omitempty"`
-	Path      string              `json:"path"`
-	Version   int64               `json:"version"`
-	SHA256    string              `json:"sha256"`
-	Content   string              `json:"content"`
-	UpdatedBy domain.ID           `json:"updated_by"`
-	UpdatedAt string              `json:"updated_at"`
-	History   []pasuICMVersionRef `json:"history,omitempty"`
+	SkillBotIDs []domain.ID         `json:"skill_bot_ids,omitempty"`
+	Namespace   string              `json:"namespace"`
+	ScopeID     string              `json:"scope_id,omitempty"`
+	Path        string              `json:"path"`
+	Version     int64               `json:"version"`
+	SHA256      string              `json:"sha256"`
+	Content     string              `json:"content"`
+	UpdatedBy   domain.ID           `json:"updated_by"`
+	UpdatedAt   string              `json:"updated_at"`
+	History     []pasuICMVersionRef `json:"history,omitempty"`
 }
 
 func pasuICMDocViewOf(namespace, scopeID string, d pasuICMDocRecord) pasuICMDocView {
 	return pasuICMDocView{
-		Namespace: namespace,
+		SkillBotIDs: d.SkillBotIDs, Namespace: namespace,
 		ScopeID:   scopeID,
 		Path:      d.Path,
 		Version:   d.Version,
@@ -192,6 +193,9 @@ func (a *App) pasuBotICMList(w http.ResponseWriter, r *http.Request) {
 	}
 	docs := make([]pasuICMDocView, 0, len(ns.Docs))
 	for _, d := range ns.Docs {
+		if namespace == "firm" && (strings.HasPrefix(d.Path, "skills/") || strings.HasPrefix(d.Path, "skill-drafts/")) && !pasuChatIsAdmin(p) {
+			continue
+		}
 		if pathFilter != "" && d.Path != pathFilter {
 			continue
 		}
@@ -220,11 +224,12 @@ func (a *App) pasuBotICMPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Namespace       string `json:"namespace"`
-		ScopeID         string `json:"scope_id"`
-		Path            string `json:"path"`
-		Content         string `json:"content"`
-		ExpectedVersion int64  `json:"expected_version"`
+		Namespace       string      `json:"namespace"`
+		ScopeID         string      `json:"scope_id"`
+		Path            string      `json:"path"`
+		Content         string      `json:"content"`
+		SkillBotIDs     []domain.ID `json:"skill_bot_ids"`
+		ExpectedVersion int64       `json:"expected_version"`
 	}
 	if _, err := decodePasu(r, &in); err != nil {
 		writeErr(w, err)
@@ -253,7 +258,33 @@ func (a *App) pasuBotICMPut(w http.ResponseWriter, r *http.Request) {
 	if in.Namespace == "matter" {
 		docClass = string(inference.Protected)
 	}
-	saved, err := rows.putICMDoc(r.Context(), p.UserID, scopeKey, cleanPath, in.Content, docClass, in.ExpectedVersion)
+	skill := scopeKey == "firm" && strings.HasPrefix(cleanPath, "skills/")
+	if skill && (!pasuSkillPath.MatchString(cleanPath) || strings.TrimSpace(in.Content) == "") {
+		writeErr(w, domain.Invalid("path", "use skills/name/SKILL.md with a lowercase slug and nonempty Markdown"))
+		return
+	}
+	if in.SkillBotIDs != nil && !skill {
+		writeErr(w, domain.Invalid("skill_bot_ids", "assignments require a firm skill"))
+		return
+	}
+	seen := map[domain.ID]bool{}
+	for _, id := range in.SkillBotIDs {
+		if _, e := domain.ParseID(string(id)); e != nil || seen[id] {
+			writeErr(w, domain.Invalid("skill_bot_ids", "supply distinct bot IDs"))
+			return
+		}
+		seen[id] = true
+		bot, found, e := rows.getBot(r.Context(), id)
+		if e != nil {
+			writeErr(w, e)
+			return
+		}
+		if !found || bot.Archived {
+			writeErr(w, domain.Invalid("skill_bot_ids", "choose an existing, unarchived bot"))
+			return
+		}
+	}
+	saved, err := rows.putICMDoc(r.Context(), p.UserID, scopeKey, cleanPath, in.Content, docClass, in.ExpectedVersion, in.SkillBotIDs)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -312,6 +343,13 @@ func (a *App) pasuBotICMContext(ctx context.Context, p domain.Principal, bot pas
 		ns, err := rows.getICMNamespace(readCtx, scopeKey)
 		if err != nil {
 			return "", inference.General, err
+		}
+		if cand.name == "firm" {
+			skills, e := pasuSkillContext(ns, bot.ID)
+			if e != nil {
+				return "", inference.General, e
+			}
+			sb.WriteString(skills)
 		}
 		for _, docName := range []string{"AGENTS.md", "CONTEXT.md"} {
 			doc, ok := ns.Docs[docName]

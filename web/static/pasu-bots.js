@@ -211,6 +211,7 @@
     else if (!currentBot.enabled) parts.push("Disabled");
     else parts.push("Active");
     parts.push("tools: " + (currentBot.allowed_tools || []).join(", "));
+    parts.push("Bot ID " + currentBot.id);
     metaEl.textContent = parts.join(" · ");
     renderEffective();
     var editable = canEditCurrent();
@@ -426,6 +427,126 @@
     }
   }
 
+  // Discover versioned firm documents without exposing other users' private bots.
+    async function allPages(route, key, cursorKey) {
+      var rows = [], cursor = "";
+      do {
+        var response = await api("GET", route + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
+        var page = response[key] || [];
+        if (!page.length) break;
+        rows.push.apply(rows, page);
+        var next = page[page.length - 1][cursorKey];
+        if (!next || next === cursor) throw new Error("Library pagination stopped. Refresh and try again.");
+        cursor = next;
+      } while (true);
+      return rows;
+    }
+  var library = root.querySelector("[data-skills]");
+  if (isAdmin && library) {
+    var editor = library.querySelector("[data-skill-form]");
+    var fields = editor.elements;
+    var statusEl = editor.querySelector("output");
+    var catalog = new Map();
+    var visibleBots = [];
+    function lockLibrary(busy) {
+      library.querySelectorAll("button, input, textarea, select").forEach(function (field) { field.disabled = busy; });
+    }
+    function showSkill() {
+      var doc = catalog.get(fields.library.value);
+      fields.slug.value = doc ? doc.path.split("/")[1] : "";
+      fields.slug.readOnly = !!doc;
+      fields.markdown.value = doc ? doc.content : "";
+      fields.upload.value = "";
+      var ids = new Set(doc && doc.skill_bot_ids || []);
+      var container = editor.querySelector("[data-skill-bots]");
+      container.replaceChildren();
+      visibleBots.forEach(function (bot) {
+        var label = document.createElement("label");
+        var check = document.createElement("input");
+        check.type = "checkbox";
+        check.value = bot.id;
+        check.checked = ids.delete(bot.id);
+        var eligible = (bot.effective_read_namespaces || []).includes("firm");
+        label.append(check, document.createTextNode(" " + bot.name + " · " + bot.kind +
+          (eligible ? "" : " (firm reading currently off)") + " · " + bot.id));
+        container.appendChild(label);
+      });
+      fields.extra.value = Array.from(ids).join("\n");
+      statusEl.textContent = doc ? "Version " + doc.version : "";
+    }
+    async function refreshSkills() {
+      var previous = fields.library.value;
+      lockLibrary(true);
+      try {
+        var data = await Promise.all([allPages("/icm?namespace=firm", "documents", "path"),
+          allPages("?include_archived=false", "bots", "id")]);
+        visibleBots = data[1];
+        catalog.clear();
+        fields.library.replaceChildren(new Option("New skill", ""));
+        data[0].forEach(function (doc) {
+          if (!/^skills\/[a-z0-9][a-z0-9_-]*\/SKILL\.md$/.test(doc.path)) return;
+          catalog.set(doc.path, doc);
+          fields.library.add(new Option(doc.path.split("/")[1] + " · " +
+            (doc.skill_bot_ids || []).length + " assigned", doc.path));
+        });
+        fields.library.value = catalog.has(previous) ? previous : "";
+        showSkill();
+      } catch (e) { statusEl.textContent = e.message; } finally { lockLibrary(false); }
+    }
+    library.addEventListener("toggle", function () {
+      if (library.open && !visibleBots.length) refreshSkills();
+    });
+    library.querySelector("[data-skills-refresh]").addEventListener("click", refreshSkills);
+    fields.library.addEventListener("change", showSkill);
+    fields.upload.addEventListener("change", async function () {
+      var file = fields.upload.files[0];
+      if (!file) return;
+      try {
+        if (file.name !== "SKILL.md" || file.size > 128000) throw new Error("Select a SKILL.md of up to 32,000 characters.");
+        var content = await file.text();
+        if (fields.upload.files[0] !== file) return;
+        if (Array.from(content).length > 32000) throw new Error("Skill exceeds 32,000 characters.");
+        fields.markdown.value = content;
+        statusEl.textContent = "Review the imported instructions and assignments before saving.";
+      } catch (e) { statusEl.textContent = e.message; }
+    });
+    editor.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      var doc = catalog.get(fields.library.value);
+      var ids = fields.extra.value.trim().split(/\s+/).filter(Boolean);
+      editor.querySelectorAll("input:checked").forEach(function (el) { ids.push(el.value); });
+      var path = "skills/" + fields.slug.value + "/SKILL.md";
+      try {
+        lockLibrary(true);
+        var saved = await api("PUT", "/icm", {namespace:"firm", path:path, content:fields.markdown.value,
+          expected_version:doc ? doc.version : 0, skill_bot_ids:ids});
+        catalog.set(path, saved);
+        var opt = Array.from(fields.library.options).find(function (o) { return o.value === path; });
+        if (!opt) { opt = new Option("", path); fields.library.add(opt); }
+        opt.text = fields.slug.value + " · " + ids.length + " assigned";
+        fields.library.value = path;
+        showSkill();
+        statusEl.textContent = "Saved version " + saved.version + " for " + ids.length + " bots.";
+      } catch (e) { statusEl.textContent = e.message; } finally { lockLibrary(false); }
+    });
+  }
+
+  var draftBtn = root.querySelector("[data-skill-draft]");
+  if (draftBtn) draftBtn.addEventListener("click", function () {
+    var slug = root.querySelector("[data-skill-slug]").value.trim();
+    if (!/^[a-z0-9][a-z0-9_-]{0,159}$/.test(slug)) { notice("Enter a lowercase skill name without spaces."); return; }
+    if (runMatterEl.value) { notice("Choose Office before drafting a reusable skill."); return; }
+    var targets = currentBot.effective_write_namespaces || [];
+    var personal = targets.includes("user");
+    if (!personal && !(isAdmin && targets.includes("firm"))) { notice("This bot needs personal write access or an administrator with firm write access."); return; }
+    runActionEl.value = "icm_write";
+    runNamespaceEl.value = personal ? "user" : "firm";
+    runActionPathEl.value = (personal ? "skills/" : "skill-drafts/") + slug + "/SKILL.md";
+    runActionEl.closest("details").open = true;
+    runInputEl.value = "Write only reusable SKILL.md Markdown for " + slug + ", including when to use it, steps and verification. Omit private details.\n" + runInputEl.value;
+    runInputEl.focus();
+    notice("Review and run the prompt. After approval, copy the draft from " + (personal ? "personal" : "firm") + " ICM into the library for administrator review.");
+  });
   async function loadICM() {
     if (!icmNsEl || !icmListEl) return;
     var ns = icmNsEl.value;
@@ -436,11 +557,18 @@
     }
     try {
       var q = "?namespace=" + encodeURIComponent(ns) + (scopeId ? "&scope_id=" + encodeURIComponent(scopeId) : "");
-      var out = await api("GET", "/icm" + q);
+      var out = { documents: await allPages("/icm" + q, "documents", "path") };
       icmListEl.replaceChildren();
       (out.documents || []).forEach(function (d) {
         var li = document.createElement("li");
         li.textContent = d.path + " (v" + d.version + ") — " + d.content.slice(0, 120);
+        if (d.path.endsWith("/SKILL.md")) {
+          var copy = document.createElement("textarea");
+          copy.readOnly = true;
+          copy.setAttribute("aria-label", "Copy " + d.path);
+          copy.value = d.content;
+          li.appendChild(copy);
+        }
         icmListEl.appendChild(li);
       });
     } catch (e) {
@@ -568,6 +696,10 @@
     try {
       var run = await api("POST", "/" + encodeURIComponent(currentBot.id) + "/runs", body);
       runInputEl.value = "";
+      if (/^(skills|skill-drafts)\//.test(body.action_path)) {
+        runActionEl.value = "";
+        runActionPathEl.value = "";
+      }
       notice(run.warnings && run.warnings.length ? "Turn admitted. " + run.warnings.join(" ") : "Turn admitted (" + run.state + ").");
       await Promise.all([loadRuns(), loadRuntime()]);
     } catch (err) {
