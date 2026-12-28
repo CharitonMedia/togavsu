@@ -2,15 +2,19 @@ package harness
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -78,7 +82,9 @@ func await(t *testing.T, m *Manager, id string, want func(Flow) bool) Flow {
 	return f
 }
 
-func fine(context.Context, Info, string) (string, error) { return "claude", nil }
+func fine(_ context.Context, _ Info, _ string, keep func() error) (string, error) {
+	return "claude", keep()
+}
 
 const fakeClaude = `case "$1 $2" in
 "auth login") echo "Opening browser"; echo "If it did not open, visit: https://claude.com/cai/oauth/authorize?code=true&state=s1"; read code
@@ -91,7 +97,7 @@ func TestClaudeSignIn(t *testing.T) {
 	m := manager(t)
 	m.Programs[programClaude] = script(t, fakeClaude)
 	checked := false
-	f, err := m.SignIn(t.Context(), Claude, "pat", func(ctx context.Context, _ Info, _ string) (string, error) {
+	f, err := m.SignIn(t.Context(), Claude, "pat", func(ctx context.Context, _ Info, _ string, _ func() error) (string, error) {
 		checked = m.claudeSignedIn(ctx, m.Programs[programClaude], must(m.account(ctx, claudeAccounts)))
 		return "claude", nil
 	})
@@ -291,7 +297,7 @@ func must[T any](v T, err error) T {
 func TestUnprovenSignInChangesNothing(t *testing.T) {
 	m := manager(t)
 	m.Programs[programClaude] = script(t, fakeClaude)
-	signIn := func(ready func(context.Context, Info, string) (string, error), want Phase) {
+	signIn := func(ready Ready, want Phase) {
 		t.Helper()
 		f, err := m.SignIn(t.Context(), Claude, "pat", ready)
 		if err != nil {
@@ -307,7 +313,7 @@ func TestUnprovenSignInChangesNothing(t *testing.T) {
 	}
 	signIn(fine, Succeeded)
 	first := must(m.account(t.Context(), claudeAccounts))
-	signIn(func(ctx context.Context, _ Info, _ string) (string, error) {
+	signIn(func(ctx context.Context, _ Info, _ string, _ func() error) (string, error) {
 		if must(m.account(ctx, claudeAccounts)) == first {
 			t.Error("the check used the older account")
 		}
@@ -322,6 +328,192 @@ func TestUnprovenSignInChangesNothing(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(m.Dir, "claude", "account-*")); len(left) != 1 {
 		t.Fatalf("older accounts are still here: %v", left)
+	}
+}
+
+// A sign-in cancelled while its account is being checked is never put to use, and the next
+// one waits until it has been taken back.
+func TestCancelDuringTheCheck(t *testing.T) {
+	m := manager(t)
+	m.Programs[programClaude] = script(t, fakeClaude)
+	begin := func(ready Ready) Flow {
+		t.Helper()
+		f, err := m.SignIn(t.Context(), Claude, "pat", ready)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	code := func(f Flow) {
+		t.Helper()
+		await(t, m, f.ID, func(f Flow) bool { return f.Phase == Waiting })
+		if _, err := m.SubmitCode(f.ID, "pat", "good-code#s1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checking, finish := make(chan struct{}), make(chan struct{})
+	saved := false
+	slow := begin(func(_ context.Context, _ Info, _ string, keep func() error) (string, error) {
+		close(checking)
+		<-finish
+		if err := keep(); err != nil {
+			return "", err
+		}
+		saved = true
+		return "claude", nil
+	})
+	code(slow)
+	<-checking
+	newer := begin(fine)
+	if f, _ := m.SignInStatus(slow.ID, "pat"); f.Phase != Cancelled {
+		t.Fatalf("%+v", f)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if f, _ := m.SignInStatus(newer.ID, "pat"); f.Phase != Starting {
+		t.Fatalf("the newer sign-in did not wait: %+v", f)
+	}
+	close(finish)
+	code(newer)
+	if f := await(t, m, newer.ID, func(f Flow) bool { return f.Phase.over() }); f.Phase != Succeeded || saved {
+		t.Fatalf("%+v, the cancelled one saved: %v", f, saved)
+	}
+	// Once it is being saved, a cancel comes too late and changes nothing.
+	late := begin(nil)
+	_ = m.CancelSignIn(late.ID, "pat")
+	var id string
+	kept := make(chan struct{})
+	last := begin(func(_ context.Context, _ Info, _ string, keep func() error) (string, error) {
+		err := keep()
+		<-kept
+		return "claude", err
+	})
+	id = last.ID
+	code(last)
+	await(t, m, id, func(f Flow) bool { return f.Phase == Verifying })
+	time.Sleep(200 * time.Millisecond)
+	if err := m.CancelSignIn(id, "pat"); err != nil {
+		t.Fatal(err)
+	}
+	close(kept)
+	if f := await(t, m, id, func(f Flow) bool { return f.Phase.over() }); f.Phase != Succeeded {
+		t.Fatalf("%+v", f)
+	}
+}
+
+// fakeOpenCode answers OpenCode's account calls; a sign-in there succeeds at once.
+func fakeOpenCode(t *testing.T, m *Manager) {
+	t.Helper()
+	var mu sync.Mutex
+	list, made := []openCodeCredential{}, 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/credential", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": list})
+	})
+	add := func(c openCodeCredential) {
+		for i := range list {
+			list[i].Active = list[i].Active && !c.Active
+		}
+		list = append(list, c)
+	}
+	mux.HandleFunc("POST /api/credential", func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		var in struct {
+			openCodeCredential
+			Activate bool `json:"activate"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		in.Active = in.Activate
+		add(in.openCodeCredential)
+	})
+	mux.HandleFunc("DELETE /api/credential/{id}", func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		list = slices.DeleteFunc(list, func(c openCodeCredential) bool { return c.ID == r.PathValue("id") })
+	})
+	mux.HandleFunc("POST /api/integration/xai/connect/oauth", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":{"attemptID":"a","url":"https://accounts.x.ai/device","mode":"auto"}}`)
+	})
+	mux.HandleFunc("GET /api/integration/xai/connect/oauth/a", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		made++
+		add(openCodeCredential{ID: fmt.Sprint("account-", made), Integration: "xai", Active: true, Value: json.RawMessage(`{}`)})
+		_, _ = io.WriteString(w, `{"data":{"status":"complete"}}`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Cleanup(m.server.stop)
+	m.Programs[programOpenCode] = script(t, `echo "listening on `+srv.URL+`"; sleep 60`)
+}
+
+// failing is a vault that can't save while broken is set.
+type failing struct {
+	memory
+	broken atomic.Bool
+}
+
+func (v *failing) Save(ctx context.Context, value []byte) error {
+	if v.broken.Load() {
+		return errors.New("disk full")
+	}
+	return v.memory.Save(ctx, value)
+}
+
+func TestOpenCodeSavesOnlyProvenAccounts(t *testing.T) {
+	m := manager(t)
+	vault := &failing{}
+	m.Vault = vault
+	fakeOpenCode(t, m)
+	saved := func() (ids []string) {
+		raw, _ := vault.Load(t.Context())
+		var list []openCodeCredential
+		_ = json.Unmarshal(raw, &list)
+		for _, c := range list {
+			ids = append(ids, fmt.Sprint(c.ID, c.Active))
+		}
+		return ids
+	}
+	signIn := func(want Phase, fail error, seen ...string) {
+		t.Helper()
+		f, err := m.SignIn(t.Context(), Grok, "pat", func(ctx context.Context, _ Info, _ string, keep func() error) (string, error) {
+			// Any call may save the accounts while this one is still being checked.
+			if err := m.openCode(ctx, func(openCodeAPI) error { return nil }); err != nil {
+				t.Error(err)
+			}
+			if got := saved(); !slices.Equal(got, seen) {
+				t.Errorf("saved during the check: %v, want %v", got, seen)
+			}
+			return "grok", errors.Join(fail, keep())
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f = await(t, m, f.ID, func(f Flow) bool { return f.Phase.over() }); f.Phase != want {
+			t.Fatalf("%+v, want %s", f, want)
+		}
+		m.mu.Lock()
+		done := m.turns[Grok]
+		m.mu.Unlock()
+		<-done
+	}
+	signIn(Succeeded, nil)
+	signIn(Failed, errors.New("no models"), "account-1true")
+	if got := saved(); !slices.Equal(got, []string{"account-1true"}) {
+		t.Fatalf("a failed sign-in changed what is saved: %v", got)
+	}
+	vault.broken.Store(true)
+	signIn(Failed, nil, "account-1true")
+	if err := m.SignOut(t.Context(), openCodeEndpoint+"xai"); err == nil {
+		t.Fatal("a sign-out that was not saved reads as done")
+	}
+	// The next save finishes that sign-out.
+	vault.broken.Store(false)
+	signIn(Succeeded, nil)
+	if got := saved(); !slices.Equal(got, []string{"account-4true"}) {
+		t.Fatalf("saved %v", got)
 	}
 }
 
