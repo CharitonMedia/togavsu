@@ -19,17 +19,19 @@ const terms={value:'300.00'},fields={
  payer_contact_id:{value:'payer',type:'select'},total:terms,down_payment:{value:'0'},installment_count:{value:'2'},
  interval:{value:'month'},first_on:{value:'2026-12-22'},destination:{value:'trust'},note:{value:'Synthetic note'},invoice_ids:{type:'checkbox',checked:false,value:'inv'}
 };
-const send={hidden:false},shown={hidden:false},stale={hidden:true};
+const button={disabled:false},schedule={hidden:false};
+const send={hidden:false,querySelector(){return button;},addEventListener(type,fn){this[type]=fn;}},shown={hidden:false},stale={hidden:true};
 const termsForm={querySelectorAll(sel){const name=/name="([^"]+)"/.exec(sel)[1];return [fields[name]||{value:''}];},addEventListener(type,fn){this[type]=fn;}};
-const document={getElementById(id){return {'plan-terms':termsForm,'plan-send-form':send,'plan-send-schedule':shown,'plan-send-stale':stale}[id];}};
+const document={getElementById(id){return {'plan-terms':termsForm,'plan-send-form':send,'plan-send-schedule':shown,'plan-send-stale':stale,'plan-schedule':schedule}[id];}};
 vm.runInNewContext(fs.readFileSync(process.argv[1],'utf8'),{document});
 assert.equal(send.hidden,false);
 terms.value='400.00';
 termsForm.input();
-assert.equal(send.hidden,true);assert.equal(shown.hidden,true);assert.equal(stale.hidden,false);
+assert.equal(send.hidden,true);assert.equal(button.disabled,true);assert.equal(schedule.hidden,true);
+let prevented=false;send.submit({preventDefault(){prevented=true;}});assert.equal(prevented,true);assert.equal(shown.hidden,true);assert.equal(stale.hidden,false);
 terms.value='300.00';
 termsForm.input();
-assert.equal(send.hidden,false);assert.equal(shown.hidden,false);assert.equal(stale.hidden,true);
+assert.equal(send.hidden,false);assert.equal(button.disabled,false);assert.equal(schedule.hidden,false);assert.equal(shown.hidden,false);assert.equal(stale.hidden,true);
 `
 	cmd := exec.Command("node", "-e", harness, filepath.Join(root, "web", "static", "plan-terms.js"))
 	if out, err := cmd.CombinedOutput(); err != nil {

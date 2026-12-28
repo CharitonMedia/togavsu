@@ -240,6 +240,40 @@ func TestPLN01OfferPlanFromBillingTab(t *testing.T) {
 	f.staff.must(409, "PATCH", "/api/v1/payment-plans/"+id, map[string]any{"total_cents": 50000, "installment_count": 2, "interval": "month", "first_on": first, "destination": "trust"})
 }
 
+func TestPLNPreviewChangedNeedsCurrentConfirmation(t *testing.T) {
+	f, _ := pmsCore(t)
+	matter, _ := f.matter("Synthetic preview", "preview@example.test", nil)
+	path := "/billing/plans/new"
+	page := f.staff.must(200, "GET", path+"?matter_id="+matter, nil)
+	terms := planPageForms(t, page.body, path)[0]
+	terms.Set("total", "100.01")
+	terms.Set("installment_count", "2")
+	terms.Set("interval", "month")
+	terms.Set("first_on", planDay(3))
+	first := planSubmit(f.staff, path, terms)
+	forms := planPageForms(t, first.body, path)
+	old := forms[len(forms)-1]
+	changed := forms[0]
+	changed.Set("total", "110.01")
+	current := planSubmit(f.staff, path, changed)
+	currentForms := planPageForms(t, current.body, path)
+	if len(currentForms) < 2 || currentForms[len(currentForms)-1].Get("draft") != old.Get("draft") {
+		t.Fatal("expected a revised preview of the same draft")
+	}
+	if stale := planSubmit(f.staff, path, old); stale.code != 422 || !strings.Contains(stale.body, "Show the schedule again") {
+		t.Fatalf("old preview was not refused: %d", stale.code)
+	}
+	if f.count(`SELECT count(*) FROM core.payment_plans`) != 0 {
+		t.Fatal("refused confirmation created a plan")
+	}
+	if sent := planSubmit(f.staff, path, currentForms[len(currentForms)-1]); sent.code != 200 {
+		t.Fatalf("current preview: %d", sent.code)
+	}
+	if got := planOf(t, f, matter); num(t, got, "total_cents") != 11001 {
+		t.Fatalf("wrong saved total: %v", got)
+	}
+}
+
 // TestPLN02PlanAmountRules: the first installment is tomorrow or later, the payer needs an
 // email, operating plans follow payments.plan_allow_operating, and a preview writes nothing.
 func TestPLN02PlanAmountRules(t *testing.T) {
