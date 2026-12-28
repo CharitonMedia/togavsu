@@ -317,6 +317,23 @@ func (s openCodeAPI) api(ctx context.Context, method, path string, body, result 
 	return json.Unmarshal(raw, result)
 }
 
+// begin starts a sign-in. A server that has just started can fail its first one, so a
+// server error is tried again; a refusal is not.
+func (s openCodeAPI) begin(ctx context.Context, path, method string, result any) error {
+	for try := domain.HarnessBeginTries; ; try-- {
+		err := s.api(ctx, http.MethodPost, path, map[string]any{"methodID": method}, result)
+		var failed *apiError
+		if !errors.As(err, &failed) || failed.Status < http.StatusInternalServerError || try <= 1 {
+			return err
+		}
+		select {
+		case <-time.After(domain.HarnessListPause):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 func (m *Manager) openCodeSignIn(ctx context.Context, f *flow, info Info) error {
 	provider := strings.TrimPrefix(info.Endpoint, openCodeEndpoint)
 	root := "/api/integration/" + url.PathEscape(provider) + "/connect/oauth"
@@ -333,7 +350,7 @@ func (m *Manager) openCodeSignIn(ctx context.Context, f *flow, info Info) error 
 				Mode         string `json:"mode"`
 			} `json:"data"`
 		}
-		if err := s.api(ctx, http.MethodPost, root, map[string]any{"methodID": info.method}, &try); err != nil {
+		if err := s.begin(ctx, root, info.method, &try); err != nil {
 			m.logger().Warn("start sign-in", "service", info.Service, "error", err)
 			return failure(info.Name + " could not start the sign-in. Check this server's internet connection, then try again.")
 		}

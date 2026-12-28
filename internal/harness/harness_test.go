@@ -3,6 +3,9 @@ package harness
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -397,5 +400,33 @@ func TestTidyLeavesARunningServerAlone(t *testing.T) {
 	older.Close()
 	if _, err := older.scratch(); err == nil {
 		t.Error("work started after Close")
+	}
+}
+
+func TestOpenCodeSignInStartIsRetried(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		status, calls int
+		works         bool
+	}{
+		{"server error once", http.StatusInternalServerError, 2, true},
+		{"refusal", http.StatusBadRequest, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if calls++; calls == 1 {
+					w.WriteHeader(tc.status)
+					return
+				}
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			defer srv.Close()
+			var out struct{ OK bool }
+			err := openCodeAPI{base: srv.URL}.begin(t.Context(), "/start", "device", &out)
+			if out.OK != tc.works || (err == nil) != tc.works || calls != tc.calls {
+				t.Fatalf("ok %v, error %v, calls %d", out.OK, err, calls)
+			}
+		})
 	}
 }
