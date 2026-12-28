@@ -16,10 +16,14 @@ package harness
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +50,24 @@ const (
 	GeminiEndpoint   = "antigravity"
 	openCodeEndpoint = "opencode."
 )
+
+// One service can hold several accounts. The first has the service's own endpoint; the
+// second ends in _2, and so on. Each keeps its sign-in apart from the others.
+var accountMark = regexp.MustCompile(`_[0-9]+$`)
+
+// Account names the endpoint of a service's nth account.
+func (i Info) Account(n int) string {
+	if n <= 1 {
+		return i.Endpoint
+	}
+	return fmt.Sprintf("%s_%d", i.Endpoint, n)
+}
+
+// cut splits an endpoint into the service's own and the account's mark.
+func cut(endpoint string) (string, string) {
+	mark := accountMark.FindString(endpoint)
+	return strings.TrimSuffix(endpoint, mark), mark
+}
 
 // Info describes a sign-in service on screen.
 type Info struct {
@@ -79,10 +101,13 @@ func Lookup(s Service) (Info, bool) {
 	return Info{}, false
 }
 
-// ForEndpoint finds the service that a saved connection was made with.
+// ForEndpoint finds the service that a saved connection was made with, with the endpoint of
+// that connection's account.
 func ForEndpoint(endpoint string) (Info, bool) {
+	own, _ := cut(endpoint)
 	for _, info := range Services() {
-		if info.Endpoint == endpoint {
+		if info.Endpoint == own && own != "" {
+			info.Endpoint = endpoint
 			return info, true
 		}
 	}
@@ -134,10 +159,11 @@ type Reply struct {
 	OutputTokens int
 }
 
-// Vault keeps the sign-ins that OpenCode holds. The core seals them in its settings.
+// Vault keeps the sign-ins that OpenCode holds. The core seals them in its settings. Each
+// mark has a list of its own: "" for every service's first account, "_2" for the second.
 type Vault interface {
-	Load(ctx context.Context) ([]byte, error)
-	Save(ctx context.Context, value []byte) error
+	Load(ctx context.Context, mark string) ([]byte, error)
+	Save(ctx context.Context, mark string, value []byte) error
 }
 
 // Manager owns the programs, their folders and the running sign-ins.
@@ -163,7 +189,7 @@ type Manager struct {
 	flows    map[string]*flow
 	turns    map[Service]chan struct{} // the end of each service's latest sign-in
 	installs map[string]*install
-	server   server
+	servers  map[string]*server // OpenCode, one for each account mark
 	// gemini guards the saved Google token while a run copies or renews it.
 	gemini  sync.RWMutex
 	runDir  string
@@ -214,7 +240,12 @@ func (m *Manager) Close() {
 	for _, f := range flows {
 		f.end(Cancelled, "The server stopped. Start again.")
 	}
-	m.server.stop()
+	m.mu.Lock()
+	servers := slices.Collect(maps.Values(m.servers))
+	m.mu.Unlock()
+	for _, s := range servers {
+		s.stop()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.runDir != "" {
@@ -225,48 +256,52 @@ func (m *Manager) Close() {
 
 // Known reports whether a saved connection can name this endpoint.
 func Known(endpoint string) bool {
-	id, ok := strings.CutPrefix(endpoint, openCodeEndpoint)
-	return endpoint == ClaudeEndpoint || endpoint == GeminiEndpoint || ok && id != ""
+	own, _ := cut(endpoint)
+	id, ok := strings.CutPrefix(own, openCodeEndpoint)
+	return own == ClaudeEndpoint || own == GeminiEndpoint || ok && id != ""
 }
 
 // Models lists what the signed-in account offers.
 func (m *Manager) Models(ctx context.Context, endpoint string) ([]Model, error) {
-	switch endpoint {
+	own, mark := cut(endpoint)
+	switch own {
 	case ClaudeEndpoint:
-		return m.claudeModels(ctx)
+		return m.claudeModels(ctx, claudeAccounts+mark)
 	case GeminiEndpoint:
-		return m.geminiModels(ctx)
+		return m.geminiModels(ctx, geminiAccounts+mark)
 	}
-	if id, ok := strings.CutPrefix(endpoint, openCodeEndpoint); ok && id != "" {
-		return m.openCodeModels(ctx, id)
+	if id, ok := strings.CutPrefix(own, openCodeEndpoint); ok && id != "" {
+		return m.openCodeModels(ctx, mark, id)
 	}
 	return nil, ErrSignedOut
 }
 
 // Call asks one question.
 func (m *Manager) Call(ctx context.Context, endpoint string, req Request) (Reply, error) {
-	switch endpoint {
+	own, mark := cut(endpoint)
+	switch own {
 	case ClaudeEndpoint:
-		return m.claudeCall(ctx, req)
+		return m.claudeCall(ctx, claudeAccounts+mark, req)
 	case GeminiEndpoint:
-		return m.geminiCall(ctx, req)
+		return m.geminiCall(ctx, geminiAccounts+mark, req)
 	}
-	if id, ok := strings.CutPrefix(endpoint, openCodeEndpoint); ok && id != "" {
-		return m.openCodeCall(ctx, id, req)
+	if id, ok := strings.CutPrefix(own, openCodeEndpoint); ok && id != "" {
+		return m.openCodeCall(ctx, mark, id, req)
 	}
 	return Reply{}, ErrSignedOut
 }
 
 // SignOut removes the account from this server.
 func (m *Manager) SignOut(ctx context.Context, endpoint string) error {
-	switch endpoint {
+	own, mark := cut(endpoint)
+	switch own {
 	case ClaudeEndpoint:
-		return m.claudeSignOut(ctx)
+		return m.claudeSignOut(ctx, claudeAccounts+mark)
 	case GeminiEndpoint:
-		return m.geminiSignOut()
+		return m.geminiSignOut(geminiAccounts + mark)
 	}
-	if id, ok := strings.CutPrefix(endpoint, openCodeEndpoint); ok && id != "" {
-		return m.openCodeSignOut(ctx, id)
+	if id, ok := strings.CutPrefix(own, openCodeEndpoint); ok && id != "" {
+		return m.openCodeSignOut(ctx, mark, id)
 	}
 	return nil
 }

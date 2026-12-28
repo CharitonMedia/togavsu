@@ -38,16 +38,17 @@ func (m *Manager) claudeSignedIn(ctx context.Context, program, home string) bool
 	return json.Unmarshal(out, &status) == nil && status.LoggedIn
 }
 
-func (m *Manager) claudeSignIn(ctx context.Context, f *flow, _ Info) error {
+func (m *Manager) claudeSignIn(ctx context.Context, f *flow, info Info) error {
 	program, err := m.program(ctx, programClaude)
 	if err != nil {
 		return err
 	}
-	home, err := m.newAccount(claudeAccounts)
+	_, mark := cut(info.Endpoint)
+	home, err := m.newAccount(claudeAccounts + mark)
 	if err != nil {
 		return err
 	}
-	f.stage(staged{claudeAccounts, home})
+	f.stage(staged{claudeAccounts + mark, home})
 	p, err := m.start(program, []string{"auth", "login", "--claudeai"}, home, []string{home}, claudeEnv(home)...)
 	if err != nil {
 		return err
@@ -102,14 +103,14 @@ func (m *Manager) claudeSignIn(ctx context.Context, f *flow, _ Info) error {
 	return nil
 }
 
-func (m *Manager) claudeSignOut(ctx context.Context) error {
+func (m *Manager) claudeSignOut(ctx context.Context, account string) error {
 	// Ask the program first, so the provider ends the session too, then remove what is left.
-	if home, err := m.account(ctx, claudeAccounts); err == nil {
+	if home, err := m.account(ctx, account); err == nil {
 		if program, err := m.program(ctx, programClaude); err == nil {
 			_, _ = m.output(ctx, program, []string{"auth", "logout"}, home, []string{home}, claudeEnv(home)...)
 		}
 	}
-	return os.RemoveAll(filepath.Join(m.Dir, claudeAccounts))
+	return os.RemoveAll(filepath.Join(m.Dir, account))
 }
 
 const claudeSystem = "Answer the message."
@@ -120,12 +121,12 @@ var claudeArgs = []string{"-p", "--input-format", "stream-json", "--output-forma
 
 // claudeRun starts one conversation. The system text goes in a private file: a command line is
 // open to every program on the machine, and this text can name clients.
-func (m *Manager) claudeRun(ctx context.Context, system string, args ...string) (*process, func(), error) {
+func (m *Manager) claudeRun(ctx context.Context, account, system string, args ...string) (*process, func(), error) {
 	program, err := m.program(ctx, programClaude)
 	if err != nil {
 		return nil, nil, err
 	}
-	home, err := m.account(ctx, claudeAccounts)
+	home, err := m.account(ctx, account)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -150,19 +151,19 @@ func (m *Manager) claudeRun(ctx context.Context, system string, args ...string) 
 	}, nil
 }
 
-func (m *Manager) claudeModels(ctx context.Context) ([]Model, error) {
+func (m *Manager) claudeModels(ctx context.Context, account string) ([]Model, error) {
 	program, err := m.program(ctx, programClaude)
 	if err != nil {
 		return nil, err
 	}
-	home, err := m.account(ctx, claudeAccounts)
+	home, err := m.account(ctx, account)
 	if err != nil {
 		return nil, err
 	}
 	if len(m.Env) == 0 && !m.claudeSignedIn(ctx, program, home) {
 		return nil, ErrSignedOut
 	}
-	p, done, err := m.claudeRun(ctx, claudeSystem)
+	p, done, err := m.claudeRun(ctx, account, claudeSystem)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +204,7 @@ func (m *Manager) claudeModels(ctx context.Context) ([]Model, error) {
 	return nil, errors.New("claude code listed no models: " + p.failure())
 }
 
-func (m *Manager) claudeCall(ctx context.Context, req Request) (Reply, error) {
+func (m *Manager) claudeCall(ctx context.Context, account string, req Request) (Reply, error) {
 	content := make([]map[string]any, 0, len(req.Parts))
 	for _, part := range req.Parts {
 		source := map[string]any{"type": "base64", "media_type": part.MediaType, "data": base64.StdEncoding.EncodeToString(part.Data)}
@@ -226,7 +227,7 @@ func (m *Manager) claudeCall(ctx context.Context, req Request) (Reply, error) {
 	if req.Effort != "" && req.Effort != "auto" {
 		args = append(args, "--effort", req.Effort)
 	}
-	p, done, err := m.claudeRun(ctx, cmp.Or(req.System, claudeSystem), args...)
+	p, done, err := m.claudeRun(ctx, account, cmp.Or(req.System, claudeSystem), args...)
 	if err != nil {
 		return Reply{}, err
 	}

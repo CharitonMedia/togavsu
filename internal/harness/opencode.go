@@ -61,6 +61,7 @@ var (
 // server is the running OpenCode. mu guards it; seal keeps one save of the sign-ins at a
 // time, so an older list never overwrites a newer one.
 type server struct {
+	mark  string // the accounts it holds, see Vault
 	mu    sync.Mutex
 	seal  sync.Mutex
 	p     *process
@@ -72,6 +73,23 @@ type server struct {
 	trial map[string][]openCodeCredential
 	users int
 	idle  *time.Timer
+	// asked holds the tokens whose account the provider was asked for.
+	asked map[[sha256.Size]byte]bool
+}
+
+// serverFor returns the OpenCode that holds the accounts with this mark.
+func (m *Manager) serverFor(mark string) *server {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.servers[mark]
+	if s == nil {
+		s = &server{mark: mark}
+		if m.servers == nil {
+			m.servers = map[string]*server{}
+		}
+		m.servers[mark] = s
+	}
+	return s
 }
 
 // openCodeAPI is where one started server answers. A restarted one has another password.
@@ -107,13 +125,13 @@ func (s *server) alive() bool {
 }
 
 // openCode hands a running server to use and keeps it up while anyone uses it.
-func (m *Manager) openCode(ctx context.Context, use func(openCodeAPI) error) error {
+func (m *Manager) openCode(ctx context.Context, mark string, use func(openCodeAPI) error) error {
 	// Fetch the program first: a long download must not hold the lock.
 	program, err := m.program(ctx, programOpenCode)
 	if err != nil {
 		return err
 	}
-	s := &m.server
+	s := m.serverFor(mark)
 	s.mu.Lock()
 	if !s.alive() {
 		s.stopLocked()
@@ -130,7 +148,8 @@ func (m *Manager) openCode(ctx context.Context, use func(openCodeAPI) error) err
 	at := s.at
 	s.mu.Unlock()
 	err = use(at)
-	if serr := m.sealOpenCode(context.WithoutCancel(ctx), at); serr != nil {
+	m.nameOpenCode(context.WithoutCancel(ctx), s, at)
+	if serr := m.sealOpenCode(context.WithoutCancel(ctx), s, at); serr != nil {
 		m.logger().Error("save OpenCode sign-ins", "error", serr)
 	}
 	s.mu.Lock()
@@ -193,7 +212,7 @@ func (m *Manager) startOpenCode(ctx context.Context, s *server, program string) 
 	if m.Vault == nil {
 		return nil
 	}
-	raw, err := m.Vault.Load(ctx)
+	raw, err := m.Vault.Load(ctx, s.mark)
 	if err != nil {
 		return err
 	}
@@ -269,11 +288,10 @@ func (s *server) try(provider string, before []openCodeCredential, on bool) {
 }
 
 // sealOpenCode saves the sign-ins when one was added, renewed or removed.
-func (m *Manager) sealOpenCode(ctx context.Context, at openCodeAPI) error {
+func (m *Manager) sealOpenCode(ctx context.Context, s *server, at openCodeAPI) error {
 	if m.Vault == nil {
 		return nil
 	}
-	s := &m.server
 	s.seal.Lock()
 	defer s.seal.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, domain.HarnessKeyWait)
@@ -295,7 +313,7 @@ func (m *Manager) sealOpenCode(ctx context.Context, at openCodeAPI) error {
 	if sum == s.saved || s.at != at {
 		return nil
 	}
-	if err := m.Vault.Save(ctx, raw); err != nil {
+	if err := m.Vault.Save(ctx, s.mark, raw); err != nil {
 		return err
 	}
 	s.saved = sum
@@ -371,16 +389,17 @@ func (s openCodeAPI) begin(ctx context.Context, path, method string, result any)
 }
 
 func (m *Manager) openCodeSignIn(ctx context.Context, f *flow, info Info) error {
-	provider := strings.TrimPrefix(info.Endpoint, openCodeEndpoint)
+	own, mark := cut(info.Endpoint)
+	provider, held := strings.TrimPrefix(own, openCodeEndpoint), m.serverFor(mark)
 	root := "/api/integration/" + url.PathEscape(provider) + "/connect/oauth"
-	return m.openCode(ctx, func(s openCodeAPI) error {
+	return m.openCode(ctx, mark, func(s openCodeAPI) error {
 		before, err := s.credentials(ctx)
 		if err != nil {
 			return err
 		}
 		before = slices.DeleteFunc(before, func(c openCodeCredential) bool { return c.Integration != provider })
-		m.server.try(provider, before, true)
-		f.settle = func(ctx context.Context, keep bool) error { return m.settleOpenCode(ctx, provider, before, keep) }
+		held.try(provider, before, true)
+		f.settle = func(ctx context.Context, keep bool) error { return m.settleOpenCode(ctx, held, provider, before, keep) }
 		var try struct {
 			Data struct {
 				ID           string `json:"attemptID"`
@@ -448,10 +467,10 @@ func (m *Manager) openCodeSignIn(ctx context.Context, f *flow, info Info) error 
 
 // settleOpenCode leaves one account per service: the new one when it is kept, otherwise
 // what was there before the sign-in. The result is saved before it counts.
-func (m *Manager) settleOpenCode(ctx context.Context, provider string, before []openCodeCredential, keep bool) error {
+func (m *Manager) settleOpenCode(ctx context.Context, held *server, provider string, before []openCodeCredential, keep bool) error {
 	ctx, cancel := context.WithTimeout(ctx, openCodeStart)
 	defer cancel()
-	return m.openCode(ctx, func(s openCodeAPI) error {
+	return m.openCode(ctx, held.mark, func(s openCodeAPI) error {
 		list, err := s.credentials(ctx)
 		if err != nil {
 			return err
@@ -471,9 +490,9 @@ func (m *Manager) settleOpenCode(ctx context.Context, provider string, before []
 				return errors.New("the new sign-in is gone")
 			}
 			// Save the new account while the older one is still there to fall back on.
-			m.server.try(provider, nil, false)
-			if err := m.sealOpenCode(ctx, s); err != nil {
-				m.server.try(provider, before, true)
+			held.try(provider, nil, false)
+			if err := m.sealOpenCode(ctx, held, s); err != nil {
+				held.try(provider, before, true)
 				return err
 			}
 			for _, c := range older {
@@ -497,13 +516,13 @@ func (m *Manager) settleOpenCode(ctx context.Context, provider string, before []
 				}
 			}
 		}
-		m.server.try(provider, nil, false)
+		held.try(provider, nil, false)
 		return nil
 	})
 }
 
-func (m *Manager) openCodeSignOut(ctx context.Context, provider string) error {
-	return m.openCode(ctx, func(s openCodeAPI) error {
+func (m *Manager) openCodeSignOut(ctx context.Context, mark, provider string) error {
+	return m.openCode(ctx, mark, func(s openCodeAPI) error {
 		list, err := s.credentials(ctx)
 		if err != nil {
 			return err
@@ -515,13 +534,13 @@ func (m *Manager) openCodeSignOut(ctx context.Context, provider string) error {
 				}
 			}
 		}
-		return m.sealOpenCode(ctx, s)
+		return m.sealOpenCode(ctx, m.serverFor(mark), s)
 	})
 }
 
-func (m *Manager) openCodeModels(ctx context.Context, provider string) ([]Model, error) {
+func (m *Manager) openCodeModels(ctx context.Context, mark, provider string) ([]Model, error) {
 	var out []Model
-	err := m.openCode(ctx, func(s openCodeAPI) error {
+	err := m.openCode(ctx, mark, func(s openCodeAPI) error {
 		list, err := s.credentials(ctx)
 		if err != nil {
 			return err
@@ -576,7 +595,7 @@ func (m *Manager) openCodeModels(ctx context.Context, provider string) ([]Model,
 	return out, err
 }
 
-func (m *Manager) openCodeCall(ctx context.Context, provider string, req Request) (Reply, error) {
+func (m *Manager) openCodeCall(ctx context.Context, mark, provider string, req Request) (Reply, error) {
 	var text strings.Builder
 	system := req.System
 	if len(system) > maxInstructions {
@@ -595,7 +614,7 @@ func (m *Manager) openCodeCall(ctx context.Context, provider string, req Request
 		files = append(files, map[string]any{"name": part.Name, "uri": "data:" + part.MediaType + ";base64," + base64.StdEncoding.EncodeToString(part.Data)})
 	}
 	var reply Reply
-	err := m.openCode(ctx, func(s openCodeAPI) error {
+	err := m.openCode(ctx, mark, func(s openCodeAPI) error {
 		model := map[string]any{"providerID": provider, "id": req.Model}
 		if req.Effort != "" && req.Effort != "auto" {
 			model["variant"] = req.Effort
