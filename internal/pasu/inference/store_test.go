@@ -187,7 +187,7 @@ func TestStoreRememberCatalogMetadataBindsEffortsToExactRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	c1 := Connection{ID: "conn-a", Revision: 1}
-	changed, err := s.RememberCatalogMetadata(ctx, actor, c1, []string{"m1", "m2"}, map[string][]string{"m1": {"low", "high"}}, true)
+	changed, err := s.RememberCatalogMetadata(ctx, actor, c1, []string{"m1", "m2"}, map[string][]string{"m1": {"low", "high"}}, nil, true)
 	if err != nil || !changed {
 		t.Fatalf("RememberCatalogMetadata rev 1 = %v, %v", changed, err)
 	}
@@ -209,7 +209,7 @@ func TestStoreRememberCatalogMetadataBindsEffortsToExactRevision(t *testing.T) {
 	}
 	// Updating to revision 2 replaces revision 1 efforts cleanly.
 	c2 := Connection{ID: "conn-a", Revision: 2}
-	changed, err = s.RememberCatalogMetadata(ctx, actor, c2, []string{"m1"}, map[string][]string{"m1": {"auto", "medium"}}, true)
+	changed, err = s.RememberCatalogMetadata(ctx, actor, c2, []string{"m1"}, map[string][]string{"m1": {"auto", "medium"}}, nil, true)
 	if err != nil || !changed {
 		t.Fatalf("RememberCatalogMetadata rev 2 = %v, %v", changed, err)
 	}
@@ -238,14 +238,14 @@ func TestStoreRememberCatalogMetadataPartialRefreshClearsWithdrawnEfforts(t *tes
 	if _, err := s.RememberCatalogMetadata(ctx, actor, c, []string{"m1", "m2"}, map[string][]string{
 		"m1": {"low", "high"},
 		"m2": {"medium"},
-	}, true); err != nil {
+	}, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	// A partial refresh returning m1 with empty efforts clears m1's withdrawn
 	// efforts while preserving unseen m2's cached efforts.
 	changed, err := s.RememberCatalogMetadata(ctx, actor, c, []string{"m1"}, map[string][]string{
 		"m1": {},
-	}, false)
+	}, nil, false)
 	if err != nil || !changed {
 		t.Fatalf("partial RememberCatalogMetadata = %v, %v", changed, err)
 	}

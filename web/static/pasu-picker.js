@@ -39,10 +39,18 @@ window.PasuPicker = (function () {
     return effort === "auto" ? "Auto" : effort;
   }
 
+  // The connection's own name says more than its kind; a saved choice from
+  // before the list is loaded may carry only the kind.
+  function groupLabel(option) {
+    if (option.connection_name) return option.connection_name;
+    return option.provider === "harness" ? option.connection_id : (option.provider || "");
+  }
+
   function baseLabel(option) {
     var parts = [];
-    if (option.provider) parts.push(option.provider);
-    parts.push(option.model);
+    var group = groupLabel(option);
+    if (group) parts.push(group);
+    parts.push(option.model_name || option.model);
     return parts.join(" · ");
   }
 
@@ -91,7 +99,7 @@ window.PasuPicker = (function () {
     trigger.setAttribute("aria-expanded", "false");
     var triggerText = document.createElement("span");
     triggerText.className = "pasu-picker-trigger-text";
-    triggerText.textContent = "Choose model…";
+    triggerText.textContent = opts.empty || "Choose model…";
     trigger.appendChild(triggerText);
 
     var effortWrap = document.createElement("label");
@@ -188,6 +196,8 @@ window.PasuPicker = (function () {
         model: value.model,
         effort: effort,
         provider: value.provider || "",
+        connection_name: value.connection_name || "",
+        model_name: value.model_name || "",
         availability: missingModel ? "unavailable" : (value.availability || "unknown"),
         blocked: !!reason,
         blocked_reason: reason
@@ -234,7 +244,7 @@ window.PasuPicker = (function () {
       var seen = {};
       providerChoices = [];
       options.forEach(function (o) {
-        var p = o.provider || "";
+        var p = groupLabel(o);
         if (p && !seen[p]) {
           seen[p] = true;
           providerChoices.push(p);
@@ -263,7 +273,7 @@ window.PasuPicker = (function () {
 
     function label() {
       if (!value) {
-        triggerText.textContent = "Choose model…";
+        triggerText.textContent = opts.empty || "Choose model…";
         return;
       }
       var text = optionLabel(value, options);
@@ -335,9 +345,10 @@ window.PasuPicker = (function () {
       // The rail and the search combine: an option shows only when it passes
       // both. No toggled provider means no rail filter.
       return options.filter(function (o) {
-        if (activeProviders.length && activeProviders.indexOf(o.provider || "") === -1) return false;
+        if (activeProviders.length && activeProviders.indexOf(groupLabel(o)) === -1) return false;
         if (!q) return true;
         return optionLabel(o, options).toLowerCase().indexOf(q) !== -1 ||
+          String(o.model).toLowerCase().indexOf(q) !== -1 ||
           String(o.connection_id).toLowerCase().indexOf(q) !== -1;
       });
     }
@@ -368,14 +379,14 @@ window.PasuPicker = (function () {
     }
 
     function render() {
-      status.textContent = "Loading approved models…";
+      status.textContent = opts.loading || "Loading approved models…";
       retry.hidden = true;
       list.replaceChildren();
       Promise.resolve()
         .then(function () { return opts.load(); })
         .then(function (next) {
           reconcileLoaded(next);
-          status.textContent = options.length ? "" : "No approved models are available for this workspace yet.";
+          status.textContent = options.length ? "" : (opts.none || "No approved models are available for this workspace yet.");
           renderList();
           if (options.length) filter.focus();
         })
@@ -433,6 +444,8 @@ window.PasuPicker = (function () {
           connection_revision: saved.connection_revision,
           model: saved.model,
           provider: saved.provider || "",
+          connection_name: saved.connection_name || "",
+          model_name: saved.model_name || "",
           availability: saved.blocked ? "unavailable" : "unknown",
           efforts: saved.effort && !saved.blocked ? [saved.effort] : []
         };
@@ -460,6 +473,8 @@ window.PasuPicker = (function () {
           connection_revision: saved.connection_revision,
           model: saved.model,
           provider: saved.provider || "",
+          connection_name: saved.connection_name || "",
+          model_name: saved.model_name || "",
           availability: "unavailable",
           efforts: []
         };

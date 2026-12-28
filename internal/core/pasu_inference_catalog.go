@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
@@ -12,11 +14,23 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 )
 
+// textModel leaves out the models that a provider lists beside its chat models.
+func textModel(id string) bool {
+	id = strings.ToLower(id)
+	for _, other := range []string{"embed", "whisper", "tts", "transcribe", "dall-e", "image", "imagen", "veo", "sora", "moderation", "realtime", "rerank", "guard"} {
+		if strings.Contains(id, other) {
+			return false
+		}
+	}
+	return true
+}
+
 type pasuCatalogAccess func(context.Context, inference.Key, inference.DataClass) error
 
 type pasuApprovedModel struct {
 	inference.Key
 	Availability inference.ModelAvailability `json:"availability"`
+	Name         string                      `json:"name"`
 	Efforts      []string                    `json:"efforts"`
 }
 
@@ -61,7 +75,7 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 		return nil, err
 	}
 	ids, err := a.pasuModelCatalog.Refresh(ctx, c.ID, c.Revision, a.now, func() ([]string, bool, error) {
-		found, efforts, complete, discoveryErr := transport.DiscoverCatalogMetadata(ctx, c, credential)
+		found, efforts, names, complete, discoveryErr := transport.DiscoverCatalogMetadata(ctx, c, credential)
 		apply := func(ctx context.Context, locked *inference.Store) error {
 			if err := read(ctx, locked, func(string) error { return nil }); err != nil {
 				return err
@@ -69,7 +83,7 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 			if discoveryErr != nil {
 				return discoveryErr
 			}
-			changed, err := locked.RememberCatalogMetadata(ctx, actor, c, found, efforts, complete)
+			changed, err := locked.RememberCatalogMetadata(ctx, actor, c, found, efforts, names, complete)
 			if err != nil || !changed {
 				return err
 			}
@@ -126,10 +140,35 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 		if k.Operation != operation {
 			continue
 		}
-		if _, _, err := registry.Evaluate(k, class, a.now()); err != nil || authorize(ctx, k, class) != nil {
-			continue
+		models := []string{k.Model}
+		if k.Model == inference.AnyModel {
+			// One approval covers the connection; its models are the ones it last reported.
+			models = nil
+			for _, c := range registry.Connections {
+				if c.ID != k.ConnectionID || c.Revision != k.ConnectionRevision || !c.Enabled {
+					continue
+				}
+				catalog, err := store.Catalog(ctx, c)
+				if err != nil {
+					return nil, err
+				}
+				for model := range catalog {
+					if textModel(model) {
+						models = append(models, model)
+					}
+				}
+			}
+			slices.Sort(models)
 		}
-		keys = append(keys, k)
+		for i, model := range models {
+			k.Model = model
+			if _, _, err := registry.Evaluate(k, class, a.now()); err != nil || i == none && authorize(ctx, k, class) != nil {
+				break
+			}
+			if !slices.Contains(keys, k) {
+				keys = append(keys, k)
+			}
+		}
 	}
 	meta, err := store.CatalogMetadata(ctx, keys)
 	if err != nil {
@@ -157,7 +196,7 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 	for _, key := range allowed {
 		if _, _, err := current.Evaluate(key, class, a.now()); err == nil {
 			item := meta[key]
-			valid = append(valid, pasuApprovedModel{Key: key, Availability: item.Availability, Efforts: item.Efforts})
+			valid = append(valid, pasuApprovedModel{Key: key, Availability: item.Availability, Name: item.Name, Efforts: item.Efforts})
 		}
 	}
 	return valid, nil
@@ -183,6 +222,10 @@ func (a *App) refreshPasuApprovedModelsForRoute(ctx context.Context, actor domai
 	connection, receipt, err := registry.Evaluate(k, class, a.now())
 	if err != nil {
 		return err
+	}
+	if check, ok := a.pasuModelCatalog.LastCheck(connection.ID, connection.Revision); ok && connection.Provider == inference.Harness &&
+		a.now().Sub(check.CheckedAt) < domain.HarnessCatalogAge {
+		return nil
 	}
 	transport, err := a.pasuTransport(ctx)
 	if err != nil {

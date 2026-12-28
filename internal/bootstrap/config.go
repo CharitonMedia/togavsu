@@ -140,6 +140,24 @@ func InCI() bool {
 	return os.Getenv("CI") != ""
 }
 
+// NetworkEnv is what a program that the core starts needs from this environment to reach
+// the internet, as NAME=value lines. No secret of the server is among them.
+func NetworkEnv() []string {
+	var env []string
+	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"} {
+		if v := os.Getenv(name); v != "" {
+			env = append(env, name+"="+v)
+		}
+	}
+	return env
+}
+
+// ProgramEnv is the environment "core harness-exec" hands to the program it becomes. The
+// core already cut it down to what that program needs.
+func ProgramEnv() []string {
+	return os.Environ()
+}
+
 // Run is "core check": it loads configuration and reports that the HTTP service is not started.
 // It returns 0 when the four bootstrap values are valid and 2 when they are not.
 func Run(args []string, stdout, stderr io.Writer) int {

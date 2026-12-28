@@ -25,6 +25,7 @@ func (a *App) pasuInferenceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/ai/connections", a.listPasuConnections)
 	m.HandleFunc("PUT /api/v1/ai/connections", a.changePasuConnections)
 	m.HandleFunc("POST /api/v1/ai/connections/check", a.checkPasuConnection)
+	a.aiSetupRoutes(m)
 }
 
 func (a *App) inferenceStore() (*inference.Store, error) {
@@ -135,7 +136,10 @@ func (a *App) viewPasuRegistry(registry inference.Registry) pasuRegistryView {
 }
 
 func pasuInferenceErr(err error) error {
+	var known *domain.APIError
 	switch {
+	case errors.As(err, &known):
+		return err
 	case errors.Is(err, inference.ErrDenied):
 		return domain.Forbidden("this inference connection or route is not available")
 	case errors.Is(err, inference.ErrStale):
@@ -189,7 +193,8 @@ func strictPasuJSON(r *http.Request, dst any) ([]byte, error) {
 }
 
 func preparePasuRegistry(old inference.Registry, next pasuRegistryView, credentials map[string]string, actor domain.Principal, now time.Time) (inference.Registry, map[string]string, error) {
-	desired := inference.Registry{Revision: next.Revision, Approvals: next.Approvals}
+	// Names and jobs belong to the AI screen; this older form neither shows nor changes them.
+	desired := inference.Registry{Revision: next.Revision, Approvals: next.Approvals, Names: old.Names, Jobs: old.Jobs}
 	keys := map[string]string{}
 	for _, v := range next.Connections {
 		c := inference.Connection{ID: v.ID, Revision: v.Revision, Provider: v.Provider, EndpointID: v.EndpointID,
@@ -237,6 +242,11 @@ func preparePasuRegistry(old inference.Registry, next pasuRegistryView, credenti
 		currentApprovals = append(currentApprovals, previous)
 	}
 	desired.Approvals = currentApprovals
+	for _, c := range old.Connections {
+		if jobs := aiJobsOf(old, c.ID); c.Enabled && len(jobs) > none && !byID[c.ID].Enabled {
+			return inference.Registry{}, nil, aiStillWorks(jobs)
+		}
+	}
 	for i := range desired.Approvals {
 		e := desired.Approvals[i].Evidence
 		if e == nil {
@@ -524,7 +534,7 @@ func (a *App) pasuTransport(ctx context.Context) (doctender.PasuTransport, error
 	if err != nil {
 		return doctender.PasuTransport{}, inference.ErrConfig
 	}
-	return doctender.PasuTransport{Timeout: duration, RootCAs: a.pasuTLSRoots}, nil
+	return doctender.PasuTransport{Timeout: duration, RootCAs: a.pasuTLSRoots, Harness: a.harness}, nil
 }
 
 func pasuInferenceSurface(operation inference.Operation) (pasu.Surface, error) {
@@ -533,6 +543,9 @@ func pasuInferenceSurface(operation inference.Operation) (pasu.Surface, error) {
 		return pasu.Chat, nil
 	case inference.BotStage:
 		return pasu.Bots, nil
+	case inference.Automation:
+		// Doc Tender, speech and modules have their own switches.
+		return "", nil
 	default:
 		return "", inference.ErrDenied
 	}
@@ -569,8 +582,10 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 		if err != nil {
 			return err
 		}
-		if err := pasu.Require(ctx, a.Settings, surface); err != nil {
-			return err
+		if surface != "" {
+			if err := pasu.Require(ctx, a.Settings, surface); err != nil {
+				return err
+			}
 		}
 		return authorize(ctx, k, class)
 	}
@@ -599,11 +614,13 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 					if err != nil {
 						return err
 					}
-					if err := db.LockSettingRead(ctx, audit.Tx(ctx, a.Pool), string(surface)); err != nil {
-						return err
-					}
-					if err := pasu.Require(ctx, a.Settings, surface); err != nil {
-						return inference.ErrDenied
+					if surface != "" {
+						if err := db.LockSettingRead(ctx, audit.Tx(ctx, a.Pool), string(surface)); err != nil {
+							return err
+						}
+						if err := pasu.Require(ctx, a.Settings, surface); err != nil {
+							return inference.ErrDenied
+						}
 					}
 					return locked.WithCredential(ctx, d, func(secret string) error {
 						if err := checkModel(ctx, locked, selected); err != nil {
@@ -648,6 +665,7 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 			if logErr := a.recordPasuAttempt(auditCtx, actor, outcomeID, d.Receipt, facts, err == nil); logErr != nil {
 				return nil, logErr
 			}
+			a.noteConnection(d.Connection.ID, err)
 			if err != nil {
 				return nil, err
 			}

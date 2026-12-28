@@ -1,0 +1,106 @@
+"""The AI screen: connect a provider, then choose which model does which job."""
+
+from contract.schemas import _obj
+
+_TEXT = {"type": "string"}
+_ID = {"type": "string", "minLength": 1}
+_BOOL = {"type": "boolean"}
+_LIST = {"type": "array", "items": _TEXT}
+_SERVICE = {"type": "string", "enum": ["gemini", "claude", "chatgpt", "grok", "opencode", "copilot", "openrouter"]}
+_CARD = _obj({
+    "id": _ID, "name": _ID, "about": _TEXT,
+    "sign_in": {"type": "string", "description": "The service to start a sign-in with; empty when this provider has none."},
+    "through": {"type": "string", "description": "The provider's own program that does the sign-in."},
+    "key": _BOOL, "key_page": _TEXT, "address": _BOOL, "import": _BOOL,
+}, ["id", "name", "about", "sign_in", "through", "key", "key_page", "address", "import"])
+_MODEL = _obj({"id": _ID, "name": _ID, "efforts": _LIST}, ["id", "name", "efforts"])
+_CONNECTION = _obj({
+    "id": _ID, "name": _ID, "card": _ID, "how": _TEXT, "signed_in": _BOOL,
+    "client_files": {"type": "boolean", "description": "Whether this connection may read client files."},
+    "problem": {"type": "string", "description": "What only an administrator can fix, such as a refused key; empty when there is nothing."},
+    "models": {"type": "array", "items": _MODEL}, "jobs": _LIST,
+}, ["id", "name", "card", "how", "signed_in", "client_files", "problem", "models", "jobs"])
+_JOB = _obj({
+    "id": _ID, "name": _ID, "about": _TEXT,
+    "follows": {"type": "string", "description": "The job whose model this one uses while it has none of its own."},
+    "client_files": {"type": "boolean", "description": "This job reads client files."},
+}, ["id", "name", "about", "follows", "client_files"])
+_CHOICE = _obj({"connection_id": _ID, "model": _ID, "effort": _TEXT}, ["connection_id", "model"])
+_VIEW = _obj({
+    "revision": {"type": "integer", "minimum": 1},
+    "cards": {"type": "array", "items": _CARD},
+    "connections": {"type": "array", "items": _CONNECTION},
+    "jobs": {"type": "array", "items": _JOB},
+    "choices": {"type": "object", "additionalProperties": _CHOICE},
+    "older": {"type": "string", "description": "The older settings that still choose models, until Everyday work has one here."},
+}, ["revision", "cards", "connections", "jobs", "choices", "older"])
+_SAVED = _obj({"connection_id": _TEXT}, ["connection_id"])
+_SIGN_IN = _obj({
+    "id": _ID, "service": _SERVICE,
+    "phase": {"type": "string", "enum": ["starting", "waiting", "verifying", "succeeded", "failed", "expired", "cancelled"]},
+    "url": {"type": "string", "description": "The provider's sign-in page."},
+    "code": {"type": "string", "description": "What to type on that page, when it asks for a code."},
+    "paste": {"type": "boolean", "description": "That page shows a code to send back here."},
+    "message": _TEXT, "expires_at": {"type": "string", "format": "date-time"},
+    "connection_id": {"type": "string", "description": "What the sign-in connected, once it has succeeded."},
+}, ["id", "service", "phase", "url", "code", "paste", "message", "expires_at", "connection_id"])
+_CONNECTION_PATH = "/api/v1/ai/setup/connections/{connection_id}"
+_SIGN_IN_PATH = "/api/v1/ai/setup/sign-ins/{sign_in_id}"
+
+
+def add_ai_setup_routes(api) -> None:
+    common = dict(tag="AI", features=["ai"], roles=["admin"], scopes=["ai:admin"])
+    changed = dict(response_schema=_SAVED, events=["setting.updated"], **common)
+    api.add("get", "/api/v1/ai/setup", operation_id="getAiSetup",
+            summary="Get the AI connections and which model does which job",
+            description="Returns the providers that can be connected, the connections with their models, the jobs and the model chosen for each. Never returns a key or a sign-in.",
+            response_schema=_VIEW, writes=False, **common)
+    api.add("put", "/api/v1/ai/setup/jobs", operation_id="chooseAiModels",
+            summary="Choose which model does a job",
+            description="Changes only the jobs in choices; null takes a job's own model away. A job that reads client files needs a connection that may read them: name it in allow_client_files to allow it now.",
+            body_schema=_obj({
+                "choices": {"type": "object", "additionalProperties": {"anyOf": [_CHOICE, {"type": "null"}]}},
+                "allow_client_files": {"type": "array", "items": _ID},
+            }, ["choices"]), **changed)
+    api.add("post", "/api/v1/ai/setup/keys", operation_id="addAiKey",
+            summary="Connect a provider with an API key",
+            description="Asks the provider for its models with the key before anything is saved. card is a card ID from getAiSetup. Cards with address take the server's address. connection_id replaces the key of a connection that exists. The key is sealed and never returned.",
+            body_schema=_obj({
+                "card": _ID, "key": {"type": "string", "writeOnly": True}, "address": _TEXT, "name": _TEXT, "connection_id": _TEXT,
+            }, ["card"]), **changed)
+    api.add("post", "/api/v1/ai/setup/opencode", operation_id="importOpenCodeSettings",
+            summary="Bring in the model servers of an OpenCode settings file",
+            description="Reads the text of opencode.jsonc or opencode.json and connects each model server in it that answers. Any key in the text is sealed and never returned.",
+            body_schema=_obj({"settings": {"type": "string", "minLength": 1, "writeOnly": True}}, ["settings"]),
+            response_schema=_obj({"results": {"type": "array", "items": _obj({
+                "name": _TEXT, "connection_id": _TEXT, "models": {"type": "integer", "minimum": 0}, "note": _TEXT,
+            }, ["name", "connection_id", "models", "note"])}}, ["results"]),
+            events=["setting.updated"], **common)
+    api.add("post", "/api/v1/ai/setup/sign-ins", operation_id="startAiSignIn",
+            summary="Start signing in to a provider",
+            description="Runs the provider's own sign-in program. A repeat starts afresh, whatever its Idempotency-Key. Read the sign-in until its phase is waiting, then open its url. The connection appears once the account has listed its models.",
+            body_schema=_obj({"service": _SERVICE}, ["service"]), response_schema=_SIGN_IN, success="202",
+            events=["setting.updated"], **common)
+    api.add("get", _SIGN_IN_PATH, operation_id="getAiSignIn",
+            summary="Read a sign-in that is under way",
+            description="Only the administrator who started a sign-in can read it.",
+            response_schema=_SIGN_IN, writes=False, **common)
+    api.add("post", _SIGN_IN_PATH + "/code", operation_id="sendAiSignInCode",
+            summary="Send back the code that a sign-in page showed",
+            description="Only for a sign-in whose paste is true. The code is used once and not kept.",
+            body_schema=_obj({"code": {"type": "string", "minLength": 1, "writeOnly": True}}, ["code"]),
+            response_schema=_SIGN_IN, **common)
+    api.add("delete", _SIGN_IN_PATH, operation_id="cancelAiSignIn",
+            summary="Stop a sign-in that is under way",
+            description="Leaves every connection as it is.",
+            response_schema=_SIGN_IN, **common)
+    api.add("patch", _CONNECTION_PATH, operation_id="updateAiConnection",
+            summary="Rename a connection or decide whether it may read client files",
+            description="Changes only the fields sent. A connection that does a job with client files must be able to read them.",
+            body_schema=_obj({"name": _ID, "client_files": _BOOL}, []), **changed)
+    api.add("post", _CONNECTION_PATH + "/refresh", operation_id="refreshAiConnection",
+            summary="Ask a connection for its models again",
+            description="Sends no prompt. Changes no choice of model.", **changed)
+    api.add("delete", _CONNECTION_PATH, operation_id="disconnectAi",
+            summary="Disconnect a provider",
+            description="Signs out of the account or deletes the saved key. Refused while the connection still does a job.", **changed)

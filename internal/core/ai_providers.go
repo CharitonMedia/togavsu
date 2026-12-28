@@ -228,7 +228,7 @@ func (a *App) checkAIProviderJSON(w http.ResponseWriter, r *http.Request) {
 // aiRouter is a router on the live settings and this core's provider endpoints, the one
 // Doc Tender and module AI calls use.
 func (a *App) aiRouter() *doctender.Router {
-	return &doctender.Router{Settings: a.Settings, BaseURLs: a.providerURLs}
+	return &doctender.Router{Settings: a.Settings, BaseURLs: a.providerURLs, Connections: aiConnections{a}}
 }
 
 // publish appends one event to core.events in the transaction on ctx.

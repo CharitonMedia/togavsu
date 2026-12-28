@@ -1,0 +1,25 @@
+{{define "ai-setup-panel"}}
+<link rel="stylesheet" href="/ui/static/pasu-picker.css">
+<link rel="stylesheet" href="/ui/static/ai-setup.css">
+<div data-ai-setup>
+<section class="card settings ai-setup" id="ai-connections">
+  <h2>AI connections</h2>
+  <p data-ai-state role="status" aria-live="polite">Loading your connections…</p>
+  <ul class="ai-connected" data-ai-connected></ul>
+  <details class="ai-add" data-ai-add><summary>Add a connection</summary><ul class="ai-cards" data-ai-cards></ul></details>
+</section>
+<section class="card settings ai-setup" id="ai-jobs" data-ai-jobs-card hidden>
+  <h2>Which model does what</h2>
+  <p class="hint" data-ai-older hidden></p>
+  <div data-ai-jobs></div>
+  <details><summary>More jobs</summary><div data-ai-more-jobs></div></details>
+  <p data-ai-jobs-state role="status" aria-live="polite"></p>
+</section>
+<dialog class="ai-dialog" data-ai-dialog aria-labelledby="ai-dialog-title">
+  <h2 id="ai-dialog-title"></h2>
+  <div data-ai-dialog-body></div>
+</dialog>
+</div>
+<script defer src="/ui/static/pasu-picker.js"></script>
+<script defer src="/ui/static/ai-setup.js"></script>
+{{end}}

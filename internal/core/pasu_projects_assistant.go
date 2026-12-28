@@ -652,6 +652,8 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 		} else {
 			connID, connRev, model, effort = bot.DefaultConnectionID, bot.DefaultConnectionRevision, bot.DefaultModel, bot.DefaultEffort
 		}
+		pick := a.aiSelection(ctx, aiJobAssistant, pasuBotPickerSelection{ConnectionID: connID, ConnectionRevision: connRev, Model: model, Effort: effort})
+		connID, connRev, model, effort = pick.ConnectionID, pick.ConnectionRevision, pick.Model, pick.Effort
 	}
 	if err := a.pasuBotCheckRoute(ctx, p, bundle.class, connID, connRev, model, effort); err != nil {
 		return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, err

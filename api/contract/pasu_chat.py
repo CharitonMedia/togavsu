@@ -26,6 +26,7 @@ _DRAFT = _obj({
     "text": {"type": "string", "maxLength": 16000},
     "connection_id": {"type": "string"}, "connection_revision": {"type": "integer", "minimum": 1},
     "model": {"type": "string"}, "effort": _EFFORT,
+    "connection_name": {"type": "string"}, "model_name": {"type": "string"},
     "blocked": {"type": "boolean", "description": "True when the saved selection no longer matches an approved catalog key at the exact connection, revision and model it was saved with, or the catalog could not be read. The draft is kept; send stays blocked until a current choice is made."},
 }, ["text", "blocked"])
 _SHARE = _obj({"id": _ID, "conversation_id": _ID, "user_id": _ID, "created_at": _STAMP},
@@ -53,7 +54,10 @@ _MODEL = _obj({
     "connection_revision": {"type": "integer", "minimum": 1},
     "availability": _AVAILABILITY,
     "efforts": {"type": "array", "items": {"type": "string"}, "description": "Named efforts the approved metadata advertises. An empty list means this model does not advertise an effort control."},
-}, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts"])
+    "connection_name": {"type": "string", "description": "The connection's name, for people."},
+    "model_name": {"type": "string", "description": "The model's name, for people."},
+    "default": {"type": "boolean", "description": "The model that the administrator chose for this work."},
+}, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts", "connection_name", "model_name", "default"])
 
 _KEYSET_PAGE = _obj({
     "limit": {"type": "integer", "minimum": 1, "maximum": 200},

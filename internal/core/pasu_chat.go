@@ -248,6 +248,8 @@ type pasuChatDraftView struct {
 	ConnectionRevision int64  `json:"connection_revision,omitempty"`
 	Model              string `json:"model,omitempty"`
 	Effort             string `json:"effort,omitempty"`
+	ConnectionName     string `json:"connection_name,omitempty"`
+	ModelName          string `json:"model_name,omitempty"`
 	Blocked            bool   `json:"blocked"`
 }
 
@@ -320,8 +322,11 @@ func (a *App) pasuChatView(ctx context.Context, p domain.Principal, rec pasuChat
 	if kind != pasuChatOwner {
 		return view, nil
 	}
+	pick := a.aiSelection(ctx, aiJobChat, pasuBotPickerSelection{ConnectionID: rec.DraftConnectionID, ConnectionRevision: rec.DraftConnectionRevision, Model: rec.DraftModel, Effort: rec.DraftEffort})
+	rec.DraftConnectionID, rec.DraftConnectionRevision, rec.DraftModel, rec.DraftEffort = pick.ConnectionID, pick.ConnectionRevision, pick.Model, pick.Effort
 	draft := pasuChatDraftView{Text: rec.DraftText, ConnectionID: rec.DraftConnectionID, ConnectionRevision: rec.DraftConnectionRevision, Model: rec.DraftModel, Effort: rec.DraftEffort}
 	draft.Blocked = a.pasuChatDraftBlocked(ctx, p, rec)
+	draft.ConnectionName, draft.ModelName = a.aiNames(ctx, rec.DraftConnectionID, rec.DraftModel)
 	view.Draft = &draft
 	shares := make([]pasuChatShareView, 0, len(rec.Shares))
 	for _, s := range rec.Shares {

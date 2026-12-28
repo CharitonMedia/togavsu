@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -82,6 +83,8 @@ type pasuBotSelectionView struct {
 	ConnectionRevision int64  `json:"connection_revision,omitempty"`
 	Model              string `json:"model,omitempty"`
 	Effort             string `json:"effort,omitempty"`
+	ConnectionName     string `json:"connection_name,omitempty"`
+	ModelName          string `json:"model_name,omitempty"`
 	Blocked            bool   `json:"blocked"`
 }
 
@@ -176,6 +179,7 @@ func (a *App) pasuBotViewOf(ctx context.Context, p domain.Principal, rows *pasuB
 		} else if found {
 			sel = saved
 		}
+		sel = a.aiSelection(ctx, aiJobAssistant, sel)
 		class := inference.General
 		if pol, pErr := rows.getPolicy(ctx); pErr != nil {
 			selectionErr = true
@@ -191,6 +195,7 @@ func (a *App) pasuBotViewOf(ctx context.Context, p domain.Principal, rows *pasuB
 			Effort:             sel.Effort,
 			Blocked:            selectionErr || a.pasuBotSelectionBlocked(ctx, p, class, sel),
 		}
+		sv.ConnectionName, sv.ModelName = a.aiNames(ctx, sel.ConnectionID, sel.Model)
 		v.Selection = &sv
 	}
 	return v
@@ -978,7 +983,10 @@ func (a *App) pasuBotSelectionPut(w http.ResponseWriter, r *http.Request) {
 	} else {
 		blocked = a.pasuBotSelectionBlocked(r.Context(), p, class, sel)
 	}
+	connection, model := a.aiNames(r.Context(), sel.ConnectionID, sel.Model)
 	pasuResult(w, pasuBotSelectionView{
+		ConnectionName:     connection,
+		ModelName:          model,
 		ConnectionID:       sel.ConnectionID,
 		ConnectionRevision: sel.ConnectionRevision,
 		Model:              sel.Model,
@@ -1109,6 +1117,9 @@ func (a *App) pasuBotModels(w http.ResponseWriter, r *http.Request) {
 			ConnectionRevision: int64(m.ConnectionRevision),
 			Availability:       string(m.Availability),
 			Efforts:            efforts,
+			ConnectionName:     registry.Name(m.ConnectionID),
+			ModelName:          cmp.Or(m.Name, m.Model),
+			Default:            registry.Jobs[aiJobAssistant].ConnectionID == m.ConnectionID && registry.Jobs[aiJobAssistant].Model == m.Model,
 		})
 	}
 	cursorFor := func(m pasuChatModelOption) string {

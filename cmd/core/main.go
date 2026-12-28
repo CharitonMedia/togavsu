@@ -20,6 +20,8 @@
 //	                  supervisor runs it to undo an update.
 //	core setup-link   print the first-run URL with its current code; refuse a finished install
 //	core setup-code   replace the first-run code and print it; refuse a finished install
+//	core harness-exec --write DIR --read DIR -- PROGRAM ARGS
+//	                  become a provider's sign-in program, confined to those folders
 //	core healthcheck  exit 0 when this container's /api/v1/health answers 200 (image HEALTHCHECK)
 package main
 
@@ -42,6 +44,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/core"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/harness"
 )
 
 // listen is the container port Caddy proxies to (deploy/caddy/Caddyfile CORE_UPSTREAM).
@@ -55,6 +58,10 @@ func main() {
 		switch os.Args[1] {
 		case "check":
 			os.Exit(bootstrap.Run(os.Args, os.Stdout, os.Stderr))
+		case "harness-exec":
+			err := harness.Exec(os.Args[2:], bootstrap.ProgramEnv())
+			fmt.Fprintln(os.Stderr, "core harness-exec:", err)
+			os.Exit(1)
 		case "healthcheck":
 			os.Exit(healthcheck(healthURL, os.Stderr))
 		case "setup-link":
@@ -215,7 +222,7 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		return 2
 	}
 	app, err := core.Open(ctx, core.Config{DatabaseURL: cfg.DatabaseURL, Key: cfg.EncryptionKey, Domain: publicHost,
-		SupervisorURL: core.SupervisorURL, SupervisorSecret: cfg.SupervisorSecret, RequireSealed: true})
+		SupervisorURL: core.SupervisorURL, SupervisorSecret: cfg.SupervisorSecret, RequireSealed: true, HarnessConfine: []string{"/proc/self/exe", "harness-exec"}, HarnessNetwork: bootstrap.NetworkEnv()})
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 1

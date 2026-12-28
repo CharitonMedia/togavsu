@@ -12,6 +12,8 @@ _SELECTION = _obj({
     "connection_revision": {"type": "integer", "minimum": 1},
     "model": {"type": "string"},
     "effort": _EFFORT,
+    "connection_name": {"type": "string"},
+    "model_name": {"type": "string"},
     "blocked": {"type": "boolean"},
 }, ["blocked"])
 
@@ -54,7 +56,10 @@ _MODEL = _obj({
     "connection_revision": {"type": "integer", "minimum": 1},
     "availability": _AVAILABILITY,
     "efforts": {"type": "array", "items": {"type": "string"}},
-}, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts"])
+    "connection_name": {"type": "string", "description": "The connection's name, for people."},
+    "model_name": {"type": "string", "description": "The model's name, for people."},
+    "default": {"type": "boolean", "description": "The model that the administrator chose for this work."},
+}, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts", "connection_name", "model_name", "default"])
 
 _POLICY = _obj({
     "version": {"type": "integer", "minimum": 1},

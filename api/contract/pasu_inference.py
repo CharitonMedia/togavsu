@@ -6,8 +6,8 @@ _TEXT = {"type": "string", "minLength": 1}
 _REV = {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
 _BOOL = {"type": "boolean"}
 _STAMP = {"type": "string", "format": "date-time"}
-_PROVIDER = {"type": "string", "enum": ["openai", "anthropic", "openai_compatible", "local"]}
-_OPERATION = {"type": "string", "enum": ["chat", "bot_stage"]}
+_PROVIDER = {"type": "string", "enum": ["openai", "anthropic", "openai_compatible", "local", "harness"]}
+_OPERATION = {"type": "string", "enum": ["chat", "bot_stage", "automation"]}
 _KEY = _obj({"connection_id": _TEXT, "connection_revision": _REV, "model": _TEXT, "operation": _OPERATION}, ["connection_id", "connection_revision", "model", "operation"])
 _CONDITIONS = _obj({
     "private_processing": _BOOL,
@@ -25,8 +25,8 @@ _APPROVAL = _obj({
     "route": _KEY, "revision": _REV, "approved": _BOOL, "allow_general": _BOOL, "allow_protected": _BOOL, "evidence": _EVIDENCE,
 }, ["route", "revision", "approved", "allow_general", "allow_protected"])
 _CONNECTION = _obj({
-    "id": _TEXT, "revision": _REV, "provider": _PROVIDER, "endpoint_id": _TEXT, "base_url": _TEXT, "account_id": _TEXT,
-    "mode": {"type": "string", "enum": ["api_key", "local"]}, "enabled": _BOOL, "has_credential": _BOOL, "allow_private_http": _BOOL,
+    "id": _TEXT, "revision": _REV, "provider": _PROVIDER, "endpoint_id": _TEXT, "base_url": {"type": "string"}, "account_id": _TEXT,
+    "mode": {"type": "string", "enum": ["api_key", "local", "sign_in"]}, "enabled": _BOOL, "has_credential": _BOOL, "allow_private_http": _BOOL,
 }, ["id", "revision", "provider", "endpoint_id", "base_url", "account_id", "mode", "enabled", "has_credential"])
 _RECEIPT = _obj({
     **_KEY["properties"],
@@ -35,6 +35,7 @@ _RECEIPT = _obj({
     "marker": {"type": "string", "enum": ["unknown", "local_private", "zdr_verified", "no_training_retention_applies", "other_approved_terms"]},
     "evidence_revision": _REV, "evidence_ref": _TEXT, "evidence_source": _TEXT,
     "evidence_checked_at": _STAMP, "evidence_expires_at": _STAMP, "retention_days": {"type": "integer", "minimum": 0},
+    "any_model": _BOOL,
 }, ["connection_id", "connection_revision", "model", "operation", "provider", "endpoint_id",
     "account_id", "policy_revision", "approval_revision", "marker"])
 _CONFIG = {

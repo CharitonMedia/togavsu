@@ -25223,6 +25223,342 @@
       }
     },
     {
+      "name": "getAiSetup",
+      "method": "GET",
+      "path": "/api/v1/ai/setup",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "chooseAiModels",
+      "method": "PUT",
+      "path": "/api/v1/ai/setup/jobs",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "addAiKey",
+      "method": "POST",
+      "path": "/api/v1/ai/setup/keys",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "importOpenCodeSettings",
+      "method": "POST",
+      "path": "/api/v1/ai/setup/opencode",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "startAiSignIn",
+      "method": "POST",
+      "path": "/api/v1/ai/setup/sign-ins",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "getAiSignIn",
+      "method": "GET",
+      "path": "/api/v1/ai/setup/sign-ins/{sign_in_id}",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "cancelAiSignIn",
+      "method": "DELETE",
+      "path": "/api/v1/ai/setup/sign-ins/{sign_in_id}",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
+      "name": "sendAiSignInCode",
+      "method": "POST",
+      "path": "/api/v1/ai/setup/sign-ins/{sign_in_id}/code",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "updateAiConnection",
+      "method": "PATCH",
+      "path": "/api/v1/ai/setup/connections/{connection_id}",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "disconnectAi",
+      "method": "DELETE",
+      "path": "/api/v1/ai/setup/connections/{connection_id}",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
+      "name": "refreshAiConnection",
+      "method": "POST",
+      "path": "/api/v1/ai/setup/connections/{connection_id}/refresh",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
       "name": "listPasuChatConversations",
       "method": "GET",
       "path": "/api/v1/pasu/chat/conversations",

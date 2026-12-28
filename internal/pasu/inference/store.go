@@ -15,6 +15,7 @@ import (
 
 const registryRow = "pasu.private.inference.registry"
 const credentialPrefix = "pasu.private.inference.credential."
+const harnessRow = "pasu.private.inference.harness"
 const sealedPrefix = "enc:v1:"
 
 var ErrStale = errors.New("inference registry changed; reload before saving")
@@ -32,7 +33,7 @@ func NewStore(rows settings.Store, key []byte, now func() time.Time) (*Store, er
 		return nil, ErrConfig
 	}
 	sealed, err := settings.NewSealingStore(rows, key, func(k string) bool {
-		return k == registryRow || strings.HasPrefix(k, credentialPrefix) || strings.HasPrefix(k, catalogPrefix)
+		return k == registryRow || k == harnessRow || strings.HasPrefix(k, credentialPrefix) || strings.HasPrefix(k, catalogPrefix)
 	})
 	if err != nil {
 		return nil, err
@@ -247,6 +248,56 @@ func (s *Store) CheckConnection(ctx context.Context, actor domain.Principal, id 
 				}
 			}
 			return prepare(c, key)
+		}
+		return ErrDenied
+	})
+}
+
+// HarnessAccounts reads the sealed sign-ins that a harness program holds.
+func (s *Store) HarnessAccounts(ctx context.Context) ([]byte, error) {
+	var raw string
+	err := s.rows.Transact(ctx, func(tx settings.Store) error {
+		var err error
+		raw, _, err = confidential(ctx, tx, harnessRow)
+		return err
+	})
+	return []byte(raw), err
+}
+
+// SaveHarnessAccounts seals them again after a sign-in, a renewal or a sign-out.
+func (s *Store) SaveHarnessAccounts(ctx context.Context, value []byte) error {
+	return s.rows.Transact(ctx, func(tx settings.Store) error {
+		if len(value) == 0 {
+			return tx.Delete(ctx, harnessRow)
+		}
+		return tx.Put(ctx, harnessRow, string(value), s.now(), domain.SystemUserID)
+	})
+}
+
+// Credential opens the key of an enabled connection for a check that carries no question.
+func (s *Store) Credential(ctx context.Context, c Connection, use func(string)) error {
+	return s.rows.Transact(ctx, func(tx settings.Store) error {
+		r, err := readRegistry(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, current := range r.Connections {
+			if current != c || !c.Enabled {
+				continue
+			}
+			if c.CredentialRef == "" {
+				use("")
+				return nil
+			}
+			key, ok, err := confidential(ctx, tx, credentialPrefix+c.CredentialRef)
+			if err != nil {
+				return err
+			}
+			if !ok || !validCredential(key) {
+				return ErrDenied
+			}
+			use(key)
+			return nil
 		}
 		return ErrDenied
 	})

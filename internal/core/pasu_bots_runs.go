@@ -487,6 +487,8 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 		} else {
 			connID, connRev, model, effort = bot.DefaultConnectionID, bot.DefaultConnectionRevision, bot.DefaultModel, bot.DefaultEffort
 		}
+		pick := a.aiSelection(r.Context(), aiJobAssistant, pasuBotPickerSelection{ConnectionID: connID, ConnectionRevision: connRev, Model: model, Effort: effort})
+		connID, connRev, model, effort = pick.ConnectionID, pick.ConnectionRevision, pick.Model, pick.Effort
 	}
 	// Effective grants/budgets captured at admission (re-intersected with live
 	// policy and bot grants on execution and resume).
@@ -1057,6 +1059,9 @@ func (a *App) pasuBotRunRecover(w http.ResponseWriter, r *http.Request, resume b
 		class = inference.Protected
 	}
 	connID, connRev, model, effort := rec.ConnectionID, rec.ConnectionRevision, rec.Model, rec.Effort
+	if connID != "" {
+		connRev = a.aiSelection(r.Context(), aiJobAssistant, pasuBotPickerSelection{ConnectionID: connID, ConnectionRevision: connRev, Model: model}).ConnectionRevision
+	}
 	if in.ConnectionID != "" || in.Model != "" {
 		if in.ConnectionID == "" || in.Model == "" || in.ConnectionRevision <= int64(none) {
 			writeErr(w, domain.Invalid("model", "supply exact connection_id, connection_revision, and model for an approved model switch"))

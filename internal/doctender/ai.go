@@ -131,8 +131,10 @@ type Request struct {
 	// lands on that side's configured model, and its caller refuses the comparison when
 	// both answers came from one model, whatever route each side took.
 	Compared bool
-	FileID   domain.ID
-	MatterID domain.ID
+	// noLogging asks a broker for upstream providers that keep nothing. Set for client files.
+	noLogging bool
+	FileID    domain.ID
+	MatterID  domain.ID
 }
 
 // Segment is one transcript segment in seconds.
@@ -193,6 +195,9 @@ type Router struct {
 	// BaseURLs overrides a provider's public endpoint (an OpenAI-wire test server).
 	BaseURLs map[string]string
 	Log      CallLog
+	// Connections are the connections and jobs from the AI screen. Once an everyday model is
+	// chosen there, they decide every route.
+	Connections Connections
 }
 
 func (r *Router) get(ctx context.Context, key string) (string, error) {
@@ -237,6 +242,9 @@ func (r *Router) baseURL(ctx context.Context, provider string) (string, error) {
 func (r *Router) Ready(ctx context.Context) (bool, error) {
 	if demo.Enabled {
 		return false, nil
+	}
+	if _, on, err := r.jobs(ctx); on || err != nil {
+		return on, err
 	}
 	for _, p := range []string{ProviderOpenAI, ProviderAnthropic, ProviderCompatible} {
 		k, err := r.key(ctx, p)
@@ -286,6 +294,13 @@ func namedModelTask(task string) bool { return task == TaskLabeling || task == T
 // each check model defaults to the secondary provider's strong model, else its fast
 // model, or to the primary provider's other tier when there is no secondary.
 func (r *Router) Route(ctx context.Context, task string, check bool) (Route, error) {
+	if jobs, on, err := r.jobs(ctx); on || err != nil {
+		if err != nil {
+			return Route{}, err
+		}
+		a, err := assigned(jobs, task, check)
+		return a.Route, err
+	}
 	ov, err := r.overrides(ctx)
 	if err != nil {
 		return Route{}, err
@@ -363,6 +378,10 @@ func (r *Router) Route(ctx context.Context, task string, check bool) (Route, err
 // primary call fails or times out. A call on the primary's fast model falls back to
 // the secondary's fast model; when the secondary has only one model set, that one.
 func (r *Router) fallbackRoute(ctx context.Context, task string, rt Route) (Route, bool) {
+	if jobs, on, err := r.jobs(ctx); on || err != nil {
+		backup := jobs[JobBackup].Route
+		return backup, err == nil && backup.Model != "" && backup != rt && task != TaskTranscription
+	}
 	secondary, _ := r.get(ctx, "ai.secondary_provider")
 	model, _ := r.get(ctx, "ai.secondary_strong_model")
 	sFast, _ := r.get(ctx, "ai.secondary_fast_model")
@@ -396,6 +415,9 @@ func ChoicesForTask(task string) []string {
 func (r *Router) Health(ctx context.Context, provider string) error {
 	if demo.Enabled {
 		return domain.Forbidden(demo.Unavailable)
+	}
+	if id, ok := ConnectionID(provider); ok && r.Connections != nil {
+		return r.Connections.Health(ctx, id)
 	}
 	base, err := r.baseURL(ctx, provider)
 	if err != nil {
@@ -551,6 +573,18 @@ func (r *Router) Call(ctx context.Context, req Request) (Response, error) {
 }
 
 func (r *Router) callRoute(ctx context.Context, rt Route, req Request) (Response, error) {
+	if _, ok := ConnectionID(rt.Provider); ok && r.Connections != nil {
+		jobs, _, err := r.jobs(ctx)
+		if err != nil {
+			return Response{}, err
+		}
+		if req.Effort == "" {
+			req.Effort = effort(jobs, req.Task, req.Check, rt)
+		}
+		resp, err := r.Connections.Call(ctx, Assigned{Route: rt, Effort: req.Effort}, req)
+		resp.Provider, resp.Model = rt.Provider, rt.Model
+		return resp, err
+	}
 	base, err := r.baseURL(ctx, rt.Provider)
 	if err != nil {
 		return Response{}, err
@@ -617,6 +651,9 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 	}
 	if req.MaxTokens > zero {
 		body["max_tokens"] = req.MaxTokens
+	}
+	if req.noLogging && base == "https://openrouter.ai/api/v1" {
+		body["provider"] = map[string]any{"data_collection": "deny"}
 	}
 	var out struct {
 		Choices []struct {

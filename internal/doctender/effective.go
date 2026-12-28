@@ -36,7 +36,7 @@ type StageChoice struct {
 // EffectiveStages lists every Doc Tender stage model and check model from the current
 // AI tab settings. Call records use these same routes.
 func (r *Router) EffectiveStages(ctx context.Context) ([]StageChoice, error) {
-	tasks := []string{TaskOCR, TaskPhoto, TaskGrouping, TaskTranscription, TaskLabeling, TaskCategorizing}
+	tasks := Tasks()
 	out := make([]StageChoice, zero, len(tasks)*two)
 	layaProvider, layaModel, layaOn := r.layaCategorizing(ctx)
 	for _, task := range tasks {
@@ -67,10 +67,21 @@ func (r *Router) EffectiveStages(ctx context.Context) ([]StageChoice, error) {
 // EffectiveStages resolves stage models from Doc Tender's settings, using the same
 // router rules as processing.
 func (s *Service) EffectiveStages(ctx context.Context) ([]StageChoice, error) {
-	return (&Router{Settings: s.d.Settings, HTTP: s.d.Laya}).EffectiveStages(ctx)
+	r := &Router{Settings: s.d.Settings, HTTP: s.d.Laya}
+	if live, ok := s.d.Models.(*Router); ok {
+		r.Connections = live.Connections
+	}
+	return r.EffectiveStages(ctx)
 }
 
 func (r *Router) choiceSource(ctx context.Context, task string, check, layaOn bool) (string, string) {
+	if jobs, on, err := r.jobs(ctx); on && err == nil && !(task == TaskCategorizing && !check && layaOn) {
+		job := jobFor(jobs, task, check)
+		if job == task {
+			return ChoiceOverride, "ai.jobs." + job
+		}
+		return ChoiceInherited, "ai.jobs." + job
+	}
 	ov, err := r.overrides(ctx)
 	if err != nil {
 		return ChoiceInherited, ""

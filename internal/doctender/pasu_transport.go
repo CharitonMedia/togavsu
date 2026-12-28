@@ -2,6 +2,7 @@ package doctender
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/harness"
 	"github.com/CharitonMedia/togavsu/internal/netpolicy"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
@@ -33,6 +35,112 @@ type PasuTransport struct {
 	Dial    func(context.Context, string, string) (net.Conn, error)
 	// Nil uses the platform's normal certificate trust.
 	RootCAs *x509.CertPool
+	// Harness answers for accounts signed in on a provider's website.
+	Harness Harness
+}
+
+// Harness is what this package needs of harness.Manager.
+type Harness interface {
+	Models(ctx context.Context, endpoint string) ([]harness.Model, error)
+	Call(ctx context.Context, endpoint string, req harness.Request) (harness.Reply, error)
+}
+
+// ErrKeyRefused means the provider turned the saved key away.
+var ErrKeyRefused = errors.New("the provider refused the key")
+
+// CheckKey asks for a model that does not exist. A provider that lists its models to
+// everyone still checks the key first, so only a wrong key is refused here. Nothing is
+// generated or billed.
+func (p PasuTransport) CheckKey(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) error {
+	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
+	defer cancel()
+	base, client, err := p.client(ctx, c, true)
+	if err != nil {
+		return err
+	}
+	provider, err := pasuProvider(c)
+	if err != nil {
+		return err
+	}
+	wire := &pasuRoundTripper{transport: client.Transport.(*http.Transport), authorize: authorize, provider: provider, expectKey: true, rootCAs: p.RootCAs}
+	client.Transport = wire
+	r := &Router{HTTP: client}
+	_ = r.postJSON(ctx, base+"/chat/completions", provider, "", map[string]any{"model": "togavsu-key-check", "max_tokens": 1, "messages": []map[string]any{{"role": "user", "content": "x"}}}, &struct{}{})
+	switch wire.status {
+	case zero:
+		return inference.ErrProvider
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return errors.Join(inference.ErrProvider, ErrKeyRefused)
+	}
+	return nil
+}
+
+// harnessContext leaves a sign-in program time to start, or to be downloaded the first time.
+func (p PasuTransport) harnessContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, max(p.Timeout, domain.HarnessMinCall))
+}
+
+// callHarness asks an account's own program. The program holds the sign-in, so no
+// credential passes through here; the same live checks and the same record of intent run
+// right before the question leaves.
+func (p PasuTransport) callHarness(ctx context.Context, d inference.Dispatch, authorize func(context.Context) (string, error), intent func(context.Context) error, req Request) (Response, PasuAttemptFacts, error) {
+	facts := PasuAttemptFacts{WireState: "not_sent"}
+	if demo.Enabled || p.Harness == nil || authorize == nil {
+		return Response{}, facts, inference.ErrDenied
+	}
+	if req.Task == TaskTranscription {
+		return Response{}, facts, inference.ErrConfig
+	}
+	ctx, cancel := p.harnessContext(ctx)
+	defer cancel()
+	if _, err := authorize(ctx); err != nil {
+		return Response{}, facts, err
+	}
+	var stopped error
+	ask := harness.Request{Model: d.Model, Effort: req.Effort, System: req.System, Sending: func(ctx context.Context) error {
+		if intent != nil {
+			if stopped = intent(ctx); stopped != nil {
+				return stopped
+			}
+		}
+		if _, stopped = authorize(ctx); stopped != nil {
+			return stopped
+		}
+		facts.Sent, facts.WireState = true, "request_written"
+		return nil
+	}}
+	if req.JSON {
+		ask.System += "\nAnswer with one JSON object and nothing else."
+	}
+	for _, part := range req.Parts {
+		ask.Parts = append(ask.Parts, harness.Part{Text: part.Text, MediaType: part.MediaType, Name: part.Name, Data: part.Data})
+	}
+	got, err := p.Harness.Call(ctx, d.Connection.EndpointID, ask)
+	switch {
+	case stopped != nil:
+		return Response{}, facts, stopped
+	case ctx.Err() != nil:
+		return Response{}, facts, ctx.Err()
+	case err != nil || strings.TrimSpace(got.Text) == "":
+		return Response{}, facts, errors.Join(inference.ErrProvider, err)
+	}
+	if req.JSON {
+		got.Text = unfence(got.Text)
+	}
+	return Response{Text: got.Text, Provider: string(inference.Harness), Model: d.Model, PromptTokens: got.InputTokens, CompletionTokens: got.OutputTokens}, facts, nil
+}
+
+// unfence drops the code block that chat models like to put around JSON.
+func unfence(text string) string {
+	body := strings.TrimSpace(text)
+	if !strings.HasPrefix(body, "```") || !strings.HasSuffix(body, "```") {
+		return text
+	}
+	body = strings.TrimSuffix(body, "```")
+	if _, rest, ok := strings.Cut(body, "\n"); ok {
+		return strings.TrimSpace(rest)
+	}
+	return text
 }
 
 func pasuProvider(c inference.Connection) (string, error) {
@@ -369,10 +477,16 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 // Call selects exactly one vetted named connection. It reuses the existing
 // provider wire formats without using Router.Call or its fallback behavior.
 func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize func(context.Context) (string, error), intent func(context.Context) error, req Request) (ans Response, facts PasuAttemptFacts, err error) {
-	// This one-shot adapter is text/vision chat only; speech/media exports
-	// must not silently route through a capability they did not approve.
-	if req.Task == TaskTranscription {
+	// Chats and bots are text and pictures only; speech goes to the connection that the
+	// administrator picked for it.
+	if req.Task == TaskTranscription && d.Operation != inference.Automation {
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, inference.ErrConfig
+	}
+	if req.System != "" && !strings.HasSuffix(req.System, dataRule) {
+		req.System += "\n\n" + dataRule
+	}
+	if d.Connection.Provider == inference.Harness {
+		return p.callHarness(ctx, d, authorize, intent, req)
 	}
 	provider, err := pasuProvider(d.Connection)
 	if err != nil {
@@ -389,12 +503,13 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	client.Transport = wire
 	r := &Router{HTTP: client}
 	route := Route{Provider: provider, Model: d.Model}
-	if req.System != "" {
-		req.System += "\n\n" + dataRule
-	}
-	if provider == ProviderAnthropic {
+	req.noLogging = d.Class == inference.Protected
+	switch {
+	case req.Task == TaskTranscription:
+		ans, err = r.transcribe(ctx, base, "", route, req)
+	case provider == ProviderAnthropic:
 		ans, err = r.anthropic(ctx, base, "", route, req)
-	} else {
+	default:
 		ans, err = r.chat(ctx, base, "", route, req)
 	}
 	facts = wire.facts()
@@ -410,15 +525,20 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 		case wire.started && !wire.written.Load() && wire.status == zero:
 			// An ambiguous partial write is not automatically replayed.
 			return Response{}, PasuAttemptFacts{}, inference.ErrProvider
+		case wire.status == http.StatusUnauthorized:
+			return Response{}, facts, errors.Join(inference.ErrProvider, ErrKeyRefused)
 		default:
 			return Response{}, facts, inference.ErrProvider
 		}
 	}
-	if facts.ModelReported && !facts.ModelMatched || pasuProviderError(wire.reply.Error) {
+	// An approval for one exact model needs that model back. One for the whole connection
+	// takes the provider's own name for it, such as a dated version.
+	if facts.ModelReported && !facts.ModelMatched && !d.Receipt.AnyModel || pasuProviderError(wire.reply.Error) {
 		return Response{}, facts, inference.ErrProvider
 	}
-	if strings.TrimSpace(ans.Text) == "" {
-		// A 2xx body with no answer can be a refusal or content filter.
+	if strings.TrimSpace(ans.Text) == "" && req.Task != TaskTranscription {
+		// A 2xx body with no answer can be a refusal or content filter. A recording can
+		// simply be silent.
 		return Response{}, facts, inference.ErrProvider
 	}
 	// A compatible endpoint must not turn a write-only connection secret
@@ -451,17 +571,20 @@ func (p PasuTransport) Discover(ctx context.Context, c inference.Connection, aut
 // DiscoverCatalog also reports whether absence from this response can be
 // treated as evidence that a model is unavailable.
 func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, bool, error) {
-	ids, _, complete, err := p.DiscoverCatalogMetadata(ctx, c, authorize)
+	ids, _, _, complete, err := p.DiscoverCatalogMetadata(ctx, c, authorize)
 	return ids, complete, err
 }
 
 // DiscoverCatalogMetadata discovers model IDs alongside any provider-advertised
 // effort options per model ID. Only valid, explicitly advertised effort tokens
 // are retained; nothing is inferred or synthesized.
-func (p PasuTransport) DiscoverCatalogMetadata(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, map[string][]string, bool, error) {
+func (p PasuTransport) DiscoverCatalogMetadata(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, map[string][]string, map[string]string, bool, error) {
+	if c.Provider == inference.Harness {
+		return p.discoverHarness(ctx, c, authorize)
+	}
 	provider, err := pasuProvider(c)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, nil, false, err
 	}
 	caller := ctx
 	ctx, cancel := context.WithTimeout(caller, p.Timeout)
@@ -470,20 +593,66 @@ func (p PasuTransport) DiscoverCatalogMetadata(ctx context.Context, c inference.
 	base, client, err := p.client(ctx, c, expectKey)
 	if err != nil {
 		if caller.Err() != nil {
-			return nil, nil, false, caller.Err()
+			return nil, nil, nil, false, caller.Err()
 		}
 		if ctx.Err() != nil {
-			return nil, nil, false, inference.ErrProvider
+			return nil, nil, nil, false, inference.ErrProvider
 		}
-		return nil, nil, false, err
+		return nil, nil, nil, false, err
 	}
 	wire := &pasuRoundTripper{plainHTTP: strings.HasPrefix(base, "http://"), transport: client.Transport.(*http.Transport), authorize: authorize, provider: provider, expectKey: expectKey, rootCAs: p.RootCAs}
 	client.Transport = wire
-	return discoverPasuPages(caller, ctx, client, wire, base, provider)
+	ids, efforts, names, complete, err := discoverPasuPages(caller, ctx, client, wire, base, provider)
+	if err == nil && listsToEveryone[c.BaseURL] {
+		err = p.CheckKey(caller, c, authorize)
+	}
+	return ids, efforts, names, complete, err
+}
+
+// listsToEveryone are the providers whose model list says nothing about the key.
+var listsToEveryone = map[string]bool{"https://integrate.api.nvidia.com/v1": true, "https://opencode.ai/inference/openai/v1": true}
+
+func (p PasuTransport) discoverHarness(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, map[string][]string, map[string]string, bool, error) {
+	if demo.Enabled || p.Harness == nil || authorize == nil {
+		return nil, nil, nil, false, inference.ErrDenied
+	}
+	if _, err := authorize(ctx); err != nil {
+		return nil, nil, nil, false, err
+	}
+	wait, cancel := p.harnessContext(ctx)
+	defer cancel()
+	models, err := p.Harness.Models(wait, c.EndpointID)
+	if ctx.Err() != nil {
+		return nil, nil, nil, false, ctx.Err()
+	}
+	if err != nil {
+		return nil, nil, nil, false, errors.Join(inference.ErrProvider, err)
+	}
+	ids, efforts, names := []string{}, map[string][]string{}, map[string]string{}
+	for _, m := range models {
+		if !inference.ValidModelID(m.ID) || m.ID == inference.AnyModel {
+			continue
+		}
+		ids, efforts[m.ID], names[m.ID] = append(ids, m.ID), m.Efforts, m.Name
+	}
+	return ids, efforts, names, true, nil
+}
+
+// catalogAddress is where a provider lists its models. Most list them beside the calls.
+func catalogAddress(base string) string {
+	switch base {
+	case "https://openrouter.ai/api/v1":
+		return base + "/models/user" // only what this account may use, and only with a good key
+	case "https://opencode.ai/inference/openai/v1":
+		return "https://opencode.ai/inference/v1/models"
+	}
+	return base + "/models"
 }
 
 type pasuDiscoveredModel struct {
 	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	DisplayName      string   `json:"display_name"`
 	Efforts          []string `json:"efforts"`
 	SupportedEfforts []string `json:"supported_efforts"`
 	ReasoningEfforts []string `json:"reasoning_efforts"`
@@ -536,30 +705,31 @@ func (m pasuDiscoveredModel) advertisedEfforts(secret string) ([]string, bool) {
 	return out, true
 }
 
-func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *pasuRoundTripper, base, provider string) ([]string, map[string][]string, bool, error) {
+func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *pasuRoundTripper, base, provider string) ([]string, map[string][]string, map[string]string, bool, error) {
 	seen := map[string]bool{}
 	cursors := map[string]bool{}
 	ids := []string{}
 	efforts := map[string][]string{}
+	names := map[string]string{}
 	cursor := ""
 	for range domain.PasuInferenceCatalogMaxPages {
-		path := base + "/models"
+		path := catalogAddress(base)
 		if cursor != "" {
 			path += "?after_id=" + url.QueryEscape(cursor)
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 		if err != nil {
-			return nil, nil, false, inference.ErrConfig
+			return nil, nil, nil, false, inference.ErrConfig
 		}
 		resp, err := client.Do(req)
 		if errors.Is(err, inference.ErrDenied) {
-			return nil, nil, false, inference.ErrDenied
+			return nil, nil, nil, false, inference.ErrDenied
 		}
 		if err != nil {
 			if caller.Err() != nil {
-				return nil, nil, false, caller.Err()
+				return nil, nil, nil, false, caller.Err()
 			}
-			return nil, nil, false, inference.ErrProvider
+			return nil, nil, nil, false, inference.ErrProvider
 		}
 		raw, err := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
@@ -573,42 +743,51 @@ func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *p
 		if resp.StatusCode != http.StatusOK || err != nil || len(raw) > domain.PasuInferenceReplyMaxBytes ||
 			json.Unmarshal(raw, &out) != nil || out.Data == nil || pasuProviderError(out.Error) {
 			if caller.Err() != nil {
-				return nil, nil, false, caller.Err()
+				return nil, nil, nil, false, caller.Err()
 			}
-			return nil, nil, false, inference.ErrProvider
+			// Gemini answers 400 to a wrong key where others answer 401.
+			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusBadRequest && wire.key != "" {
+				return nil, nil, nil, false, errors.Join(inference.ErrProvider, ErrKeyRefused)
+			}
+			return nil, nil, nil, false, inference.ErrProvider
 		}
 		for _, v := range *out.Data {
+			// Gemini lists "models/x" and takes "x".
+			v.ID = strings.TrimPrefix(v.ID, "models/")
 			if !inference.ValidModelID(v.ID) || wire.key != "" && strings.Contains(v.ID, wire.key) {
-				return nil, nil, false, inference.ErrProvider
+				return nil, nil, nil, false, inference.ErrProvider
 			}
 			if !seen[v.ID] {
 				seen[v.ID] = true
 				ids = append(ids, v.ID)
+				if name := cmp.Or(v.Name, v.DisplayName); wire.key == "" || !strings.Contains(name, wire.key) {
+					names[v.ID] = name
+				}
 			}
 			modelEfforts, ok := v.advertisedEfforts(wire.key)
 			if !ok {
-				return nil, nil, false, inference.ErrProvider
+				return nil, nil, nil, false, inference.ErrProvider
 			}
 			efforts[v.ID] = modelEfforts
 		}
 		if provider == ProviderAnthropic && out.HasMore == nil {
-			return nil, nil, false, inference.ErrProvider
+			return nil, nil, nil, false, inference.ErrProvider
 		}
 		hasMore := out.HasMore != nil && *out.HasMore
 		if !hasMore && out.Next == "" {
-			return ids, efforts, true, nil
+			return ids, efforts, names, true, nil
 		}
 		// Claude documents after_id/last_id. OpenAI's model list has
 		// no documented cursor. Never request provider-supplied URLs.
 		if provider != ProviderAnthropic || !hasMore {
-			return ids, efforts, false, nil
+			return ids, efforts, names, false, nil
 		}
 		page := *out.Data
 		if len(page) == 0 || out.LastID != page[len(page)-one].ID || cursors[out.LastID] {
-			return nil, nil, false, inference.ErrProvider
+			return nil, nil, nil, false, inference.ErrProvider
 		}
 		cursor = out.LastID
 		cursors[cursor] = true
 	}
-	return ids, efforts, false, nil
+	return ids, efforts, names, false, nil
 }

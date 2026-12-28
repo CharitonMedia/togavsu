@@ -1,0 +1,312 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/doctender"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
+)
+
+func aiRow(t *testing.T, body map[string]any, list, id string) map[string]any {
+	t.Helper()
+	rows, _ := body[list].([]any)
+	for _, r := range rows {
+		if row, _ := r.(map[string]any); row["id"] == id {
+			return row
+		}
+	}
+	t.Fatalf("no %s in %s: %v", id, list, body[list])
+	return nil
+}
+
+const aiPath = "/api/v1/ai/setup"
+
+func TestPGAISetupIsForAdministrators(t *testing.T) {
+	f := newFin(t)
+	f.staff.must(http.StatusForbidden, "GET", aiPath, nil)
+	for _, c := range [][2]string{{"PUT", "/jobs"}, {"POST", "/keys"}, {"POST", "/opencode"}, {"POST", "/sign-ins"}, {"GET", "/sign-ins/x"}, {"POST", "/sign-ins/x/code"},
+		{"DELETE", "/sign-ins/x"}, {"PATCH", "/connections/x"}, {"POST", "/connections/x/refresh"}, {"DELETE", "/connections/x"}} {
+		f.staff.must(http.StatusForbidden, c[0], aiPath+c[1], map[string]any{})
+	}
+	got := f.admin.must(http.StatusOK, "GET", aiPath, nil)
+	names := []string{}
+	for _, c := range got.json["cards"].([]any) {
+		names = append(names, c.(map[string]any)["name"].(string))
+	}
+	want := "Gemini, Claude, ChatGPT, Grok, OpenCode, OpenRouter, NVIDIA, GitHub Copilot, Your own server, Another provider"
+	if strings.Join(names, ", ") != want {
+		t.Fatalf("cards: %v", names)
+	}
+}
+
+// TestPGAIGeminiSignIn is Gemini's own acceptance test: sign in with Google, see the
+// models, use one in a chat and in Doc Tender, and sign out.
+func TestPGAIGeminiSignIn(t *testing.T) {
+	f := newFin(t, func(c *Config) {
+		c.HarnessPrograms = map[string]string{"antigravity": testkit.HarnessProgram(t, testkit.GeminiProgram)}
+	})
+	flow := f.admin.must(http.StatusAccepted, "POST", aiPath+"/sign-ins", map[string]any{"service": "gemini"})
+	at := aiPath + "/sign-ins/" + flow.json["id"].(string)
+	wait := func(phase string) map[string]any {
+		t.Helper()
+		for range 250 {
+			got := f.admin.must(http.StatusOK, "GET", at, nil).json
+			if got["phase"] == phase {
+				return got
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("sign-in never reached %s: %v", phase, f.admin.must(http.StatusOK, "GET", at, nil).body)
+		return nil
+	}
+	if got := wait("waiting"); got["url"] != testkit.GoogleSignInPage || got["paste"] != true {
+		t.Fatalf("%v", got)
+	}
+	if early := f.admin.must(http.StatusOK, "GET", aiPath, nil); len(early.json["connections"].([]any)) != 0 {
+		t.Fatal("a connection was saved before the sign-in finished")
+	}
+	f.admin.must(http.StatusOK, "POST", at+"/code", map[string]any{"code": "4/0Abcdef"})
+	wait("succeeded")
+	state := f.admin.must(http.StatusOK, "GET", aiPath, nil)
+	row := aiRow(t, state.json, "connections", "gemini")
+	if row["name"] != "Gemini" || row["card"] != "gemini" || row["client_files"] != false || !strings.Contains(state.body, `"Gemini Test"`) || !strings.Contains(state.body, `"efforts":["low","high"]`) {
+		t.Fatalf("%v", row)
+	}
+
+	// Client files need the administrator's word, which can come with the choice of a job.
+	pick := map[string]any{"connection_id": "gemini", "model": "gemini-test", "effort": "high"}
+	refused := f.admin.must(http.StatusConflict, "PUT", aiPath+"/jobs", map[string]any{"choices": map[string]any{"everyday": pick}})
+	if !strings.Contains(refused.body, "Allow Gemini to read them first") {
+		t.Fatal(refused.body)
+	}
+	f.admin.must(http.StatusOK, "PUT", aiPath+"/jobs", map[string]any{"choices": map[string]any{"everyday": pick, "chat": pick}, "allow_client_files": []string{"gemini"}})
+	if row = aiRow(t, f.admin.must(http.StatusOK, "GET", aiPath, nil).json, "connections", "gemini"); row["client_files"] != true {
+		t.Fatal("the choice about client files was not kept")
+	}
+
+	models := f.admin.must(http.StatusOK, "GET", "/api/v1/pasu/chat/models", nil)
+	if !strings.Contains(models.body, `"gemini-test"`) || !strings.Contains(models.body, `"connection_name":"Gemini"`) || !strings.Contains(models.body, `"default":true`) {
+		t.Fatalf("the chat picker does not offer Gemini: %s", models.body)
+	}
+
+	router := f.app.aiRouter()
+	rt, err := router.Route(t.Context(), doctender.TaskLabeling, false)
+	if err != nil || rt != (doctender.Route{Provider: "connection:gemini", Model: "gemini-test"}) {
+		t.Fatalf("%v %v", rt, err)
+	}
+	resp, err := router.Call(t.Context(), doctender.Request{Task: doctender.TaskLabeling, System: "s", Parts: []doctender.Part{{Text: "q"}}})
+	if err != nil || resp.Text != "GEMINI-SAYS-HI" || resp.PromptTokens != 5 {
+		t.Fatalf("%+v %v", resp, err)
+	}
+	var attempts int
+	if err := f.app.Pool.QueryRow("SELECT count(*) FROM audit_log WHERE entity='pasu_ai_attempt' AND field='outcome' AND new_value LIKE '%\"success\":true%'").Scan(&attempts); err != nil || attempts != 1 {
+		t.Fatalf("recorded calls: %d %v", attempts, err)
+	}
+
+	// A connection in use cannot leave a job without a model.
+	if busy := f.admin.must(http.StatusConflict, "DELETE", aiPath+"/connections/gemini", nil); !strings.Contains(busy.body, "Everyday work, AI Chat") {
+		t.Fatal(busy.body)
+	}
+	f.admin.must(http.StatusOK, "PUT", aiPath+"/jobs", map[string]any{"choices": map[string]any{"everyday": nil, "chat": nil}})
+	f.admin.must(http.StatusOK, "DELETE", aiPath+"/connections/gemini", nil)
+	if left, _ := os.ReadDir(filepath.Join(f.app.harness.Dir, "gemini")); len(left) != 0 {
+		t.Fatal("the Google sign-in is still on the server")
+	}
+	if gone := f.admin.must(http.StatusOK, "GET", aiPath, nil); len(gone.json["connections"].([]any)) != 0 {
+		t.Fatal("the connection is still listed")
+	}
+}
+
+func TestPGAIOpenCodeImport(t *testing.T) {
+	one, asked := testkit.ModelServer(t, "office-model")
+	f := newFin(t)
+	settings := `{
+  // my servers
+  "providers": {
+    "office-one": {"name": "Office one", "package": "@opencode/ai/providers/openai-compatible", "settings": {"baseURL": "` + one + `/v1"}, "models": {"office-model": {"name": "Office model"}},},
+    "office-off": {"package": "@opencode/ai/providers/openai-compatible", "settings": {"baseURL": "http://10.255.255.1:9/v1"}, "models": {"sleeping-model": {}}},
+    "here": {"package": "@opencode/ai/providers/openai-compatible", "settings": {"baseURL": "http://localhost:1234/v1"}, "models": {"m": {}}},
+  },
+}`
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.timeout", map[string]any{"value": "1s"})
+	got := f.admin.must(http.StatusOK, "POST", aiPath+"/opencode", map[string]any{"settings": settings})
+	raw, _ := json.Marshal(got.json["results"])
+	for _, want := range []string{`"connection_id":"office-one"`, `"connection_id":"office-off"`, "does not answer from this server right now", "only works on the computer the file came from"} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("missing %s in %s", want, raw)
+		}
+	}
+	state := f.admin.must(http.StatusOK, "GET", aiPath, nil)
+	row := aiRow(t, state.json, "connections", "office-one")
+	if row["name"] != "Office one" || row["client_files"] != true || row["card"] != "local" || !strings.Contains(state.body, `"Office model"`) || !strings.Contains(state.body, `"sleeping-model"`) {
+		t.Fatalf("%s", state.body)
+	}
+	f.admin.must(http.StatusOK, "POST", aiPath+"/opencode", map[string]any{"settings": settings})
+	if again := f.admin.must(http.StatusOK, "GET", aiPath, nil); len(again.json["connections"].([]any)) != 2 {
+		t.Fatalf("a second import made copies: %s", again.body)
+	}
+	pick := map[string]any{"connection_id": "office-one", "model": "office-model", "effort": ""}
+	f.admin.must(http.StatusOK, "PUT", aiPath+"/jobs", map[string]any{"choices": map[string]any{"everyday": pick}})
+
+	// Nothing goes anywhere else, even with an old OpenAI key still in the settings.
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.openai_api_key", map[string]any{"value": "synthetic-old-key"})
+	for _, task := range append(doctender.Tasks(), "summaries") {
+		rt, err := f.app.aiRouter().Route(t.Context(), task, false)
+		if task == doctender.TaskTranscription {
+			if err == nil {
+				t.Errorf("recordings went to %v with no speech model chosen", rt)
+			}
+			continue
+		}
+		if err != nil || rt.Provider != "connection:office-one" {
+			t.Errorf("%s goes to %v %v", task, rt, err)
+		}
+	}
+	resp, err := f.app.aiRouter().Call(t.Context(), doctender.Request{Task: doctender.TaskOCR, System: "s", JSON: true,
+		Parts: []doctender.Part{{Text: "q"}, {MediaType: "image/png", Name: "a.png", Data: []byte("x")}}})
+	if err != nil || resp.Text != "OFFICE-SAYS-HI" || !strings.Contains(asked(), `"model":"office-model"`) || !strings.Contains(asked(), "image_url") {
+		t.Fatalf("%+v %v %s", resp, err, asked())
+	}
+	// Taking client files away while a job needs them is refused.
+	f.admin.must(http.StatusConflict, "PATCH", aiPath+"/connections/office-one", map[string]any{"client_files": false})
+	f.admin.must(http.StatusOK, "PATCH", aiPath+"/connections/office-one", map[string]any{"name": "Front desk"})
+	f.admin.must(http.StatusOK, "POST", aiPath+"/opencode", map[string]any{"settings": settings})
+	if again := f.admin.must(http.StatusOK, "GET", aiPath, nil); len(again.json["connections"].([]any)) != 2 {
+		t.Fatalf("an import after a rename made copies: %s", again.body)
+	}
+	if row = aiRow(t, f.admin.must(http.StatusOK, "GET", aiPath, nil).json, "connections", "office-one"); row["name"] != "Front desk" {
+		t.Fatalf("%v", row)
+	}
+}
+
+func TestPGAIKeyIsTestedBeforeItIsSaved(t *testing.T) {
+	var revoked atomic.Bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer synthetic-good-key" || revoked.Load() {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":"models/m-1"},{"id":"text-embed-1"}]}`)
+	}))
+	defer server.Close()
+	f := newFin(t, pasuTestTrust(server))
+	add := func(key, replace string) resp {
+		return f.admin.do("POST", aiPath+"/keys", map[string]any{"card": "local", "address": server.URL, "key": key, "connection_id": replace})
+	}
+	if bad := add("synthetic-bad-key", ""); bad.code != http.StatusBadRequest || !strings.Contains(bad.body, "refused that key") {
+		t.Fatalf("%d %s", bad.code, bad.body)
+	}
+	if none := f.admin.must(http.StatusOK, "GET", aiPath, nil); len(none.json["connections"].([]any)) != 0 {
+		t.Fatal("a refused key was saved")
+	}
+	good := add("synthetic-good-key", "")
+	if good.code != http.StatusOK {
+		t.Fatal(good.body)
+	}
+	id := good.json["connection_id"].(string)
+	state := f.admin.must(http.StatusOK, "GET", aiPath, nil)
+	if !strings.Contains(state.body, `"m-1"`) || strings.Contains(state.body, "synthetic-good-key") {
+		t.Fatal(state.body)
+	}
+	// A new key keeps the connection, its name, its choice and its jobs.
+	f.admin.must(http.StatusOK, "PUT", aiPath+"/jobs", map[string]any{"choices": map[string]any{"everyday": map[string]any{"connection_id": id, "model": "m-1", "effort": ""}}})
+	if again := f.admin.do("POST", aiPath+"/keys", map[string]any{"card": "local", "key": "synthetic-good-key", "connection_id": id}); again.code != http.StatusOK || again.json["connection_id"] != id {
+		t.Fatal(again.body)
+	}
+	if rt, err := f.app.aiRouter().Route(t.Context(), doctender.TaskOCR, false); err != nil || rt.Model != "m-1" {
+		t.Fatalf("%v %v", rt, err)
+	}
+	if picker := f.admin.must(http.StatusOK, "GET", "/api/v1/pasu/chat/models", nil); strings.Contains(picker.body, "text-embed-1") || !strings.Contains(picker.body, `"m-1"`) {
+		t.Fatal(picker.body)
+	}
+	// A key that stops working is named on the screen as soon as a call hits it.
+	revoked.Store(true)
+	if _, err := f.app.aiRouter().Call(t.Context(), doctender.Request{Task: doctender.TaskOCR, System: "s", Parts: []doctender.Part{{Text: "q"}}}); err == nil {
+		t.Fatal("a refused key answered")
+	}
+	if row := aiRow(t, f.admin.must(http.StatusOK, "GET", aiPath, nil).json, "connections", id); !strings.Contains(row["problem"].(string), "refused the saved key") {
+		t.Fatalf("%v", row)
+	}
+	// The older form can't switch off a connection that still does a job.
+	old := f.admin.must(http.StatusOK, "GET", "/api/v1/ai/connections", nil).json
+	for _, c := range old["connections"].([]any) {
+		row := c.(map[string]any)
+		row["enabled"], row["has_credential"], row["revision"] = false, false, row["revision"].(float64)+1
+	}
+	was := old["revision"].(float64)
+	if got := f.admin.do("PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": was, "revision": was + 1, "connections": old["connections"], "approvals": []any{}}); got.code != http.StatusConflict || !strings.Contains(got.body, "Everyday work") {
+		t.Fatalf("%d %s", got.code, got.body)
+	}
+	for _, in := range []map[string]any{
+		{"card": "gemini", "key": ""}, {"card": "copilot", "key": "x"}, {"card": "gemini", "key": "two words"},
+		{"card": "local", "address": "http://example.com"}, {"card": "other", "address": "http://example.com", "key": "x"},
+	} {
+		if got := f.admin.do("POST", aiPath+"/keys", in); got.code != http.StatusBadRequest {
+			t.Errorf("%v: %d %s", in, got.code, got.body)
+		}
+	}
+	var leaked int
+	if err := f.app.Pool.QueryRow(`SELECT (SELECT count(*) FROM settings WHERE value LIKE '%synthetic-good-key%') + (SELECT count(*) FROM audit_log WHERE new_value LIKE '%synthetic-good-key%') +
+		(SELECT count(*) FROM core_idempotency WHERE request_hash LIKE '%synthetic%' OR response LIKE '%synthetic-good-key%')`).Scan(&leaked); err != nil || leaked != 0 {
+		t.Fatalf("the key is readable in %d places: %v", leaked, err)
+	}
+}
+
+func TestWholeConnectionApproval(t *testing.T) {
+	c := inference.Connection{ID: "g", Revision: 1, Provider: inference.Harness, EndpointID: "antigravity", AccountID: "g", Mode: "sign_in", Enabled: true}
+	r := inference.Registry{Revision: 1, Connections: []inference.Connection{c}}
+	allowWhole(&r, c, false)
+	key := inference.Key{ConnectionID: "g", ConnectionRevision: 1, Model: "any-model", Operation: inference.Automation}
+	now := time.Now()
+	if _, _, err := r.Evaluate(key, inference.Protected, now); err == nil {
+		t.Error("client files went out without the administrator's word")
+	}
+	if _, _, err := r.Evaluate(key, inference.General, now); err != nil {
+		t.Error(err)
+	}
+	allowWhole(&r, c, true)
+	if _, _, err := r.Evaluate(key, inference.Protected, now); err != nil {
+		t.Error(err)
+	}
+	key.Model = inference.AnyModel
+	if _, _, err := r.Evaluate(key, inference.General, now); err == nil {
+		t.Error("a request named every model at once")
+	}
+}
+
+// One checkbox has to be the truth for approvals of single models from before, too.
+func TestClientFilesChoiceCoversOlderApprovals(t *testing.T) {
+	now := time.Now().UTC()
+	c := inference.Connection{ID: "old", Revision: 1, Provider: inference.OpenAI, BaseURL: "https://api.openai.com/v1", EndpointID: "openai", AccountID: "firm", Mode: "api_key", Enabled: true}
+	c.CredentialRef = inference.CredentialReference(c)
+	key := inference.Key{ConnectionID: "old", ConnectionRevision: 1, Model: "exact", Operation: inference.Chat}
+	r := inference.Registry{Revision: 1, Connections: []inference.Connection{c}, Approvals: []inference.Approval{{Route: key, Revision: 1, Approved: true, AllowGeneral: true, AllowProtected: true,
+		Evidence: &inference.Evidence{Route: key, EndpointID: "openai", AccountID: "firm", Revision: 1, Source: "admin", Verifier: domain.ID("00000000-0000-7000-8000-000000000001"), ReferenceID: "terms",
+			CheckedAt: now.Add(-time.Hour), EffectiveAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), Conditions: inference.Conditions{Training: "not_allowed", Retention: "zero"}}}}}
+	if _, _, err := r.Evaluate(key, inference.Protected, now); err != nil || !r.ClientFiles(c) {
+		t.Fatalf("%v, shown as %v", err, r.ClientFiles(c))
+	}
+	// Terms that ran out don't close a connection that the administrator opened as a whole.
+	allowWhole(&r, c, true)
+	if _, _, err := r.Evaluate(key, inference.Protected, now.Add(2*time.Hour)); err != nil {
+		t.Error(err)
+	}
+	keepClientFiles(&r, c)
+	if _, _, err := r.Evaluate(key, inference.Protected, now); err == nil || r.ClientFiles(c) {
+		t.Error("client files still go out after the choice was taken back")
+	}
+	if _, _, err := r.Evaluate(key, inference.General, now); err != nil {
+		t.Error(err)
+	}
+}

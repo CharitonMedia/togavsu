@@ -24,9 +24,9 @@ For **Local / private** connections, Pasu takes a numeric private address or an 
 ## Check it before using client material
 
 1. From the Togavsu Core host or its container, verify the exact HTTPS URL with ordinary certificate validation. For a keyless endpoint, a simple check is `curl --fail --show-error https://MODEL-HOST:PORT/v1/models` (use `curl.exe` from PowerShell). For an endpoint requiring a key, a 401 without a key can confirm the handshake and that the service is reachable, but not that credentials work. Never put a key in a test transcript.
-2. On desktop, open **Admin → AI → Named inference connections**. Enter that HTTPS base. For a private endpoint, choose **Local / private OpenAI-compatible**. Save the connection and use **Check models**. This fetches model IDs, not client material. It does not approve any models.
+2. Open **Administrative > AI and inference > Add a connection**. For a private endpoint choose **Your own server**, otherwise **Another provider**, and enter that HTTPS base. Togavsu fetches the model IDs, not client material, before it saves the connection.
 3. If it cannot connect, check the address from **Core** first. A hostname mismatch means the certificate covers a different name. An unknown authority means Core does not trust the issuing certificate. An expired certificate needs renewal. Fix the cause instead of disabling verification. If using private trust in a container, make the trust configuration persist through container replacement and normal updates.
-4. Once discovery passes, approve the exact model and its allowed uses. Test with synthetic text. Keep the model off for real work until the endpoint, credentials, and applicable contract terms are confirmed. If only the model check fails, the rest of Togavsu can still be used.
+4. Once it is connected, test it with synthetic text in AI Chat. Leave **may read client files** off and give it no job until the endpoint, credentials, and applicable contract terms are confirmed. If only the model check fails, the rest of Togavsu can still be used.
 
 ## Copy this to your IT assistant
 

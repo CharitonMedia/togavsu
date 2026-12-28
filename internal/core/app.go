@@ -15,9 +15,11 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,6 +37,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/editor"
 	"github.com/CharitonMedia/togavsu/internal/fieldkey"
 	"github.com/CharitonMedia/togavsu/internal/files"
+	"github.com/CharitonMedia/togavsu/internal/harness"
 	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
@@ -70,6 +73,13 @@ type Config struct {
 	// DataDir holds upload staging, editor run folders and the default local-disk
 	// backend. Empty is DataDir (the core volume); tests give a temporary folder.
 	DataDir string
+	// HarnessConfine is the command that confines a sign-in program to its own folder;
+	// cmd/core passes itself. Empty runs the programs directly.
+	HarnessConfine []string
+	// HarnessNetwork is the proxy and certificate settings a sign-in program needs.
+	HarnessNetwork []string
+	// HarnessPrograms replaces the pinned sign-in programs, for tests.
+	HarnessPrograms map[string]string
 	// SupervisorMailOutbox is the supervisor's mail-outbox.jsonl path (CORE-05).
 	// Empty is SupervisorMailOutboxPath; tests point at a temp file. A missing file
 	// is a no-op drain.
@@ -145,6 +155,10 @@ type App struct {
 	pasuModelCatalog    inference.Catalog
 	pasuTLSRoots        *x509.CertPool
 	pasuCatalogChecks   sync.Map
+	// harness runs the providers' own sign-in programs; aiProblems is what only the
+	// administrator can fix, by connection.
+	harness    *harness.Manager
+	aiProblems sync.Map
 	// CalSync is two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6).
 	CalSync   *calsync.Engine
 	Files     *files.Service
@@ -508,6 +522,15 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if dataDir == "" {
 		dataDir = DataDir
 	}
+	app.harness = &harness.Manager{Dir: filepath.Join(dataDir, "harness"), Vault: harnessVault{app}, Confine: cfg.HarnessConfine, Network: cfg.HarnessNetwork, Programs: cfg.HarnessPrograms, Log: slog.Default(), Now: now}
+	if len(cfg.HarnessConfine) > none {
+		if err := harness.ConfineSupported(); err != nil {
+			log.Printf("core: this kernel can't confine the AI sign-in programs to their own folder (%v); they still run without tools", err)
+		}
+	}
+	if err := app.harness.Tidy(); err != nil {
+		return fail(err)
+	}
 	docs, err := openFiles(ctx, pool, aud, reg, store, app.Practice.Policy.Matters, cfg.Key, dataDir, now, sysMail)
 	if err != nil {
 		return fail(err)
@@ -537,7 +560,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	host, _ := os.Hostname()
 	if err := openDocuments(ctx, docs, pool, aud, reg, store, app.Practice, users, cfg.Domain,
-		documentsConfig{DocTenderAdapters: cfg.DocTenderAdapters, DocumentConverter: cfg.DocumentConverter, DataDir: dataDir, WordcraftCLI: cli, EditorDist: dist, ProviderURLs: cfg.ProviderURLs, Worker: "core-" + host,
+		documentsConfig{DocTenderAdapters: cfg.DocTenderAdapters, DocumentConverter: cfg.DocumentConverter, DataDir: dataDir, WordcraftCLI: cli, EditorDist: dist, ProviderURLs: cfg.ProviderURLs, Connections: aiConnections{app}, Worker: "core-" + host,
 			CalendarProviders: cfg.CalendarProviders},
 		app.principal, now); err != nil {
 		return fail(err)
@@ -868,6 +891,10 @@ func (a *App) Close() error {
 	}
 	a.recoveryWG.Wait()
 	cancelPasuChatRuns()
+	// After the workers, so no call that is still ending starts a program again.
+	if a.harness != nil {
+		a.harness.Close()
+	}
 	return a.Pool.Close()
 }
 

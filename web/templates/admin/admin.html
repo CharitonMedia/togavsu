@@ -12,7 +12,10 @@
 
 {{if eq .Tab "modules"}}{{with .Modules}}{{range .Ready}}<div class="notice module-ready" role="status">{{.ProviderName}} is ready. Link it to {{.ConsumerName}} for {{.For}}? {{template "contract-link-form" dict "Option" . "CSRF" $.CSRF}}</div>
 {{end}}{{end}}{{end}}
+{{if and (eq .Tab "ai") (not .DemoUnavailable)}}{{template "ai-setup-panel" .}}{{end}}
 {{template "admin-arranged" .}}
+{{if eq .Tab "ai"}}<details class="ai-earlier"{{if or .AdvancedOpen .Error}} open{{end}}><summary>Other AI settings</summary>
+<p class="hint">These older settings choose models only until you pick one for Everyday work above. The wait and the prices always apply.</p>{{template "ai-effective-models" .}}{{end}}
 
 {{if or .Settings .Advanced}}
 <section class="card settings"><h2>Settings</h2>
@@ -33,7 +36,7 @@
 {{else if not (or (eq .Tab "help") (eq .Tab "users_roles") (eq .Tab "system") (eq .Tab "home_screen") (eq .Tab "appearance") (eq .Tab "modules") (eq .Tab "migration"))}}<p class="hint">This tab has no settings.</p>
 {{end}}
 
-{{if eq .Tab "ai"}}{{template "ai-effective-models" .}}{{template "admin-grid" .Grid}}{{if not .DemoUnavailable}}{{template "pasu-inference-panel" .}}{{end}}{{end}}
+{{if eq .Tab "ai"}}</details>{{template "admin-grid" .Grid}}{{end}}
 </div>
 </div>
 {{end}}{{template "shell-bottom" .}}{{end}}

@@ -64,7 +64,7 @@ type AIRouter interface {
 
 // router builds a Doc Tender router whose call-log rows carry the module and user.
 func (s *Service) router(p domain.Principal, logged *[]AIAttempt, ids *domain.ID) *doctender.Router {
-	r := &doctender.Router{Settings: s.d.Settings, HTTP: s.d.HTTP, BaseURLs: s.AIBaseURLs}
+	r := &doctender.Router{Settings: s.d.Settings, HTTP: s.d.HTTP, BaseURLs: s.AIBaseURLs, Connections: s.AIConnections}
 	r.Log = func(ctx context.Context, task string, resp doctender.Response, fallback doctender.Route, fileID, matterID domain.ID) error {
 		id, err := domain.NewID()
 		if err != nil {

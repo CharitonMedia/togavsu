@@ -90485,7 +90485,8 @@
                               "openai",
                               "anthropic",
                               "openai_compatible",
-                              "local"
+                              "local",
+                              "harness"
                             ]
                           },
                           "endpoint_id": {
@@ -90493,8 +90494,7 @@
                             "minLength": 1
                           },
                           "base_url": {
-                            "type": "string",
-                            "minLength": 1
+                            "type": "string"
                           },
                           "account_id": {
                             "type": "string",
@@ -90504,7 +90504,8 @@
                             "type": "string",
                             "enum": [
                               "api_key",
-                              "local"
+                              "local",
+                              "sign_in"
                             ]
                           },
                           "enabled": {
@@ -90557,7 +90558,8 @@
                                 "type": "string",
                                 "enum": [
                                   "chat",
-                                  "bot_stage"
+                                  "bot_stage",
+                                  "automation"
                                 ]
                               }
                             },
@@ -90607,7 +90609,8 @@
                                     "type": "string",
                                     "enum": [
                                       "chat",
-                                      "bot_stage"
+                                      "bot_stage",
+                                      "automation"
                                     ]
                                   }
                                 },
@@ -90742,7 +90745,8 @@
                             "type": "string",
                             "enum": [
                               "chat",
-                              "bot_stage"
+                              "bot_stage",
+                              "automation"
                             ]
                           },
                           "provider": {
@@ -90751,7 +90755,8 @@
                               "openai",
                               "anthropic",
                               "openai_compatible",
-                              "local"
+                              "local",
+                              "harness"
                             ]
                           },
                           "endpoint_id": {
@@ -90806,6 +90811,9 @@
                           "retention_days": {
                             "type": "integer",
                             "minimum": 0
+                          },
+                          "any_model": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -90983,7 +90991,8 @@
                               "openai",
                               "anthropic",
                               "openai_compatible",
-                              "local"
+                              "local",
+                              "harness"
                             ]
                           },
                           "endpoint_id": {
@@ -90991,8 +91000,7 @@
                             "minLength": 1
                           },
                           "base_url": {
-                            "type": "string",
-                            "minLength": 1
+                            "type": "string"
                           },
                           "account_id": {
                             "type": "string",
@@ -91002,7 +91010,8 @@
                             "type": "string",
                             "enum": [
                               "api_key",
-                              "local"
+                              "local",
+                              "sign_in"
                             ]
                           },
                           "enabled": {
@@ -91055,7 +91064,8 @@
                                 "type": "string",
                                 "enum": [
                                   "chat",
-                                  "bot_stage"
+                                  "bot_stage",
+                                  "automation"
                                 ]
                               }
                             },
@@ -91105,7 +91115,8 @@
                                     "type": "string",
                                     "enum": [
                                       "chat",
-                                      "bot_stage"
+                                      "bot_stage",
+                                      "automation"
                                     ]
                                   }
                                 },
@@ -91240,7 +91251,8 @@
                             "type": "string",
                             "enum": [
                               "chat",
-                              "bot_stage"
+                              "bot_stage",
+                              "automation"
                             ]
                           },
                           "provider": {
@@ -91249,7 +91261,8 @@
                               "openai",
                               "anthropic",
                               "openai_compatible",
-                              "local"
+                              "local",
+                              "harness"
                             ]
                           },
                           "endpoint_id": {
@@ -91304,6 +91317,9 @@
                           "retention_days": {
                             "type": "integer",
                             "minimum": 0
+                          },
+                          "any_model": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -91475,7 +91491,8 @@
                             "openai",
                             "anthropic",
                             "openai_compatible",
-                            "local"
+                            "local",
+                            "harness"
                           ]
                         },
                         "endpoint_id": {
@@ -91483,8 +91500,7 @@
                           "minLength": 1
                         },
                         "base_url": {
-                          "type": "string",
-                          "minLength": 1
+                          "type": "string"
                         },
                         "account_id": {
                           "type": "string",
@@ -91494,7 +91510,8 @@
                           "type": "string",
                           "enum": [
                             "api_key",
-                            "local"
+                            "local",
+                            "sign_in"
                           ]
                         },
                         "enabled": {
@@ -91547,7 +91564,8 @@
                               "type": "string",
                               "enum": [
                                 "chat",
-                                "bot_stage"
+                                "bot_stage",
+                                "automation"
                               ]
                             }
                           },
@@ -91597,7 +91615,8 @@
                                   "type": "string",
                                   "enum": [
                                     "chat",
-                                    "bot_stage"
+                                    "bot_stage",
+                                    "automation"
                                   ]
                                 }
                               },
@@ -91906,6 +91925,1949 @@
         }
       }
     },
+    "/api/v1/ai/setup": {
+      "get": {
+        "operationId": "getAiSetup",
+        "summary": "Get the AI connections and which model does which job",
+        "description": "Returns the providers that can be connected, the connections with their models, the jobs and the model chosen for each. Never returns a key or a sign-in.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "cards": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "about": {
+                            "type": "string"
+                          },
+                          "sign_in": {
+                            "type": "string",
+                            "description": "The service to start a sign-in with; empty when this provider has none."
+                          },
+                          "through": {
+                            "type": "string",
+                            "description": "The provider's own program that does the sign-in."
+                          },
+                          "key": {
+                            "type": "boolean"
+                          },
+                          "key_page": {
+                            "type": "string"
+                          },
+                          "address": {
+                            "type": "boolean"
+                          },
+                          "import": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "about",
+                          "sign_in",
+                          "through",
+                          "key",
+                          "key_page",
+                          "address",
+                          "import"
+                        ]
+                      }
+                    },
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "card": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "how": {
+                            "type": "string"
+                          },
+                          "signed_in": {
+                            "type": "boolean"
+                          },
+                          "client_files": {
+                            "type": "boolean",
+                            "description": "Whether this connection may read client files."
+                          },
+                          "problem": {
+                            "type": "string",
+                            "description": "What only an administrator can fix, such as a refused key; empty when there is nothing."
+                          },
+                          "models": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "name": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "efforts": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "efforts"
+                              ]
+                            }
+                          },
+                          "jobs": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "card",
+                          "how",
+                          "signed_in",
+                          "client_files",
+                          "problem",
+                          "models",
+                          "jobs"
+                        ]
+                      }
+                    },
+                    "jobs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "about": {
+                            "type": "string"
+                          },
+                          "follows": {
+                            "type": "string",
+                            "description": "The job whose model this one uses while it has none of its own."
+                          },
+                          "client_files": {
+                            "type": "boolean",
+                            "description": "This job reads client files."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "about",
+                          "follows",
+                          "client_files"
+                        ]
+                      }
+                    },
+                    "choices": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "connection_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "model": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "effort": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "connection_id",
+                          "model"
+                        ]
+                      }
+                    },
+                    "older": {
+                      "type": "string",
+                      "description": "The older settings that still choose models, until Everyday work has one here."
+                    }
+                  },
+                  "required": [
+                    "revision",
+                    "cards",
+                    "connections",
+                    "jobs",
+                    "choices",
+                    "older"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getAiSetup",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ai/setup/jobs": {
+      "put": {
+        "operationId": "chooseAiModels",
+        "summary": "Choose which model does a job",
+        "description": "Changes only the jobs in choices; null takes a job's own model away. A job that reads client files needs a connection that may read them: name it in allow_client_files to allow it now.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "connection_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "setting.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "chooseAiModels",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "choices": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "connection_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "model": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "effort": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "connection_id",
+                            "model"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "allow_client_files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "required": [
+                  "choices"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/setup/keys": {
+      "post": {
+        "operationId": "addAiKey",
+        "summary": "Connect a provider with an API key",
+        "description": "Asks the provider for its models with the key before anything is saved. card is a card ID from getAiSetup. Cards with address take the server's address. connection_id replaces the key of a connection that exists. The key is sealed and never returned.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "connection_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "setting.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "addAiKey",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "card": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "key": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "address": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "connection_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "card"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/setup/opencode": {
+      "post": {
+        "operationId": "importOpenCodeSettings",
+        "summary": "Bring in the model servers of an OpenCode settings file",
+        "description": "Reads the text of opencode.jsonc or opencode.json and connects each model server in it that answers. Any key in the text is sealed and never returned.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "connection_id": {
+                            "type": "string"
+                          },
+                          "models": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "note": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "connection_id",
+                          "models",
+                          "note"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "results"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "setting.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "importOpenCodeSettings",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "settings": {
+                    "type": "string",
+                    "minLength": 1,
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "settings"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/setup/sign-ins": {
+      "post": {
+        "operationId": "startAiSignIn",
+        "summary": "Start signing in to a provider",
+        "description": "Runs the provider's own sign-in program. A repeat starts afresh, whatever its Idempotency-Key. Read the sign-in until its phase is waiting, then open its url. The connection appears once the account has listed its models.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "service": {
+                      "type": "string",
+                      "enum": [
+                        "gemini",
+                        "claude",
+                        "chatgpt",
+                        "grok",
+                        "opencode",
+                        "copilot",
+                        "openrouter"
+                      ]
+                    },
+                    "phase": {
+                      "type": "string",
+                      "enum": [
+                        "starting",
+                        "waiting",
+                        "verifying",
+                        "succeeded",
+                        "failed",
+                        "expired",
+                        "cancelled"
+                      ]
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "The provider's sign-in page."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "What to type on that page, when it asks for a code."
+                    },
+                    "paste": {
+                      "type": "boolean",
+                      "description": "That page shows a code to send back here."
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "connection_id": {
+                      "type": "string",
+                      "description": "What the sign-in connected, once it has succeeded."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "service",
+                    "phase",
+                    "url",
+                    "code",
+                    "paste",
+                    "message",
+                    "expires_at",
+                    "connection_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "setting.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "startAiSignIn",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "service": {
+                    "type": "string",
+                    "enum": [
+                      "gemini",
+                      "claude",
+                      "chatgpt",
+                      "grok",
+                      "opencode",
+                      "copilot",
+                      "openrouter"
+                    ]
+                  }
+                },
+                "required": [
+                  "service"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/setup/sign-ins/{sign_in_id}": {
+      "get": {
+        "operationId": "getAiSignIn",
+        "summary": "Read a sign-in that is under way",
+        "description": "Only the administrator who started a sign-in can read it.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "name": "sign_in_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter sign_in_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "service": {
+                      "type": "string",
+                      "enum": [
+                        "gemini",
+                        "claude",
+                        "chatgpt",
+                        "grok",
+                        "opencode",
+                        "copilot",
+                        "openrouter"
+                      ]
+                    },
+                    "phase": {
+                      "type": "string",
+                      "enum": [
+                        "starting",
+                        "waiting",
+                        "verifying",
+                        "succeeded",
+                        "failed",
+                        "expired",
+                        "cancelled"
+                      ]
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "The provider's sign-in page."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "What to type on that page, when it asks for a code."
+                    },
+                    "paste": {
+                      "type": "boolean",
+                      "description": "That page shows a code to send back here."
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "connection_id": {
+                      "type": "string",
+                      "description": "What the sign-in connected, once it has succeeded."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "service",
+                    "phase",
+                    "url",
+                    "code",
+                    "paste",
+                    "message",
+                    "expires_at",
+                    "connection_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getAiSignIn",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "cancelAiSignIn",
+        "summary": "Stop a sign-in that is under way",
+        "description": "Leaves every connection as it is.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "name": "sign_in_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter sign_in_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "service": {
+                      "type": "string",
+                      "enum": [
+                        "gemini",
+                        "claude",
+                        "chatgpt",
+                        "grok",
+                        "opencode",
+                        "copilot",
+                        "openrouter"
+                      ]
+                    },
+                    "phase": {
+                      "type": "string",
+                      "enum": [
+                        "starting",
+                        "waiting",
+                        "verifying",
+                        "succeeded",
+                        "failed",
+                        "expired",
+                        "cancelled"
+                      ]
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "The provider's sign-in page."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "What to type on that page, when it asks for a code."
+                    },
+                    "paste": {
+                      "type": "boolean",
+                      "description": "That page shows a code to send back here."
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "connection_id": {
+                      "type": "string",
+                      "description": "What the sign-in connected, once it has succeeded."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "service",
+                    "phase",
+                    "url",
+                    "code",
+                    "paste",
+                    "message",
+                    "expires_at",
+                    "connection_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "stops a sign-in that is under way; nothing saved changes",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "cancelAiSignIn",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ai/setup/sign-ins/{sign_in_id}/code": {
+      "post": {
+        "operationId": "sendAiSignInCode",
+        "summary": "Send back the code that a sign-in page showed",
+        "description": "Only for a sign-in whose paste is true. The code is used once and not kept.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "name": "sign_in_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter sign_in_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "service": {
+                      "type": "string",
+                      "enum": [
+                        "gemini",
+                        "claude",
+                        "chatgpt",
+                        "grok",
+                        "opencode",
+                        "copilot",
+                        "openrouter"
+                      ]
+                    },
+                    "phase": {
+                      "type": "string",
+                      "enum": [
+                        "starting",
+                        "waiting",
+                        "verifying",
+                        "succeeded",
+                        "failed",
+                        "expired",
+                        "cancelled"
+                      ]
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "The provider's sign-in page."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "What to type on that page, when it asks for a code."
+                    },
+                    "paste": {
+                      "type": "boolean",
+                      "description": "That page shows a code to send back here."
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "connection_id": {
+                      "type": "string",
+                      "description": "What the sign-in connected, once it has succeeded."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "service",
+                    "phase",
+                    "url",
+                    "code",
+                    "paste",
+                    "message",
+                    "expires_at",
+                    "connection_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "hands a one-time code to a sign-in that is under way; the connection it leads to is its own event",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "sendAiSignInCode",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/setup/connections/{connection_id}": {
+      "patch": {
+        "operationId": "updateAiConnection",
+        "summary": "Rename a connection or decide whether it may read client files",
+        "description": "Changes only the fields sent. A connection that does a job with client files must be able to read them.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter connection_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "connection_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "setting.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "updateAiConnection",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "client_files": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectAi",
+        "summary": "Disconnect a provider",
+        "description": "Signs out of the account or deletes the saved key. Refused while the connection still does a job.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter connection_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "connection_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "setting.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "disconnectAi",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ai/setup/connections/{connection_id}/refresh": {
+      "post": {
+        "operationId": "refreshAiConnection",
+        "summary": "Ask a connection for its models again",
+        "description": "Sends no prompt. Changes no choice of model.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter connection_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "connection_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "setting.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "refreshAiConnection",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/pasu/chat/conversations": {
       "get": {
         "operationId": "listPasuChatConversations",
@@ -92040,6 +94002,12 @@
                               "effort": {
                                 "type": "string",
                                 "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
+                              },
+                              "connection_name": {
+                                "type": "string"
+                              },
+                              "model_name": {
+                                "type": "string"
                               },
                               "blocked": {
                                 "type": "boolean",
@@ -92463,6 +94431,12 @@
                           "type": "string",
                           "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                         },
+                        "connection_name": {
+                          "type": "string"
+                        },
+                        "model_name": {
+                          "type": "string"
+                        },
                         "blocked": {
                           "type": "boolean",
                           "description": "True when the saved selection no longer matches an approved catalog key at the exact connection, revision and model it was saved with, or the catalog could not be read. The draft is kept; send stays blocked until a current choice is made."
@@ -92884,6 +94858,12 @@
                           "type": "string",
                           "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                         },
+                        "connection_name": {
+                          "type": "string"
+                        },
+                        "model_name": {
+                          "type": "string"
+                        },
                         "blocked": {
                           "type": "boolean",
                           "description": "True when the saved selection no longer matches an approved catalog key at the exact connection, revision and model it was saved with, or the catalog could not be read. The draft is kept; send stays blocked until a current choice is made."
@@ -93268,6 +95248,12 @@
                         "effort": {
                           "type": "string",
                           "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
+                        },
+                        "connection_name": {
+                          "type": "string"
+                        },
+                        "model_name": {
+                          "type": "string"
                         },
                         "blocked": {
                           "type": "boolean",
@@ -94157,6 +96143,18 @@
                               "type": "string"
                             },
                             "description": "Named efforts the approved metadata advertises. An empty list means this model does not advertise an effort control."
+                          },
+                          "connection_name": {
+                            "type": "string",
+                            "description": "The connection's name, for people."
+                          },
+                          "model_name": {
+                            "type": "string",
+                            "description": "The model's name, for people."
+                          },
+                          "default": {
+                            "type": "boolean",
+                            "description": "The model that the administrator chose for this work."
                           }
                         },
                         "required": [
@@ -94165,7 +96163,10 @@
                           "model",
                           "connection_revision",
                           "availability",
-                          "efforts"
+                          "efforts",
+                          "connection_name",
+                          "model_name",
+                          "default"
                         ]
                       }
                     }
@@ -95986,6 +97987,12 @@
                                 "type": "string",
                                 "description": "Provider-advertised effort option, or empty to omit the effort override."
                               },
+                              "connection_name": {
+                                "type": "string"
+                              },
+                              "model_name": {
+                                "type": "string"
+                              },
                               "blocked": {
                                 "type": "boolean"
                               }
@@ -96269,6 +98276,12 @@
                             "effort": {
                               "type": "string",
                               "description": "Provider-advertised effort option, or empty to omit the effort override."
+                            },
+                            "connection_name": {
+                              "type": "string"
+                            },
+                            "model_name": {
+                              "type": "string"
                             },
                             "blocked": {
                               "type": "boolean"
@@ -96652,6 +98665,12 @@
                           "type": "string",
                           "description": "Provider-advertised effort option, or empty to omit the effort override."
                         },
+                        "connection_name": {
+                          "type": "string"
+                        },
+                        "model_name": {
+                          "type": "string"
+                        },
                         "blocked": {
                           "type": "boolean"
                         }
@@ -96932,6 +98951,12 @@
                         "effort": {
                           "type": "string",
                           "description": "Provider-advertised effort option, or empty to omit the effort override."
+                        },
+                        "connection_name": {
+                          "type": "string"
+                        },
+                        "model_name": {
+                          "type": "string"
                         },
                         "blocked": {
                           "type": "boolean"
@@ -97305,6 +99330,12 @@
                       "type": "string",
                       "description": "Provider-advertised effort option, or empty to omit the effort override."
                     },
+                    "connection_name": {
+                      "type": "string"
+                    },
+                    "model_name": {
+                      "type": "string"
+                    },
                     "blocked": {
                       "type": "boolean"
                     }
@@ -97522,6 +99553,18 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "connection_name": {
+                            "type": "string",
+                            "description": "The connection's name, for people."
+                          },
+                          "model_name": {
+                            "type": "string",
+                            "description": "The model's name, for people."
+                          },
+                          "default": {
+                            "type": "boolean",
+                            "description": "The model that the administrator chose for this work."
                           }
                         },
                         "required": [
@@ -97530,7 +99573,10 @@
                           "model",
                           "connection_revision",
                           "availability",
-                          "efforts"
+                          "efforts",
+                          "connection_name",
+                          "model_name",
+                          "default"
                         ]
                       }
                     },

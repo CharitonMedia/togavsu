@@ -1034,6 +1034,8 @@ def require_supported_qualifiers(spec: dict) -> None:
 
 # Byte transport only. The upload record is created by createFileUpload and staged by completeFileUpload.
 EVENT_EXEMPTIONS = {
+    "sendAiSignInCode": "hands a one-time code to a sign-in that is under way; the connection it leads to is its own event",
+    "cancelAiSignIn": "stops a sign-in that is under way; nothing saved changes",
 
     "cancelScheduledRestore": (
         "Writes an audit row only. The restore never started, so nothing changed in the firm's records; "

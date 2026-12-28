@@ -134,16 +134,24 @@ This tab also sets the firm's default channels for each kind of notification. Tr
 Pick a preset (Navy and gold, Charcoal and copper, Forest and cream, or Maximum contrast) or set your own staff portal colors for the sidebar, header, page, and accents. This tab also sets the fonts, the text size, the client portal header color, and the labels for both portals. The staff portal label sits under the firm's short name and reads Staff portal by default. The firm's default mode follows each user's device unless you pick light or dark. Click **Save appearance**. Changes show on the next page load.
 
 ## AI and inference {#admin-ai}
-<!-- tab: ai | template: admin/pasu_inference.html | path: /admin?tab=ai | where: Administrative > AI and inference | keywords: api keys, provider, model, fallback, timeout -->
-Every AI call in Togavsu gets its model and key from this tab.
-- Keys for OpenAI, Anthropic, an OpenAI-compatible endpoint, and a local model, plus the web addresses for the last two. Keys are stored encrypted and left out of the audit log. Modules never see them.
-- A primary and a secondary provider, each with a fast model and a strong model. If a model hasn't answered in 30 seconds (the default), the call falls back.
-- Per-task overrides and Doc Tender's models.
-- Model prices, in cents per million tokens, for the AI call log. A model with no price is unpriced. A listed price of zero is free. Unpriced work is not shown as zero spend.
+<!-- tab: ai | template: admin/ai_setup.html | path: /admin?tab=ai | where: Administrative > AI and inference | keywords: api keys, provider, model, sign in, gemini, claude, chatgpt, grok, opencode, openrouter, nvidia, local model, fallback, timeout -->
+Connect a provider once. Then choose which of its models does each job.
 
-By default, Doc Tender's labeling and categorizing use gpt-6.1-sol once an OpenAI key is set, and the primary strong model otherwise. Either can run on a local model instead. The tab lists the effective model for each Doc Tender stage before processing, and marks inherited choices separately from explicit overrides. Changing fast or strong updates inherited stages only. The **AI call log** at the bottom filters by task and provider.
+**Connect.** Under **Add a connection**, pick a provider and use one of these:
+- **Sign in** opens the provider's own sign-in page: Gemini, Claude, ChatGPT, Grok, OpenCode, OpenRouter, and GitHub Copilot. The first sign-in downloads the provider's own program, which can take a minute or two.
+- **Use a key** takes an API key from Gemini, Claude, OpenAI, Grok, OpenCode, OpenRouter, NVIDIA, or any OpenAI-compatible service. Togavsu tests the key before it saves it.
+- **Bring in my setup** reads your OpenCode settings file and connects every model server in it, local ones too.
+- **Your own server** takes the address of a model server on your network.
 
-To set up Pasu models, open **Named inference connections** on a desktop. Check discovers model names without sending a prompt. Use **Approve a route** to choose which model Pasu can use and what data it may receive. On a phone, you can review connection status and approvals but cannot change them.
+Keys and sign-ins are stored encrypted or in Togavsu's private storage, and never shown. Modules never see them. After a restore onto a new computer, sign in to Gemini and Claude again.
+
+**Client files.** Each connection has one checkbox that decides whether it may read client files. Your own servers may from the start. A job that reads client files asks you first when its connection may not.
+
+**Which model does what.** Pick a model for **Everyday work**, and it does every job that has no model of its own. A second opinion checks its reading, and a backup takes over when it doesn't answer. AI Chat, assistants, and recordings have their own choice. Any connection can do any job, except that recordings need a speech model from a key or your own server.
+
+**Manage** on a connection refreshes its models, renames it, replaces its key or sign-in, or disconnects it. A connection that stops working says what it needs.
+
+**Other AI settings** holds the older provider settings. They choose models only until Everyday work has one. The wait before the backup takes over (30 seconds by default) and the model prices always apply. A model with no price is unpriced. A listed price of zero is free. Unpriced work is not shown as zero spend. The **AI call log** at the bottom filters by task and provider.
 
 ## Help {#admin-help}
 <!-- tab: help | path: /admin?tab=help | where: Administrative > Help | keywords: help sections, help items, video, image -->

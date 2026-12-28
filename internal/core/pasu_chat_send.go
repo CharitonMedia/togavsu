@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -64,6 +65,11 @@ type pasuChatModelOption struct {
 	ConnectionRevision int64    `json:"connection_revision"`
 	Availability       string   `json:"availability"`
 	Efforts            []string `json:"efforts"`
+	// ConnectionName and ModelName are what a person reads.
+	ConnectionName string `json:"connection_name"`
+	ModelName      string `json:"model_name"`
+	// Default marks the model that the administrator chose for this work.
+	Default bool `json:"default"`
 }
 
 // pasuChatModels is the picker projection: the current approved catalog for
@@ -182,6 +188,9 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 			ConnectionRevision: int64(m.ConnectionRevision),
 			Availability:       string(m.Availability),
 			Efforts:            efforts,
+			ConnectionName:     registry.Name(m.ConnectionID),
+			ModelName:          cmp.Or(m.Name, m.Model),
+			Default:            registry.Jobs[aiJobChat].ConnectionID == m.ConnectionID && registry.Jobs[aiJobChat].Model == m.Model,
 		})
 	}
 	cursorFor := func(m pasuChatModelOption) string {
@@ -583,9 +592,13 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Conflict("only a failed or cancelled reply can be retried"))
 		return
 	}
-	// A retry re-runs the recorded selection exactly. A stale revision is a
-	// conflict, never a silent re-route.
+	// A retry re-runs the recorded selection exactly: the same model on the same
+	// connection. Only a new key for that connection moves its revision on. Anything
+	// else that changed is a conflict, never a silent re-route.
 	in := pasuChatSendInput{ConnectionID: msg.ConnectionID, ConnectionRevision: msg.ConnectionRevision, Model: msg.Model, Effort: msg.Effort}
+	if in.ConnectionID != "" {
+		in.ConnectionRevision = a.aiSelection(r.Context(), aiJobChat, pasuBotPickerSelection{ConnectionID: in.ConnectionID, ConnectionRevision: in.ConnectionRevision, Model: in.Model}).ConnectionRevision
+	}
 	if in.ConnectionID == "" || in.Model == "" || in.ConnectionRevision <= int64(none) {
 		writeErr(w, domain.Conflict("the recorded reply has no usable route; send a new message"))
 		return

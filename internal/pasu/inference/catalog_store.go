@@ -17,6 +17,7 @@ const catalogPrefix = "pasu.private.inference.catalog."
 // effort options for one exact approved (connection, revision, model) key.
 type CatalogModelMeta struct {
 	Availability ModelAvailability
+	Name         string
 	Efforts      []string
 }
 
@@ -82,6 +83,7 @@ type savedCatalog struct {
 	Revision uint64
 	Models   map[string]bool
 	Efforts  map[string][]string `json:"Efforts,omitempty"`
+	Names    map[string]string   `json:"Names,omitempty"`
 	Complete bool
 }
 
@@ -100,12 +102,12 @@ func readCatalog(ctx context.Context, rows settings.Store, id string) (savedCata
 // RememberCatalog records successful metadata independently of route approvals.
 // The caller is responsible for live authorization in the existing transaction.
 func (s *Store) RememberCatalog(ctx context.Context, actor domain.Principal, c Connection, ids []string, complete bool) (bool, error) {
-	return s.RememberCatalogMetadata(ctx, actor, c, ids, nil, complete)
+	return s.RememberCatalogMetadata(ctx, actor, c, ids, nil, nil, complete)
 }
 
 // RememberCatalogMetadata records successful model IDs and provider-advertised
 // effort options for c's exact revision independently of route approvals.
-func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Principal, c Connection, ids []string, efforts map[string][]string, complete bool) (bool, error) {
+func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Principal, c Connection, ids []string, efforts map[string][]string, names map[string]string, complete bool) (bool, error) {
 	if len(ids) > domain.PasuInferenceCatalogMaxModels {
 		return false, ErrProvider
 	}
@@ -121,6 +123,7 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 		} else {
 			past.Models = maps.Clone(past.Models)
 			past.Efforts = cloneEfforts(past.Efforts)
+			past.Names = maps.Clone(past.Names)
 		}
 		if past.Models == nil {
 			past.Models = make(map[string]bool, len(ids))
@@ -130,6 +133,12 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 				return ErrProvider
 			}
 			past.Models[model] = true
+			if name := names[model]; name != model && ValidName(name) {
+				if past.Names == nil {
+					past.Names = make(map[string]string)
+				}
+				past.Names[model] = name
+			}
 			if rawEfforts, has := efforts[model]; has {
 				cleaned, ok := cleanEfforts(rawEfforts)
 				if !ok {
@@ -149,7 +158,7 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 			return ErrProvider
 		}
 		if original.Revision == past.Revision && original.Complete == past.Complete &&
-			maps.Equal(original.Models, past.Models) && equalEfforts(original.Efforts, past.Efforts) {
+			maps.Equal(original.Models, past.Models) && equalEfforts(original.Efforts, past.Efforts) && maps.Equal(original.Names, past.Names) {
 			return nil
 		}
 		raw, err := json.Marshal(past)
@@ -228,17 +237,36 @@ func (s *Store) CatalogMetadata(ctx context.Context, keys []Key) (map[Key]Catalo
 			}
 			status := ModelUnknown
 			var efforts []string
+			name := ""
 			if c.Revision == key.ConnectionRevision {
 				if c.Models[key.Model] {
 					status = ModelAvailable
-					efforts = slices.Clone(c.Efforts[key.Model])
+					efforts, name = slices.Clone(c.Efforts[key.Model]), c.Names[key.Model]
 				} else if c.Complete {
 					status = ModelUnavailable
 				}
 			}
-			out[key] = CatalogModelMeta{Availability: status, Efforts: efforts}
+			out[key] = CatalogModelMeta{Availability: status, Name: name, Efforts: efforts}
 		}
 		return nil
 	})
 	return out, err
+}
+
+// Catalog lists the models last reported for a connection's current revision, by ID.
+func (s *Store) Catalog(ctx context.Context, c Connection) (map[string]CatalogModelMeta, error) {
+	var saved savedCatalog
+	err := s.rows.Transact(ctx, func(rows settings.Store) error {
+		var err error
+		saved, err = readCatalog(ctx, rows, c.ID)
+		return err
+	})
+	if err != nil || saved.Revision != c.Revision {
+		return nil, err
+	}
+	out := make(map[string]CatalogModelMeta, len(saved.Models))
+	for id := range saved.Models {
+		out[id] = CatalogModelMeta{Availability: ModelAvailable, Name: saved.Names[id], Efforts: saved.Efforts[id]}
+	}
+	return out, nil
 }

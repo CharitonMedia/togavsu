@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -24,6 +25,9 @@ const (
 	Anthropic  Provider = "anthropic"
 	Compatible Provider = "openai_compatible"
 	Local      Provider = "local"
+	// Harness is an account signed in on the provider's website through one of the
+	// programs in internal/harness. EndpointID names the program and the account's provider.
+	Harness Provider = "harness"
 )
 
 type Operation string
@@ -31,7 +35,14 @@ type Operation string
 const (
 	Chat     Operation = "chat"
 	BotStage Operation = "bot_stage"
+	// Automation is work that no person is waiting on in a chat: Doc Tender, court
+	// notices, speech and modules.
+	Automation Operation = "automation"
 )
+
+// AnyModel in an approval covers every model of the connection. The administrator gives it
+// with one choice on the connection. It is never a model that a request can name.
+const AnyModel = "*"
 
 const (
 	noRevision        = uint64(0)
@@ -79,7 +90,7 @@ type Connection struct {
 	AllowPrivateHTTP bool `json:",omitempty"`
 	AccountID        string
 	CredentialRef    string
-	Mode             string // "api_key" or "local"; native-login entitlement is not inferred.
+	Mode             string // "api_key", "local" or "sign_in".
 	Enabled          bool
 }
 
@@ -200,6 +211,18 @@ type Registry struct {
 	Revision    uint64
 	Connections []Connection
 	Approvals   []Approval
+	// Names are the connections' names on screen. A new name changes no route.
+	Names map[string]string `json:",omitempty"`
+	// Jobs says which connection and model does which job.
+	Jobs map[string]Job `json:",omitempty"`
+}
+
+// Job is the administrator's choice for one job. It names no revision: a new key or a new
+// sign-in on the same connection keeps its jobs.
+type Job struct {
+	ConnectionID string `json:"connection_id"`
+	Model        string `json:"model"`
+	Effort       string `json:"effort"`
 }
 
 // Receipt contains only server-defined routing metadata, never the URL,
@@ -221,6 +244,8 @@ type Receipt struct {
 	EvidenceCheckedAt  time.Time `json:"evidence_checked_at,omitzero"`
 	EvidenceExpiresAt  time.Time `json:"evidence_expires_at,omitzero"`
 	RetentionDays      uint      `json:"retention_days,omitzero"`
+	// AnyModel marks a route that the administrator opened for the whole connection.
+	AnyModel bool `json:"any_model,omitzero"`
 }
 
 func opaque(s string) bool {
@@ -242,7 +267,7 @@ func ValidModelID(s string) bool {
 }
 
 func knownOperation(op Operation) bool {
-	return op == Chat || op == BotStage
+	return op == Chat || op == BotStage || op == Automation
 }
 
 var privateTailnet = netip.MustParsePrefix("100.64.0.0/10")
@@ -286,9 +311,18 @@ func (c Connection) AllowsLocalHTTP(u *url.URL) bool {
 	return ip.Zone() == "" && LocalIP(ip) && (ip.Unmap().IsLoopback() || c.AllowPrivateHTTP)
 }
 
+// LocalAddress reports whether BaseURL is a server on the firm's own network.
+func (c Connection) LocalAddress() bool {
+	c.ID, c.AccountID, c.EndpointID, c.Revision, c.CredentialRef = "new", "new", "new", initialRevision, ""
+	return c.Provider == Local && c.valid()
+}
+
 func (c Connection) valid() bool {
 	if !opaque(c.ID) || len(c.ID) > domain.PasuConnectionNameMaxBytes || !validRevision(c.Revision) || !opaque(c.EndpointID) || !opaque(c.AccountID) {
 		return false
+	}
+	if c.Provider == Harness {
+		return c.Mode == "sign_in" && c.BaseURL == "" && c.CredentialRef == "" && !c.AllowPrivateHTTP
 	}
 	u, err := url.Parse(c.BaseURL)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
@@ -346,7 +380,38 @@ func (r Registry) Validate() error {
 		}
 		routes[k] = struct{}{}
 	}
+	for id, name := range r.Names {
+		if connections[id].ID == "" || !ValidName(name) {
+			return ErrConfig
+		}
+	}
+	for job, v := range r.Jobs {
+		if !opaque(job) || connections[v.ConnectionID].ID == "" || !ValidModelID(v.Model) || v.Model == AnyModel || v.Effort != "" && !ValidEffort(v.Effort) {
+			return ErrConfig
+		}
+	}
 	return nil
+}
+
+// ValidName checks a connection's name on screen.
+func ValidName(s string) bool {
+	return s != "" && s == strings.TrimSpace(s) && len(s) <= domain.PasuConnectionNameMaxBytes && strings.IndexFunc(s, unicode.IsControl) == -1
+}
+
+// Name is what a person sees for a connection.
+func (r Registry) Name(id string) string {
+	if name := r.Names[id]; name != "" {
+		return name
+	}
+	return id
+}
+
+// ClientFiles reports whether anything on a connection may read client files: the whole
+// connection, or a single model that was approved for it before.
+func (r Registry) ClientFiles(c Connection) bool {
+	return slices.ContainsFunc(r.Approvals, func(a Approval) bool {
+		return a.Route.ConnectionID == c.ID && a.Route.ConnectionRevision == c.Revision && a.Approved && a.AllowProtected
+	})
 }
 
 func (e *Evidence) marker(now time.Time, k Key, c Connection) Marker {
@@ -392,26 +457,34 @@ func (e *Evidence) marker(now time.Time, k Key, c Connection) Marker {
 // approval; protected traffic also requires current private or verified ZDR
 // processing. Role and scope access are checked by the caller's current grant.
 func (r Registry) Evaluate(k Key, class DataClass, now time.Time) (Connection, Receipt, error) {
-	if (class != General && class != Protected) || r.Validate() != nil {
+	if (class != General && class != Protected) || k.Model == AnyModel || r.Validate() != nil {
 		return Connection{}, Receipt{}, ErrDenied
 	}
+	whole := k
+	whole.Model = AnyModel
 	for _, c := range r.Connections {
 		if c.ID != k.ConnectionID || c.Revision != k.ConnectionRevision || !c.Enabled {
 			continue
 		}
 		for _, a := range r.Approvals {
-			if a.Route != k || !a.Approved || class == General && !a.AllowGeneral ||
+			if a.Route != k && a.Route != whole || !a.Approved || class == General && !a.AllowGeneral ||
 				class == Protected && !a.AllowProtected {
 				continue
 			}
-			m := a.Evidence.marker(now, k, c)
-			if class == Protected && m != Private && m != ZDR {
-				return Connection{}, Receipt{}, ErrDenied
+			m := a.Evidence.marker(now, a.Route, c)
+			if a.Route == whole {
+				// One choice covers the connection: the administrator decides whether it may
+				// read client files. A server on the firm's own network is marked private.
+				if c.Provider == Local {
+					m = Private
+				}
+			} else if class == Protected && m != Private && m != ZDR {
+				continue // the terms no longer hold; the whole connection may still be open
 			}
 			rec := Receipt{ConnectionID: c.ID, EndpointID: c.EndpointID, AccountID: c.AccountID,
 				Model: k.Model, Operation: k.Operation, Provider: c.Provider, PolicyRevision: r.Revision,
-				ConnectionRevision: c.Revision, ApprovalRevision: a.Revision, Marker: m}
-			if m != Unknown {
+				ConnectionRevision: c.Revision, ApprovalRevision: a.Revision, Marker: m, AnyModel: a.Route == whole}
+			if m != Unknown && a.Evidence != nil {
 				e := a.Evidence
 				rec.EvidenceRevision, rec.EvidenceRef = e.Revision, e.ReferenceID
 				rec.EvidenceSource, rec.EvidenceCheckedAt, rec.EvidenceExpiresAt = e.Source, e.CheckedAt.UTC(), e.ExpiresAt.UTC()
