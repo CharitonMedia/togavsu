@@ -483,6 +483,7 @@ const (
 	HarnessDownload       = 15 * time.Minute
 	HarnessMinCall        = 3 * time.Minute
 	HarnessListTries      = 10
+	HarnessBeginTries     = 3
 	HarnessListPause      = time.Second
 	HarnessLocalIdleConns = 8
 	// HarnessCatalogAge is how long a signed-in account's model list is used before opening a
