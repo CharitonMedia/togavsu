@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -43,16 +44,34 @@ if (setupAddress.searchParams.has('code')) {
 </script>
 <p>Name the firm and create the first administrator. {{if .MFARequired}}Two-factor is required for administrators; you will set it up next.{{else}}Two-factor is optional; you can skip it after this step.{{end}}</p>
 <p>Use a password and backup passphrase of at least 12 characters. Avoid a repeated character, a common guess, or your email.</p>
-<form class="card" method="post" action="/setup">
-<p><label>Setup code<br><input name="setup_code" value="{{.Form.setup_code}}" required autocomplete="one-time-code" aria-describedby="setup-code-help"></label></p>
+{{if and .Error .Form.setup_code}}<p role="status">Your setup code is still valid. Correct the error and re-enter your password and backup passphrase to continue.</p>{{end}}
+<style>
+.setup-form input { max-width: 100%; }
+.setup-form button[hidden] { display: none; }
+.setup-form button[data-secret-toggle] { margin: 4px 0; }
+.setup-form #setup-code-help { overflow-wrap: anywhere; }
+</style>
+<form class="card setup-form" method="post" action="/setup">
+<p><label>Setup code<br><input name="setup_code" value="{{.Form.setup_code}}" required autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-describedby="setup-code-help"></label></p>
 <p id="setup-code-help">Open the setup link printed by the installer, or run <code>docker compose exec core /usr/local/bin/core setup-link</code> on the install computer to get it again.</p>
 <p><label>Firm name<br><input name="firm_name" required value="{{.Form.firm_name}}"></label></p>
 <p><label>Time zone<br><input name="time_zone" required value="{{or .Form.time_zone "America/Chicago"}}"></label></p>
 <p><label>Your name<br><input name="admin_name" required value="{{.Form.admin_name}}"></label></p>
 <p><label>Email<br><input name="admin_email" type="email" required value="{{.Form.admin_email}}"></label></p>
-<p><label>Password<br><input name="password" type="password" required autocomplete="new-password" minlength="12"></label></p>
-<p><label>Backup passphrase<br><input name="backup_passphrase" type="password" required autocomplete="new-password" minlength="12"></label></p>
+<p><label>Password<br><input id="setup-password" name="password" type="password" required autocomplete="new-password" minlength="12"></label> <button type="button" hidden data-secret-toggle="setup-password" data-secret-name="password" aria-controls="setup-password">Show password</button></p>
+<p><label>Backup passphrase<br><input id="setup-backup-passphrase" name="backup_passphrase" type="password" required autocomplete="new-password" minlength="12"></label> <button type="button" hidden data-secret-toggle="setup-backup-passphrase" data-secret-name="backup passphrase" aria-controls="setup-backup-passphrase">Show backup passphrase</button></p>
 <p><button type="submit">Continue</button></p></form>
+<script>
+for (const toggle of document.querySelectorAll('[data-secret-toggle]')) {
+  const field = document.getElementById(toggle.dataset.secretToggle);
+  toggle.hidden = false;
+  toggle.addEventListener('click', () => {
+    const show = field.type === 'password';
+    field.type = show ? 'text' : 'password';
+    toggle.textContent = (show ? 'Hide ' : 'Show ') + toggle.dataset.secretName;
+  });
+}
+</script>
 {{template "bottom" .}}{{end}}
 
 {{define "enroll"}}{{template "top" .}}
@@ -259,15 +278,19 @@ func (a *App) setupView(r *http.Request, errText string, form map[string]string)
 }
 
 func (a *App) setupPost(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	in := setupBody{SetupCode: r.PostFormValue("setup_code"), FirmName: r.FormValue("firm_name"), TimeZone: r.FormValue("time_zone"), AdminName: r.FormValue("admin_name"),
 		AdminEmail: r.FormValue("admin_email"), Password: r.FormValue("password"), BackupPassphrase: r.FormValue("backup_passphrase")}
 	e, err := a.setupWithCode(r, in)
 	if err != nil {
 		form := map[string]string{"firm_name": in.FirmName, "time_zone": in.TimeZone, "admin_name": in.AdminName, "admin_email": in.AdminEmail}
-		if api, ok := err.(*domain.APIError); ok && api.Code == domain.CodeValidation {
+		errText := message(err)
+		var api *domain.APIError
+		if errors.As(err, &api) && api.Code == domain.CodeValidation {
 			form["setup_code"] = in.SetupCode
+			errText = api.Message
 		}
-		render(w, status(err), "setup", a.setupView(r, message(err), form))
+		render(w, status(err), "setup", a.setupView(r, errText, form))
 		return
 	}
 	render(w, http.StatusOK, "enroll", view{Title: "Turn on two-factor sign-in", Enroll: e})
