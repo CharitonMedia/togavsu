@@ -96,6 +96,23 @@
             </form>
           </details>
           {{if $v.Admin}}
+          <details data-skills>
+            <summary>Firm skills library</summary>
+            <p>Import SKILL.md or write Markdown here. Only assigned bots with firm read access use it. Keep client information out of shared skills.</p>
+            <button type="button" data-skills-refresh>Refresh library</button>
+            <form class="pasu-bots-form" data-skill-form>
+              <label>Skill <select name="library"><option value="">New skill</option></select></label>
+              <label>Folder name <input name="slug" maxlength="160" pattern="[a-z0-9][a-z0-9_-]*" placeholder="discovery-review" required></label>
+              <label>Import SKILL.md <input type="file" name="upload" accept=".md,text/markdown"></label>
+              <label>Instructions <textarea name="markdown" rows="9" required maxlength="32000"></textarea></label>
+              <fieldset><legend>Authorized bots</legend><div data-skill-bots></div>
+                <label>Additional bot IDs, one per line (including private bots shared by ID)<textarea name="extra" rows="2"></textarea></label>
+              </fieldset>
+              <p>Clear all assignments and save to disable a skill. Changes take effect on subsequent model calls.</p>
+              <button type="submit">Save skill and assignments</button>
+              <output aria-live="polite"></output>
+            </form>
+          </details>
           <details class="pasu-bots-policy">
             <summary>Runtime budgets and grants</summary>
             <form class="pasu-bots-form" data-bots-policy-form>
@@ -146,6 +163,11 @@
                 </select>
               </label>
               <label>Target path <input data-bot-run-action-path maxlength="180" placeholder="outputs/summary.md"></label>
+            </details>
+            <details><summary>Draft a skill with this bot</summary>
+              <p>Describe the procedure above. Approved drafts go to personal ICM or, for firm-only workers, administrator-managed firm drafts. Only administrators can publish them.</p>
+              <label>Skill name <input data-skill-slug maxlength="160" placeholder="discovery-review"></label>
+              <button type="button" data-skill-draft>Prepare skill draft</button>
             </details>
             <button type="submit" data-bot-run-submit>Run turn</button>
           </form>

@@ -292,14 +292,15 @@ type pasuICMVersionRef struct {
 }
 
 type pasuICMDocRecord struct {
-	Path      string              `json:"path"`
-	Version   int64               `json:"version"`
-	SHA256    string              `json:"sha256"`
-	Content   string              `json:"content"`
-	DataClass string              `json:"data_class,omitempty"`
-	UpdatedBy domain.ID           `json:"updated_by"`
-	UpdatedAt int64               `json:"updated_at"`
-	History   []pasuICMVersionRef `json:"history,omitempty"`
+	SkillBotIDs []domain.ID         `json:"skill_bot_ids,omitempty"`
+	Path        string              `json:"path"`
+	Version     int64               `json:"version"`
+	SHA256      string              `json:"sha256"`
+	Content     string              `json:"content"`
+	DataClass   string              `json:"data_class,omitempty"`
+	UpdatedBy   domain.ID           `json:"updated_by"`
+	UpdatedAt   int64               `json:"updated_at"`
+	History     []pasuICMVersionRef `json:"history,omitempty"`
 }
 
 type pasuICMNamespaceRecord struct {
@@ -891,7 +892,7 @@ func (s *pasuBotStore) getICMNamespace(ctx context.Context, scopeKey string) (pa
 	return ns, nil
 }
 
-func pasuBotPutICMDocTx(ctx context.Context, tx settings.Store, s *pasuBotStore, actor domain.ID, scopeKey, docPath, content, dataClass string, expectedVersion int64) (pasuICMDocRecord, error) {
+func pasuBotPutICMDocTx(ctx context.Context, tx settings.Store, s *pasuBotStore, actor domain.ID, scopeKey, docPath, content, dataClass string, expectedVersion int64, skillBots []domain.ID) (pasuICMDocRecord, error) {
 	ns := pasuICMNamespaceRecord{Docs: map[string]pasuICMDocRecord{}}
 	raw, found, err := tx.Get(ctx, pasuBotICMKey(scopeKey))
 	if err != nil {
@@ -906,6 +907,9 @@ func pasuBotPutICMDocTx(ctx context.Context, tx settings.Store, s *pasuBotStore,
 		}
 	}
 	cur, exists := ns.Docs[docPath]
+	if scopeKey == "firm" && pasuSkillPath.MatchString(docPath) && exists && expectedVersion != cur.Version {
+		return pasuICMDocRecord{}, domain.Conflict("skill changed; reload and review the current version")
+	}
 	if expectedVersion > int64(none) {
 		if !exists || cur.Version != expectedVersion {
 			return pasuICMDocRecord{}, domain.Conflict("ICM document version mismatch; reload and retry")
@@ -928,10 +932,15 @@ func pasuBotPutICMDocTx(ctx context.Context, tx settings.Store, s *pasuBotStore,
 		dataClass = string(inference.Protected)
 	}
 	saved := pasuICMDocRecord{
-		Path: docPath, Version: nextVersion, SHA256: sum, Content: content, DataClass: dataClass,
+		SkillBotIDs: skillBots, Path: docPath, Version: nextVersion, SHA256: sum, Content: content, DataClass: dataClass,
 		UpdatedBy: actor, UpdatedAt: at, History: history,
 	}
 	ns.Docs[docPath] = saved
+	for _, id := range skillBots {
+		if _, err := pasuSkillContext(ns, id); err != nil {
+			return pasuICMDocRecord{}, err
+		}
+	}
 	doc, err := json.Marshal(&ns)
 	if err != nil {
 		return pasuICMDocRecord{}, err
@@ -942,11 +951,11 @@ func pasuBotPutICMDocTx(ctx context.Context, tx settings.Store, s *pasuBotStore,
 	return saved, nil
 }
 
-func (s *pasuBotStore) putICMDoc(ctx context.Context, actor domain.ID, scopeKey, docPath, content, dataClass string, expectedVersion int64) (pasuICMDocRecord, error) {
+func (s *pasuBotStore) putICMDoc(ctx context.Context, actor domain.ID, scopeKey, docPath, content, dataClass string, expectedVersion int64, skillBots []domain.ID) (pasuICMDocRecord, error) {
 	var saved pasuICMDocRecord
 	err := s.rows.Transact(ctx, func(tx settings.Store) error {
 		var err error
-		saved, err = pasuBotPutICMDocTx(ctx, tx, s, actor, scopeKey, docPath, content, dataClass, expectedVersion)
+		saved, err = pasuBotPutICMDocTx(ctx, tx, s, actor, scopeKey, docPath, content, dataClass, expectedVersion, skillBots)
 		return err
 	})
 	return saved, err
@@ -1028,7 +1037,13 @@ func (s *pasuBotStore) approveRunAndApplyICM(
 			if cur.MatterID != "" || docClass == string(inference.Protected) || ap.TargetNamespace == "matter" {
 				docClass = string(inference.Protected)
 			}
-			if _, err := pasuBotPutICMDocTx(ctx, tx, s, approver, scopeKey, cleanPath, ap.Payload, docClass, int64(none)); err != nil {
+			if scopeKey == "firm" && strings.HasPrefix(cleanPath, "skill-drafts/") && docClass == string(inference.Protected) {
+				return domain.Forbidden("do not use protected inputs in shared skill drafts")
+			}
+			if scopeKey == "firm" && strings.HasPrefix(cleanPath, "skills/") {
+				return domain.Forbidden("bots can only write skill drafts")
+			}
+			if _, err := pasuBotPutICMDocTx(ctx, tx, s, approver, scopeKey, cleanPath, ap.Payload, docClass, int64(none), nil); err != nil {
 				return err
 			}
 		}
