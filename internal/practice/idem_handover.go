@@ -93,6 +93,7 @@ func (s *Service) CreateNoteOnce(ctx context.Context, p domain.Principal, key st
 
 // CreateConflictOnce is CreateConflict for a request with an Idempotency-Key.
 func (s *Service) CreateConflictOnce(ctx context.Context, p domain.Principal, key string, in ConflictInput) (domain.ConflictRecord, error) {
+	in.Relationship = canonicalRelationship(in.Relationship)
 	return once(ctx, s, p, key, opCreateConflict, in, func(ctx context.Context) (domain.ConflictRecord, error) {
 		return s.CreateConflict(ctx, p, in)
 	})

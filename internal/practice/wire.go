@@ -543,7 +543,7 @@ func conflictDoc(row domain.ConflictRecord) map[string]any {
 	return map[string]any{
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
 		"name": row.Name, "aliases": splitAKA(row.Aliases), "date_of_birth": row.DateOfBirth,
-		"relationship": row.Relationship, "scope": row.Scope, "reason": reason,
+		"relationship": canonicalRelationship(row.Relationship), "scope": row.Scope, "reason": reason,
 		"matter_id": idOrNil(row.MatterID), "from_date": row.StartsOn, "to_date": row.EndsOn, "source": row.Source,
 	}
 }
@@ -695,5 +695,28 @@ func referralDoc(row domain.ReferralSource) map[string]any {
 	return map[string]any{
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
 		"name": row.Name, "kind": row.Kind, "contact_id": idOrNil(row.ContactID), "active": row.Active,
+	}
+}
+
+type conflictPatch struct {
+	Name         *string             `json:"name"`
+	Aliases      []string            `json:"aliases"`
+	DateOfBirth  nullable[string]    `json:"date_of_birth"`
+	Relationship *string             `json:"relationship"`
+	Scope        *string             `json:"scope"`
+	Reason       *string             `json:"reason"`
+	MatterID     nullable[domain.ID] `json:"matter_id"`
+	FromDate     nullable[string]    `json:"from_date"`
+	ToDate       nullable[string]    `json:"to_date"`
+	Source       *string             `json:"source"`
+}
+
+func applyConflictField[T any](dst *T, field nullable[T]) {
+	if field.present {
+		var zero T
+		*dst = zero
+		if field.value != nil {
+			*dst = *field.value
+		}
 	}
 }
