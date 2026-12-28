@@ -423,7 +423,7 @@ const (
 	PasuInferenceReferenceMaxBytes         = 128
 	PasuInferenceModelMaxBytes             = 256
 	PasuInferenceCredentialMaxBytes        = 8192
-	PasuInferenceReplyMaxBytes             = 1 << 20
+	PasuInferenceReplyMaxBytes             = 8 << 20
 	PasuInferenceCatalogMaxModels          = 4096
 	PasuInferenceCatalogMaxPages           = 8
 	PasuInferenceMaxEfforts                = 16
@@ -467,4 +467,25 @@ const (
 	PasuReviewTokens      = 800
 	PasuComplexWords      = 400
 	PasuLearningSlotRetry = 250 * time.Millisecond
+)
+
+// The providers' own sign-in programs: how long a sign-in stays open, how long its result
+// is kept for the page that asked, and how long a program may take to start, download or stop.
+const (
+	HarnessSignInLife     = 15 * time.Minute
+	HarnessSignInKept     = 10 * time.Minute
+	HarnessCodeWait       = 90 * time.Second
+	HarnessPoll           = 2 * time.Second
+	HarnessKeyWait        = 30 * time.Second
+	HarnessIdle           = 10 * time.Minute
+	HarnessStart          = 45 * time.Second
+	HarnessStop           = 3 * time.Second
+	HarnessDownload       = 15 * time.Minute
+	HarnessMinCall        = 3 * time.Minute
+	HarnessListTries      = 10
+	HarnessListPause      = time.Second
+	HarnessLocalIdleConns = 8
+	// HarnessCatalogAge is how long a signed-in account's model list is used before opening a
+	// picker asks for it again. Asking starts the account's own program.
+	HarnessCatalogAge = time.Hour
 )

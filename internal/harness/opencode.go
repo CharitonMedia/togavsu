@@ -1,0 +1,613 @@
+package harness
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// OpenCode runs as one small server on this machine's loopback address, behind a random
+// password. It keeps everything in memory: the sign-ins are sealed in Togavsu's settings,
+// and questions and answers are never written to disk.
+
+const (
+	openCodeIdle  = domain.HarnessIdle
+	openCodeStart = domain.HarnessStart
+	openCodeAgent = "togavsu"
+	// openCodeSettings leaves the model no tools at all.
+	openCodeSettings = `{
+  "autoupdate": false,
+  "share": "disabled",
+  "default_agent": "togavsu",
+  "agents": {
+    "togavsu": {
+      "mode": "primary",
+      "system": "Follow the instructions and answer the message.",
+      "permissions": [{"action": "*", "resource": "*", "effect": "deny"}]
+    }
+  }
+}`
+	maxInstructions = 32 << 10
+)
+
+var (
+	openCodeCode  = regexp.MustCompile(`(?i)code: ?([A-Z0-9]{3,12}(?:-[A-Z0-9]{2,12})*)`)
+	openCodeHosts = map[Service][]string{
+		ChatGPT:  {"openai.com", "chatgpt.com"},
+		Grok:     {"x.ai", "grok.com"},
+		OpenCode: {"opencode.ai"},
+		Copilot:  {"github.com"},
+	}
+)
+
+// server is the running OpenCode. mu guards it; seal keeps one save of the sign-ins at a
+// time, so an older list never overwrites a newer one.
+type server struct {
+	mu    sync.Mutex
+	seal  sync.Mutex
+	p     *process
+	dir   string
+	at    openCodeAPI
+	saved [sha256.Size]byte
+	users int
+	idle  *time.Timer
+}
+
+// openCodeAPI is where one started server answers. A restarted one has another password.
+type openCodeAPI struct{ base, password string }
+
+func (s *server) stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopLocked()
+}
+
+func (s *server) stopLocked() {
+	if s.idle != nil {
+		s.idle.Stop()
+	}
+	if s.p != nil {
+		s.p.stop()
+		_ = os.RemoveAll(s.dir)
+		s.p = nil
+	}
+}
+
+func (s *server) alive() bool {
+	if s.p == nil {
+		return false
+	}
+	select {
+	case <-s.p.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// openCode hands a running server to use and keeps it up while anyone uses it.
+func (m *Manager) openCode(ctx context.Context, use func(openCodeAPI) error) error {
+	// Fetch the program first: a long download must not hold the lock.
+	program, err := m.program(ctx, programOpenCode)
+	if err != nil {
+		return err
+	}
+	s := &m.server
+	s.mu.Lock()
+	if !s.alive() {
+		s.stopLocked()
+		if err := m.startOpenCode(ctx, s, program); err != nil {
+			s.stopLocked()
+			s.mu.Unlock()
+			return err
+		}
+	}
+	if s.idle != nil {
+		s.idle.Stop()
+	}
+	s.users++
+	at := s.at
+	s.mu.Unlock()
+	err = use(at)
+	if serr := m.sealOpenCode(context.WithoutCancel(ctx), at); serr != nil {
+		m.logger().Error("save OpenCode sign-ins", "error", serr)
+	}
+	s.mu.Lock()
+	s.users--
+	if s.users == 0 {
+		s.idle = time.AfterFunc(openCodeIdle, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.users == 0 {
+				s.stopLocked()
+			}
+		})
+	}
+	s.mu.Unlock()
+	return err
+}
+
+// startOpenCode runs with s.mu held. Nobody sees the server before its sign-ins are back.
+func (m *Manager) startOpenCode(ctx context.Context, s *server, program string) error {
+	var err error
+	if s.dir, err = m.scratch(); err != nil {
+		return err
+	}
+	work, config := filepath.Join(s.dir, "work"), filepath.Join(s.dir, ".config", "opencode")
+	if err := errors.Join(os.MkdirAll(work, 0o700), os.MkdirAll(config, 0o700)); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(config, "opencode.jsonc"), []byte(openCodeSettings), 0o600); err != nil {
+		return err
+	}
+	s.at = openCodeAPI{password: rand.Text()}
+	p, err := m.start(program, []string{"serve", "--hostname", "127.0.0.1", "--port", "0"}, work, []string{s.dir},
+		"HOME="+s.dir, "OPENCODE_DB=:memory:", "OPENCODE_SERVER_PASSWORD="+s.at.password)
+	if err != nil {
+		return err
+	}
+	s.p = p
+	address := make(chan string, 1)
+	go func() {
+		defer close(address)
+		lines := bufio.NewScanner(p.stdout)
+		for sent := false; lines.Scan(); {
+			if _, at, ok := strings.Cut(lines.Text(), "listening on "); ok && !sent {
+				sent = true
+				address <- strings.TrimSpace(at)
+			}
+		}
+	}()
+	select {
+	case at, ok := <-address:
+		if !ok || !strings.HasPrefix(at, "http://127.0.0.1:") {
+			return errors.New("opencode did not start: " + p.failure())
+		}
+		s.at.base = at
+	case <-time.After(openCodeStart):
+		return errors.New("opencode did not start in time")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if m.Vault == nil {
+		return nil
+	}
+	raw, err := m.Vault.Load(ctx)
+	if err != nil {
+		return err
+	}
+	s.saved = sha256.Sum256(raw)
+	if len(raw) == 0 {
+		return nil
+	}
+	var saved []openCodeCredential
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		return err
+	}
+	for _, c := range saved {
+		if err := s.at.add(ctx, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type openCodeCredential struct {
+	ID          string          `json:"id"`
+	Integration string          `json:"integrationID"`
+	Label       string          `json:"label"`
+	Active      bool            `json:"active"`
+	Value       json.RawMessage `json:"value"`
+}
+
+func (s openCodeAPI) add(ctx context.Context, c openCodeCredential) error {
+	return s.api(ctx, http.MethodPost, "/api/credential", map[string]any{"id": c.ID, "integrationID": c.Integration, "label": c.Label, "value": c.Value, "activate": c.Active}, nil)
+}
+
+func (s openCodeAPI) remove(ctx context.Context, c openCodeCredential) error {
+	return s.api(ctx, http.MethodDelete, "/api/credential/"+url.PathEscape(c.ID), nil, nil)
+}
+
+func (s openCodeAPI) credentials(ctx context.Context) ([]openCodeCredential, error) {
+	var out struct {
+		Data []openCodeCredential `json:"data"`
+	}
+	err := s.api(ctx, http.MethodGet, "/api/credential", nil, &out)
+	return out.Data, err
+}
+
+// sealOpenCode saves the sign-ins when one was added, renewed or removed.
+func (m *Manager) sealOpenCode(ctx context.Context, at openCodeAPI) error {
+	if m.Vault == nil {
+		return nil
+	}
+	s := &m.server
+	s.seal.Lock()
+	defer s.seal.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, stopWait)
+	defer cancel()
+	list, err := at.credentials(ctx)
+	if err != nil {
+		return err
+	}
+	raw := []byte{}
+	if len(list) > 0 {
+		if raw, err = json.Marshal(list); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sum := sha256.Sum256(raw)
+	if sum == s.saved || s.at != at {
+		return nil
+	}
+	if err := m.Vault.Save(ctx, raw); err != nil {
+		return err
+	}
+	s.saved = sum
+	return nil
+}
+
+type apiError struct {
+	Status  int
+	Tag     string `json:"_tag"`
+	Message string `json:"message"`
+}
+
+func (e *apiError) Error() string {
+	return fmt.Sprintf("opencode %d %s: %s", e.Status, e.Tag, brief(e.Message))
+}
+
+// loopback never uses a proxy: the server is on this machine.
+var loopback = &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: domain.HarnessLocalIdleConns}}
+
+func (s openCodeAPI) api(ctx context.Context, method, path string, body, result any) error {
+	var in io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		in = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, s.base+path, in)
+	if err != nil {
+		return err
+	}
+	req.SetBasicAuth("opencode", s.password)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := loopback.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxLineBytes))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode >= http.StatusMultipleChoices {
+		out := &apiError{}
+		_ = json.Unmarshal(raw, out)
+		out.Status = resp.StatusCode
+		return out
+	}
+	if result == nil || len(raw) == 0 {
+		return nil
+	}
+	return json.Unmarshal(raw, result)
+}
+
+func (m *Manager) openCodeSignIn(ctx context.Context, f *flow, info Info) error {
+	provider := strings.TrimPrefix(info.Endpoint, openCodeEndpoint)
+	root := "/api/integration/" + url.PathEscape(provider) + "/connect/oauth"
+	return m.openCode(ctx, func(s openCodeAPI) error {
+		before, err := s.credentials(ctx)
+		if err != nil {
+			return err
+		}
+		var try struct {
+			Data struct {
+				ID           string `json:"attemptID"`
+				URL          string `json:"url"`
+				Instructions string `json:"instructions"`
+				Mode         string `json:"mode"`
+			} `json:"data"`
+		}
+		if err := s.api(ctx, http.MethodPost, root, map[string]any{"methodID": info.method}, &try); err != nil {
+			m.logger().Warn("start sign-in", "service", info.Service, "error", err)
+			return failure(info.Name + " could not start the sign-in. Check this server's internet connection, then try again.")
+		}
+		attempt := root + "/" + url.PathEscape(try.Data.ID)
+		finished := false
+		defer func() {
+			if !finished {
+				stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopWait)
+				defer cancel()
+				_ = s.api(stop, http.MethodDelete, attempt, nil, nil)
+			}
+		}()
+		link, ok := trusted(try.Data.URL, openCodeHosts[info.Service]...)
+		if !ok {
+			return errors.New("the sign-in address is not the provider's own")
+		}
+		code := ""
+		if found := openCodeCode.FindStringSubmatch(try.Data.Instructions); found != nil {
+			code = found[1]
+		}
+		f.waiting(link, code, try.Data.Mode == "code")
+		for {
+			select {
+			case pasted := <-f.codes:
+				if err := s.api(ctx, http.MethodPost, attempt+"/complete", map[string]any{"code": pasted}, nil); err != nil {
+					return failure(info.Name + " did not accept that code. Start again.")
+				}
+			case <-time.After(pollEvery):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			var state struct {
+				Data struct {
+					Status  string `json:"status"`
+					Message string `json:"message"`
+				} `json:"data"`
+			}
+			if err := s.api(ctx, http.MethodGet, attempt, nil, &state); err != nil {
+				return err
+			}
+			switch state.Data.Status {
+			case "complete":
+				finished = true
+				f.settle = func(ctx context.Context, keep bool) error { return m.settleOpenCode(ctx, provider, before, keep) }
+				return nil
+			case "failed":
+				finished = true
+				m.logger().Warn("sign-in failed", "service", info.Service, "detail", brief(state.Data.Message))
+				return failure(info.Name + " did not finish the sign-in. Start again.")
+			case "expired":
+				finished = true
+				return failure("That sign-in link expired. Start again.")
+			}
+		}
+	})
+}
+
+// settleOpenCode leaves one account per service: the new one when it is kept, otherwise
+// what was there before the sign-in.
+func (m *Manager) settleOpenCode(ctx context.Context, provider string, before []openCodeCredential, keep bool) error {
+	ctx, cancel := context.WithTimeout(ctx, openCodeStart)
+	defer cancel()
+	return m.openCode(ctx, func(s openCodeAPI) error {
+		list, err := s.credentials(ctx)
+		if err != nil {
+			return err
+		}
+		older := map[string]bool{}
+		for _, c := range before {
+			older[c.ID] = true
+		}
+		for _, c := range list {
+			if c.Integration == provider && older[c.ID] == keep {
+				if err := s.remove(ctx, c); err != nil {
+					return err
+				}
+			}
+		}
+		for _, c := range list {
+			// Adding it again makes it the one in use.
+			if c.Integration == provider && older[c.ID] && !keep {
+				if err := errors.Join(s.remove(ctx, c), s.add(ctx, c)); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func (m *Manager) openCodeSignOut(ctx context.Context, provider string) error {
+	return m.openCode(ctx, func(s openCodeAPI) error {
+		list, err := s.credentials(ctx)
+		if err != nil {
+			return err
+		}
+		for _, c := range list {
+			if c.Integration == provider {
+				if err := s.remove(ctx, c); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func (m *Manager) openCodeModels(ctx context.Context, provider string) ([]Model, error) {
+	var out []Model
+	err := m.openCode(ctx, func(s openCodeAPI) error {
+		list, err := s.credentials(ctx)
+		if err != nil {
+			return err
+		}
+		signedIn := false
+		for _, c := range list {
+			signedIn = signedIn || c.Integration == provider
+		}
+		if !signedIn && len(m.Env) == 0 {
+			return ErrSignedOut
+		}
+		// The list fills in shortly after the server starts or an account is added.
+		for try := int(0); ; try++ {
+			var got struct {
+				Data []struct {
+					ID       string `json:"id"`
+					Provider string `json:"providerID"`
+					Name     string `json:"name"`
+					Enabled  bool   `json:"enabled"`
+					Variants []struct {
+						ID string `json:"id"`
+					} `json:"variants"`
+				} `json:"data"`
+			}
+			if err := s.api(ctx, http.MethodGet, "/api/model", nil, &got); err != nil {
+				return err
+			}
+			out = out[:0]
+			for _, v := range got.Data {
+				if v.Provider != provider || !v.Enabled {
+					continue
+				}
+				levels := make([]string, 0, len(v.Variants))
+				for _, l := range v.Variants {
+					levels = append(levels, l.ID)
+				}
+				out = append(out, Model{ID: v.ID, Name: v.Name, Efforts: efforts(levels)})
+			}
+			if len(out) > 0 {
+				return nil
+			}
+			if try >= domain.HarnessListTries {
+				return errors.New("opencode listed no models for " + provider)
+			}
+			select {
+			case <-time.After(domain.HarnessListPause):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	})
+	return out, err
+}
+
+func (m *Manager) openCodeCall(ctx context.Context, provider string, req Request) (Reply, error) {
+	var text strings.Builder
+	system := req.System
+	if len(system) > maxInstructions {
+		text.WriteString(system + "\n\n")
+		system = ""
+	}
+	files := []map[string]any{}
+	for _, part := range req.Parts {
+		if part.Data == nil {
+			text.WriteString(part.Text + "\n")
+			continue
+		}
+		if !strings.HasPrefix(part.MediaType, "image/") && part.MediaType != "application/pdf" {
+			return Reply{}, ErrPart
+		}
+		files = append(files, map[string]any{"name": part.Name, "uri": "data:" + part.MediaType + ";base64," + base64.StdEncoding.EncodeToString(part.Data)})
+	}
+	var reply Reply
+	err := m.openCode(ctx, func(s openCodeAPI) error {
+		model := map[string]any{"providerID": provider, "id": req.Model}
+		if req.Effort != "" && req.Effort != "auto" {
+			model["variant"] = req.Effort
+		}
+		var session struct {
+			Data struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := s.api(ctx, http.MethodPost, "/api/session", map[string]any{"title": "Togavsu", "agent": openCodeAgent, "model": model}, &session); err != nil {
+			return err
+		}
+		at := "/api/session/" + url.PathEscape(session.Data.ID)
+		defer func() {
+			end, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopWait)
+			defer cancel()
+			if ctx.Err() != nil {
+				_ = s.api(end, http.MethodPost, at+"/interrupt", nil, nil)
+			}
+			_ = s.api(end, http.MethodDelete, at, nil, nil)
+		}()
+		experimental := "/api/experimental/session/" + url.PathEscape(session.Data.ID)
+		if system != "" {
+			if err := s.api(ctx, http.MethodPut, experimental+"/instructions/entries/togavsu", map[string]any{"value": system}, nil); err != nil {
+				return err
+			}
+		}
+		if err := req.sending(ctx); err != nil {
+			return err
+		}
+		if err := s.api(ctx, http.MethodPost, at+"/prompt", map[string]any{"text": text.String(), "files": files}, nil); err != nil {
+			return err
+		}
+		if err := s.api(ctx, http.MethodPost, experimental+"/wait", nil, nil); err != nil {
+			return err
+		}
+		var messages struct {
+			Data []struct {
+				Type    string `json:"type"`
+				Finish  string `json:"finish"`
+				Outcome string `json:"outcome"`
+				Content []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+				Error  *struct{ Message string } `json:"error"`
+				Tokens struct {
+					Input  int `json:"input"`
+					Output int `json:"output"`
+					Cache  struct {
+						Read  int `json:"read"`
+						Write int `json:"write"`
+					} `json:"cache"`
+				} `json:"tokens"`
+			} `json:"data"`
+		}
+		if err := s.api(ctx, http.MethodGet, at+"/message", nil, &messages); err != nil {
+			return err
+		}
+		answered := false
+		for _, v := range messages.Data {
+			if v.Error != nil || v.Type == "idle" && v.Outcome != "succeeded" {
+				detail := ""
+				if v.Error != nil {
+					detail = v.Error.Message
+				}
+				m.logger().Warn("opencode call failed", "provider", provider, "model", req.Model, "detail", brief(detail))
+				return ErrRefused
+			}
+			if v.Type != "assistant" || answered {
+				continue
+			}
+			answered = true // newest first
+			var words strings.Builder
+			for _, c := range v.Content {
+				if c.Type == "text" {
+					words.WriteString(c.Text)
+				}
+			}
+			reply = Reply{Text: words.String(), InputTokens: v.Tokens.Input + v.Tokens.Cache.Read + v.Tokens.Cache.Write, OutputTokens: v.Tokens.Output}
+		}
+		if !answered {
+			return ErrRefused
+		}
+		return nil
+	})
+	var refused *apiError
+	if errors.As(err, &refused) {
+		m.logger().Warn("opencode call failed", "provider", provider, "model", req.Model, "error", err)
+		return Reply{}, ErrRefused
+	}
+	return reply, err
+}

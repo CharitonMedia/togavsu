@@ -468,6 +468,28 @@ func fixedSite(path, fn string) bool {
 	}
 	slash := filepath.ToSlash(path)
 	switch {
+	case strings.HasSuffix(slash, "internal/harness/accounts.go"), strings.HasSuffix(slash, "internal/harness/claude.go"), strings.HasSuffix(slash, "internal/harness/flow.go"),
+		strings.HasSuffix(slash, "internal/harness/gemini.go"), strings.HasSuffix(slash, "internal/harness/harness.go"),
+		strings.HasSuffix(slash, "internal/harness/import.go"), strings.HasSuffix(slash, "internal/harness/opencode.go"),
+		strings.HasSuffix(slash, "internal/harness/process.go"), strings.HasSuffix(slash, "internal/harness/programs.go"):
+		// The providers' own sign-in programs: private file modes, single-value channels,
+		// capture groups, the ACP protocol version, comment and checksum prefixes, "no call
+		// is running", and the length an error message is cut to. Times are in defaults.go.
+		switch fn {
+		case "useAccount", "lockRun", "claudeSignIn", "claudeRun", "brief", "SignIn", "Message", "geminiSignIn", "copyProfile", "geminiOpen", "keepGeminiToken",
+			"folder", "plainJSON", "openCode", "startOpenCode", "openCodeSignIn", "openCodeModels", "start", "digester", "fetch", "extract":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/harness/confine_linux.go"):
+		// Option and value pairs, the arguments of the Landlock system calls and
+		// the version of Landlock that brought truncation.
+		return fn == "Exec" || fn == "confine" || fn == "ConfineSupported"
+	case strings.HasSuffix(slash, "internal/core/ai_setup.go"):
+		// The number after a second connection's name, and the longest ID made from a name.
+		return fn == "saveAIConnection" || fn == "aiFreeName" || fn == "aiID"
+	case strings.HasSuffix(slash, "internal/doctender/pasu_transport.go"):
+		// A key check asks for one token.
+		return fn == "CheckKey"
 	case strings.HasSuffix(slash, "internal/core/demo.go"):
 		// The public demo reset promise is fixed at the next UTC hour.
 		return fn == "demoBanner"
