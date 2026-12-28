@@ -149,7 +149,13 @@ Keys and sign-ins are stored encrypted or in Togavsu's private storage, and neve
 
 **Which model does what.** Pick a model for **Everyday work**, and it does every job that has no model of its own. A second opinion checks its reading, and a backup takes over when it doesn't answer. AI Chat, assistants, and recordings have their own choice. Any connection can do any job, except that recordings need a speech model from a key or your own server.
 
-**Manage** on a connection refreshes its models, renames it, replaces its key or sign-in, or disconnects it. A connection that stops working says what it needs.
+**Change or remove a connection.** Each connection has its buttons on its own row, and says whose account it is when the provider tells Togavsu:
+- **Switch account** signs in with another account. The one you have stays in use until the new one is in. The connection keeps its name and its jobs. If the provider's page opens with the wrong account, copy the link and open it in a private window.
+- **Replace key** and **Replace file** do the same for an API key and for an OpenCode settings file.
+- **Remove** asks once, then deletes the saved sign-in or key. It names the jobs that used it. Those wait until you choose another model. They never move to another provider by themselves.
+- **More** refreshes its models or renames it.
+
+To use two accounts of one provider, press **Add another account** under **Add a connection**.
 
 **Other AI settings** holds the older provider settings. They choose models only until Everyday work has one. The wait before the backup takes over (30 seconds by default) and the model prices always apply. A model with no price is unpriced. A listed price of zero is free. Unpriced work is not shown as zero spend. The **AI call log** at the bottom filters by task and provider.
 

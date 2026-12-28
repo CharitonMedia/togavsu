@@ -33,7 +33,7 @@ func NewStore(rows settings.Store, key []byte, now func() time.Time) (*Store, er
 		return nil, ErrConfig
 	}
 	sealed, err := settings.NewSealingStore(rows, key, func(k string) bool {
-		return k == registryRow || k == harnessRow || strings.HasPrefix(k, credentialPrefix) || strings.HasPrefix(k, catalogPrefix)
+		return k == registryRow || k == harnessRow || strings.HasPrefix(k, harnessRow+"_") || strings.HasPrefix(k, credentialPrefix) || strings.HasPrefix(k, catalogPrefix)
 	})
 	if err != nil {
 		return nil, err
@@ -253,24 +253,25 @@ func (s *Store) CheckConnection(ctx context.Context, actor domain.Principal, id 
 	})
 }
 
-// HarnessAccounts reads the sealed sign-ins that a harness program holds.
-func (s *Store) HarnessAccounts(ctx context.Context) ([]byte, error) {
+// HarnessAccounts reads the sealed sign-ins that a harness program holds. mark is empty for
+// the first account of every service, and "_2" for the second.
+func (s *Store) HarnessAccounts(ctx context.Context, mark string) ([]byte, error) {
 	var raw string
 	err := s.rows.Transact(ctx, func(tx settings.Store) error {
 		var err error
-		raw, _, err = confidential(ctx, tx, harnessRow)
+		raw, _, err = confidential(ctx, tx, harnessRow+mark)
 		return err
 	})
 	return []byte(raw), err
 }
 
 // SaveHarnessAccounts seals them again after a sign-in, a renewal or a sign-out.
-func (s *Store) SaveHarnessAccounts(ctx context.Context, value []byte) error {
+func (s *Store) SaveHarnessAccounts(ctx context.Context, mark string, value []byte) error {
 	return s.rows.Transact(ctx, func(tx settings.Store) error {
 		if len(value) == 0 {
-			return tx.Delete(ctx, harnessRow)
+			return tx.Delete(ctx, harnessRow+mark)
 		}
-		return tx.Put(ctx, harnessRow, string(value), s.now(), domain.SystemUserID)
+		return tx.Put(ctx, harnessRow+mark, string(value), s.now(), domain.SystemUserID)
 	})
 }
 

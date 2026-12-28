@@ -23,18 +23,20 @@ func HarnessProgram(t *testing.T, body string) string {
 }
 
 // GoogleSignInPage is the address GeminiProgram asks the person to open.
-const GoogleSignInPage = "https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=s1"
+const GoogleSignInPage = "https://accounts.google.com/o/oauth2/auth?prompt=select_account&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=s1"
 
-// GeminiProgram signs in, lists one model and answers, the way Antigravity does.
+// GeminiProgram signs in, lists one model and answers, the way Antigravity does. The account
+// is the code before @example.com.
 const GeminiProgram = `case "$*" in *--login*)
-  echo "Visit ` + GoogleSignInPage + ` now"; read code; mkdir -p "$HOME/antigravity-acp"; echo "$code" > "$HOME/antigravity-acp/token"; exit 0 ;;
+  echo "Visit ` + GoogleSignInPage + ` now"; read code; mkdir -p "$HOME/antigravity-cli"
+  echo "{\"token\":{\"access_token\":\"synthetic\"},\"id_token_email\":\"$code@example.com\"}" > "$HOME/antigravity-cli/antigravity-oauth-token"; exit 0 ;;
 esac
 while read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
   *'"method":"initialize"'*) echo '{"jsonrpc":"2.0","id":'$id',"result":{}}' ;;
   *'"method":"session/new"'*)
-    if [ -f "$HOME/antigravity-acp/token" ]; then
+    if [ -f "$HOME/antigravity-cli/antigravity-oauth-token" ]; then
       echo '{"jsonrpc":"2.0","id":'$id',"result":{"sessionId":"s","configOptions":[{"id":"model","category":"model","currentValue":"other","options":[{"value":"gemini-test","name":"Gemini Test"}]},{"id":"level","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"high"}]}]}}'
     else echo '{"jsonrpc":"2.0","id":'$id',"error":{"code":-32000,"message":"Authentication required"}}'; fi ;;
   *'"method":"session/set_config_option"'*) echo '{"jsonrpc":"2.0","id":'$id',"result":{"configOptions":[{"id":"level","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"high"}]}]}}' ;;

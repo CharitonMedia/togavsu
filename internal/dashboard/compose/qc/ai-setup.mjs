@@ -1,5 +1,5 @@
 // The AI screen in a real browser: sign in to Gemini, use a key, bring in OpenCode's local
-// models, choose which model does what, rename and disconnect.
+// models, choose which model does what, switch and remove accounts, and rename.
 //
 //   node ai-setup.mjs plan.json [screenshot-folder]
 //
@@ -45,12 +45,13 @@ try {
   };
   const shows = (within, text) => page.waitForFunction((s, t) => [...document.querySelectorAll(s)].some((n) => n.innerText.includes(t)), {}, within, text);
   const card = (id) => `[data-card="${id}"]`;
-  // manage opens a connection's menu and presses one of its choices.
-  const manage = async (name, label) => {
-    const row = `[data-connection="${(await connection(name)).id}"]`;
-    await page.click(row + " .ai-menu > summary");
-    if (label === "Rename") await shot("7-menu", false);
-    await press(row + " .ai-menu", label);
+  const at = async (name) => `[data-connection="${(await connection(name)).id}"]`;
+  // google finishes a sign-in as one account.
+  const google = async (account) => {
+    await page.waitForSelector(dialog + " input", { visible: true });
+    await page.type(dialog + " input", account);
+    await press(dialog, "Continue");
+    await shows(dialog + " h2", "is connected");
   };
   const connection = (name) => page.evaluate((n) => {
     const row = [...document.querySelectorAll("[data-ai-connected] > li")].find((li) => li.querySelector(".ai-name").textContent === n);
@@ -80,13 +81,46 @@ try {
   await shot("2-sign-in");
   await press(dialog, "Continue");
   await shows(dialog + " .ai-error", "Paste the code first");
-  await page.type(dialog + " input", "4/synthetic-code");
-  await press(dialog, "Continue");
-  await shows(dialog + " h2", "Gemini is connected");
+  await shows(dialog, "open it in a private window");
+  await google("wrong-person");
+  await shows(dialog, "Account: wrong-person@example.com");
   await shot("3-connected");
   await press(dialog, "Done");
   let row = await connection("Gemini");
   check(row && row.text.includes("1 model") && !row.files, "Gemini is listed with its model, without client files: " + JSON.stringify(row));
+
+  // The wrong account: the way to switch it is on the row, with no menu to open.
+  const visible = await page.$$eval((await at("Gemini")) + " button", (all) => all.filter((b) => b.checkVisibility()).map((b) => b.textContent));
+  check(visible.join() === "Switch account,Remove", "Switch account and Remove are in plain view: " + visible);
+  check(row.text.includes("Account: wrong-person@example.com"), "the row says whose account it is");
+  await shot("3-row", false);
+  await press(await at("Gemini"), "Switch account");
+  await shows(dialog + " h2", "Switch the account for Gemini");
+  await shows(dialog, "Connected now: wrong-person@example.com. It stays in use until the new one is in.");
+  await shot("3-switch", false);
+  await google("right-person");
+  await press(dialog, "Done");
+  row = await connection("Gemini");
+  check(row.text.includes("Account: right-person@example.com") && !row.text.includes("wrong-person"), "the other account took its place");
+  // A second account beside it. The provider's page can remember the first one.
+  await press(card("gemini"), "Add another account");
+  await google("right-person");
+  await shows(dialog + " .ai-error", "This is the same account as Gemini.");
+  await shot("3-same", false);
+  await press(dialog, "Switch account");
+  await google("second-person");
+  await press(dialog, "Done");
+  row = await connection("Gemini 2");
+  check(row && row.text.includes("second-person@example.com") && (await connection("Gemini")).text.includes("right-person@example.com"), "two accounts of one provider sit side by side");
+  await press(await at("Gemini 2"), "Remove");
+  await shows(dialog, "signs out of this account (second-person@example.com)");
+  check(await page.evaluate(() => document.activeElement.textContent) === "Cancel", "Enter does not remove anything by accident");
+  await press(dialog, "Cancel");
+  check(!!(await connection("Gemini 2")), "Cancel removes nothing");
+  await press(await at("Gemini 2"), "Remove");
+  await press(dialog, "Remove");
+  await page.waitForFunction(() => !document.querySelector("[data-ai-connected]").innerText.includes("Gemini 2"));
+  check(!!(await connection("Gemini")), "removing the second account leaves the first");
 
   // OpenCode's local models come in from its settings file.
   await press(card("opencode"), "Bring in my setup");
@@ -144,16 +178,29 @@ try {
   await shows('[data-job="chat"] .pasu-picker-trigger', "Office model one");
   check(!(await page.content()).includes(plan.key), "the page never holds the key");
 
-  await manage("Hosted", "Rename");
+  await page.click((await at("Hosted")) + " .ai-menu > summary");
+  await shot("7-menu", false);
+  await press((await at("Hosted")) + " .ai-menu", "Rename");
   await page.$eval(dialog + " input", (i) => { i.value = ""; });
   await page.type(dialog + " input", "Speech service");
   await press(dialog, "Save");
   await shows("[data-ai-connected] .ai-name", "Speech service");
-  await manage("Speech service", "Disconnect");
-  await shows(dialog, "It still does: Recordings");
-  await press(dialog, "Disconnect");
+  await press(await at("Speech service"), "Replace key");
+  await shows(dialog, "The new key takes the place of the saved one");
+  await page.type(dialog + ' [name="key"]', plan.key);
+  await press(dialog, "Save key");
+  await page.waitForFunction(() => !document.querySelector("[data-ai-dialog][open]"));
+  await press(await at("Office Two"), "Replace file");
+  await page.waitForSelector(dialog + " textarea", { visible: true });
+  await page.$eval(dialog + " textarea", (t, v) => { t.value = v; }, plan.opencode);
+  await press(dialog, "Bring it in");
+  await shows(dialog, "Office Two: 1 model");
+  await press(dialog, "Done");
+  await press(await at("Speech service"), "Remove");
+  await shows(dialog, "will wait until you choose another: Recordings.");
+  await press(dialog, "Remove");
   await page.waitForFunction(() => !document.querySelector("[data-ai-connected]").innerText.includes("Speech service"));
-  check(true, "a disconnected provider leaves the list");
+  check(true, "a removed connection leaves the list");
   await shot("8-after");
 
   // The same screen on a phone: nothing runs off the side.
@@ -164,6 +211,18 @@ try {
   const wide = await page.evaluate(() => [...document.querySelectorAll("[data-ai-setup] *")].filter((n) => n.checkVisibility() && n.getBoundingClientRect().right > document.documentElement.clientWidth + 1).map((n) => n.className || n.tagName));
   check(!wide.length, "it fits a phone: " + JSON.stringify(wide));
   await shot("9-phone");
+  // Removing the connection that Everyday work uses names it, and nothing takes over.
+  const small = await page.$$eval((await at("Gemini")) + " button", (all) => all.filter((b) => b.checkVisibility()).map((b) => [b.textContent, b.getBoundingClientRect().height >= 44]));
+  check(small.length === 2 && small.every((b) => b[1]), "both are in plain view on a phone, and big enough: " + JSON.stringify(small));
+  await press(await at("Gemini"), "Remove");
+  await shows(dialog, "will wait until you choose another: Everyday work. So will every job that uses Everyday work's model.");
+  await shot("9-phone-remove", false);
+  await press(dialog, "Remove");
+  await shows('[data-job="everyday"]', "Waits for a model: you removed the connection it used.");
+  await shows('[data-job="chat"] .pasu-picker-trigger', "Office model one");
+  check(!(await connection("Gemini")), "Gemini is gone and its job waits");
+  await page.$eval("#ai-jobs", (n) => n.scrollIntoView());
+  await shot("9-phone-waits", false);
 } catch (e) {
   check(false, e.stack);
   if (out) await (await browser.pages()).at(-1).screenshot({ path: path.join(out, "ai-failed.png") });

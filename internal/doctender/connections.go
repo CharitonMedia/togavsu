@@ -27,7 +27,8 @@ func ConnectionID(provider string) (string, bool) {
 	return strings.CutPrefix(provider, connectionPrefix)
 }
 
-// Assigned is the administrator's choice for one job.
+// Assigned is the administrator's choice for one job. Without a model the job waits for one:
+// its connection was removed, and it goes nowhere else meanwhile.
 type Assigned struct {
 	Route
 	Effort string
@@ -35,7 +36,7 @@ type Assigned struct {
 
 // Connections gives a Router the connections and jobs from the AI screen.
 type Connections interface {
-	// Jobs returns the choices by job. Without an everyday model none is in use yet, and
+	// Jobs returns the choices by job. Without an everyday entry none is in use yet, and
 	// the older provider settings still decide.
 	Jobs(ctx context.Context) (map[string]Assigned, error)
 	Health(ctx context.Context, connection string) error
@@ -47,7 +48,8 @@ func (r *Router) jobs(ctx context.Context) (map[string]Assigned, bool, error) {
 		return nil, false, nil
 	}
 	jobs, err := r.Connections.Jobs(ctx)
-	return jobs, jobs[JobEveryday].Model != "", err
+	_, on := jobs[JobEveryday]
+	return jobs, on, err
 }
 
 // Tasks lists Doc Tender's own model tasks.
@@ -58,19 +60,20 @@ func Tasks() []string {
 // jobFor finds the job that decides a task: the task's own, or the one it follows. Speech
 // needs a speech model, so it follows nothing.
 func jobFor(jobs map[string]Assigned, task string, check bool) string {
+	has := func(job string) bool { _, ok := jobs[job]; return ok }
 	switch {
 	case check:
 		for _, job := range []string{JobCheck, JobBackup} {
-			if jobs[job].Model != "" {
+			if has(job) {
 				return job
 			}
 		}
 		return JobEveryday
 	case task == TaskTranscription:
 		return JobSpeech
-	case jobs[task].Model != "":
+	case has(task):
 		return task
-	case !slices.Contains(Tasks(), task) && jobs[JobModules].Model != "":
+	case !slices.Contains(Tasks(), task) && has(JobModules):
 		return JobModules
 	}
 	return JobEveryday

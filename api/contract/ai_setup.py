@@ -16,10 +16,13 @@ _CARD = _obj({
 _MODEL = _obj({"id": _ID, "name": _ID, "efforts": _LIST}, ["id", "name", "efforts"])
 _CONNECTION = _obj({
     "id": _ID, "name": _ID, "card": _ID, "how": _TEXT, "signed_in": _BOOL,
+    "account": {"type": "string", "description": "Whose sign-in this is, such as an email address; empty when the provider has not said."},
+    "replace": {"type": "array", "items": {"type": "string", "enum": ["sign_in", "file", "key", "add_key"]},
+                "description": "The ways to put another account, settings file or key in its place."},
     "client_files": {"type": "boolean", "description": "Whether this connection may read client files."},
     "problem": {"type": "string", "description": "What only an administrator can fix, such as a refused key; empty when there is nothing."},
     "models": {"type": "array", "items": _MODEL}, "jobs": _LIST,
-}, ["id", "name", "card", "how", "signed_in", "client_files", "problem", "models", "jobs"])
+}, ["id", "name", "card", "how", "signed_in", "account", "replace", "client_files", "problem", "models", "jobs"])
 _JOB = _obj({
     "id": _ID, "name": _ID, "about": _TEXT,
     "follows": {"type": "string", "description": "The job whose model this one uses while it has none of its own."},
@@ -32,8 +35,9 @@ _VIEW = _obj({
     "connections": {"type": "array", "items": _CONNECTION},
     "jobs": {"type": "array", "items": _JOB},
     "choices": {"type": "object", "additionalProperties": _CHOICE},
+    "waiting": {"type": "array", "items": _ID, "description": "Jobs whose connection was removed. They use no model until one is chosen."},
     "older": {"type": "string", "description": "The older settings that still choose models, until Everyday work has one here."},
-}, ["revision", "cards", "connections", "jobs", "choices", "older"])
+}, ["revision", "cards", "connections", "jobs", "choices", "waiting", "older"])
 _SAVED = _obj({"connection_id": _TEXT}, ["connection_id"])
 _SIGN_IN = _obj({
     "id": _ID, "service": _SERVICE,
@@ -70,16 +74,16 @@ def add_ai_setup_routes(api) -> None:
             }, ["card"]), **changed)
     api.add("post", "/api/v1/ai/setup/opencode", operation_id="importOpenCodeSettings",
             summary="Bring in the model servers of an OpenCode settings file",
-            description="Reads the text of opencode.jsonc or opencode.json and connects each model server in it that answers. Any key in the text is sealed and never returned.",
-            body_schema=_obj({"settings": {"type": "string", "minLength": 1, "writeOnly": True}}, ["settings"]),
+            description="Reads the text of opencode.jsonc or opencode.json and connects each model server in it that answers. connection_id is a connection from an earlier file: the server with that ID in this file takes its place, at its new address. Any key in the text is sealed and never returned.",
+            body_schema=_obj({"settings": {"type": "string", "minLength": 1, "writeOnly": True}, "connection_id": _TEXT}, ["settings"]),
             response_schema=_obj({"results": {"type": "array", "items": _obj({
                 "name": _TEXT, "connection_id": _TEXT, "models": {"type": "integer", "minimum": 0}, "note": _TEXT,
             }, ["name", "connection_id", "models", "note"])}}, ["results"]),
             events=["setting.updated"], **common)
     api.add("post", "/api/v1/ai/setup/sign-ins", operation_id="startAiSignIn",
             summary="Start signing in to a provider",
-            description="Runs the provider's own sign-in program. A repeat starts afresh, whatever its Idempotency-Key. Read the sign-in until its phase is waiting, then open its url. The connection appears once the account has listed its models.",
-            body_schema=_obj({"service": _SERVICE}, ["service"]), response_schema=_SIGN_IN, success="202",
+            description="Runs the provider's own sign-in program. A repeat starts afresh, whatever its Idempotency-Key. Read the sign-in until its phase is waiting, then open its url. The connection appears once the account has listed its models. With connection_id the new account takes that connection's place and the older one is signed out here; without it the account is added beside the others.",
+            body_schema=_obj({"service": _SERVICE, "connection_id": _TEXT}, ["service"]), response_schema=_SIGN_IN, success="202",
             events=["setting.updated"], **common)
     api.add("get", _SIGN_IN_PATH, operation_id="getAiSignIn",
             summary="Read a sign-in that is under way",
@@ -102,5 +106,9 @@ def add_ai_setup_routes(api) -> None:
             summary="Ask a connection for its models again",
             description="Sends no prompt. Changes no choice of model.", **changed)
     api.add("delete", _CONNECTION_PATH, operation_id="disconnectAi",
-            summary="Disconnect a provider",
-            description="Signs out of the account or deletes the saved key. Refused while the connection still does a job.", **changed)
+            summary="Remove a connection",
+            description="Signs out of the account here, or deletes the saved key. Refused while the connection does a job that leave_jobs does not name. A job that is left waits until someone chooses a model: it never moves to another provider by itself.",
+            extra_parameters=[{
+                "name": "leave_jobs", "in": "query", "required": False, "schema": _TEXT,
+                "description": "Job IDs to leave without a model, separated by commas.",
+            }], **changed)

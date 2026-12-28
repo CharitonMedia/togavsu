@@ -92027,6 +92027,23 @@
                           "signed_in": {
                             "type": "boolean"
                           },
+                          "account": {
+                            "type": "string",
+                            "description": "Whose sign-in this is, such as an email address; empty when the provider has not said."
+                          },
+                          "replace": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "sign_in",
+                                "file",
+                                "key",
+                                "add_key"
+                              ]
+                            },
+                            "description": "The ways to put another account, settings file or key in its place."
+                          },
                           "client_files": {
                             "type": "boolean",
                             "description": "Whether this connection may read client files."
@@ -92076,6 +92093,8 @@
                           "card",
                           "how",
                           "signed_in",
+                          "account",
+                          "replace",
                           "client_files",
                           "problem",
                           "models",
@@ -92142,6 +92161,14 @@
                         ]
                       }
                     },
+                    "waiting": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "description": "Jobs whose connection was removed. They use no model until one is chosen."
+                    },
                     "older": {
                       "type": "string",
                       "description": "The older settings that still choose models, until Everyday work has one here."
@@ -92153,6 +92180,7 @@
                     "connections",
                     "jobs",
                     "choices",
+                    "waiting",
                     "older"
                   ]
                 }
@@ -92556,7 +92584,7 @@
       "post": {
         "operationId": "importOpenCodeSettings",
         "summary": "Bring in the model servers of an OpenCode settings file",
-        "description": "Reads the text of opencode.jsonc or opencode.json and connects each model server in it that answers. Any key in the text is sealed and never returned.",
+        "description": "Reads the text of opencode.jsonc or opencode.json and connects each model server in it that answers. connection_id is a connection from an earlier file: the server with that ID in this file takes its place, at its new address. Any key in the text is sealed and never returned.",
         "tags": [
           "AI"
         ],
@@ -92708,6 +92736,9 @@
                     "type": "string",
                     "minLength": 1,
                     "writeOnly": true
+                  },
+                  "connection_id": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -92723,7 +92754,7 @@
       "post": {
         "operationId": "startAiSignIn",
         "summary": "Start signing in to a provider",
-        "description": "Runs the provider's own sign-in program. A repeat starts afresh, whatever its Idempotency-Key. Read the sign-in until its phase is waiting, then open its url. The connection appears once the account has listed its models.",
+        "description": "Runs the provider's own sign-in program. A repeat starts afresh, whatever its Idempotency-Key. Read the sign-in until its phase is waiting, then open its url. The connection appears once the account has listed its models. With connection_id the new account takes that connection's place and the older one is signed out here; without it the account is added beside the others.",
         "tags": [
           "AI"
         ],
@@ -92913,6 +92944,9 @@
                       "copilot",
                       "openrouter"
                     ]
+                  },
+                  "connection_id": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -93621,8 +93655,8 @@
       },
       "delete": {
         "operationId": "disconnectAi",
-        "summary": "Disconnect a provider",
-        "description": "Signs out of the account or deletes the saved key. Refused while the connection still does a job.",
+        "summary": "Remove a connection",
+        "description": "Signs out of the account here, or deletes the saved key. Refused while the connection does a job that leave_jobs does not name. A job that is left waits until someone chooses a model: it never moves to another provider by itself.",
         "tags": [
           "AI"
         ],
@@ -93641,6 +93675,15 @@
           },
           {
             "$ref": "#/components/parameters/csrfToken"
+          },
+          {
+            "name": "leave_jobs",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Job IDs to leave without a model, separated by commas."
           }
         ],
         "responses": {

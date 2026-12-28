@@ -213,7 +213,8 @@ type Registry struct {
 	Approvals   []Approval
 	// Names are the connections' names on screen. A new name changes no route.
 	Names map[string]string `json:",omitempty"`
-	// Jobs says which connection and model does which job.
+	// Jobs says which connection and model does which job. An empty Job waits for a new
+	// choice: the connection that did it was removed.
 	Jobs map[string]Job `json:",omitempty"`
 }
 
@@ -386,6 +387,9 @@ func (r Registry) Validate() error {
 		}
 	}
 	for job, v := range r.Jobs {
+		if v == (Job{}) && opaque(job) {
+			continue
+		}
 		if !opaque(job) || connections[v.ConnectionID].ID == "" || !ValidModelID(v.Model) || v.Model == AnyModel || v.Effort != "" && !ValidEffort(v.Effort) {
 			return ErrConfig
 		}

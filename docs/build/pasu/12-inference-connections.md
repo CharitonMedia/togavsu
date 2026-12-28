@@ -9,6 +9,8 @@ stays: live approval, an audit row before any byte is sent, and pinned network p
    file, or give the address of a model server.
 2. Decide with one checkbox whether that connection may read client files.
 3. Choose a model for each job. Everyday work covers every job without its own choice.
+4. Change it later on the connection's own row: switch the account, replace the key or the
+   file, or remove it.
 
 Any connection can do any job. The administrator decides.
 
@@ -48,6 +50,11 @@ Any connection can do any job. The administrator decides.
 - **New sign-ins prove themselves first.** The account in use stays in use until the new one has
   listed its models. The client-files choice stays with the connection and shows again after
   every sign-in.
+- **Accounts.** A provider can have several. Each has its own endpoint (`opencode.xai`, then
+  `opencode.xai_2`), its own folder or sealed row, and its own connection. The row names the
+  account from what the sign-in left here; xAI and GitHub are asked once.
+- **Removing.** One question names the jobs that use the connection. They keep an empty choice
+  and wait for a new one, so nothing follows Everyday work or the older settings by surprise.
 - **One approval per connection.** Choosing "may read client files" writes one approval that
   covers every model of the connection (`AnyModel`). Approvals for single models from PASU-05
   still count.

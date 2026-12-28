@@ -125,6 +125,10 @@ type aiConnectionView struct {
 	Card     string `json:"card"`
 	How      string `json:"how"`
 	SignedIn bool   `json:"signed_in"`
+	// Account is whose sign-in this is, when the provider says.
+	Account string `json:"account"`
+	// Replace lists the ways to put another account, key or file in its place.
+	Replace []string `json:"replace"`
 	// ClientFiles is the administrator's choice for the whole connection.
 	ClientFiles bool          `json:"client_files"`
 	Problem     string        `json:"problem"`
@@ -138,6 +142,9 @@ type aiSetupView struct {
 	Connections []aiConnectionView       `json:"connections"`
 	Jobs        []aiJobInfo              `json:"jobs"`
 	Choices     map[string]inference.Job `json:"choices"`
+	// Waiting lists the jobs whose connection was removed. They go nowhere until someone
+	// chooses again.
+	Waiting []string `json:"waiting"`
 	// Older is what still decides until an everyday model is chosen here.
 	Older string `json:"older"`
 }
@@ -159,20 +166,20 @@ func (a *App) aiSetupRoutes(m *http.ServeMux) {
 // harnessVault seals OpenCode's sign-ins in the firm's settings.
 type harnessVault struct{ a *App }
 
-func (v harnessVault) Load(ctx context.Context) ([]byte, error) {
+func (v harnessVault) Load(ctx context.Context, mark string) ([]byte, error) {
 	store, err := v.a.inferenceStore()
 	if err != nil {
 		return nil, err
 	}
-	return store.HarnessAccounts(audit.Detach(ctx))
+	return store.HarnessAccounts(audit.Detach(ctx), mark)
 }
 
-func (v harnessVault) Save(ctx context.Context, value []byte) error {
+func (v harnessVault) Save(ctx context.Context, mark string, value []byte) error {
 	store, err := v.a.inferenceStore()
 	if err != nil {
 		return err
 	}
-	return store.SaveHarnessAccounts(audit.Detach(ctx), value)
+	return store.SaveHarnessAccounts(audit.Detach(ctx), mark, value)
 }
 
 // noteConnection remembers a problem that only the administrator can fix, and forgets it
@@ -182,9 +189,9 @@ func (a *App) noteConnection(id string, err error) {
 	case err == nil:
 		a.aiProblems.Delete(id)
 	case errors.Is(err, harness.ErrSignedOut):
-		a.aiProblems.Store(id, "Signed out. Sign in again.")
+		a.aiProblems.Store(id, "Signed out. Use Switch account to sign in again.")
 	case errors.Is(err, doctender.ErrKeyRefused):
-		a.aiProblems.Store(id, "The provider refused the saved key. Paste a new one.")
+		a.aiProblems.Store(id, "The provider refused the saved key. Replace it with a new one.")
 	}
 }
 
@@ -214,6 +221,37 @@ func aiCardFor(c inference.Connection) (string, string) {
 	return "other", "API key, " + u.Host
 }
 
+// How a connection's account, key or file can be replaced.
+const (
+	aiBySignIn = "sign_in"
+	aiByKey    = "key"
+	aiFirstKey = "add_key" // a server that has none yet
+	aiByFile   = "file"
+)
+
+func aiReplace(c inference.Connection) []string {
+	card, _ := aiCardFor(c)
+	switch {
+	case c.Provider == inference.Harness:
+		return []string{aiBySignIn}
+	case aiImported(c) && c.Provider == inference.Local:
+		return []string{aiByFile}
+	case aiImported(c):
+		return []string{aiByFile, aiByKey}
+	case card == string(harness.OpenRouter): // its sign-in makes a key
+		return []string{aiBySignIn, aiByKey}
+	case c.CredentialRef == "":
+		return []string{aiFirstKey}
+	}
+	return []string{aiByKey}
+}
+
+// aiImported reports whether a connection came from an OpenCode settings file.
+func aiImported(c inference.Connection) bool {
+	card, _ := aiCardFor(c)
+	return c.EndpointID == string(harness.OpenCode) && card != string(harness.OpenCode)
+}
+
 func (a *App) aiSetup(ctx context.Context) (aiSetupView, error) {
 	store, err := a.inferenceStoreForContext(ctx)
 	if err != nil {
@@ -223,8 +261,14 @@ func (a *App) aiSetup(ctx context.Context) (aiSetupView, error) {
 	if err != nil {
 		return aiSetupView{}, err
 	}
-	v := aiSetupView{Revision: r.Revision, Cards: aiCards(), Jobs: aiJobs(), Connections: []aiConnectionView{}, Choices: map[string]inference.Job{}}
-	maps.Copy(v.Choices, r.Jobs)
+	v := aiSetupView{Revision: r.Revision, Cards: aiCards(), Jobs: aiJobs(), Connections: []aiConnectionView{}, Choices: map[string]inference.Job{}, Waiting: []string{}}
+	for _, job := range aiJobs() {
+		if choice, ok := r.Jobs[job.ID]; ok && choice.Model == "" {
+			v.Waiting = append(v.Waiting, job.ID)
+		} else if ok {
+			v.Choices[job.ID] = choice
+		}
+	}
 	for _, c := range r.Connections {
 		if !c.Enabled {
 			continue
@@ -236,6 +280,13 @@ func (a *App) aiSetup(ctx context.Context) (aiSetupView, error) {
 		row := aiConnectionView{ID: c.ID, Name: r.Name(c.ID), SignedIn: c.Provider == inference.Harness, ClientFiles: r.ClientFiles(c),
 			Problem: a.aiProblem(c.ID), Models: make([]aiModelView, 0, len(catalog)), Jobs: aiJobsOf(r, c.ID)}
 		row.Card, row.How = aiCardFor(c)
+		row.Replace = aiReplace(c)
+		if row.SignedIn && a.harness != nil {
+			if row.Account = a.harness.Whose(ctx, c.EndpointID); row.Account == "" {
+				late, at := audit.Detach(ctx), c.EndpointID
+				go a.harness.AskWhose(late, at) // the next load shows it
+			}
+		}
 		for id, m := range catalog {
 			levels := m.Efforts
 			if levels == nil {
@@ -251,7 +302,7 @@ func (a *App) aiSetup(ctx context.Context) (aiSetupView, error) {
 	slices.SortFunc(v.Connections, func(a, b aiConnectionView) int {
 		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
-	if r.Jobs[doctender.JobEveryday].Model == "" {
+	if _, decided := r.Jobs[doctender.JobEveryday]; !decided {
 		// The older settings, read the way processing reads them.
 		if rt, err := (&doctender.Router{Settings: a.Settings, BaseURLs: a.providerURLs}).Route(ctx, doctender.TaskOCR, false); err == nil {
 			v.Older = rt.String()
@@ -433,11 +484,12 @@ func (a *App) saveAIConnection(ctx context.Context, actor domain.Principal, n ai
 		if exists {
 			old := r.Connections[at]
 			c.Revision = old.Revision + domain.PasuEmptyRegistryRevision
-			if old.Enabled {
+			// The choice about client files was made for this address.
+			if old.Enabled && old.BaseURL == c.BaseURL {
 				files = r.ClientFiles(old)
 			}
 			if old.Enabled && c.Provider == inference.Harness {
-				c.Revision = old.Revision // a new sign-in to the same account changes no route
+				c.Revision = old.Revision // a new sign-in keeps its routes, and with them its jobs
 			}
 		}
 		if n.key != "" {
@@ -686,6 +738,8 @@ func (a *App) importOpenCode(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Settings string `json:"settings"`
+		// ConnectionID is the connection that the new file replaces.
+		ConnectionID string `json:"connection_id"`
 	}
 	raw, err := strictPasuJSON(r, &in)
 	if err != nil {
@@ -710,7 +764,7 @@ func (a *App) importOpenCode(w http.ResponseWriter, r *http.Request) {
 			ids[aiID(p.ID)] = true
 		}
 		for _, p := range found {
-			id, note, err := a.addOpenCodeProvider(ctx, actor, p, ids)
+			id, note, err := a.addOpenCodeProvider(ctx, actor, p, ids, in.ConnectionID)
 			if err != nil {
 				// One server that can't be added doesn't stop the others.
 				var shown *domain.APIError
@@ -726,8 +780,9 @@ func (a *App) importOpenCode(w http.ResponseWriter, r *http.Request) {
 }
 
 // addOpenCodeProvider connects one model server. ids are those of every server in the same
-// file: two of them can share an address.
-func (a *App) addOpenCodeProvider(ctx context.Context, actor domain.Principal, p harness.Provider, ids map[string]bool) (string, string, error) {
+// file: two of them can share an address. replace is a connection from an earlier file whose
+// place the server with the same ID takes, wherever it runs now.
+func (a *App) addOpenCodeProvider(ctx context.Context, actor domain.Principal, p harness.Provider, ids map[string]bool, replace string) (string, string, error) {
 	if p.Skip != "" {
 		return "", p.Skip, nil
 	}
@@ -790,6 +845,9 @@ func (a *App) addOpenCodeProvider(ctx context.Context, actor domain.Principal, p
 		return "", "", err
 	}
 	for _, old := range r.Connections {
+		if old.Enabled && old.ID == n.id && old.ID == replace && aiImported(old) && old.BaseURL != c.BaseURL {
+			n.replace = old.ID
+		}
 		if old.Enabled && old.Provider == c.Provider && old.BaseURL == c.BaseURL && (old.ID == n.id || !ids[old.ID]) {
 			if n.key == "" {
 				_, err := store.RememberCatalogMetadata(ctx, actor, old, n.models, n.efforts, n.names, false)
@@ -810,17 +868,26 @@ func (a *App) startAISignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Service harness.Service `json:"service"`
+		// ConnectionID is the connection that gets another account. Without it the account
+		// is added beside those that are there.
+		ConnectionID string `json:"connection_id"`
 	}
 	if _, err := strictPasuJSON(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	if _, ok := harness.Lookup(in.Service); !ok || a.harness == nil {
+	info, ok := harness.Lookup(in.Service)
+	if !ok || a.harness == nil {
 		writeErr(w, domain.NotFound("sign-in"))
 		return
 	}
-	flow, err := a.harness.SignIn(audit.Detach(r.Context()), in.Service, string(actor.UserID), func(ctx context.Context, info harness.Info, secret string, keep func() error) (string, error) {
-		return a.finishAISignIn(ctx, actor, info, secret, keep)
+	endpoint, err := a.aiAccount(r.Context(), info, in.ConnectionID)
+	if err != nil {
+		writeErr(w, aiSetupErr(err))
+		return
+	}
+	flow, err := a.harness.SignIn(audit.Detach(r.Context()), in.Service, endpoint, string(actor.UserID), func(ctx context.Context, info harness.Info, secret string, keep func() error) (string, error) {
+		return a.finishAISignIn(ctx, actor, info, in.ConnectionID, secret, keep)
 	})
 	if err != nil {
 		writeErr(w, aiSetupErr(err))
@@ -830,9 +897,47 @@ func (a *App) startAISignIn(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, flow)
 }
 
-// finishAISignIn saves the connection once the account has shown its models. Each service
-// has one account, so signing in again renews its connection.
-func (a *App) finishAISignIn(ctx context.Context, actor domain.Principal, info harness.Info, secret string, keep func() error) (string, error) {
+// aiAccount picks the account that a sign-in is for: the one a connection already has, or
+// the service's first free one.
+func (a *App) aiAccount(ctx context.Context, info harness.Info, id string) (string, error) {
+	store, err := a.inferenceStore()
+	if err != nil {
+		return "", err
+	}
+	r, err := store.Current(ctx)
+	if err != nil {
+		return "", err
+	}
+	if id != "" {
+		at, err := aiConnection(r, id)
+		if err != nil {
+			return "", err
+		}
+		c := r.Connections[at]
+		if card, _ := aiCardFor(c); card != string(info.Service) || !slices.Contains(aiReplace(c), aiBySignIn) {
+			return "", domain.Invalid("connection_id", "That connection belongs to another provider.")
+		}
+		if info.Endpoint == "" {
+			return "", nil
+		}
+		return c.EndpointID, nil
+	}
+	if info.Endpoint == "" { // each sign-in makes a key of its own
+		return "", nil
+	}
+	for n := domain.HarnessFirstAccount; ; n++ {
+		at := info.Account(n)
+		if !slices.ContainsFunc(r.Connections, func(c inference.Connection) bool {
+			return c.Enabled && c.Provider == inference.Harness && c.EndpointID == at
+		}) {
+			return at, nil
+		}
+	}
+}
+
+// finishAISignIn saves the connection once the account has shown its models. A connection
+// that already has this account's place gets the new account and keeps its name and jobs.
+func (a *App) finishAISignIn(ctx context.Context, actor domain.Principal, info harness.Info, replace, secret string, keep func() error) (string, error) {
 	if err := a.pasuStillAdmin(ctx, actor); err != nil {
 		return "", err
 	}
@@ -845,11 +950,7 @@ func (a *App) finishAISignIn(ctx context.Context, actor domain.Principal, info h
 		return "", err
 	}
 	if info.Endpoint == "" { // the provider made a key for Togavsu
-		id := string(info.Service) + "-key"
-		if _, err := aiConnection(r, id); err != nil {
-			id = ""
-		}
-		return a.newAIKey(ctx, actor, string(info.Service), secret, "", info.Name, id, keep)
+		return a.newAIKey(ctx, actor, string(info.Service), secret, "", info.Name, replace, keep)
 	}
 	n, err := a.probeAI(ctx, inference.Connection{Provider: inference.Harness, Mode: "sign_in", EndpointID: info.Endpoint}, "")
 	if err != nil {
@@ -1018,7 +1119,7 @@ func (a *App) refreshAI(ctx context.Context, actor domain.Principal, id string) 
 	return err
 }
 
-func (a *App) signOutAI(ctx context.Context, id string) error {
+func (a *App) signOutAI(ctx context.Context, id string, leave []string) error {
 	store, err := a.inferenceStore()
 	if err != nil {
 		return err
@@ -1035,8 +1136,8 @@ func (a *App) signOutAI(ctx context.Context, id string) error {
 	if c.Provider != inference.Harness || a.harness == nil {
 		return nil
 	}
-	if jobs := aiJobsOf(r, id); len(jobs) > none {
-		return aiStillWorks(jobs)
+	if err := aiMayLeave(r, id, leave); err != nil {
+		return err
 	}
 	if err := a.harness.SignOut(audit.Detach(ctx), c.EndpointID); err != nil {
 		log.Printf("core: sign out of AI connection %s: %v", id, err)
@@ -1049,6 +1150,32 @@ func aiStillWorks(jobs []string) error {
 	return domain.Conflict("Choose another model first for: " + strings.Join(jobs, ", ") + ".")
 }
 
+// aiMayLeave stops a removal that would leave a job without a model when the person was
+// not told about that job.
+func aiMayLeave(r inference.Registry, id string, leave []string) error {
+	untold := []string{}
+	for _, job := range aiJobs() {
+		if r.Jobs[job.ID].ConnectionID == id && !slices.Contains(leave, job.ID) {
+			untold = append(untold, job.Name)
+		}
+	}
+	if len(untold) > none {
+		return aiStillWorks(untold)
+	}
+	return nil
+}
+
+// aiLeave takes a job's model away. A job that would otherwise go on with Everyday work's
+// model, or with the older settings, waits instead: nothing moves to another provider
+// without a new choice.
+func aiLeave(r *inference.Registry, job aiJobInfo) {
+	if job.ID == doctender.JobEveryday || job.Follows != "" {
+		r.Jobs[job.ID] = inference.Job{}
+		return
+	}
+	delete(r.Jobs, job.ID)
+}
+
 func (a *App) disconnectAI(w http.ResponseWriter, r *http.Request) {
 	actor, err := a.aiAdmin(r)
 	if err != nil {
@@ -1056,18 +1183,24 @@ func (a *App) disconnectAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("connection_id")
-	a.onceAI(w, r, actor, "disconnectAi/"+id, nil, func(ctx context.Context) (any, error) {
+	leave := strings.Split(r.URL.Query().Get("leave_jobs"), ",")
+	a.onceAI(w, r, actor, "disconnectAi/"+id, []byte(strings.Join(leave, ",")), func(ctx context.Context) (any, error) {
 		// Sign out first: a sign-out that fails can then be tried again.
-		if err := a.signOutAI(ctx, id); err != nil {
+		if err := a.signOutAI(ctx, id, leave); err != nil {
 			return nil, err
 		}
-		err := a.changeAI(ctx, actor, "Disconnected an AI connection", func(_ context.Context, _ *inference.Store, reg *inference.Registry) (map[string]string, error) {
+		err := a.changeAI(ctx, actor, "Removed an AI connection", func(_ context.Context, _ *inference.Store, reg *inference.Registry) (map[string]string, error) {
 			at, err := aiConnection(*reg, id)
 			if err != nil {
 				return nil, err
 			}
-			if jobs := aiJobsOf(*reg, id); len(jobs) > none {
-				return nil, aiStillWorks(jobs)
+			if err := aiMayLeave(*reg, id, leave); err != nil {
+				return nil, err
+			}
+			for _, job := range aiJobs() {
+				if reg.Jobs[job.ID].ConnectionID == id {
+					aiLeave(reg, job)
+				}
 			}
 			reg.Connections[at].Enabled, reg.Connections[at].CredentialRef = false, ""
 			reg.Connections[at].Revision += domain.PasuEmptyRegistryRevision
@@ -1120,7 +1253,11 @@ func (a *App) putAIJobs(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				if pick == nil {
-					delete(reg.Jobs, job.ID)
+					if _, had := reg.Jobs[job.ID]; had && job.ID == doctender.JobEveryday {
+						aiLeave(reg, job) // the older settings don't come back
+					} else {
+						delete(reg.Jobs, job.ID)
+					}
 					continue
 				}
 				at, err := aiConnection(*reg, pick.ConnectionID)
@@ -1152,8 +1289,9 @@ func (a *App) putAIJobs(w http.ResponseWriter, r *http.Request) {
 				allowWhole(reg, c, files)
 				reg.Jobs[job.ID] = *pick
 			}
+			_, decided := reg.Jobs[doctender.JobEveryday]
 			for id := range reg.Jobs {
-				if reg.Jobs[doctender.JobEveryday].Model == "" && known[id].ClientFiles {
+				if !decided && known[id].ClientFiles {
 					return nil, domain.Invalid("choices", "Choose a model for Everyday work first.")
 				}
 			}

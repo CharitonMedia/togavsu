@@ -18,6 +18,7 @@
   var undo = false; // a model choice waits for an answer in the dialog
   var opener = null; // where the keyboard was when the dialog opened
   var flow = null; // the sign-in that the dialog shows
+  var named = false; // the screen has looked once more for account names
   var mainJobs = ["everyday", "check", "backup", "chat", "assistant", "speech"];
 
   async function api(method, path, body) {
@@ -70,6 +71,11 @@
     setup = await api("GET", "");
     render();
     restore(at);
+    // A provider that was only just asked whose account it is has answered by then.
+    if (!named && setup.connections.some(function (c) { return c.signed_in && !c.account; })) {
+      setTimeout(function () { if (!dialog.open && !root.contains(document.activeElement)) load().catch(function () {}); }, 12000);
+    }
+    named = true;
   }
 
   // Rendering replaces every row, so the control in use is found again by its row and its
@@ -108,28 +114,37 @@
   function connectionRow(c) {
     var note = el("p", { "class": "ai-problem", role: "alert", hidden: !c.problem, text: c.problem });
     function show(text) { note.textContent = text; note.hidden = !text; }
-    function again() {
-      if (c.signed_in) signIn(setup.cards.find(function (x) { return x.sign_in === c.card; }));
-      else keyDialog(cardOf(c.card), c);
+    // Each way to put something else in this connection's place, in plain view.
+    var ways = {
+      sign_in: ["Switch account", function () { signIn(cardOf(c.card), c); }],
+      file: ["Replace file", function () { importDialog(c); }],
+      key: ["Replace key", function () { keyDialog(cardOf(c.card), c); }],
+      add_key: ["Add a key", function () { keyDialog(cardOf(c.card), c); }]
+    };
+    function act(label, action, look) {
+      var b = button(label, action, look === "primary");
+      if (look === "danger") b.className = "danger";
+      b.setAttribute("aria-label", label + ": " + c.name);
+      return b;
     }
-    var fix = c.signed_in ? "Sign in again" : "New key";
     var refresh = button("Refresh models");
     refresh.addEventListener("click", busy(refresh, show, async function () {
       await api("POST", "/connections/" + encodeURIComponent(c.id) + "/refresh");
       await load();
     }));
     var menu = el("details", { "class": "menu ai-menu" }, [
-      el("summary", { "class": "button", "aria-label": "Manage " + c.name, text: "Manage" }),
-      el("div", { "class": "panel" }, [
-        refresh, button(fix, again), button("Rename", function () { renameDialog(c); }), button("Disconnect", function () { disconnectDialog(c); })
-      ])
+      el("summary", { "class": "button", "aria-label": "More for " + c.name, text: "More" }),
+      el("div", { "class": "panel" }, [refresh, button("Rename", function () { renameDialog(c); })])
     ]);
     menu.addEventListener("focusout", function (e) { if (e.relatedTarget && !menu.contains(e.relatedTarget)) menu.open = false; });
     menu.addEventListener("keydown", function (e) { if (e.key === "Escape") { menu.open = false; menu.firstChild.focus(); } });
-    var actions = el("div", { "class": "ai-actions" }, [c.problem ? button(fix, again, true) : null, menu]);
+    var actions = el("div", { "class": "ai-actions" }, c.replace.map(function (way, i) {
+      return act(ways[way][0], ways[way][1], c.problem && i === 0 ? "primary" : "");
+    }).concat(act("Remove", function () { removeDialog(c); }, "danger"), menu));
     return el("li", { "data-connection": c.id }, [
       el("div", {}, [
         el("div", { "class": "ai-name", text: c.name }),
+        c.account ? el("p", { "class": "ai-account" }, ["Account: ", el("strong", { text: c.account })]) : null,
         el("p", { "class": "ai-sub", text: [c.how, count(c.models.length), c.jobs.length ? "Does: " + c.jobs.join(", ") : ""].filter(Boolean).join(" · ") })
       ]),
       actions, note, filesChoice(c, show)
@@ -156,8 +171,9 @@
   function card(c) {
     var actions = el("div", { "class": "ai-actions" });
     if (c.import) actions.append(button("Bring in my setup", function () { importDialog(); }, true));
-    if (c.sign_in) actions.append(button("Sign in", function () { signIn(c); }, !c.import));
-    if (c.key || c.address) actions.append(button(c.key ? "Use a key" : "Add", function () { keyDialog(c); }, !c.sign_in && !c.import));
+    var has = function (way) { return setup.connections.some(function (x) { return x.card === c.id && x.replace[0] === way; }); };
+    if (c.sign_in) actions.append(button(has("sign_in") ? "Add another account" : "Sign in", function () { signIn(c); }, !c.import));
+    if (c.key || c.address) actions.append(button(!c.key ? "Add" : has("key") && !c.address ? "Add another key" : "Use a key", function () { keyDialog(c); }, !c.sign_in && !c.import));
     Array.prototype.forEach.call(actions.children, function (b) { b.setAttribute("aria-label", b.textContent + ": " + c.name); });
     return el("li", { "data-card": c.id }, [el("div", { "class": "ai-name", text: c.name }), el("p", { "class": "ai-sub", text: c.about }), actions]);
   }
@@ -171,7 +187,7 @@
       opener = place(document.activeElement);
       dialog.showModal();
     }
-    var first = dialogBody.querySelector("input, textarea, a.button, button");
+    var first = dialogBody.querySelector("[data-first]") || dialogBody.querySelector("input, textarea, a.button, button");
     if (first) first.focus();
   }
 
@@ -198,14 +214,20 @@
   }
 
   // connected ends every way of connecting: what is ready, and the one choice to make.
-  async function connected(name, id) {
+  // was is the connection as it stood before its account was switched.
+  async function connected(name, id, was) {
     await load();
     var c = setup.connections.find(function (x) { return x.id === id; });
     var line = errorLine();
-    open(name + " is connected", [
+    var twin = c && c.account && (was && was.account === c.account ? c : setup.connections.find(function (x) { return x.id !== c.id && x.card === c.card && x.account === c.account; }));
+    open((c ? c.name : name) + " is connected", [
+      c && c.account ? el("p", {}, ["Account: ", el("strong", { text: c.account })]) : null,
+      twin ? el("p", { "class": "ai-error", role: "alert", text: (twin === c ? "This is the same account as before." : "This is the same account as " + twin.name + ".") + " The provider's page remembered it. To use another one, switch the account and open the page in a private window." }) : null,
       el("p", { text: c ? count(c.models.length) + (c.models.length === 1 ? " is ready." : " are ready.") + " Choose what each one does under Which model does what." : "It is ready." }),
       c ? filesChoice(c, line.show) : null, line.node,
-      el("div", { "class": "ai-actions" }, [button("Done", close, true)])
+      el("div", { "class": "ai-actions" }, [
+        twin ? button("Switch account", function () { signIn(cardOf(c.card), c); }, true) : null, button("Done", close, !twin)
+      ])
     ].filter(Boolean));
   }
 
@@ -217,6 +239,7 @@
     var asksAddress = c.address && !existing;
     var go = el("button", { type: "submit", "class": "primary", text: existing ? "Save key" : "Connect" });
     var form = el("form", { novalidate: true }, [
+      existing && existing.replace.indexOf("add_key") === -1 ? el("p", { text: "The new key takes the place of the saved one. The connection keeps its name and its jobs." }) : null,
       c.key_page ? el("p", {}, [el("a", { href: c.key_page, target: "_blank", rel: "noopener noreferrer", text: "Get a key from " + c.name })]) : null,
       asksAddress ? el("label", {}, ["Address", address]) : null,
       el("label", {}, [c.key ? "API key" : "API key, if the server asks for one", key]),
@@ -232,7 +255,7 @@
         if (existing) { close(); await load(); } else await connected(name.value.trim() || c.name, out.connection_id);
       } finally { go.textContent = existing ? "Save key" : "Connect"; }
     }));
-    open(existing ? "New key for " + existing.name : "Connect " + c.name, [form]);
+    open(existing ? (existing.replace.indexOf("add_key") !== -1 ? "Add a key to " : "Replace the key for ") + existing.name : "Connect " + c.name, [form]);
   }
 
   function renameDialog(c) {
@@ -248,36 +271,40 @@
     open("Rename " + c.name, [form]);
   }
 
-  function disconnectDialog(c) {
+  // removeDialog asks once. It names the jobs that lose their model, and only those are left
+  // without one.
+  function removeDialog(c) {
     var line = errorLine();
     var doing = setup.jobs.filter(function (job) { return setup.choices[job.id] && setup.choices[job.id].connection_id === c.id; });
-    var go = button("Disconnect", null, true);
+    var go = button("Remove", null);
+    go.className = "danger";
     go.addEventListener("click", busy(go, line.show, async function () {
-      if (doing.length) {
-        // Work with client files has no place to go once Everyday work has no model.
-        var everyday = doing.some(function (job) { return job.id === "everyday"; });
-        var cleared = {};
-        setup.jobs.forEach(function (job) { if (doing.indexOf(job) !== -1 || (everyday && job.client_files)) cleared[job.id] = null; });
-        await api("PUT", "/jobs", { choices: cleared });
-      }
-      try { await api("DELETE", "/connections/" + encodeURIComponent(c.id)); } finally { await load(); }
+      try {
+        await api("DELETE", "/connections/" + encodeURIComponent(c.id) + "?leave_jobs=" + encodeURIComponent(doing.map(function (job) { return job.id; }).join(",")));
+      } finally { await load(); }
       close();
     }));
-    open("Disconnect " + c.name + "?", [
-      el("p", { text: c.signed_in ? "Togavsu signs out of this account and stops using its models." : "Togavsu deletes the saved key and stops using its models." }),
-      doing.length ? el("p", { text: "It still does: " + c.jobs.join(", ") + ". " + (doing.some(function (job) { return job.id === "everyday"; }) ? "Until you choose another model, your earlier AI settings decide again, or the work waits." : "These wait until you choose another model.") }) : null,
-      line.node, el("div", { "class": "ai-actions" }, [go, button("Cancel", close)])
+    var cancel = button("Cancel", close);
+    cancel.setAttribute("data-first", "");
+    var whose = c.account ? " (" + c.account + ")" : "";
+    open("Remove " + c.name + "?", [
+      el("p", { text: c.signed_in ? "Togavsu signs out of this account" + whose + " here and deletes its saved sign-in. The account itself stays as it is." : "Togavsu deletes this connection and its saved key." }),
+      doing.length ? el("p", {}, ["These use its models and will wait until you choose another: ", el("strong", { text: c.jobs.join(", ") }),
+        "." + (doing.some(function (job) { return job.id === "everyday"; }) ? " So will every job that uses Everyday work's model." : "")]) : null,
+      line.node, el("div", { "class": "ai-actions" }, [go, cancel])
     ].filter(Boolean));
   }
 
-  function importDialog() {
+  // existing is a connection from an earlier file that this one replaces.
+  function importDialog(existing) {
     var line = errorLine();
     var file = el("input", { type: "file", accept: ".json,.jsonc,application/json" });
     var text = el("textarea", { rows: "6", spellcheck: "false" });
     var go = el("button", { type: "submit", "class": "primary", text: "Bring it in" });
     file.addEventListener("change", async function () { if (file.files[0]) text.value = await file.files[0].text(); });
     var form = el("form", { novalidate: true }, [
-      el("p", { text: "Choose OpenCode's settings file from the computer that runs it. Every model server in it comes in, local ones too." }),
+      el("p", { text: "Choose OpenCode's settings file from the computer that runs it. Every model server in it comes in, local ones too." +
+        (existing ? " " + existing.name + " takes its new address and models from it, and keeps its name and its jobs." : "") }),
       el("p", { "class": "ai-sub" }, ["It is ", el("code", { text: "opencode.jsonc" }), " (or .json), in the folder ", el("code", { text: ".config/opencode" }), " of your user folder."]),
       el("label", {}, ["Settings file", file]), el("label", {}, ["Or paste what is in it", text]), line.node,
       el("div", { "class": "ai-actions" }, [go, button("Cancel", close)])
@@ -286,66 +313,76 @@
       if (!text.value.trim()) throw new Error("Choose the file, or paste what is in it.");
       go.textContent = "Checking each server…";
       try {
-        var out = await api("POST", "/opencode", { settings: text.value });
+        var out = await api("POST", "/opencode", { settings: text.value, connection_id: existing ? existing.id : "" });
         await load();
+        var missing = existing && !out.results.some(function (r) { return r.connection_id === existing.id; });
         open("Your OpenCode setup", [
+          missing ? el("p", { text: existing.name + " is not in this file, so it stays as it was. Remove it if you no longer use it." }) : null,
           el("ul", {}, out.results.map(function (r) {
             var c = setup.connections.find(function (x) { return x.id === r.connection_id; });
             return el("li", { text: (c ? c.name + ": " + count(c.models.length) + "." : r.name + ": not added.") + (r.note ? " " + r.note : "") });
           })),
           el("div", { "class": "ai-actions" }, [button("Done", close, true)])
-        ]);
+        ].filter(Boolean));
       } finally { go.textContent = "Bring it in"; }
     }));
-    open("Bring in your OpenCode setup", [form]);
+    open(existing ? "Replace the file for " + existing.name : "Bring in your OpenCode setup", [form]);
   }
 
   // ----------------------------------------------------------------- sign-in
 
-  async function signIn(c) {
-    open("Sign in to " + c.name, [el("p", { role: "status", text: "Starting…" })]);
+  // was is the connection whose account is switched; without it, an account is added.
+  function signInTitle(c, was) { return was ? "Switch the account for " + was.name : "Sign in to " + c.name; }
+
+  async function signIn(c, was) {
+    open(signInTitle(c, was), [el("p", { role: "status", text: "Starting…" })]);
     try {
-      var started = await api("POST", "/sign-ins", { service: c.sign_in });
+      var started = await api("POST", "/sign-ins", { service: c.sign_in, connection_id: was ? was.id : "" });
       if (!dialog.open) { api("DELETE", "/sign-ins/" + encodeURIComponent(started.id)).catch(function () {}); return; }
       flow = started.id;
-      watch(c, started, "");
-    } catch (e) { failed(c, e.message); }
+      watch(c, started, "", was);
+    } catch (e) { failed(c, e.message, was); }
   }
 
-  function failed(c, message) {
+  function failed(c, message, was) {
     flow = null;
     var line = errorLine();
     line.show(message || "The sign-in did not finish.");
-    open("Sign in to " + c.name, [line.node, el("div", { "class": "ai-actions" }, [button("Start again", function () { signIn(c); }, true), button("Close", close)])]);
+    open(signInTitle(c, was), [line.node, el("div", { "class": "ai-actions" }, [button("Start again", function () { signIn(c, was); }, true), button("Close", close)])]);
   }
 
-  function watch(c, f, shown) {
+  function watch(c, f, shown, was) {
     if (flow !== f.id) return;
-    if (f.phase === "succeeded") { flow = null; connected(c.name, f.connection_id); return; }
-    if (["failed", "expired", "cancelled"].indexOf(f.phase) !== -1) { failed(c, f.message); return; }
+    if (f.phase === "succeeded") { flow = null; connected(c.name, f.connection_id, was); return; }
+    if (["failed", "expired", "cancelled"].indexOf(f.phase) !== -1) { failed(c, f.message, was); return; }
     if (f.phase !== shown) {
-      if (f.phase === "waiting") waiting(c, f);
-      else open("Sign in to " + c.name, [
+      if (f.phase === "waiting") waiting(c, f, was);
+      else open(signInTitle(c, was), [
         el("p", { role: "status", text: f.phase === "verifying" ? "Checking the sign-in and reading your models…" : "Starting. The first time, Togavsu downloads the sign-in program, which can take a minute or two." }),
         el("div", { "class": "ai-actions" }, [button("Cancel", close)])
       ]);
     }
     setTimeout(async function () {
       if (flow !== f.id) return;
-      try { watch(c, await api("GET", "/sign-ins/" + encodeURIComponent(f.id)), f.phase); }
-      catch (e) { if (flow === f.id) failed(c, e.message); }
+      try { watch(c, await api("GET", "/sign-ins/" + encodeURIComponent(f.id)), f.phase, was); }
+      catch (e) { if (flow === f.id) failed(c, e.message, was); }
     }, 1500);
   }
 
-  function waiting(c, f) {
+  function copyButton(label, text) {
+    var copy = button(label, async function () {
+      try { await navigator.clipboard.writeText(text); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Could not copy"; }
+    });
+    return copy;
+  }
+
+  function waiting(c, f, was) {
     var line = errorLine();
     var steps = el("ol", {}, [
-      el("li", {}, [el("a", { "class": "button primary", href: f.url, target: "_blank", rel: "noopener noreferrer", text: "Open " + c.name + "'s sign-in page" })])
+      el("li", {}, [el("a", { "class": "button primary", href: f.url, target: "_blank", rel: "noopener noreferrer", text: "Open " + c.name + "'s sign-in page" }), " ", copyButton("Copy the link", f.url)])
     ]);
     if (f.code) {
-      var copy = button("Copy", async function () {
-        try { await navigator.clipboard.writeText(f.code); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Select it and copy"; }
-      });
+      var copy = copyButton("Copy", f.code);
       steps.append(el("li", {}, ["Enter this code there: ", el("div", { "class": "ai-code", text: f.code }), copy]));
       steps.append(el("li", { text: "Come back here. This page goes on by itself." }));
     }
@@ -360,7 +397,12 @@
       }));
       steps.append(el("li", {}, [form]));
     }
-    open("Sign in to " + c.name, [steps, el("div", { "class": "ai-actions" }, [button("Cancel", close)])]);
+    open(signInTitle(c, was), [
+      was ? el("p", {}, [was.account ? "Connected now: " : "", was.account ? el("strong", { text: was.account }) : null, (was.account ? ". It" : "The account you have now") + " stays in use until the new one is in."]) : null,
+      steps,
+      el("p", { "class": "ai-sub", text: "Does that page open with the wrong account? Copy the link and open it in a private window, or sign out on that page first." }),
+      el("div", { "class": "ai-actions" }, [button("Cancel", close)])
+    ].filter(Boolean));
   }
 
   // -------------------------------------------------------------------- jobs
@@ -382,9 +424,9 @@
   }
 
   function renderJobs() {
-    jobsCard.hidden = !setup.connections.length && !Object.keys(setup.choices).length;
+    jobsCard.hidden = !setup.connections.length && !Object.keys(setup.choices).length && !setup.waiting.length;
     var older = root.querySelector("[data-ai-older]");
-    older.hidden = !!setup.choices.everyday || !setup.older;
+    older.hidden = !setup.older;
     older.textContent = "Until you choose a model for Everyday work, your earlier settings still decide: " + setup.older + ".";
     var main = root.querySelector("[data-ai-jobs]");
     var more = root.querySelector("[data-ai-more-jobs]");
@@ -401,10 +443,15 @@
 
   function jobRow(job) {
     var choice = setup.choices[job.id];
-    var follows = job.follows && setup.choices[job.follows];
+    var waits = setup.waiting.indexOf(job.id) !== -1;
+    var follows = !waits && job.follows && setup.choices[job.follows];
+    var from = choice && setup.connections.find(function (x) { return x.id === choice.connection_id; });
+    var lost = waits ? "Waits for a model: you removed the connection it used." :
+      from && !from.models.some(function (m) { return m.id === choice.model; }) ? from.name + " no longer offers this model. Choose another." : "";
     var pick = el("div", { "class": "ai-job-pick" });
     var row = el("div", { "class": "ai-job", "data-job": job.id }, [
-      el("div", {}, [el("h3", { text: job.name }), el("p", { "class": "ai-sub", text: job.about })]), pick
+      el("div", {}, [el("h3", { text: job.name }), el("p", { "class": "ai-sub", text: job.about })]), pick,
+      lost ? el("p", { "class": "ai-problem", text: lost }) : null
     ]);
     var picker = window.PasuPicker.create({
       mount: pick, label: "Model for " + job.name,
@@ -416,6 +463,9 @@
         if (sel) save(job, { connection_id: sel.connection_id, model: sel.model, effort: sel.effort || "" });
       }
     });
+    if (waits && job.follows && setup.choices[job.follows]) {
+      pick.append(button("Use Everyday work's", function () { save(job, null); }));
+    }
     if (choice) {
       picker.setSavedSelection({ connection_id: choice.connection_id, connection_revision: 1, model: choice.model, effort: choice.effort }, options(job));
       if (job.id !== "everyday") pick.append(button(job.follows ? "Use Everyday work's" : "Clear", function () { save(job, null); }));

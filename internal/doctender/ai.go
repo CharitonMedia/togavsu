@@ -243,8 +243,8 @@ func (r *Router) Ready(ctx context.Context) (bool, error) {
 	if demo.Enabled {
 		return false, nil
 	}
-	if _, on, err := r.jobs(ctx); on || err != nil {
-		return on, err
+	if jobs, on, err := r.jobs(ctx); on || err != nil {
+		return jobs[JobEveryday].Model != "", err
 	}
 	for _, p := range []string{ProviderOpenAI, ProviderAnthropic, ProviderCompatible} {
 		k, err := r.key(ctx, p)

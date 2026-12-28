@@ -3,13 +3,16 @@
 .ai-connected{margin-block-end:1rem}
 .ai-connected>li{border:1px solid var(--line);border-radius:.6rem;padding:.8rem 1rem;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.4rem 1rem;align-items:center}
 .ai-connected .ai-name,.ai-cards .ai-name{font-weight:700;overflow-wrap:anywhere}
+.ai-connected .ai-account{margin:0;overflow-wrap:anywhere}
 .ai-setup .ai-sub{color:var(--muted);font-size:.9rem;overflow-wrap:anywhere;margin:0}
-.ai-connected .ai-problem{grid-column:1/-1;margin:0;border-inline-start:4px solid var(--danger);padding:.3rem .7rem}
+.ai-connected .ai-problem,.ai-job .ai-problem{grid-column:1/-1;margin:0;border-inline-start:4px solid var(--danger);padding:.3rem .7rem}
 .ai-connected .ai-files{grid-column:1/-1;display:flex;gap:.55rem;align-items:center;min-height:2.75rem;cursor:pointer}
 .ai-files input[type=checkbox]{inline-size:1.25rem;block-size:1.25rem;appearance:auto;flex:none;margin:0}
 .ai-cards{grid-template-columns:repeat(auto-fill,minmax(min(15rem,100%),1fr))}
 .ai-cards>li{border:1px solid var(--line);border-radius:.6rem;padding:.9rem 1rem;display:grid;grid-template-rows:auto 1fr auto;gap:.35rem}
 .ai-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-block-start:.5rem}
+.ai-setup button.danger,.ai-dialog button.danger{border-color:var(--danger)}
+.ai-dialog .ai-sub{color:var(--muted);font-size:.9rem}
 .ai-setup button,.ai-dialog button,.ai-dialog a.button{min-block-size:2.75rem}
 .ai-connected>li>.ai-actions{margin:0;justify-content:flex-end}
 .ai-menu>summary{list-style:none;min-block-size:2.75rem;display:inline-flex;align-items:center}

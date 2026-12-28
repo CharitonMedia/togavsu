@@ -128,6 +128,159 @@ func TestPGAIGeminiSignIn(t *testing.T) {
 	}
 }
 
+// aiSignInTo goes through one Google sign-in; the code is the account's name.
+func aiSignInTo(t *testing.T, f *fin, connection, account string) string {
+	t.Helper()
+	flow := f.admin.must(http.StatusAccepted, "POST", aiPath+"/sign-ins", map[string]any{"service": "gemini", "connection_id": connection})
+	at := aiPath + "/sign-ins/" + flow.json["id"].(string)
+	for range 500 {
+		got := f.admin.must(http.StatusOK, "GET", at, nil).json
+		switch got["phase"] {
+		case "waiting":
+			f.admin.do("POST", at+"/code", map[string]any{"code": account})
+		case "succeeded":
+			return got["connection_id"].(string)
+		case "failed", "expired", "cancelled":
+			t.Fatalf("%v", got)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the sign-in did not finish")
+	return ""
+}
+
+// The wrong account can be switched or removed, a second one can sit beside it, and no job
+// moves to another provider on its own.
+func TestPGAISwitchAndRemoveAccounts(t *testing.T) {
+	office, _ := testkit.ModelServer(t, "office-model")
+	f := newFin(t, func(c *Config) {
+		c.HarnessPrograms = map[string]string{"antigravity": testkit.HarnessProgram(t, testkit.GeminiProgram)}
+	})
+	// An older key that must never take over.
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.openai_api_key", map[string]any{"value": "synthetic-old-key"})
+	row := func(id string) map[string]any {
+		t.Helper()
+		return aiRow(t, f.admin.must(http.StatusOK, "GET", aiPath, nil).json, "connections", id)
+	}
+	if id := aiSignInTo(t, f, "", "wrong-person"); id != "gemini" || row(id)["account"] != "wrong-person@example.com" {
+		t.Fatalf("%s: %v", id, row("gemini"))
+	}
+	if ways := fmt.Sprint(row("gemini")["replace"]); ways != "[sign_in]" {
+		t.Fatal(ways)
+	}
+	pick := func(id, model string) map[string]any {
+		return map[string]any{"connection_id": id, "model": model, "effort": ""}
+	}
+	f.admin.must(http.StatusOK, "PUT", aiPath+"/jobs", map[string]any{"choices": map[string]any{"everyday": pick("gemini", "gemini-test")}, "allow_client_files": []string{"gemini"}})
+	f.admin.must(http.StatusOK, "PATCH", aiPath+"/connections/gemini", map[string]any{"name": "Office Gemini"})
+
+	// Switching keeps the connection, its name and its job.
+	if id := aiSignInTo(t, f, "gemini", "right-person"); id != "gemini" {
+		t.Fatal(id)
+	}
+	if got := row("gemini"); got["account"] != "right-person@example.com" || got["name"] != "Office Gemini" || fmt.Sprint(got["jobs"]) != "[Everyday work]" {
+		t.Fatalf("%v", got)
+	}
+	// Another sign-in without a connection adds the account beside it.
+	if id := aiSignInTo(t, f, "", "second-person"); id != "gemini-2" {
+		t.Fatal(id)
+	}
+	if one, two := row("gemini"), row("gemini-2"); one["account"] != "right-person@example.com" || two["account"] != "second-person@example.com" {
+		t.Fatalf("%v %v", one, two)
+	}
+	f.admin.must(http.StatusBadRequest, "POST", aiPath+"/sign-ins", map[string]any{"service": "claude", "connection_id": "gemini"})
+	f.admin.must(http.StatusNotFound, "POST", aiPath+"/sign-ins", map[string]any{"service": "gemini", "connection_id": "gemini-9"})
+
+	server := f.admin.must(http.StatusOK, "POST", aiPath+"/keys", map[string]any{"card": "local", "address": office + "/v1", "name": "Office"}).json["connection_id"].(string)
+	f.admin.must(http.StatusOK, "PUT", aiPath+"/jobs", map[string]any{"choices": map[string]any{
+		"check": pick("gemini-2", "gemini-test"), "ocr": pick("gemini-2", "gemini-test"), "photo_description": nil, "labeling": pick(server, "office-model"),
+	}, "allow_client_files": []string{"gemini-2"}})
+
+	// Removing asks about the jobs it would leave without a model; the answer covers only those.
+	path := aiPath + "/connections/gemini-2"
+	if got := f.admin.must(http.StatusConflict, "DELETE", path+"?leave_jobs=check", nil); !strings.Contains(got.body, "Reading scans") || strings.Contains(got.body, "Second opinion") {
+		t.Fatal(got.body)
+	}
+	if row("gemini-2")["account"] != "second-person@example.com" {
+		t.Fatal("a refused removal signed the account out")
+	}
+	f.admin.must(http.StatusOK, "DELETE", path+"?leave_jobs=check,ocr", nil)
+	if _, err := os.Stat(filepath.Join(f.app.harness.Dir, "gemini_2")); !os.IsNotExist(err) {
+		t.Fatalf("the removed sign-in is still on the server: %v", err)
+	}
+	if row("gemini")["account"] != "right-person@example.com" {
+		t.Fatal("removing one account touched the other")
+	}
+	route := func(task string, check bool, want string) {
+		t.Helper()
+		rt, err := f.app.aiRouter().Route(t.Context(), task, check)
+		if want == "" && err == nil || want != "" && (err != nil || rt.Provider != "connection:"+want) {
+			t.Errorf("%s (check %v) goes to %v %v, want %q", task, check, rt, err, want)
+		}
+	}
+	// Those two jobs wait. They follow Everyday work only when someone says so.
+	route(doctender.TaskOCR, false, "")
+	route(doctender.TaskPhoto, true, "")
+	route(doctender.TaskPhoto, false, "gemini")
+	route(doctender.TaskLabeling, false, server)
+	state := f.admin.must(http.StatusOK, "GET", aiPath, nil).json
+	if got := fmt.Sprint(state["waiting"]); got != "[check ocr]" {
+		t.Fatal(got)
+	}
+	f.admin.must(http.StatusOK, "PUT", aiPath+"/jobs", map[string]any{"choices": map[string]any{"ocr": nil}})
+	route(doctender.TaskOCR, false, "gemini")
+
+	// Without Everyday work's connection the rest waits too, and the older key stays unused.
+	f.admin.must(http.StatusOK, "DELETE", aiPath+"/connections/gemini?leave_jobs=everyday", nil)
+	route(doctender.TaskOCR, false, "")
+	route("summaries", false, "")
+	route(doctender.TaskLabeling, false, server)
+	if ready, err := f.app.aiRouter().Ready(t.Context()); ready || err != nil {
+		t.Errorf("work starts without a model: %v %v", ready, err)
+	}
+	state = f.admin.must(http.StatusOK, "GET", aiPath, nil).json
+	if state["older"] != "" || fmt.Sprint(state["waiting"]) != "[everyday check]" {
+		t.Fatalf("%v %v", state["older"], state["waiting"])
+	}
+	// The place that is free again takes the next account, and nothing old comes with it.
+	if id := aiSignInTo(t, f, "", "new-person"); id != "gemini" {
+		t.Fatal(id)
+	}
+	if got := row("gemini"); got["account"] != "new-person@example.com" || got["client_files"] != false || fmt.Sprint(got["jobs"]) != "[]" {
+		t.Fatalf("%v", got)
+	}
+}
+
+// A new OpenCode file can move a server from the older one to its new address.
+func TestPGAIReplaceOpenCodeFile(t *testing.T) {
+	one, _ := testkit.ModelServer(t, "office-model")
+	two, _ := testkit.ModelServer(t, "newer-model")
+	f := newFin(t)
+	file := func(address, model string) string {
+		return `{"providers":{"office":{"package":"@opencode/ai/providers/openai-compatible","settings":{"baseURL":"` + address + `/v1"},"models":{"` + model + `":{}}}}}`
+	}
+	bring := func(settings, replace string) {
+		t.Helper()
+		f.admin.must(http.StatusOK, "POST", aiPath+"/opencode", map[string]any{"settings": settings, "connection_id": replace})
+	}
+	bring(file(one, "office-model"), "")
+	row := aiRow(t, f.admin.must(http.StatusOK, "GET", aiPath, nil).json, "connections", "office")
+	if fmt.Sprint(row["replace"]) != "[file]" {
+		t.Fatalf("%v", row)
+	}
+	bring(file(two, "newer-model"), "office")
+	state := f.admin.must(http.StatusOK, "GET", aiPath, nil)
+	row = aiRow(t, state.json, "connections", "office")
+	if len(state.json["connections"].([]any)) != 1 || !strings.Contains(row["how"].(string), strings.TrimPrefix(two, "http://")) || !strings.Contains(state.body, `"newer-model"`) || strings.Contains(state.body, `"office-model"`) {
+		t.Fatal(state.body)
+	}
+	// Without that, a file from another computer adds its server beside the first.
+	bring(file(one, "office-model"), "")
+	if both := f.admin.must(http.StatusOK, "GET", aiPath, nil); len(both.json["connections"].([]any)) != 2 {
+		t.Fatal(both.body)
+	}
+}
+
 func TestPGAIOpenCodeImport(t *testing.T) {
 	one, asked := testkit.ModelServer(t, "office-model")
 	f := newFin(t)
