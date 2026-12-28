@@ -16,12 +16,12 @@ import (
 )
 
 const (
-	learningInterval = 20
-	lessonHistory    = 5
-	lessonLimit      = 24
-	lessonChars      = 1200
-	cueLimit         = 64
-	reviewTokens     = 800
+	learningInterval = domain.PasuLearningInterval
+	lessonHistory    = domain.PasuLessonHistory
+	lessonLimit      = domain.PasuLessonLimit
+	lessonChars      = domain.PasuLessonChars
+	cueLimit         = domain.PasuCueLimit
+	reviewTokens     = domain.PasuReviewTokens
 )
 
 type botLesson struct {
@@ -122,7 +122,7 @@ func (v *botLearning) decide(name, action string) error {
 		if len(l.History) == 0 {
 			return domain.Conflict("no earlier version")
 		}
-		l.Text, l.History, l.Pending = l.History[0], l.History[1:], ""
+		l.Text, l.History, l.Pending = l.History[0], l.History[oneTask:], ""
 	case "forget":
 		l = botLesson{}
 	default:
@@ -280,7 +280,7 @@ func (a *App) queueLearning(id domain.ID) {
 				return
 			}
 			next := rt.learningQueue[0]
-			rt.learningQueue = rt.learningQueue[1:]
+			rt.learningQueue = rt.learningQueue[oneTask:]
 			rt.mu.Unlock()
 			a.reviewBotTurn(ctx, next)
 		}
@@ -307,9 +307,9 @@ func (a *App) reviewBotTurn(ctx context.Context, id domain.ID) {
 	switch {
 	case correctionCue.MatchString(input):
 		reason = "correction"
-	case run.Attempt > 1:
+	case run.Attempt > int64(oneTask):
 		reason = "successful retry"
-	case run.EffectCount > 0 || len(run.Stages) > 1 || len(strings.Fields(run.Output)) >= reviewTokens/2:
+	case run.EffectCount > none || len(run.Stages) > oneTask || len(strings.Fields(run.Output)) >= domain.PasuComplexWords:
 		reason = "complex completion"
 	}
 	var snapshot string
@@ -320,7 +320,7 @@ func (a *App) reviewBotTurn(ctx context.Context, id domain.ID) {
 		}
 		v.Recent = append(v.Recent, id)
 		if len(v.Recent) > learningInterval {
-			v.Recent = v.Recent[1:]
+			v.Recent = v.Recent[oneTask:]
 		}
 		v.Turns = append(v.Turns, "request: "+input+"; result: "+output)
 		if reason == "periodic" && len(v.Turns) < learningInterval {
@@ -343,7 +343,7 @@ func (a *App) reviewBotTurn(ctx context.Context, id domain.ID) {
 	for slotErr != nil && wait.Err() == nil {
 		select {
 		case <-wait.Done():
-		case <-time.After(250 * time.Millisecond):
+		case <-time.After(domain.PasuLearningSlotRetry):
 		}
 		if wait.Err() == nil {
 			call, release, slotErr = a.acquirePasuBotSlot(wait, pol, run.ConnectionID, timeout)
@@ -361,7 +361,7 @@ func (a *App) reviewBotTurn(ctx context.Context, id domain.ID) {
 	}
 	defer release()
 	prompt := doctender.Request{Task: "pasu_bot_stage", System: lessonPrompt, Parts: []doctender.Part{{Text: snapshot}}, MaxTokens: min(reviewTokens, run.MaxTokens, pol.MaxTokensPerRun)}
-	if bot.MaxTokens > 0 {
+	if bot.MaxTokens > none {
 		prompt.MaxTokens = min(prompt.MaxTokens, bot.MaxTokens)
 	}
 	response, _, callErr := a.callPasuInference(call, actor, inference.Request{Primary: key, Class: inference.General}, prompt, func(c context.Context, k inference.Key, class inference.DataClass) error {

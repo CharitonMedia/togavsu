@@ -159,7 +159,7 @@ func (a *App) pasuBotICMList(w http.ResponseWriter, r *http.Request) {
 	namespace := q.Get("namespace")
 	scopeID := q.Get("scope_id")
 	if namespace == "learned" {
-		a.learnedICM(w, r, p, domain.ID(scopeID), "", "", 0)
+		a.learnedICM(w, r, p, domain.ID(scopeID), "", "", int64(none))
 		return
 	}
 	pathFilter := q.Get("path")
