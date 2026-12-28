@@ -1090,6 +1090,17 @@ func (a *App) meJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// Only the signed-in profile editor gets these fields. Preserve the
+	// existing identity view for module contexts, tokens and clients.
+	if p.Source == domain.SourceUI && p.ModuleID == "" && (domain.FirmPerson(p) || p.HasRole(domain.RoleAccountant)) && a.UI != nil && a.UI.Accounts != nil {
+		me, err := a.UI.Accounts.Me(r.Context(), p)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, profileJSON(me))
+		return
+	}
 	u, err := a.Users.Get(r.Context(), p.UserID)
 	if err != nil {
 		writeErr(w, domain.Unauthenticated("sign in is required"))
