@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -66,6 +67,9 @@ type server struct {
 	dir   string
 	at    openCodeAPI
 	saved [sha256.Size]byte
+	// trial holds, for each provider with a sign-in under way, the accounts from before it.
+	// Only those are saved until the new account has proven itself.
+	trial map[string][]openCodeCredential
 	users int
 	idle  *time.Timer
 }
@@ -233,6 +237,37 @@ func (s openCodeAPI) credentials(ctx context.Context) ([]openCodeCredential, err
 	return out.Data, err
 }
 
+// proven leaves out accounts whose sign-in is still under way, and keeps the older ones as
+// they were. s.seal is held.
+func (s *server) proven(list []openCodeCredential) []openCodeCredential {
+	out := make([]openCodeCredential, 0, len(list))
+	for _, c := range list {
+		if before, under := s.trial[c.Integration]; under {
+			at := slices.IndexFunc(before, func(b openCodeCredential) bool { return b.ID == c.ID })
+			if at < 0 {
+				continue
+			}
+			c.Active = before[at].Active
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// try starts or ends a provider's trial.
+func (s *server) try(provider string, before []openCodeCredential, on bool) {
+	s.seal.Lock()
+	defer s.seal.Unlock()
+	if !on {
+		delete(s.trial, provider)
+		return
+	}
+	if s.trial == nil {
+		s.trial = map[string][]openCodeCredential{}
+	}
+	s.trial[provider] = before
+}
+
 // sealOpenCode saves the sign-ins when one was added, renewed or removed.
 func (m *Manager) sealOpenCode(ctx context.Context, at openCodeAPI) error {
 	if m.Vault == nil {
@@ -241,12 +276,13 @@ func (m *Manager) sealOpenCode(ctx context.Context, at openCodeAPI) error {
 	s := &m.server
 	s.seal.Lock()
 	defer s.seal.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, stopWait)
+	ctx, cancel := context.WithTimeout(ctx, domain.HarnessKeyWait)
 	defer cancel()
 	list, err := at.credentials(ctx)
 	if err != nil {
 		return err
 	}
+	list = s.proven(list)
 	raw := []byte{}
 	if len(list) > 0 {
 		if raw, err = json.Marshal(list); err != nil {
@@ -342,6 +378,9 @@ func (m *Manager) openCodeSignIn(ctx context.Context, f *flow, info Info) error 
 		if err != nil {
 			return err
 		}
+		before = slices.DeleteFunc(before, func(c openCodeCredential) bool { return c.Integration != provider })
+		m.server.try(provider, before, true)
+		f.settle = func(ctx context.Context, keep bool) error { return m.settleOpenCode(ctx, provider, before, keep) }
 		var try struct {
 			Data struct {
 				ID           string `json:"attemptID"`
@@ -394,7 +433,6 @@ func (m *Manager) openCodeSignIn(ctx context.Context, f *flow, info Info) error 
 			switch state.Data.Status {
 			case "complete":
 				finished = true
-				f.settle = func(ctx context.Context, keep bool) error { return m.settleOpenCode(ctx, provider, before, keep) }
 				return nil
 			case "failed":
 				finished = true
@@ -409,7 +447,7 @@ func (m *Manager) openCodeSignIn(ctx context.Context, f *flow, info Info) error 
 }
 
 // settleOpenCode leaves one account per service: the new one when it is kept, otherwise
-// what was there before the sign-in.
+// what was there before the sign-in. The result is saved before it counts.
 func (m *Manager) settleOpenCode(ctx context.Context, provider string, before []openCodeCredential, keep bool) error {
 	ctx, cancel := context.WithTimeout(ctx, openCodeStart)
 	defer cancel()
@@ -418,25 +456,48 @@ func (m *Manager) settleOpenCode(ctx context.Context, provider string, before []
 		if err != nil {
 			return err
 		}
-		older := map[string]bool{}
-		for _, c := range before {
-			older[c.ID] = true
-		}
+		var older, newer []openCodeCredential
 		for _, c := range list {
-			if c.Integration == provider && older[c.ID] == keep {
-				if err := s.remove(ctx, c); err != nil {
-					return err
-				}
+			switch {
+			case c.Integration != provider:
+			case slices.ContainsFunc(before, func(b openCodeCredential) bool { return b.ID == c.ID }):
+				older = append(older, c)
+			default:
+				newer = append(newer, c)
 			}
 		}
-		for _, c := range list {
-			// Adding it again makes it the one in use.
-			if c.Integration == provider && older[c.ID] && !keep {
+		if keep {
+			if len(newer) == 0 {
+				return errors.New("the new sign-in is gone")
+			}
+			// Save the new account while the older one is still there to fall back on.
+			m.server.try(provider, nil, false)
+			if err := m.sealOpenCode(ctx, s); err != nil {
+				m.server.try(provider, before, true)
+				return err
+			}
+			for _, c := range older {
+				if err := s.remove(ctx, c); err != nil {
+					m.logger().Warn("remove the older sign-in", "provider", provider, "error", err)
+				}
+			}
+			return nil
+		}
+		for _, c := range newer {
+			if err := s.remove(ctx, c); err != nil {
+				return err
+			}
+		}
+		if len(newer) > 0 {
+			for _, c := range older {
+				// Adding it again makes it the one in use, if it was.
+				c.Active = slices.ContainsFunc(before, func(b openCodeCredential) bool { return b.ID == c.ID && b.Active })
 				if err := errors.Join(s.remove(ctx, c), s.add(ctx, c)); err != nil {
 					return err
 				}
 			}
 		}
+		m.server.try(provider, nil, false)
 		return nil
 	})
 }
@@ -454,7 +515,7 @@ func (m *Manager) openCodeSignOut(ctx context.Context, provider string) error {
 				}
 			}
 		}
-		return nil
+		return m.sealOpenCode(ctx, s)
 	})
 }
 

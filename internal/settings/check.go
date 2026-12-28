@@ -477,7 +477,7 @@ func fixedSite(path, fn string) bool {
 		// is running", and the length an error message is cut to. Times are in defaults.go.
 		switch fn {
 		case "useAccount", "lockRun", "claudeSignIn", "claudeRun", "brief", "SignIn", "Message", "geminiSignIn", "copyProfile", "geminiOpen", "keepGeminiToken",
-			"folder", "plainJSON", "openCode", "startOpenCode", "begin", "openCodeSignIn", "openCodeModels", "start", "digester", "fetch", "extract":
+			"folder", "plainJSON", "openCode", "startOpenCode", "begin", "proven", "openCodeSignIn", "openCodeModels", "start", "digester", "fetch", "extract":
 			return true
 		}
 	case strings.HasSuffix(slash, "internal/harness/confine_linux.go"):

@@ -66,8 +66,10 @@ type flow struct {
 	// OpenCode sign-in to use, or takes it back.
 	account *staged
 	settle  func(ctx context.Context, keep bool) error
-	ended   time.Time
-	now     func() time.Time
+	// kept is set once the sign-in is being saved: from then on it can't be cancelled.
+	kept  bool
+	ended time.Time
+	now   func() time.Time
 }
 
 // stage hands over the folder of a sign-in under way. It is removed unless it proves itself.
@@ -81,9 +83,25 @@ func (f *flow) set(change func(*Flow)) {
 	}
 }
 
-// end closes the sign-in once; what the provider gave for it is cleared.
+// keep marks the sign-in as proven, unless it was cancelled or replaced first.
+func (f *flow) keep() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.view.Phase.over() {
+		return context.Canceled
+	}
+	f.kept = true
+	return nil
+}
+
+// end closes the sign-in once; what the provider gave for it is cleared. Cancelling one
+// that is already being saved does nothing.
 func (f *flow) end(phase Phase, message string) {
 	f.mu.Lock()
+	if f.kept && phase == Cancelled {
+		f.mu.Unlock()
+		return
+	}
 	if !f.view.Phase.over() {
 		f.view.Phase, f.view.Message = phase, message
 		f.view.URL, f.view.Code, f.view.Paste = "", "", false
@@ -109,11 +127,16 @@ type failure string
 
 func (e failure) Error() string { return string(e) }
 
+// Ready tries a new account and saves its connection.
+type Ready func(ctx context.Context, info Info, secret string, keep func() error) (connectionID string, err error)
+
 // SignIn starts a sign-in for one person. A second person gets ErrBusy; the same person
 // starting again replaces the first try. ready runs after the account works, before the
-// sign-in reads as done, and returns the connection it made; secret is the key that a
-// provider without a program made. Until then the account that was in use stays in use.
-func (m *Manager) SignIn(ctx context.Context, service Service, owner string, ready func(ctx context.Context, info Info, secret string) (string, error)) (Flow, error) {
+// sign-in reads as done, and returns the connection it made. It calls keep right before it
+// saves anything, and stops if that fails: the sign-in was cancelled or replaced. secret is
+// the key that a provider without a program made. Until ready returns, the account that was
+// in use stays in use.
+func (m *Manager) SignIn(ctx context.Context, service Service, owner string, ready Ready) (Flow, error) {
 	info, ok := Lookup(service)
 	if !ok {
 		return Flow{}, ErrFlow
@@ -147,12 +170,26 @@ func (m *Manager) SignIn(ctx context.Context, service Service, owner string, rea
 		m.flows = map[string]*flow{}
 	}
 	m.flows[f.view.ID] = f
+	// One sign-in per service touches its accounts at a time: a new one waits until the one
+	// before it has been kept or taken back.
+	if m.turns == nil {
+		m.turns = map[Service]chan struct{}{}
+	}
+	before, done := m.turns[service], make(chan struct{})
+	m.turns[service] = done
 	m.mu.Unlock()
 	if old != nil {
 		old.end(Cancelled, "Replaced by a newer sign-in.")
 	}
 	go func() {
-		err := run(life, f, info)
+		defer close(done)
+		if before != nil {
+			<-before
+		}
+		err := life.Err()
+		if err == nil {
+			err = run(life, f, info)
+		}
 		if err == nil {
 			f.set(func(v *Flow) { v.Phase, v.URL, v.Code, v.Paste = Verifying, "", "", false })
 			err = m.prove(life, f, info, ready)
@@ -179,12 +216,15 @@ func (m *Manager) SignIn(ctx context.Context, service Service, owner string, rea
 }
 
 // prove lets ready try the new account, then puts it to use.
-func (m *Manager) prove(ctx context.Context, f *flow, info Info, ready func(context.Context, Info, string) (string, error)) error {
+func (m *Manager) prove(ctx context.Context, f *flow, info Info, ready Ready) error {
 	try := ctx
 	if f.account != nil {
 		try = context.WithValue(ctx, stagedKey{}, *f.account)
 	}
-	id, err := ready(try, info, f.secret)
+	id, err := ready(try, info, f.secret, f.keep)
+	if err == nil {
+		err = f.keep()
+	}
 	if err != nil {
 		return err
 	}

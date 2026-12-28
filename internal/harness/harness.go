@@ -161,6 +161,7 @@ type Manager struct {
 
 	mu       sync.Mutex
 	flows    map[string]*flow
+	turns    map[Service]chan struct{} // the end of each service's latest sign-in
 	installs map[string]*install
 	server   server
 	// gemini guards the saved Google token while a run copies or renews it.
