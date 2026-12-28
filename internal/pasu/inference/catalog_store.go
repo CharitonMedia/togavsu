@@ -133,7 +133,12 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 				return ErrProvider
 			}
 			past.Models[model] = true
-			if name := names[model]; name != model && ValidName(name) {
+			// A provider that sends no name keeps the one an OpenCode settings file gave.
+			name := names[model]
+			if (name == "" || name == model) && original.Revision == c.Revision {
+				name = original.Names[model]
+			}
+			if name != model && ValidName(name) {
 				if past.Names == nil {
 					past.Names = make(map[string]string)
 				}

@@ -156,6 +156,11 @@ func TestPGAIOpenCodeImport(t *testing.T) {
 	if again := f.admin.must(http.StatusOK, "GET", aiPath, nil); len(again.json["connections"].([]any)) != 2 {
 		t.Fatalf("a second import made copies: %s", again.body)
 	}
+	// Asking the server for its models again keeps the names from the file.
+	f.admin.must(http.StatusOK, "POST", aiPath+"/connections/office-one/refresh", nil)
+	if picker := f.admin.must(http.StatusOK, "GET", "/api/v1/pasu/chat/models", nil); !strings.Contains(picker.body, `"Office model"`) {
+		t.Fatalf("a refresh lost the model's name: %s", picker.body)
+	}
 	pick := map[string]any{"connection_id": "office-one", "model": "office-model", "effort": ""}
 	f.admin.must(http.StatusOK, "PUT", aiPath+"/jobs", map[string]any{"choices": map[string]any{"everyday": pick}})
 
