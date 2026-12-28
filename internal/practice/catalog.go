@@ -288,7 +288,7 @@ func (s *Service) updateConflict(ctx context.Context, p domain.Principal, id dom
 		next.Scope = *in.Scope
 	}
 	if in.Aliases != nil {
-		next.Aliases = joinAKA(in.Aliases)
+		next.Aliases = encodeConflictAliases(in.Aliases)
 	}
 	applyConflictField(&next.DateOfBirth, in.DateOfBirth)
 	applyConflictField(&next.StartsOn, in.FromDate)

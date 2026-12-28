@@ -58,14 +58,14 @@ func TestConflictFormatsAndEdits(t *testing.T) {
 			}
 		}
 	}
-	fields := map[string]any{"name": "Drew Palmer", "relationship": "opposing party", "scope": "matter", "aliases": []string{"Jordan Wells", "Sam Fox"}, "date_of_birth": "1970-01-02", "from_date": "2020-02-03", "to_date": "2025-03-04", "source": "intake", "reason": "Former matter", "matter_id": other.ID}
+	fields := map[string]any{"name": "Drew Palmer", "relationship": "opposing party", "scope": "matter", "aliases": []string{"Jordan Wells", "Fox, Sam", "Example; Inc."}, "date_of_birth": "1970-01-02", "from_date": "2020-02-03", "to_date": "2025-03-04", "source": "intake", "reason": "Former matter", "matter_id": other.ID}
 	code, body := patchJSON(t, svc, att, path, fields)
 	if code != 200 {
 		t.Fatalf("edit %d %s", code, body)
 	}
 	fields["relationship"] = "opposing_party"
 	fields["matter_id"] = string(other.ID)
-	fields["aliases"] = []any{"Jordan Wells", "Sam Fox"}
+	fields["aliases"] = []any{"Jordan Wells", "Fox, Sam", "Example; Inc."}
 	for k, v := range map[string]any{"relationship": "bogus", "scope": "bogus", "from_date": "2025-02-30", "name": " ", "matter_id": tid(999)} {
 		if code, _ := patchJSON(t, svc, att, path, map[string]any{k: v, "source": "bad"}); code < 400 || code >= 500 {
 			t.Errorf("invalid %s: %d", k, code)
@@ -122,4 +122,28 @@ func TestConflictFormatsAndEdits(t *testing.T) {
 		fields[k] = ""
 	}
 	check()
+}
+
+func TestConflictLegacyRetry(t *testing.T) {
+	svc, db := newSvc(t)
+	ctx := context.Background()
+	att := person(tid(2), domain.RoleAttorney)
+	putUser(t, db, att, "Ada Attorney")
+	for old, alternate := range map[string]string{"prior client": "prior_client", "opposing party": "opposing_party", "related_party": "related party"} {
+		in := ConflictInput{Name: "Morgan", Relationship: old}
+		key := "old-" + old
+		saved, err := once(ctx, svc, att, key, opCreateConflict, in, func(ctx context.Context) (domain.ConflictRecord, error) {
+			row, err := svc.CreateConflict(ctx, att, in)
+			row.Relationship = old
+			return row, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.Relationship = alternate
+		got, err := svc.CreateConflictOnce(ctx, att, key, in)
+		if err != nil || got.ID != saved.ID || conflictDoc(got)["relationship"] != canonicalRelationship(old) {
+			t.Fatalf("legacy retry %s: %+v %v", old, got, err)
+		}
+	}
 }

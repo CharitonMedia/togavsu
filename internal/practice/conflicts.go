@@ -148,7 +148,7 @@ func (s *Service) RunConflictCheck(ctx context.Context, p domain.Principal, matt
 			continue
 		}
 		consider("conflict_record", record.ID, record.Name, record.DateOfBirth, record.Reason)
-		for _, alias := range splitAliases(record.Aliases) {
+		for _, alias := range decodeConflictAliases(record.Aliases) {
 			consider("conflict_record", record.ID, alias, record.DateOfBirth, record.Reason)
 		}
 	}
