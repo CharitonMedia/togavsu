@@ -1,6 +1,6 @@
 # Known issues
 
-Togavsu is in early alpha. Test on sample data, keep backups and verify workflow results before using the software with live client work.
+Togavsu is in alpha. Test on sample data, keep backups and verify workflow results before using the software with live client work.
 
 ## Open issues confirmed during release qualification
 

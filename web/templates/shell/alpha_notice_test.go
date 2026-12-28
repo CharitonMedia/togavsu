@@ -54,7 +54,7 @@ func TestReleaseNotesOpenWithAlphaNotice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(notice), "Togavsu is an early alpha.") {
+	if !strings.HasPrefix(string(notice), "Togavsu is an alpha.") {
 		t.Error("docs/release/alpha-notice.md: notice wording changed")
 	}
 	wf, err := os.ReadFile("../../../.github/workflows/release.yml")
