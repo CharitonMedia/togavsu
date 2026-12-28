@@ -493,3 +493,41 @@ func TestLocalModelAloneStartsDocTender(t *testing.T) {
 		t.Fatal("no labeling call on the local model")
 	}
 }
+
+func TestCategoryActiveFilter(t *testing.T) {
+	e := newEnv(t)
+	h := e.handler(t)
+	cats, err := e.svc.Categories(e.ctx, e.admin)
+	if err != nil || len(cats) < 2 {
+		t.Fatalf("categories: %d %v", len(cats), err)
+	}
+	off := false
+	if _, err := e.svc.UpdateCategory(e.ctx, e.admin, cats[0].ID, CategoryWrite{Active: &off}); err != nil {
+		t.Fatal(err)
+	}
+	cats, err = e.svc.Categories(e.ctx, e.admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"", "?active=true", "?active=false"} {
+		r := e.call(h, e.staff, "GET", "/api/v1/doc-tender/categories"+q, "")
+		var page struct{ Data []Category }
+		if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &page) != nil {
+			t.Fatalf("%s %s", q, r.Body)
+		}
+		want := 0
+		for _, c := range cats {
+			if q == "" || c.Active == (q == "?active=true") {
+				want++
+			}
+		}
+		if len(page.Data) != want || want == 0 {
+			t.Fatalf("%s got %d want %d", q, len(page.Data), want)
+		}
+		for _, c := range page.Data {
+			if q != "" && c.Active != (q == "?active=true") {
+				t.Fatalf("%s returned %s", q, c.Key)
+			}
+		}
+	}
+}

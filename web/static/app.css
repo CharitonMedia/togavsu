@@ -49,6 +49,7 @@ summary.icon-btn::-webkit-details-marker,summary.chip::-webkit-details-marker{di
 .more{margin:4px 12px 8px;font-size:.85rem}
 .menu{position:relative}
 .menu .panel{position:absolute;right:0;top:110%;min-width:240px;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:10px;z-index:20}
+.topbar .bell #notify-panel{position:fixed;top:60px;right:8px;box-sizing:border-box;min-width:min(240px,calc(100vw - 16px));max-width:min(28rem,calc(100vw - 16px));max-height:calc(100vh - 68px);max-height:calc(100dvh - 68px);overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
 .home-tools .menu .panel{left:0;right:auto}
 .menu-list{list-style:none;margin:0;padding:0}
 .menu-list li{padding:4px 0}
