@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -599,7 +600,24 @@ func (a *App) planFormPost(w http.ResponseWriter, r *http.Request, title, action
 		r.PostForm.Set("idempotency_key", posted)
 	}
 	formKey(r)
+	draftInvalid := false
 	res, _, err := a.idempotentTx(r.Context(), p, action, r.Header.Get("Idempotency-Key"), raw, func(ctx context.Context) (idemResult, error) {
+		// Only a new save must match the authorized current preview. An already
+		// completed identical request still replays through idempotentTx.
+		draft, previewed, found := a.loadPlanDraft(p.UserID, action, posted)
+		if !found || !previewed {
+			draftInvalid = true
+			return idemResult{}, domain.Conflict("Show the schedule again before sending.")
+		}
+		preview, err := a.Billing.PreviewPlan(ctx, p, draft)
+		if err != nil {
+			draftInvalid = true
+			return idemResult{}, err
+		}
+		if !matchesPlanPreview(in, preview) {
+			draftInvalid = true
+			return idemResult{}, domain.Conflict("The terms changed. Show the schedule again before sending.")
+		}
 		plan, err := save(ctx, p, in)
 		if err != nil {
 			return idemResult{}, err
@@ -607,7 +625,7 @@ func (a *App) planFormPost(w http.ResponseWriter, r *http.Request, title, action
 		return idemResult{Status: http.StatusOK, Body: plan}, nil
 	})
 	if err != nil {
-		if posted != "" {
+		if posted != "" && !draftInvalid {
 			view.Draft = posted
 			view.back = action + "?draft=" + url.QueryEscape(posted)
 			a.fillPlanPreview(r.Context(), p, action, posted, in, &view)
@@ -624,6 +642,15 @@ func (a *App) planFormPost(w http.ResponseWriter, r *http.Request, title, action
 	a.dropPlanDraft(p.UserID, action, posted)
 	planOutcome(w, r, false, title, done(plan), nil,
 		planLink{"/billing/plans/" + string(plan.ID), "Open the plan"}, planLink{"/practice/matters/" + string(plan.MatterID), "Back to the matter"})
+}
+
+// matchesPlanPreview compares the normalized values shown in the Send form.
+func matchesPlanPreview(in billing.PlanInput, p billing.PaymentPlan) bool {
+	return in.MatterID == p.MatterID && in.PayerContactID == p.PayerContactID &&
+		in.TotalCents == p.TotalCents && in.DownPaymentCents == p.DownPaymentCents &&
+		in.InstallmentCount == p.InstallmentCount && in.Interval == p.Interval &&
+		in.FirstOn == p.FirstOn && in.Destination == p.Destination && in.Note == p.Note &&
+		slices.Equal(in.InvoiceIDs, p.InvoiceIDs)
 }
 
 // resultPlan reads the plan back from a stored or fresh idempotent answer.

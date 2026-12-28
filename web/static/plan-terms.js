@@ -5,7 +5,9 @@
   var send = document.getElementById("plan-send-form");
   var shown = document.getElementById("plan-send-schedule");
   var stale = document.getElementById("plan-send-stale");
+  var schedule = document.getElementById("plan-schedule");
   if (!terms || !send) return;
+  var button = send.querySelector("button[type=submit]");
   function read(name) {
     var els = terms.querySelectorAll('[name="' + name + '"]');
     if (!els.length) return "";
@@ -23,9 +25,14 @@
   function check() {
     var same = snap() === previewed;
     send.hidden = !same;
+    if (button) button.disabled = !same;
+    if (schedule) schedule.hidden = !same;
     if (shown) shown.hidden = !same;
     if (stale) stale.hidden = same;
   }
   terms.addEventListener("input", check);
   terms.addEventListener("change", check);
+  send.addEventListener("submit", function (event) {
+    if (snap() !== previewed) { event.preventDefault(); check(); }
+  });
 })();
