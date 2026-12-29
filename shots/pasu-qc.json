@@ -1,0 +1,217 @@
+{
+  "reports": [
+    {
+      "method": "keyboard",
+      "console": [],
+      "failures": [],
+      "defaultBoard": {
+        "width": 684,
+        "tracks": 4,
+        "columns": [
+          {
+            "state": "open",
+            "left": 568,
+            "top": 347.390625,
+            "width": 200
+          },
+          {
+            "state": "in_progress",
+            "left": 780,
+            "top": 347.390625,
+            "width": 200
+          },
+          {
+            "state": "done",
+            "left": 992,
+            "top": 347.390625,
+            "width": 200
+          },
+          {
+            "state": "waived",
+            "left": 1204,
+            "top": 347.390625,
+            "width": 48
+          }
+        ],
+        "tabs": []
+      },
+      "foundMatterBeyondCap": true,
+      "state": "in_progress",
+      "final": "/pasu",
+      "drag": {
+        "column": "done",
+        "version": "3"
+      }
+    },
+    {
+      "method": "touch",
+      "console": [],
+      "failures": [],
+      "defaultBoard": {
+        "width": 366,
+        "tracks": 1,
+        "columns": [
+          {
+            "state": "open",
+            "left": 12,
+            "top": 579.921875,
+            "width": 366
+          }
+        ],
+        "tabs": [
+          "open",
+          "in_progress",
+          "done",
+          "waived"
+        ]
+      },
+      "tapTarget": {
+        "x": 115.6015625,
+        "y": 661.484375,
+        "width": 87.234375,
+        "height": 44,
+        "insideCard": true,
+        "aboveFooter": true,
+        "hit": true
+      },
+      "state": "open",
+      "final": "/pasu",
+      "inbox": {
+        "geometry": {
+          "viewport": 390,
+          "documentWidth": 390,
+          "receiptWidth": 326,
+          "receiptScroll": 326,
+          "text": [
+            {
+              "lines": 16,
+              "fits": true
+            },
+            {
+              "lines": 5,
+              "fits": true
+            },
+            {
+              "lines": 5,
+              "fits": true
+            }
+          ],
+          "canonical": true
+        },
+        "hit": [
+          {
+            "x": 115.7265625,
+            "y": 422.15625,
+            "width": 146.671875,
+            "height": 44,
+            "insideCard": true,
+            "aboveFooter": true,
+            "hit": true
+          },
+          {
+            "x": 195,
+            "y": 422.34375,
+            "width": 305.21875,
+            "height": 44,
+            "insideCard": true,
+            "aboveFooter": true,
+            "hit": true
+          },
+          {
+            "x": 120.6328125,
+            "y": 457.34375,
+            "width": 156.484375,
+            "height": 44,
+            "insideCard": true,
+            "aboveFooter": true,
+            "hit": true
+          }
+        ],
+        "focus": true
+      }
+    },
+    {
+      "method": "desktop-customized",
+      "console": [],
+      "failures": [],
+      "main": {
+        "column": "main",
+        "geometry": {
+          "width": 342,
+          "tracks": 1,
+          "columns": [
+            {
+              "state": "open",
+              "left": 568,
+              "top": 452.96875,
+              "width": 342
+            }
+          ],
+          "tabs": [
+            "open",
+            "in_progress",
+            "done",
+            "waived"
+          ]
+        },
+        "select": [
+          {
+            "state": "in_progress",
+            "height": 44,
+            "inside": true
+          },
+          {
+            "state": "done",
+            "height": 44,
+            "inside": true
+          },
+          {
+            "state": "waived",
+            "height": 44,
+            "inside": true
+          }
+        ],
+        "focus": true
+      },
+      "side": {
+        "column": "side",
+        "geometry": {
+          "width": 513,
+          "tracks": 1,
+          "columns": [
+            {
+              "state": "open",
+              "left": 568,
+              "top": 419.375,
+              "width": 513
+            }
+          ],
+          "tabs": [
+            "open",
+            "in_progress",
+            "done",
+            "waived"
+          ]
+        },
+        "select": [
+          {
+            "state": "in_progress",
+            "height": 44,
+            "inside": true
+          },
+          {
+            "state": "done",
+            "height": 44,
+            "inside": true
+          },
+          {
+            "state": "waived",
+            "height": 44,
+            "inside": true
+          }
+        ],
+        "focus": true
+      }
+    }
+  ]
+}
