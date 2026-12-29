@@ -96,8 +96,10 @@
     var now = card && columnOf(card);
     var went = now && now.dataset.state !== moved.from;
     notice.hidden = true;
+    var takeBack = one("[data-board-undo]");
+    if (takeBack) takeBack.hidden = true;
     say(went ? "Moved to " + now.querySelector(".pasu-column-name").textContent + "." : notice.textContent,
-      went ? function () { toast.hidePopover(); move(card, moved.from); } : null);
+      went ? function () { toast.hidePopover(); move(card, moved.from); } : takeBack && function () { toast.hidePopover(); takeBack.requestSubmit(); });
   }
 
   // ---------------------------------------------------------------- finding tasks

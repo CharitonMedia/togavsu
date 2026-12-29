@@ -94,7 +94,7 @@ func pasuPriorityRank(p string) int {
 // priority, with undated tasks last. Finished columns show the latest change first.
 func sortPasuCards(state string, cards []pasuCard) {
 	slices.SortStableFunc(cards, func(a, b pasuCard) int {
-		if state == "done" || state == "waived" {
+		if pasuFinished(state) {
 			return cmp.Compare(b.UpdatedAt, a.UpdatedAt)
 		}
 		if (a.DueOn == "") != (b.DueOn == "") {
@@ -174,15 +174,31 @@ func (u *UI) loadPasuBoard(r *http.Request, p domain.Principal, v *pasuWorkspace
 		return err
 	}
 	v.initPasuBoardColumns(prefs)
+	v.Seen, query.Cleared = u.App.now().UnixMicro(), &v.Selection.Cleared
+	counts, err := u.App.PasuTasks.CountFinished(ctx, p, query)
+	if err != nil {
+		return err
+	}
+	for i := range v.Columns {
+		v.Columns[i].Finished = counts[v.Columns[i].State]
+		v.ClearedCount += v.Columns[i].Finished.Cleared
+	}
 	states := []string{query.State}
 	if query.State == "" && query.Cursor == "" {
 		states = []string{"open", "done", "waived"}
+	}
+	if v.Selection.Cleared {
+		// Only finished work can be cleared, so the page of cleared tasks has no other columns.
+		v.Columns = slices.DeleteFunc(v.Columns, func(c pasuColumn) bool { return !pasuFinished(c.State) })
+		for i := range v.Columns {
+			v.Columns[i].Unfolded = true
+		}
 	}
 	var tasks []pasutasks.Task
 	for _, state := range states {
 		one := query
 		one.State = state
-		if state == "open" {
+		if state == "open" || v.Selection.Cleared {
 			one.Limit = all
 		}
 		page, err := u.App.PasuTasks.List(ctx, p, one)
@@ -384,6 +400,85 @@ func (u *UI) savePasuTaskForm(ctx context.Context, p domain.Principal, f url.Val
 		}
 	}
 	return "Task saved.", nil
+}
+
+func pasuFinished(state string) bool { return state == "done" || state == "waived" }
+
+// ClearedPath is this board's page of cleared tasks, and BoardPath leads back.
+func (v pasuWorkspace) ClearedPath() string { return v.clearedPath(true) }
+func (v pasuWorkspace) BoardPath() string   { return v.clearedPath(false) }
+
+func (v pasuWorkspace) clearedPath(cleared bool) string {
+	sel := v.Selection
+	sel.Card, sel.Cursor, sel.Cleared, sel.UseFilters = "", "", cleared, sel.UseFilters || cleared
+	if cleared && !pasuFinished(sel.State) {
+		sel.State = ""
+	}
+	return sel.path()
+}
+
+// Scope names exactly what the board shows, saved default filters included, so
+// Clear all takes away what is on screen and nothing more.
+func (v pasuWorkspace) Scope() string {
+	sel := v.Selection
+	sel.Card, sel.Cursor, sel.UseFilters = "", "", true
+	_, query, _ := strings.Cut(sel.path(), "?")
+	return query
+}
+
+// noUndo is the mark of a change that took nothing off the boards.
+const noUndo = int64(none)
+
+// clearPasuTasksForm takes one finished task off the boards, or all of a column.
+func (u *UI) clearPasuTasksForm(ctx context.Context, p domain.Principal, sel pasuSelection, f url.Values) (string, int64, error) {
+	if id := f.Get("task_id"); id != "" {
+		_, undo, err := u.App.PasuTasks.Clear(ctx, p, pasutasks.TaskQuery{}, domain.ID(id), noUndo)
+		return "Cleared off the board.", undo, err
+	}
+	seen, err := strconv.ParseInt(f.Get("seen"), 10, 64)
+	if err != nil || !pasuFinished(f.Get("column")) {
+		return "", noUndo, domain.Invalid("column", "Choose a finished column to clear.")
+	}
+	shown, err := url.ParseQuery(f.Get("scope"))
+	if err != nil {
+		return "", noUndo, domain.Invalid("scope", "Refresh the board and clear it again.")
+	}
+	scope := readPasuSelection(shown)
+	scope.Tab, scope.Member, scope.Cursor, scope.State = sel.Tab, sel.Member, "", f.Get("column")
+	query, err := scope.taskScope(p)
+	if err != nil {
+		return "", noUndo, err
+	}
+	n, undo, err := u.App.PasuTasks.Clear(ctx, p, query, "", seen)
+	if err == nil && n == none {
+		return "Nothing here was left to clear.", noUndo, nil
+	}
+	return "Cleared " + pasuTaskCount(n) + ".", undo, err
+}
+
+func (u *UI) restorePasuTasksForm(ctx context.Context, p domain.Principal, f url.Values) (string, error) {
+	id, mark := f.Get("task_id"), noUndo
+	if id == "" {
+		var err error
+		if mark, err = strconv.ParseInt(f.Get("undo"), 10, 64); err != nil {
+			return "", domain.Invalid("undo", "Choose the task to put back.")
+		}
+	}
+	n, err := u.App.PasuTasks.PutBack(ctx, p, domain.ID(id), mark)
+	return "Put " + pasuTaskCount(n) + " back on the board.", err
+}
+
+func pasuTaskCount(n int) string {
+	if n == oneTask {
+		return "1 task"
+	}
+	return strconv.Itoa(n) + " tasks"
+}
+
+// ClearAsk is what Clear all asks first. The count is of everything in the column, of
+// which the page may show only the latest.
+func (c pasuColumn) ClearAsk() string {
+	return "Clear " + pasuTaskCount(c.Finished.Shown) + " from " + c.Label + "? They leave the board for everyone, stay on record, and can be put back."
 }
 
 // pasuColumnState turns a board column into the task state behind it.

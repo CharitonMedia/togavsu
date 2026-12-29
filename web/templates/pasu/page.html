@@ -327,6 +327,7 @@
 {{if .Selection.Task}}<input type="hidden" name="focus_task" value="{{.Selection.Task}}">{{end}}
 {{if .Selection.Receipt}}<input type="hidden" name="focus_receipt" value="{{.Selection.Receipt}}">{{end}}
 {{if .Selection.UseFilters}}<input type="hidden" name="filters" value="1">{{end}}
+{{if .Selection.Cleared}}<input type="hidden" name="cleared" value="1">{{end}}
 {{if .Selection.Member}}<input type="hidden" name="member" value="{{.Selection.Member}}">{{end}}
 {{if .ReturnPath}}<input type="hidden" name="return" value="{{.ReturnPath}}">{{end}}
 {{end}}
@@ -363,6 +364,7 @@
   <symbol id="board-move" viewBox="0 0 24 24"><path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/></symbol>
   <symbol id="board-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="board-matter" viewBox="0 0 24 24"><path d="M3 8h18v11H3zM9 8V5h6v3M3 13h18"/></symbol>
+  <symbol id="board-clear" viewBox="0 0 24 24"><path d="M4 7h16M6 7v12h12V7M4 4h16v3M10 11h4"/></symbol>
   <symbol id="board-send" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M19 8v6M16 11h6"/></symbol>
 </svg>{{end}}
 
@@ -385,6 +387,7 @@
 <form class="pasu-filter" method="get" action="/pasu" aria-label="Filter tasks">
   <input type="hidden" name="view" value="{{.Selection.Tab}}">
   <input type="hidden" name="filters" value="1">
+  {{if .Selection.Cleared}}<input type="hidden" name="cleared" value="1">{{end}}
   {{if .Selection.Member}}<input type="hidden" name="member" value="{{.Selection.Member}}">{{end}}
   <label for="pasu-filter-matter">Matter</label>
   <span class="matter-pick" data-matter-lookup="/api/v1/matters/lookup">
@@ -408,12 +411,14 @@
     <option value="unassigned"{{if eq .Selection.Assignment "unassigned"}} selected{{end}}>Unassigned</option>
   </select></label>{{end}}
   <button type="submit">Filter tasks</button>
-  {{if .Filtering}}<a class="button" href="/pasu?view={{.Selection.Tab}}&amp;filters=1{{with .Selection.Member}}&amp;member={{.}}{{end}}">Clear</a>{{end}}
+  {{if .Filtering}}<a class="button" href="/pasu?view={{.Selection.Tab}}&amp;filters=1{{if .Selection.Cleared}}&amp;cleared=1{{end}}{{with .Selection.Member}}&amp;member={{.}}{{end}}">Show everything</a>{{end}}
 </form></details>
-  {{if .CanChange}}<button type="button" class="pasu-new-open" data-board-new data-board-script hidden><svg class="board-i" aria-hidden="true"><use href="#board-plus"/></svg>New task</button>{{end}}
+  {{if and .CanChange (not .Selection.Cleared)}}<button type="button" class="pasu-new-open" data-board-new data-board-script hidden><svg class="board-i" aria-hidden="true"><use href="#board-plus"/></svg>New task</button>{{end}}
 </div>
-<p class="pasu-board-none muted" data-board-none role="status" hidden>No task here matches. Press <b>Show all</b> to see the board again.</p>
-{{if .CanChange}}
+<p class="pasu-board-none muted" data-board-none role="status" hidden>No task here matches. Press <b>Show all</b> to see {{if .Selection.Cleared}}them all{{else}}the board{{end}} again{{if and .ClearedCount (not .Selection.Cleared)}}, or <a href="{{.ClearedPath}}">look in cleared tasks</a>{{end}}.</p>
+{{if .Selection.Cleared}}<p class="pasu-cleared-note"><b>Cleared tasks.</b> They are off the board and still on record. <a class="button" href="{{.BoardPath}}">Back to the board</a></p>{{end}}
+{{if .Undo}}<form class="pasu-undo" method="post" action="/pasu/actions/restore" data-board-undo>{{template "pasu-form-base" .}}<input type="hidden" name="undo" value="{{.Undo}}"><button type="submit">Undo the clearing</button></form>{{end}}
+{{if and .CanChange (not .Selection.Cleared)}}
 <dialog class="pasu-box pasu-new" data-board-new-box aria-labelledby="pasu-new-title">
   <div class="pasu-box-head"><h2 id="pasu-new-title">New task</h2><button type="button" class="pasu-box-close" data-box-close aria-label="Close"><svg class="board-i" aria-hidden="true"><use href="#board-close"/></svg></button></div>
   <form class="pasu-box-form" method="post" action="/pasu/actions/create">{{template "pasu-form-base" .}}
@@ -443,13 +448,15 @@
   <div class="pasu-cards">
   {{if and (eq .State "open") $v.CanChange (not $v.Focused)}}<form class="pasu-quick" method="post" action="/pasu/actions/create" aria-label="Add a task">{{template "pasu-form-base" $v}}<input type="hidden" name="idempotency_key" value="{{$v.QuickKey}}">{{with $v.QuickMatter}}<input type="hidden" name="task_matter_id" value="{{.}}">{{end}}
     <svg class="board-i" aria-hidden="true"><use href="#board-plus"/></svg><input name="title" maxlength="500" required placeholder="Add a task" aria-label="Add a task" autocomplete="off"><button type="submit">Add</button></form>{{end}}
+  {{if and .Finished.Shown .Cards $v.CanChange (not $v.Focused) (not $v.Selection.Cleared)}}<form class="pasu-clear-all" method="post" action="/pasu/actions/clear" data-confirm="{{.ClearAsk}}">{{template "pasu-form-base" $v}}<input type="hidden" name="column" value="{{.State}}"><input type="hidden" name="scope" value="{{$v.Scope}}"><input type="hidden" name="seen" value="{{$v.Seen}}">
+    <button type="submit"><svg class="board-i" aria-hidden="true"><use href="#board-clear"/></svg>Clear all<span class="visually-hidden"> from {{.Label}}</span></button></form>{{end}}
   {{range .Cards}}{{$task:=.}}
-  <article class="pasu-card" id="task-{{.ID}}" data-task-id="{{.ID}}" data-version="{{.Version}}" data-who="{{.Person.ID}}" data-due="{{.Due.Tone}}"{{if .Due.Week}} data-week{{end}}{{if $v.CanChange}} draggable="true"{{end}}{{if eq $v.OpenCard (printf "%s" .ID)}} aria-current="true"{{end}}>
+  <article class="pasu-card" id="task-{{.ID}}" data-task-id="{{.ID}}" data-version="{{.Version}}" data-who="{{.Person.ID}}" data-due="{{.Due.Tone}}"{{if .Due.Week}} data-week{{end}}{{if and $v.CanChange (not .Cleared)}} draggable="true"{{end}}{{if eq $v.OpenCard (printf "%s" .ID)}} aria-current="true"{{end}}>
     {{if $v.CanChange}}<form class="pasu-card-action" method="post" action="/pasu/actions/move" aria-label="Move {{.Title}}">
       {{template "pasu-form-base" $v}}{{if $v.Selection.Card}}<input type="hidden" name="card" value="{{.ID}}">{{end}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
       <button type="submit" class="pasu-tick" name="new_state" value="{{if eq .State "done"}}open{{else}}done{{end}}" title="{{if eq .State "done"}}Not done after all{{else}}Mark as done{{end}}" aria-label="{{if eq .State "done"}}Not done after all: {{.Title}}{{else}}Mark as done: {{.Title}}{{end}}"><svg class="board-i" aria-hidden="true"><use href="#board-done"/></svg></button>
-      <button type="button" class="pasu-move" popovertarget="move-{{.ID}}" aria-label="Move {{.Title}}"><svg class="board-i" aria-hidden="true"><use href="#board-move"/></svg>Move</button>
-      <div class="pasu-move-to" id="move-{{.ID}}" popover><b>Move this task</b><p>{{.Title}}</p>{{range $v.Columns}}{{if ne $task.Column .State}}<button type="submit" name="new_state" value="{{.State}}" data-state="{{.State}}"><svg class="board-i" aria-hidden="true"><use href="#board-{{.State}}"/></svg>{{.Label}}</button>{{end}}{{end}}</div>
+      {{if not .Cleared}}<button type="button" class="pasu-move" popovertarget="move-{{.ID}}" aria-label="Move {{.Title}}"><svg class="board-i" aria-hidden="true"><use href="#board-move"/></svg>Move</button>
+      <div class="pasu-move-to" id="move-{{.ID}}" popover><b>Move this task</b><p>{{.Title}}</p>{{range $v.Columns}}{{if ne $task.Column .State}}<button type="submit" name="new_state" value="{{.State}}" data-state="{{.State}}"><svg class="board-i" aria-hidden="true"><use href="#board-{{.State}}"/></svg>{{.Label}}</button>{{end}}{{end}}</div>{{end}}
     </form>{{end}}
     <div class="pasu-card-text">
       <h4><a draggable="false" href="{{$v.CardPath .ID}}" data-board-open="{{.ID}}">{{.Title}}</a></h4>
@@ -459,12 +466,15 @@
         {{if and (not .Finished) (ne .Priority "normal")}}<span class="pasu-priority" data-priority="{{.Priority}}">{{if ne .Priority "low"}}<svg class="board-i" aria-hidden="true"><use href="#board-flag"/></svg>{{end}}{{$v.PriorityName .Priority}}</span>{{end}}
         {{if ne .Lane "todo"}}<span class="pasu-lane-tag">{{.Lane}}</span>{{end}}
         {{if .Comments}}<span class="pasu-notes" title="Comments"><svg class="board-i" aria-hidden="true"><use href="#board-note"/></svg>{{.Comments}}<span class="visually-hidden"> comments</span></span>{{end}}
+        {{if and .Finished $v.CanChange}}<form class="pasu-clear" method="post" action="{{if .Cleared}}/pasu/actions/restore{{else}}/pasu/actions/clear{{end}}">{{template "pasu-form-base" $v}}<input type="hidden" name="task_id" value="{{.ID}}">
+          <button type="submit" title="{{if .Cleared}}Put it back on the board{{else}}Take it off the board. It stays on record.{{end}}">{{if .Cleared}}Put back{{else}}Clear{{end}}<span class="visually-hidden">: {{.Title}}</span></button></form>{{end}}
         <span class="pasu-card-who" title="{{if .AssigneeID}}{{.AssigneeName}}{{else}}Nobody yet{{end}}">{{template "pasu-who" .Person}}<span class="visually-hidden">{{.AssigneeName}}</span></span>
       </div>
     </div>
   </article>
   {{else}}<p class="pasu-empty">{{if eq .State "in_progress"}}Drag a task here when you start on it.{{else}}Nothing here.{{end}}</p>{{end}}
   {{with .More}}<p class="pasu-older"><a href="{{.}}">Show older tasks</a></p>{{end}}
+  {{if and .Finished.Cleared (not $v.Selection.Cleared) (not $v.Focused)}}<p class="pasu-older"><a href="{{$v.ClearedPath}}">Show {{.Finished.Cleared}} cleared</a></p>{{end}}
   </div>
 </section>
 {{end}}

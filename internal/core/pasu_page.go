@@ -129,14 +129,14 @@ func (u *UI) pasuNotice(ctx context.Context, notice pasutasks.Notice) error {
 }
 
 type pasuSelection struct {
-	UseFilters, Live                                          bool
+	UseFilters, Live, Cleared                                 bool
 	Tab                                                       string
 	Member, Matter, Cursor, State, Priority, Lane, Assignment string
 	Task, Receipt, Card, Return, Bot                          string
 }
 
 func readPasuSelection(v url.Values) pasuSelection {
-	return pasuSelection{UseFilters: v.Get("filters") == "1", Live: v.Get("live") == "1", Tab: v.Get("view"), Member: v.Get("member"), Matter: v.Get("matter_id"),
+	return pasuSelection{UseFilters: v.Get("filters") == "1", Live: v.Get("live") == "1", Cleared: v.Get("cleared") == "1", Tab: v.Get("view"), Member: v.Get("member"), Matter: v.Get("matter_id"),
 		Cursor: v.Get("cursor"), State: v.Get("state"), Priority: v.Get("priority"),
 		Lane: v.Get("lane"), Assignment: v.Get("assignment"), Task: v.Get("focus_task"), Receipt: v.Get("focus_receipt"),
 		Card: v.Get("card"), Return: v.Get("return"), Bot: v.Get("bot")}
@@ -159,6 +159,9 @@ func (s pasuSelection) path() string {
 	}
 	if s.UseFilters {
 		q.Set("filters", "1")
+	}
+	if s.Cleared {
+		q.Set("cleared", "1")
 	}
 	if len(q) == 0 {
 		return pasuPath
@@ -299,10 +302,13 @@ type pasuColumn struct {
 	Cards        []pasuCard
 	// More is the page of older tasks in this column, when there is one.
 	More string
+	// Finished counts all of the column's tasks, of which Cards may be the latest.
+	Finished pasutasks.FinishedCount
+	Unfolded bool
 }
 
 // Folded starts Waived narrow. It holds work that nobody has to do.
-func (c pasuColumn) Folded() bool { return c.State == "waived" }
+func (c pasuColumn) Folded() bool { return c.State == "waived" && !c.Unfolded }
 
 type pasuStageRow struct {
 	pasuassist.PlanStage
@@ -441,7 +447,8 @@ type pasuWorkspace struct {
 	ReturnPath, OpenCard                                   string
 	Rail                                                   pasuRail
 	People                                                 []pasuPerson
-	Late, Week                                             int
+	Late, Week, ClearedCount                               int
+	Seen, Undo                                             int64
 	Open                                                   *pasuOpened
 	names                                                  map[domain.ID]string
 	Inspecting, Admin, CanChange, Focused, InboxOnlyMember bool
@@ -554,6 +561,9 @@ func (u *UI) writePasuWorkspace(w http.ResponseWriter, r *http.Request, p domain
 		ReturnPath: pasuSafeReturnPath(sel.Return), OpenCard: sel.Card}
 	v.CanChange = !v.Inspecting && (sel.Tab == pasuBots && sw.Bots || sel.Tab != pasuBots && sw.Boards)
 	v.CreateKey, v.QuickKey = pageKey(), pageKey()
+	if v.CanChange && r.Method == http.MethodGet {
+		v.Undo, _ = strconv.ParseInt(r.URL.Query().Get("undo"), 10, 64)
+	}
 	v.Focused = sel.Task != "" || sel.Receipt != ""
 	if v.Focused && (sel.Member != "" ||
 		!(sel.Tab == pasuMy && sel.Task != "" && sel.Receipt == "" ||
@@ -973,7 +983,7 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 		// Creating a task is board-scoped, not card-scoped. A leftover highlighted
 		// card must not follow the redirect, especially after that card is gone.
 		sel.Card = ""
-	case "move", "assign", "send", "save":
+	case "move", "assign", "send", "save", "restore":
 		if taskID := strings.TrimSpace(form.Get("task_id")); taskID != "" && sel.Card != "" {
 			sel.Card = taskID
 		}
@@ -990,6 +1000,7 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var notice string
+	var undo int64
 	var err error
 	switch action {
 	case "preferences":
@@ -1017,7 +1028,11 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 			if err := pasu.Require(ctx, u.App.Settings, pasu.KanbanInbox); err != nil {
 				return err
 			}
-			notice, err = u.applyPasuForm(r.WithContext(ctx), p, sel, action)
+			if action == "clear" {
+				notice, undo, err = u.clearPasuTasksForm(ctx, p, sel, form)
+			} else {
+				notice, err = u.applyPasuForm(r.WithContext(ctx), p, sel, action)
+			}
 			if err != nil {
 				return err
 			}
@@ -1053,6 +1068,9 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 	q.Set("notice", notice)
 	if action == "preferences" {
 		q.Set("edit", "1")
+	}
+	if undo != noUndo {
+		q.Set("undo", strconv.Itoa(int(undo)))
 	}
 	if action != "preferences" && r.PostForm.Get("filters") == "1" {
 		q.Set("filters", "1")
@@ -1416,6 +1434,8 @@ func (u *UI) applyPasuForm(r *http.Request, p domain.Principal, sel pasuSelectio
 		}
 	case "save":
 		return u.savePasuTaskForm(ctx, p, f)
+	case "restore":
+		return u.restorePasuTasksForm(ctx, p, f)
 	case "send":
 		_, _, err := svc.Send(ctx, p, pasutasks.Handoff{TaskID: task, RecipientID: recipient, RequestKey: f.Get("request_key")})
 		return "Handoff sent.", err
