@@ -54,10 +54,10 @@ func pasuPageDefinition() pagelayout.Page {
 			{ID: pasuInbox, Title: "Inbox"}, {ID: pasuBots, Title: "Bots"}, {ID: pasuChat, Title: "Chat"},
 		},
 		Panels: []pagelayout.Panel{
-			{ID: pasuMyPanel, Title: "My tasks", Tab: pasuMy},
-			{ID: "my-guide", Title: "Board guide", Tab: pasuMy, Side: true},
-			{ID: pasuFirmPanel, Title: "Firm tasks", Tab: pasuFirm},
-			{ID: "firm-guide", Title: "Board guide", Tab: pasuFirm, Side: true},
+			{ID: pasuMyPanel, Title: "My Board", Tab: pasuMy},
+			{ID: "my-guide", Title: "Board guide", Tab: pasuMy, Side: true, Hidden: true},
+			{ID: pasuFirmPanel, Title: "Firm Board", Tab: pasuFirm},
+			{ID: "firm-guide", Title: "Board guide", Tab: pasuFirm, Side: true, Hidden: true},
 			{ID: "inbox-items", Title: "Task handoffs", Tab: pasuInbox},
 			{ID: "inbox-guide", Title: "Inbox guide", Tab: pasuInbox, Side: true},
 			{ID: "bot-activity", Title: "Bot jobs", Tab: pasuBots},
@@ -85,6 +85,7 @@ func wirePasuPage(ui *UI) error {
 	}
 	ui.dash.HandleFunc("GET "+pasuPath, ui.pasuPage)
 	ui.dash.HandleFunc("GET "+pasuRailPath, ui.pasuRailPage)
+	ui.dash.HandleFunc("GET "+pasuOpenTaskPath, ui.pasuTaskPage)
 	ui.dash.HandleFunc("POST "+pasuPath+"/actions/{action}", ui.pasuPageAction)
 	ui.App.PasuTasks.Notify = ui.pasuNotice
 	return nil
@@ -210,7 +211,73 @@ type pasuCard struct {
 	pasutasks.Task
 	MatterName, AssigneeName, ActionKey string
 	AssigneeUnavailable                 bool
+	Person                              pasuPerson
+	Due                                 pasuDue
+	Comments                            int
 }
+
+// Finished reports a card in a column that holds no more work.
+func (c pasuCard) Finished() bool { return c.State != "open" }
+
+// IsBoard reports one of the two task boards.
+func (v pasuWorkspace) IsBoard() bool {
+	return v.Selection.Tab == pasuMy || v.Selection.Tab == pasuFirm
+}
+
+// Filtering reports that the shown tasks are narrowed by the filter form.
+func (v pasuWorkspace) Filtering() bool {
+	s := v.Selection
+	return s.Matter+s.State+s.Lane+s.Priority+s.Assignment != ""
+}
+
+// pasuUrgency is the urgency choice with its current answer.
+type pasuUrgency struct {
+	Now     string
+	Options []pasuOption
+}
+
+// Urgency offers the priorities, lowest first.
+func (pasuWorkspace) Urgency(now string) pasuUrgency {
+	return pasuUrgency{Now: now, Options: pasuPriorities()}
+}
+
+func pasuPriorities() []pasuOption {
+	return []pasuOption{{"low", "Low"}, {"normal", "Normal"}, {"high", "High"}, {"urgent", "Urgent"}}
+}
+
+// PriorityName is the word on a card.
+func (pasuWorkspace) PriorityName(id string) string {
+	for _, option := range pasuPriorities() {
+		if option.ID == id {
+			return option.Label
+		}
+	}
+	return id
+}
+
+// QuickMatter keeps a board that shows one matter on it when a task is added.
+func (v pasuWorkspace) QuickMatter() string {
+	if slices.ContainsFunc(v.CreateMatters, func(o pasuOption) bool { return o.ID == v.Selection.Matter }) {
+		return v.Selection.Matter
+	}
+	return ""
+}
+
+// TaskQuery is what the board's script adds a card's id to when it opens one.
+func (v pasuWorkspace) TaskQuery() string {
+	_, query, _ := strings.Cut(v.CardPath(""), "?")
+	return query
+}
+
+// CardPath opens a card without the board's script.
+func (v pasuWorkspace) CardPath(id domain.ID) string {
+	sel := v.Selection
+	sel.Card = string(id)
+	return sel.path()
+}
+
+// ClosePath is the same board with no card open.
+func (v pasuWorkspace) ClosePath() string { return v.CardPath("") }
 
 // Column is the board column that holds this card.
 func (c pasuCard) Column() string { return pasuTaskColumn(c.Task) }
@@ -230,7 +297,13 @@ type pasuReceipt struct {
 type pasuColumn struct {
 	State, Label string
 	Cards        []pasuCard
+	// More is the page of older tasks in this column, when there is one.
+	More string
 }
+
+// Folded starts Waived narrow. It holds work that nobody has to do.
+func (c pasuColumn) Folded() bool { return c.State == "waived" }
+
 type pasuStageRow struct {
 	pasuassist.PlanStage
 	Run     *pasuassist.StageRun
@@ -364,8 +437,13 @@ type pasuWorkspace struct {
 	Options                                                []pasuOption
 	ProposeDraft                                           pasuProposeDraft
 	CSRF, Back, Next, MemberName, MatterName, CreateKey    string
+	QuickKey                                               string
 	ReturnPath, OpenCard                                   string
 	Rail                                                   pasuRail
+	People                                                 []pasuPerson
+	Late, Week                                             int
+	Open                                                   *pasuOpened
+	names                                                  map[domain.ID]string
 	Inspecting, Admin, CanChange, Focused, InboxOnlyMember bool
 }
 
@@ -446,10 +524,10 @@ func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	u.writePasuWorkspace(w, r, p, sel, pasuProposeDraft{})
+	u.writePasuWorkspace(w, r, p, sel, pasuProposeDraft{}, nil)
 }
 
-func (u *UI) writePasuWorkspace(w http.ResponseWriter, r *http.Request, p domain.Principal, sel pasuSelection, draft pasuProposeDraft) {
+func (u *UI) writePasuWorkspace(w http.ResponseWriter, r *http.Request, p domain.Principal, sel pasuSelection, draft pasuProposeDraft, refused error) {
 	sw := pasu.ReadSurfaces(r.Context(), u.App.Settings)
 	var page = pasuPageDefinition()
 	page.Tabs = slices.DeleteFunc(page.Tabs, func(t pagelayout.Tab) bool { return !pasuTabEnabled(sw, t.ID) })
@@ -475,7 +553,7 @@ func (u *UI) writePasuWorkspace(w http.ResponseWriter, r *http.Request, p domain
 		Inspecting: sel.Member != "" && sel.Member != string(p.UserID), Options: pasuBoardOptions(), ProposeDraft: draft,
 		ReturnPath: pasuSafeReturnPath(sel.Return), OpenCard: sel.Card}
 	v.CanChange = !v.Inspecting && (sel.Tab == pasuBots && sw.Bots || sel.Tab != pasuBots && sw.Boards)
-	v.CreateKey = pageKey()
+	v.CreateKey, v.QuickKey = pageKey(), pageKey()
 	v.Focused = sel.Task != "" || sel.Receipt != ""
 	if v.Focused && (sel.Member != "" ||
 		!(sel.Tab == pasuMy && sel.Task != "" && sel.Receipt == "" ||
@@ -520,7 +598,7 @@ func (u *UI) writePasuWorkspace(w http.ResponseWriter, r *http.Request, p domain
 		}
 	}
 	if sel.Card != "" && (sel.Tab == pasuMy || sel.Tab == pasuFirm) {
-		if err := u.resolvePasuOpenCard(r, p, &v); err != nil {
+		if err := u.resolvePasuOpenCard(r, p, &v, refused); err != nil {
 			pasuError(w, r, err)
 			return
 		}
@@ -543,6 +621,9 @@ func (u *UI) writePasuWorkspace(w http.ResponseWriter, r *http.Request, p domain
 	out := frame.Page{Title: "Pasu", Area: "pasu", Body: template.HTML(buf.String())}
 	if draft.Error != "" {
 		out.Status = http.StatusBadRequest
+	}
+	if refused != nil {
+		out.Status = status(refused)
 	}
 	frame.Write(w, r, out)
 }
@@ -586,9 +667,8 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 		return err
 	}
 	names := map[domain.ID]string{}
-	assignable := map[domain.ID]bool{}
 	for _, member := range v.Staff {
-		names[member.ID], assignable[member.ID] = member.Name, true
+		names[member.ID] = member.Name
 	}
 	if v.Admin {
 		users, err := ListUsers(ctx, u.App)
@@ -651,27 +731,14 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 	if err != nil {
 		return err
 	}
+	v.names = names
 	matterNames := map[domain.ID]string{}
-	card := func(t pasutasks.Task) pasuCard {
-		item := pasuCard{Task: t, AssigneeName: "Unassigned", MatterName: "General office", ActionKey: pageKey()}
-		if t.AssigneeID != nil {
-			item.AssigneeName = names[*t.AssigneeID]
-			item.AssigneeUnavailable = !assignable[*t.AssigneeID]
-			if item.AssigneeName == "" {
-				item.AssigneeName = "Firm staff"
-			}
+	card := func(t pasutasks.Task) (pasuCard, error) {
+		cards, err := u.pasuCards(ctx, p, v.Staff, names, []pasutasks.Task{t})
+		if err != nil {
+			return pasuCard{}, err
 		}
-		if t.MatterID != nil {
-			id := *t.MatterID
-			if _, ok := matterNames[id]; !ok {
-				matterNames[id] = "Linked matter"
-				if m, err := u.App.Practice.GetMatter(ctx, p, id); err == nil {
-					matterNames[id] = m.Matter.Name
-				}
-			}
-			item.MatterName = matterNames[id]
-		}
-		return item
+		return cards[none], nil
 	}
 	if v.Selection.Task != "" {
 		t, err := u.App.PasuTasks.Get(ctx, p, domain.ID(v.Selection.Task))
@@ -681,10 +748,14 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 		if t.AssigneeID == nil || *t.AssigneeID != p.UserID {
 			return domain.NotFound("assigned task")
 		}
+		one, err := card(t)
+		if err != nil {
+			return err
+		}
 		for _, option := range v.Options {
 			col := pasuColumn{State: option.ID, Label: option.Label}
 			if option.ID == pasuTaskColumn(t) {
-				col.Cards = append(col.Cards, card(t))
+				col.Cards = append(col.Cards, one)
 			}
 			v.Columns = append(v.Columns, col)
 		}
@@ -704,7 +775,11 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 			if name == "" {
 				name = "Firm staff"
 			}
-			v.Receipts = append(v.Receipts, pasuReceipt{InboxItem: one, Card: card(task), Sender: name})
+			shown, err := card(task)
+			if err != nil {
+				return err
+			}
+			v.Receipts = append(v.Receipts, pasuReceipt{InboxItem: one, Card: shown, Sender: name})
 			return nil
 		}
 		if !v.Layout.Visible("inbox-items") {
@@ -714,16 +789,24 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 		if err != nil {
 			return err
 		}
+		var tasks []pasutasks.Task
 		for _, receipt := range box.Data {
 			task, err := u.App.PasuTasks.Get(ctx, p, receipt.TaskID)
 			if err != nil {
 				return err
 			}
+			tasks = append(tasks, task)
+		}
+		cards, err := u.pasuCards(ctx, p, v.Staff, names, tasks)
+		if err != nil {
+			return err
+		}
+		for i, receipt := range box.Data {
 			name := names[receipt.SenderID]
 			if name == "" {
 				name = "Firm staff"
 			}
-			v.Receipts = append(v.Receipts, pasuReceipt{InboxItem: receipt, Card: card(task), Sender: name})
+			v.Receipts = append(v.Receipts, pasuReceipt{InboxItem: receipt, Card: cards[i], Sender: name})
 		}
 		if box.Page.NextCursor != nil {
 			sel := v.Selection
@@ -831,7 +914,6 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 		if err != nil {
 			return err
 		}
-		matterNames[id] = view.Matter.Name
 		choice := pasuOption{selected, practice.MatterLabel(view.Matter)}
 		v.Matters = appendPasuOption(v.Matters, choice)
 		if practice.PickableMatter(view.Matter) {
@@ -860,30 +942,7 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 			v.Selection.Assignment = prefs["assignment"]
 		}
 	}
-	query, err := v.Selection.taskScope(p)
-	if err != nil {
-		return err
-	}
-	query.Limit = size
-	tasks, err := u.App.PasuTasks.List(ctx, p, query)
-	if err != nil {
-		return err
-	}
-	v.initPasuBoardColumns(prefs)
-	for _, t := range tasks.Data {
-		for i := range v.Columns {
-			if v.Columns[i].State == pasuTaskColumn(t) {
-				v.Columns[i].Cards = append(v.Columns[i].Cards, card(t))
-				break
-			}
-		}
-	}
-	if tasks.Page.NextCursor != nil {
-		sel := v.Selection
-		sel.Cursor = string(*tasks.Page.NextCursor)
-		v.Next = sel.path()
-	}
-	return nil
+	return u.loadPasuBoard(r, p, v, names, prefs)
 }
 
 func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
@@ -914,7 +973,7 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 		// Creating a task is board-scoped, not card-scoped. A leftover highlighted
 		// card must not follow the redirect, especially after that card is gone.
 		sel.Card = ""
-	case "move", "assign", "send":
+	case "move", "assign", "send", "save":
 		if taskID := strings.TrimSpace(form.Get("task_id")); taskID != "" && sel.Card != "" {
 			sel.Card = taskID
 		}
@@ -950,6 +1009,9 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 	case "review":
 		notice, err = u.reviewPasuStageForm(r, p)
 	default:
+		if action == "save" && form.Get("stay") == "" {
+			sel.Card = "" // saved and done: the board comes back without the box
+		}
 		err = audit.WithTx(r.Context(), u.App.Pool, func(ctx context.Context) error {
 			ctx = db.SettingsReadInTx(ctx, u.App.Pool, audit.Tx(ctx, u.App.Pool))
 			if err := pasu.Require(ctx, u.App.Settings, pasu.KanbanInbox); err != nil {
@@ -964,7 +1026,12 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if action == "propose" {
-			u.writePasuWorkspace(w, r, p, sel, proposeDraftFromForm(r.PostForm, message(err)))
+			u.writePasuWorkspace(w, r, p, sel, proposeDraftFromForm(r.PostForm, message(err)), nil)
+			return
+		}
+		if action == "save" {
+			sel.Card = form.Get("task_id")
+			u.writePasuWorkspace(w, r, p, sel, pasuProposeDraft{}, err)
 			return
 		}
 		pasuError(w, r, err)
@@ -1022,7 +1089,7 @@ func (u *UI) createPasuForm(r *http.Request, p domain.Principal, sel pasuSelecti
 		assignee = &p.UserID
 	}
 	draft := pasutasks.Draft{Title: f.Get("title"), MatterID: optionalPasuID(f.Get("task_matter_id")),
-		AssigneeID: assignee, Lane: f.Get("new_lane"), Priority: f.Get("new_priority"), DueOn: f.Get("due_on")}
+		AssigneeID: assignee, Description: strings.ReplaceAll(f.Get("description"), "\r\n", "\n"), Lane: f.Get("new_lane"), Priority: f.Get("new_priority"), DueOn: f.Get("due_on")}
 	if draft.MatterID != nil {
 		id, err := domain.ParseID(string(*draft.MatterID))
 		if err != nil {
@@ -1334,13 +1401,9 @@ func (u *UI) applyPasuForm(r *http.Request, p domain.Principal, sel pasuSelectio
 		}
 		switch action {
 		case "move":
-			state := f.Get("new_state")
-			started := state == pasuInProgress
-			if started {
-				state = "open"
-			}
-			_, err = svc.Update(ctx, p, task, pasutasks.Edit{Version: version, State: &state, InProgress: &started})
-			return "Task state saved.", err
+			state, started := pasuColumnState(f.Get("new_state"))
+			_, err = svc.Update(ctx, p, task, pasutasks.Edit{Version: version, State: state, InProgress: started})
+			return "Task moved.", err
 		case "assign":
 			if !slices.Equal(f["assignee_id"], []string{f.Get("assignee_id")}) {
 				return "", domain.Invalid("assignee_id", "Choose an assignment or leave the current selection.")
@@ -1351,6 +1414,8 @@ func (u *UI) applyPasuForm(r *http.Request, p domain.Principal, sel pasuSelectio
 			_, err = svc.Accept(ctx, p, inbox, version)
 			return "Handoff accepted.", err
 		}
+	case "save":
+		return u.savePasuTaskForm(ctx, p, f)
 	case "send":
 		_, _, err := svc.Send(ctx, p, pasutasks.Handoff{TaskID: task, RecipientID: recipient, RequestKey: f.Get("request_key")})
 		return "Handoff sent.", err
@@ -1392,10 +1457,6 @@ type pasuPanelData struct {
 }
 
 func (v pasuWorkspace) Panel(c pasuCell) pasuPanelData { return pasuPanelData{V: v, C: c} }
-
-func (v pasuWorkspace) AssignedTo(card pasuCard, id domain.ID) bool {
-	return card.AssigneeID != nil && *card.AssigneeID == id
-}
 
 func (v *pasuWorkspace) pasuBoardPrefs() map[string]string {
 	if v == nil {
@@ -1441,7 +1502,9 @@ func (v *pasuWorkspace) initPasuBoardColumns(prefs map[string]string) {
 	}
 }
 
-func (u *UI) resolvePasuOpenCard(r *http.Request, p domain.Principal, v *pasuWorkspace) error {
+// resolvePasuOpenCard shows the linked card, even one the filters leave out, and
+// opens it. refused is the change that was just turned down, if any.
+func (u *UI) resolvePasuOpenCard(r *http.Request, p domain.Principal, v *pasuWorkspace, refused error) error {
 	id, err := domain.ParseID(v.Selection.Card)
 	if err != nil {
 		return domain.NotFound("task")
@@ -1450,51 +1513,35 @@ func (u *UI) resolvePasuOpenCard(r *http.Request, p domain.Principal, v *pasuWor
 	if err != nil {
 		return err
 	}
+	cards, err := u.pasuCards(r.Context(), p, v.Staff, v.names, []pasutasks.Task{task})
+	if err != nil {
+		return err
+	}
+	item := cards[none]
 	found := false
 	for i := range v.Columns {
-		for _, card := range v.Columns[i].Cards {
-			if card.ID == task.ID {
-				found = true
-				break
-			}
+		if slices.ContainsFunc(v.Columns[i].Cards, func(card pasuCard) bool { return card.ID == task.ID }) {
+			found = true
 		}
 	}
 	if !found {
-		names := map[domain.ID]string{}
-		assignable := map[domain.ID]bool{}
-		for _, member := range v.Staff {
-			names[member.ID], assignable[member.ID] = member.Name, true
-		}
-		item := pasuCard{Task: task, AssigneeName: "Unassigned", MatterName: "General office", ActionKey: pageKey()}
-		if task.AssigneeID != nil {
-			item.AssigneeName = names[*task.AssigneeID]
-			item.AssigneeUnavailable = !assignable[*task.AssigneeID]
-			if item.AssigneeName == "" {
-				item.AssigneeName = "Firm staff"
-			}
-		}
-		if task.MatterID != nil {
-			item.MatterName = "Linked matter"
-			if m, matterErr := u.App.Practice.GetMatter(r.Context(), p, *task.MatterID); matterErr == nil {
-				item.MatterName = m.Matter.Name
-			}
-		}
 		if len(v.Columns) == 0 {
 			v.initPasuBoardColumns(v.pasuBoardPrefs())
 		}
-		placed := false
 		for i := range v.Columns {
-			if v.Columns[i].State == pasuTaskColumn(task) {
+			if v.Columns[i].State == item.Column() {
 				v.Columns[i].Cards = append([]pasuCard{item}, v.Columns[i].Cards...)
-				placed = true
 				break
 			}
 		}
-		if !placed {
-			v.Columns = append(v.Columns, pasuColumn{State: task.State, Label: task.State, Cards: []pasuCard{item}})
-		}
 	}
 	v.OpenCard = string(task.ID)
+	if err := u.openPasuTask(r.Context(), p, v, item, v.names); err != nil {
+		return err
+	}
+	if refused != nil {
+		v.Open.keepTyped(r.PostForm, refused)
+	}
 	return nil
 }
 

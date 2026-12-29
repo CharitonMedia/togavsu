@@ -1,0 +1,221 @@
+/* Pasu's task boards. A column's color says where a task stands: blue is open, purple is in
+   progress, green is done, gray is waived. Red and orange mean one thing only: this needs
+   attention, because it is late, due now or urgent. Each color comes with words or an icon,
+   so the board reads the same without seeing colors. People have a color of their own. */
+.pasu-board, .pasu-setup {
+  --late: #b3261e; --late-soft: #fde4e1; --soon: #7a3a00; --soon-soft: #ffe3c2; --high: #9a4b00; --strong: var(--header); --strong-text: var(--header-text);
+  --ink-mix: 100%; --ink-with: #000; --soft: color-mix(in srgb, var(--text) 7%, var(--surface));
+}
+@media (prefers-color-scheme: dark) { :root[data-mode="device"] :is(.pasu-board, .pasu-setup) { --ink-mix: 50%; --ink-with: #fff; --late-soft: #4a1d1a; --soon: #ffd6a8; --soon-soft: #4d3212; --high: #ffb877; } }
+:root[data-mode="dark"] :is(.pasu-board, .pasu-setup) { --ink-mix: 50%; --ink-with: #fff; --late-soft: #4a1d1a; --soon: #ffd6a8; --soon-soft: #4d3212; --high: #ffb877; }
+.pasu-board [data-state="open"] { --col: #2563a8; } .pasu-board [data-state="in_progress"] { --col: #7443b0; }
+.pasu-board [data-state="done"] { --col: #2b7a4b; } .pasu-board [data-state="waived"] { --col: #626c79; }
+.pasu-board [data-state] { --ink: color-mix(in srgb, var(--col) var(--ink-mix), var(--ink-with)); }
+.pasu-board [hidden] { display: none !important; }
+.pasu-board p { margin: 0; }
+.pasu-board :is(button, summary, .button) { cursor: pointer; }
+.pasu-board-icons { position: absolute; inline-size: 0; block-size: 0; }
+.board-i { inline-size: 1.05rem; block-size: 1.05rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The board stands on the page itself, not in a frame of its own. */
+.pasu-panel:is([data-panel="my-board"], [data-panel="firm-board"]) { border: 0; padding: 0; background: none; }
+.pasu-panel:is([data-panel="my-board"], [data-panel="firm-board"]) > .panel-head h2 { font-size: 1.5rem; margin: 0 0 .75rem; border: 0; padding: 0; }
+.pasu-panel:is([data-panel="my-board"], [data-panel="firm-board"]) > .panel-head { border: 0; padding-inline-end: 3.5rem; }
+.pasu-body:has(.pasu-board) { position: relative; }
+.pasu-setup > summary { position: absolute; inset-block-start: 0; inset-inline-end: 0; z-index: 1; display: inline-flex; align-items: center; justify-content: center; inline-size: 2.5rem; block-size: 2.5rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--surface); color: var(--muted); cursor: pointer; list-style: none; }
+.pasu-setup > summary::-webkit-details-marker { display: none; }
+.pasu-setup > summary:hover { color: var(--text); }
+.pasu-setup .board-i { stroke-width: 1.8; }
+.pasu-setup-tools { margin-inline-end: 3.25rem; }
+.pasu-setup-tools > .pasu-filter { margin-block-start: 0; }
+
+/* Search, people, what is due, the filter and New task, in one row */
+.pasu-board-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-block-end: 1rem; position: relative; }
+.pasu-board-space { flex: 1; }
+.pasu-find { display: flex; align-items: center; gap: .5rem; flex: 0 1 15rem; min-inline-size: 9rem; padding-inline: .7rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--surface); color: var(--muted); }
+.pasu-find:focus-within { outline: 3px solid var(--text); outline-offset: 1px; }
+.pasu-board .pasu-find input { flex: 1; min-inline-size: 0; min-block-size: 2.5rem; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text); }
+.pasu-people { display: flex; flex-wrap: wrap; gap: .3rem; }
+.pasu-people button { padding: .15rem; border: 0; border-radius: 50%; background: transparent; line-height: 0; }
+.pasu-people .pasu-who { inline-size: 2.2rem; block-size: 2.2rem; font-size: .85rem; }
+.pasu-people button[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--text); }
+.pasu-people:has([aria-pressed="true"]) button[aria-pressed="false"] { opacity: .45; }
+.pasu-chip, .pasu-more > summary, .pasu-board .pasu-new-open { display: inline-flex; align-items: center; gap: .4rem; min-block-size: 2.5rem; padding: .3rem .85rem; border: 1px solid var(--line); border-radius: 1.4rem; background: var(--surface); color: var(--text); font-size: .95rem; white-space: nowrap; }
+.pasu-chip[data-board-due="late"] { color: color-mix(in srgb, var(--late) var(--ink-mix), var(--ink-with)); border-color: color-mix(in srgb, var(--late) 45%, var(--line)); font-weight: 600; }
+.pasu-chip[data-board-due="week"] { color: var(--soon); border-color: color-mix(in srgb, #d98324 60%, var(--line)); font-weight: 600; }
+.pasu-chip[data-board-due="late"][aria-pressed="true"] { background: var(--late); color: #fff; }
+.pasu-chip[data-board-due="week"][aria-pressed="true"] { background: var(--soon-soft); box-shadow: 0 0 0 2px var(--soon); }
+.pasu-more > summary, .pasu-board .pasu-new-open { border-radius: .6rem; list-style: none; }
+.pasu-more > summary::-webkit-details-marker { display: none; }
+.pasu-more[data-on] > summary { border-color: var(--text); font-weight: 700; box-shadow: 0 0 0 1px var(--text); }
+.pasu-more > .pasu-filter { position: absolute; inset-inline-end: 0; inset-block-start: calc(100% + .4rem); z-index: 4; margin: 0; max-inline-size: min(44rem, 100%); padding: 1rem; border: 1px solid var(--line); border-radius: .8rem; background: var(--surface); box-shadow: 0 .8rem 2rem rgb(0 0 0 / .2); }
+.pasu-board .pasu-new-open, .pasu-board .pasu-save { background: var(--strong); color: var(--strong-text); border-color: var(--strong); font-weight: 600; }
+.pasu-board-none { padding: .4rem 0 1rem; }
+
+.pasu-who { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; inline-size: 1.75rem; block-size: 1.75rem; border-radius: 50%; background: #5d6672; color: #fff; font: 700 .7rem/1 var(--font-body); }
+.pasu-who.is-nobody { border: 1.5px dashed var(--muted); background: var(--surface); color: var(--muted); }
+[data-tint="0"] { background: #0f766e; } [data-tint="1"] { background: #a03d72; } [data-tint="2"] { background: #55700f; } [data-tint="3"] { background: #3f51b5; }
+[data-tint="4"] { background: #8a5a1c; } [data-tint="5"] { background: #0e7490; } [data-tint="6"] { background: #86369b; } [data-tint="7"] { background: #475569; }
+
+/* Columns */
+.pasu-columns { display: flex; align-items: stretch; gap: .75rem; }
+.pasu-column { flex: 1 1 0; border-radius: .8rem; background: color-mix(in srgb, var(--col) 11%, var(--surface)); overflow-wrap: anywhere; }
+.pasu-column > h3 { display: flex; align-items: center; gap: .5rem; margin: 0; padding: .6rem .8rem; border-radius: .8rem .8rem 0 0; background: var(--col); color: #fff; font: 700 1rem/1.4 var(--font-body); }
+.pasu-column > h3 .board-i { stroke-width: 2.7; }
+.pasu-count { padding-inline: .5rem; border-radius: 1rem; background: rgb(255 255 255 / .22); font-size: .85rem; }
+.pasu-column > h3 button { position: relative; margin-inline-start: auto; inline-size: 2rem; block-size: 2rem; min-block-size: 0; padding: 0; border: 0; border-radius: .4rem; background: transparent; color: inherit; }
+.pasu-column > h3 button::before { content: ""; position: absolute; inset: .7rem; border: solid currentColor; border-width: 0 0 2px 2px; rotate: 45deg; }
+.pasu-cards { padding: .6rem; min-block-size: 6rem; }
+.pasu-column.is-over { outline: 3px dashed var(--col); outline-offset: 2px; }
+.pasu-empty { padding: .5rem .3rem; color: var(--muted); font-size: .9rem; }
+.pasu-older { padding: .3rem; font-size: .9rem; }
+.pasu-column-tabs { display: none; }
+
+.pasu-quick { display: flex; align-items: center; gap: .4rem; margin: 0 0 .6rem; padding-inline: .6rem .3rem; border: 1.5px dashed var(--ink); border-radius: .65rem; background: var(--surface); color: var(--ink); }
+.pasu-board .pasu-quick input[name="title"] { flex: 1; min-inline-size: 0; min-block-size: 2.6rem; padding: 0; border: 0; outline: 0; background: transparent; color: var(--text); }
+.pasu-quick input::placeholder { color: var(--ink); opacity: 1; font-weight: 600; }
+.pasu-quick:focus-within { border-style: solid; box-shadow: 0 0 0 2px var(--ink); }
+.pasu-quick button { border: 0; border-radius: .45rem; background: var(--col); color: #fff; font-weight: 600; }
+.pasu-quick:not(:focus-within, :has(input[name="title"]:not(:placeholder-shown))) button { position: absolute; opacity: 0; pointer-events: none; }
+
+/* Cards */
+.pasu-board .pasu-card { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: .6rem; align-items: end; margin-block-end: .55rem; padding: .7rem .75rem; border: 1px solid var(--line); border-inline-start: 4px solid var(--line); border-radius: .65rem; background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(20 33 61 / .1); }
+.pasu-board .pasu-card[data-due="late"] { border-inline-start-color: var(--late); }
+.pasu-board .pasu-card[data-due="soon"] { border-inline-start-color: #e08a2c; }
+.pasu-board .pasu-card[draggable="true"] { cursor: grab; }
+.pasu-board .pasu-card:hover { box-shadow: 0 2px 8px rgb(20 33 61 / .2); }
+.pasu-board .pasu-card.is-dragging { opacity: .5; }
+.pasu-board .pasu-card[aria-current="true"] { outline: 3px solid var(--text); outline-offset: 1px; }
+.pasu-card-text { grid-column: 2; grid-row: 1; min-inline-size: 0; }
+.pasu-card h4 { margin: 0; font: 600 1rem/1.35 var(--font-body); }
+.pasu-card h4 a { text-decoration: none; }
+.pasu-card h4 a:hover { text-decoration: underline; }
+.pasu-card-matter { margin-block-start: .1rem !important; color: var(--muted); font-size: .85rem; }
+.pasu-card-matter a { text-decoration: none; }
+.pasu-card-matter a:hover { text-decoration: underline; }
+.pasu-card-facts { display: flex; flex-wrap: wrap; gap: .35rem; }
+.pasu-card-facts:has(> *) { margin-block-start: .5rem; }
+.pasu-card-who { grid-column: 3; grid-row: 1; }
+.pasu-card > .pasu-card-action { display: contents; }
+.pasu-column:is([data-state="done"], [data-state="waived"]) .pasu-card h4 { color: var(--muted); }
+.pasu-due, .pasu-priority, .pasu-lane-tag, .pasu-notes { display: inline-flex; align-items: center; gap: .3rem; padding: .1rem .5rem; border: 1px solid transparent; border-radius: .45rem; background: var(--soft); font-size: .8rem; line-height: 1.35rem; }
+:is(.pasu-due, .pasu-priority, .pasu-notes) .board-i { inline-size: .9rem; block-size: .9rem; }
+.pasu-due[data-tone="late"] { background: var(--late); color: #fff; font-weight: 700; }
+.pasu-due[data-tone="soon"] { background: var(--soon-soft); color: var(--soon); font-weight: 700; }
+.pasu-priority { background: var(--surface); border-color: var(--line); color: var(--muted); }
+.pasu-priority[data-priority="urgent"] { background: var(--late-soft); border-color: transparent; color: color-mix(in srgb, var(--late) var(--ink-mix), var(--ink-with)); font-weight: 700; }
+.pasu-priority[data-priority="high"] { border-color: color-mix(in srgb, var(--high) 55%, var(--line)); color: var(--high); font-weight: 700; }
+.pasu-notes { padding-inline: .2rem; background: transparent; color: var(--muted); }
+
+/* The circle finishes a task. Pressed on a finished one, it brings the task back. */
+.pasu-board .pasu-tick { grid-column: 1; grid-row: 1; align-self: start; position: relative; display: inline-flex; align-items: center; justify-content: center; inline-size: 1.5rem; block-size: 1.5rem; min-block-size: 0; padding: 0; border: 2px solid var(--ink); border-radius: 50%; background: var(--surface); color: transparent; }
+.pasu-tick::after { content: ""; position: absolute; inset: -.65rem; }
+.pasu-tick .board-i { inline-size: .95rem; block-size: .95rem; stroke-width: 3.4; }
+.pasu-board .pasu-tick:is(:hover, :focus-visible) { color: var(--ink); }
+.pasu-column[data-state="done"] .pasu-tick { background: var(--col); border-color: var(--col); color: #fff; }
+
+/* Move stays out of the way until the card is under the pointer or in reach of the keyboard. */
+.pasu-board .pasu-move { position: absolute; inset-block-start: .4rem; inset-inline-end: .4rem; display: inline-flex; align-items: center; gap: .3rem; min-block-size: 2rem; padding: .15rem .6rem; border-radius: .5rem; font-size: .85rem; opacity: 0; }
+.pasu-card:is(:hover, :focus-within) .pasu-move { opacity: 1; }
+.pasu-move .board-i { inline-size: .95rem; block-size: .95rem; }
+.pasu-move-to { inline-size: 15rem; margin: auto; padding: .8rem; border: 1px solid var(--line); border-radius: .9rem; background: var(--surface); color: var(--text); box-shadow: 0 .8rem 2rem rgb(0 0 0 / .28); }
+.pasu-move-to p { margin-block: .1rem .6rem; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+.pasu-board .pasu-move-to button { display: flex; align-items: center; gap: .6rem; inline-size: 100%; min-block-size: 2.75rem; margin-block-start: .4rem; padding-inline: .8rem; border: 0; border-radius: .6rem; background: var(--col); color: #fff; font-weight: 600; }
+
+/* The box for one task, and for a new one */
+.pasu-box { box-sizing: border-box; padding: 0; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
+.pasu-box:modal { position: fixed; inset: 0 0 0 auto; inline-size: min(36rem, 100vw); max-inline-size: none; block-size: 100dvh; max-block-size: none; margin: 0; border-width: 0 0 0 1px; box-shadow: -.8rem 0 2rem rgb(0 0 0 / .25); overflow-y: auto; overscroll-behavior: contain; }
+.pasu-box:not(:modal) { position: static; inline-size: auto; margin: 1rem 0; border-radius: .8rem; }
+.pasu-box::backdrop { background: rgb(15 24 46 / .45); }
+.pasu-box-head { position: sticky; inset-block-start: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .8rem 1.25rem .5rem; background: var(--surface); }
+.pasu-box-head h2 { margin: 0; font: 600 1.25rem/1.3 var(--font-body); }
+.pasu-box-head p { display: flex; align-items: center; gap: .45rem; min-inline-size: 0; color: var(--muted); font-weight: 600; font-size: .92rem; overflow-wrap: anywhere; }
+.pasu-board .pasu-box-close { display: inline-flex; align-items: center; justify-content: center; flex: none; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; border-radius: .6rem; background: transparent; color: var(--muted); }
+.pasu-box-close:hover { background: var(--soft); color: var(--text); }
+.pasu-box > .error { margin: 0 1.25rem .75rem; }
+.pasu-box-form { display: grid; gap: 1rem; margin: 0; padding: .25rem 1.25rem 1.25rem; }
+.pasu-box-fields { display: grid; gap: 1rem; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.pasu-box-form :is(label, .pasu-field) { display: grid; gap: .3rem; min-inline-size: 0; font-weight: 600; font-size: .9rem; align-content: start; }
+.pasu-box-form :is(input:not([type="radio"]), select, textarea) { box-sizing: border-box; inline-size: 100%; min-block-size: 2.75rem; padding: .45rem .7rem; border-radius: .55rem; font-weight: 400; font-size: 1rem; }
+.pasu-box-form textarea { line-height: 1.5; resize: vertical; }
+.pasu-box-form .pasu-title input { font-size: 1.2rem; font-weight: 600; }
+.pasu-title > span { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+.pasu-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.pasu-field .pasu-due { justify-self: start; }
+.pasu-days { display: flex; flex-wrap: wrap; gap: .35rem; }
+.pasu-board .pasu-days button { min-block-size: 2rem; padding: .1rem .65rem; border-radius: 1rem; font-size: .82rem; font-weight: 400; }
+.pasu-choice { display: flex; flex-wrap: wrap; gap: .4rem; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.pasu-choice legend { padding: 0; margin-block-end: .3rem; font-weight: 600; font-size: .9rem; }
+.pasu-choice label { position: relative; display: block; }
+.pasu-choice input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.pasu-choice span { display: inline-flex; align-items: center; gap: .4rem; min-block-size: 2.75rem; box-sizing: border-box; padding-inline: .8rem; border: 1px solid var(--line); border-radius: .55rem; font-weight: 500; }
+.pasu-choice [data-state] span { color: var(--ink); border-color: color-mix(in srgb, var(--col) 35%, var(--line)); }
+.pasu-choice [data-state] :checked + span { background: var(--col); border-color: var(--col); color: #fff; font-weight: 700; }
+.pasu-choice [data-priority="high"] span { color: var(--high); }
+.pasu-choice [data-priority="urgent"] span { color: color-mix(in srgb, var(--late) var(--ink-mix), var(--ink-with)); }
+.pasu-choice [data-priority] :checked + span { background: var(--strong); border-color: var(--strong); color: var(--strong-text); font-weight: 700; }
+.pasu-choice [data-priority="high"] :checked + span { background: #9a4b00; border-color: #9a4b00; color: #fff; }
+.pasu-choice [data-priority="urgent"] :checked + span { background: var(--late); border-color: var(--late); color: #fff; }
+.pasu-choice :focus-visible + span { outline: 3px solid var(--text); outline-offset: 2px; }
+.pasu-lane > summary { min-block-size: 2rem; align-content: center; color: var(--muted); font-size: .9rem; }
+.pasu-lane label span { font-weight: 400; color: var(--muted); }
+.pasu-talk { display: grid; gap: .6rem; }
+.pasu-talk h3 { margin: 0; font: 600 .9rem/1.4 var(--font-body); }
+.pasu-note { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .6rem; }
+.pasu-note p { font-size: .95rem; }
+.pasu-note time { color: var(--muted); font-size: .82rem; }
+.pasu-note p span { display: block; white-space: pre-line; overflow-wrap: anywhere; }
+.pasu-note-new { display: flex; align-items: flex-start; gap: .5rem; }
+.pasu-note-new button { min-block-size: 2.75rem; }
+.pasu-box-foot { position: sticky; inset-block-end: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: .75rem; padding: .8rem 1.25rem; border-block-start: 1px solid var(--line); background: var(--surface); }
+.pasu-box-form > .pasu-box-foot { margin: 0 -1.25rem -1.25rem; }
+.pasu-board .pasu-save { margin-inline-start: auto; min-block-size: 2.75rem; padding-inline: 1.5rem; border-radius: .6rem; }
+.pasu-handoff { flex: 1; min-inline-size: 0; }
+.pasu-handoff > summary { display: inline-flex; align-items: center; gap: .45rem; min-block-size: 2.75rem; box-sizing: border-box; padding-inline: .9rem; border: 1px solid var(--line); border-radius: .6rem; list-style: none; }
+.pasu-handoff > summary::-webkit-details-marker { display: none; }
+
+.pasu-toast { position: fixed; inset: auto auto 1.5rem 50%; translate: -50% 0; margin: 0; padding: .7rem 1.1rem; border: 0; border-radius: .7rem; background: #14213d; color: #fff; box-shadow: 0 .6rem 1.6rem rgb(0 0 0 / .35); }
+.pasu-board .pasu-toast button { margin-inline-start: .6rem; border: 0; background: transparent; color: #ffd873; font-weight: 700; text-decoration: underline; }
+
+/* Waived folds to a strip where the columns stand side by side. */
+@container pasu-board (min-width: 40.01rem) {
+  .pasu-column.is-folded { flex: 0 0 3rem; }
+  .is-folded > h3 { flex-direction: column; block-size: 100%; box-sizing: border-box; padding-inline: .3rem; border-radius: .8rem; background: linear-gradient(var(--col) 2.6rem, transparent 2.6rem); }
+  .is-folded > h3 .board-i { margin-block-end: .6rem; }
+  .is-folded .pasu-column-name { writing-mode: vertical-rl; order: 1; color: var(--ink); }
+  .is-folded .pasu-count { color: var(--ink); background: transparent; }
+  .is-folded > h3 button { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; }
+  .is-folded > h3 button::before { content: none; }
+  .pasu-column.is-folded { position: relative; }
+  .is-folded .pasu-cards { display: none; }
+}
+/* Where they don't fit side by side, on a phone or in a narrow panel, one column shows at a
+   time and the colored buttons above it switch. */
+@container pasu-board (max-width: 40rem) {
+  .pasu-columns { flex-direction: column; }
+  .pasu-column > h3 button { display: none; }
+  .pasu-column-tabs:not([hidden]) { display: flex; gap: .35rem; margin-block-end: .6rem; }
+  .pasu-column-tabs button { flex: 1 1 auto; min-block-size: 2.9rem; padding: .25rem .3rem; border: 0; border-radius: .6rem; background: color-mix(in srgb, var(--col) 12%, var(--surface)); color: var(--ink); font-size: .84rem; font-weight: 600; line-height: 1.25; }
+  .pasu-column-tabs button b { display: block; }
+  .pasu-column-tabs button[aria-pressed="true"] { background: var(--col); color: #fff; }
+  .pasu-columns[data-one] > .pasu-column:not(.is-shown), .pasu-columns[data-one] > .pasu-column > h3 { display: none; }
+  .pasu-find { flex: 1 1 9rem; }
+  .pasu-board-space { display: none; }
+  .pasu-board .pasu-card { padding: .8rem; }
+}
+/* Fingers have no hover, so Move is always there, at the end of the card. */
+@media (hover: none), (max-width: 700px) {
+  .pasu-board .pasu-move { position: static; grid-column: 2; grid-row: 2; justify-self: start; min-block-size: 2.75rem; margin-block-start: .5rem; padding-inline: .9rem; opacity: 1; }
+  .pasu-card-who { grid-row: 1 / span 2; }
+  .pasu-tick::after { inset: -.75rem; }
+  .pasu-board .pasu-days button { min-block-size: 2.4rem; }
+}
+@media (max-width: 700px) {
+  .pasu-move-to { position: fixed; inset: auto 0 0; inline-size: 100%; max-inline-size: none; box-sizing: border-box; margin: 0; padding: 1.1rem 1rem calc(1.2rem + env(safe-area-inset-bottom)); border-radius: 1.2rem 1.2rem 0 0; }
+  .pasu-move-to::backdrop { background: rgb(15 24 46 / .45); }
+  .pasu-board .pasu-move-to button { min-block-size: 3.2rem; font-size: 1.05rem; }
+  .pasu-pair { grid-template-columns: minmax(0, 1fr); }
+  .pasu-box:modal { inline-size: 100vw; border: 0; }
+  .pasu-toast { inset-block-end: 5rem; inline-size: max-content; max-inline-size: calc(100vw - 2rem); }
+}
+@media (min-width: 700.01px) { .pasu-move-to[data-at] { position: fixed; margin: 0; } }
