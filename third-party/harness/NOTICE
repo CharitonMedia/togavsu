@@ -1,0 +1,20 @@
+Togavsu's provider sign-in (internal/harness) adapts behavior from two projects:
+
+T3 Code
+Copyright (c) 2026 T3 Tools Inc.
+Used under the MIT License (t3-code/LICENSE). Adapted: the sign-in states, the isolated
+profile of each provider program, and the Antigravity ACP release, sign-in and session
+setup.
+
+OpenMausBot
+Copyright 2026 Supamaus Software Private Limited and OpenMausBot contributors
+Used under the Apache License, Version 2.0 (openmausbot/LICENSE). Adapted, and rewritten in
+Go: the Antigravity ACP sign-in and turn handling, and the order of the provider setup.
+OpenMausBot's own notice says that its Antigravity integration adapts T3 Code.
+
+Neither project makes or endorses Togavsu.
+
+The provider programs themselves are not part of Togavsu or of its images. An administrator
+who signs in to a provider has Togavsu download the publisher's own release, checked against
+a pinned checksum: OpenCode (MIT), Claude Code (Anthropic's terms) and Antigravity (Google's
+terms).
