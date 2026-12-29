@@ -40,11 +40,11 @@ func userPrincipal(u domain.User) (domain.Principal, bool) {
 // calendar.event_reminder_days when they set none. Several due at once send one, for
 // the nearest. Rescheduling re-arms it.
 //
+// The person's Deadline reminders ticks on My settings choose the channels of a deadline
+// reminder. Event reminders have no tick: no lead time there means no reminder.
+//
 // ponytail: ceiling: called by the core job runner; there is no Postgres job queue
-// row per reminder yet, and the notification preferences grid is not consulted
-// (in-app plus email). Upgrade path: enqueue per-reminder jobs and read
-// notification_preferences. Trigger: the notifications task ships
-// notification_preferences and the job queue.
+// row per reminder yet. Upgrade path: enqueue per-reminder jobs. Trigger: the job queue.
 func (s *Service) RunReminders(ctx context.Context) (ReminderRun, error) {
 	var run ReminderRun
 	var errs []error
@@ -169,8 +169,8 @@ func longDate(d time.Time) string { return d.Format("Monday, January 2, 2006") }
 // key+":email" before it is attempted and released if the attempt fails, so a
 // concurrent run never sends twice and a failed lookup, mail or store write is
 // retried by the next run. It reports whether every channel is settled (sent now
-// or earlier). A recipient who cannot currently see the matter gets nothing, and
-// the reminder is re-evaluated on the next run.
+// or earlier, or turned off by the recipient). A recipient who cannot currently see the
+// matter gets nothing, and the reminder is re-evaluated on the next run.
 //
 // A notice stored while its email failed keeps Emailed false even after a later
 // run delivers the email; the email retry does not add a second in-app notice.
@@ -187,8 +187,13 @@ func (s *Service) deliver(ctx context.Context, run *ReminderRun, errs *[]error, 
 	if !s.visible(ctx, p, n.MatterID) {
 		return false
 	}
+	inApp, email, err := s.channels(ctx, userID, n.Kind)
+	if err != nil {
+		*errs = append(*errs, fmt.Errorf("reminder %s: %w", key, err))
+		return false
+	}
 	settled := true
-	if s.d.Mailer != nil && u.Email != "" {
+	if email && s.d.Mailer != nil && u.Email != "" {
 		emailed, err := s.attempt(ctx, key+":email", func() error {
 			return s.d.Mailer.Send(ctx, u.Email, n.Title, n.Body)
 		})
@@ -200,6 +205,9 @@ func (s *Service) deliver(ctx context.Context, run *ReminderRun, errs *[]error, 
 			n.Emailed = true
 			run.Emailed++
 		}
+	}
+	if !inApp {
+		return settled
 	}
 	stored, err := s.attempt(ctx, key+":app", func() error {
 		id, err := s.d.IDs()
@@ -217,6 +225,19 @@ func (s *Service) deliver(ctx context.Context, run *ReminderRun, errs *[]error, 
 		run.Sent++
 	}
 	return settled
+}
+
+// channels is where user wants kind. A channel that is off claims nothing, so a tick put
+// back while the reminder is still due sends it.
+func (s *Service) channels(ctx context.Context, user domain.ID, kind string) (inApp, email bool, err error) {
+	if s.d.Wants == nil || kind != NoticeDeadline {
+		return true, true, nil
+	}
+	if inApp, err = s.d.Wants(ctx, user, kind, "in_app"); err != nil {
+		return false, false, err
+	}
+	email, err = s.d.Wants(ctx, user, kind, "email")
+	return inApp, email, err
 }
 
 // attempt claims key and runs send. It reports false with no error when the key was

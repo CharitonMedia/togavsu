@@ -50,6 +50,9 @@ type Notice struct {
 	Time    time.Time `json:"time"`
 	Subject string    `json:"subject"`
 	Body    string    `json:"body"`
+	// Shown says the core has put the notice in the admins' bell, so a mail that is tried
+	// again doesn't ring it twice.
+	Shown bool `json:"shown,omitempty"`
 	// Attempts and LastError are the core's delivery record for the notice (CORE-05).
 	Attempts  int    `json:"attempts,omitempty"`
 	LastError string `json:"last_error,omitempty"`

@@ -1,6 +1,7 @@
 package trust
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -132,6 +133,22 @@ func TestPGFlagEmailGivesEveryRecipientTheDetails(t *testing.T) {
 	}
 	if n, _ := e.svc.UnreadCount(e.ctx, e.attorney); n != 1 {
 		t.Fatalf("attorney unread %d", n)
+	}
+}
+
+// The Trust flags tick turns the bell off. The email still goes to everyone.
+func TestPGFlagTickTurnsOffTheBellOnly(t *testing.T) {
+	e := newEnv(t)
+	e.svc.NoticeWanted = func(_ context.Context, user domain.ID, kind, channel string) (bool, error) {
+		return kind != NotifyTrustFlag || user != e.admin.UserID, nil
+	}
+	flags := e.restoreBelowZero(e.matter.ID, -2500)
+	mail, err := e.svc.Outbox(e.ctx, flags[0].ID)
+	if err != nil || len(mail) != 2 {
+		t.Fatalf("mail %+v %v", mail, err)
+	}
+	if admin, atty := e.notificationRows(e.admin.UserID, NotifyTrustFlag), e.notificationRows(e.attorney.UserID, NotifyTrustFlag); admin != 0 || atty != 1 {
+		t.Fatalf("admin got %d and the attorney %d notification rows", admin, atty)
 	}
 }
 

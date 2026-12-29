@@ -82,6 +82,9 @@ type Deps struct {
 	// Leads gives each user's own event and deadline reminder lead times. Nil uses the
 	// firm's calendar.event_reminder_days and deadline offsets for everyone.
 	Leads Leads
+	// Wants says whether a user ticked a kind of notice on My settings for a channel,
+	// "in_app" or "email". Nil sends deadline reminders on both.
+	Wants func(ctx context.Context, user domain.ID, kind, channel string) (bool, error)
 	// Sync sends event writes to connected outside calendars (calsync). Nil keeps
 	// every write inside Togavsu.
 	Sync Sync

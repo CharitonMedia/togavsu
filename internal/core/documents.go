@@ -285,7 +285,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	engine.UseBackground(d.bgCtx, d.background)
 	cal, err := calendar.New(calendar.Deps{
 		Store: calendar.NewPostgres(pool), Policy: svc.Policy, Matters: calendar.PracticeMatters{Svc: svc}, Users: users,
-		Settings: reg, Audit: aud, Mailer: mail, Leads: dashboard.PG{DB: pool}, BaseURL: "https://" + domainName, Now: now, Sync: engine,
+		Settings: reg, Audit: aud, Mailer: mail, Leads: dashboard.PG{DB: pool}, Wants: noticeWants(pool, reg), BaseURL: "https://" + domainName, Now: now, Sync: engine,
 	})
 	if err != nil {
 		return err

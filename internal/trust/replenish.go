@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -224,8 +225,22 @@ func (s *Service) storeRepl(ctx context.Context, who domain.Principal, r Repleni
 	if ok, err = s.canSee(ctx, u, matter.ID); err != nil || !ok {
 		return err
 	}
-	return s.notify(ctx, who, matter.ResponsibleAttorneyID, NotifyReplenish,
-		fmt.Sprintf("Replenishment requested: %s %s", matter.Number, matter.Name), "/trust/replenishment#"+string(r.ID), matter.ID)
+	title, link := fmt.Sprintf("Replenishment requested: %s %s", matter.Number, matter.Name), "/trust/replenishment#"+string(r.ID)
+	if ok, err = s.noticeWanted(ctx, u.ID, tickReplenish, "in_app"); err != nil {
+		return err
+	}
+	if ok {
+		if err := s.notify(ctx, who, u.ID, NotifyReplenish, title, link, matter.ID); err != nil {
+			return err
+		}
+	}
+	if ok, err = s.noticeWanted(ctx, u.ID, tickReplenish, "email"); err != nil || !ok || !strings.Contains(u.Email, "@") {
+		return err
+	}
+	if s.FirmDomain != "" {
+		link = "https://" + s.FirmDomain + link
+	}
+	return s.queueMail(ctx, who, NotifyReplenish, r.ID, u.Email, title, r.Message+"\n\nOpen the request: "+link+"\n")
 }
 
 func (s *Service) setReplStatus(ctx context.Context, who domain.Principal, r Replenishment, status string) error {
