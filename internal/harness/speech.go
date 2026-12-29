@@ -68,10 +68,15 @@ func GrokSpeechRequest(ctx context.Context, base, model string, audio Part) (*ht
 	return req, nil
 }
 
-// Transcribe sends a recording with an account's own sign-in and returns Grok's answer.
+// Transcribe sends a recording with an account's own sign-in and returns the answer: the text
+// with its words or lines and their times.
 func (m *Manager) Transcribe(ctx context.Context, endpoint string, r Recording) ([]byte, error) {
 	own, mark := cut(endpoint)
-	if own != openCodeEndpoint+grokProvider {
+	switch own {
+	case openCodeEndpoint + ownProvider:
+		return m.openCodeSpeech(ctx, mark, r)
+	case openCodeEndpoint + grokProvider:
+	default:
 		return nil, ErrPart
 	}
 	var out []byte
@@ -89,6 +94,110 @@ func (m *Manager) Transcribe(ctx context.Context, endpoint string, r Recording) 
 		return err
 	})
 	return out, err
+}
+
+func (m *Manager) openCodeSpeech(ctx context.Context, mark string, r Recording) ([]byte, error) {
+	from, id := m.routed(ownProvider, r.Model)
+	var got struct {
+		Data struct {
+			Text     string  `json:"text"`
+			Duration float64 `json:"duration"`
+			Segments []struct {
+				Text  string  `json:"text"`
+				Start float64 `json:"startSeconds"`
+				End   float64 `json:"endSeconds"`
+			} `json:"segments"`
+		} `json:"data"`
+	}
+	err := m.openCode(ctx, mark, func(s openCodeAPI) error {
+		if err := (Request{Sending: r.Sending}).sending(ctx); err != nil {
+			return err
+		}
+		return s.api(ctx, http.MethodPost, "/api/experimental/generate/transcription", map[string]any{
+			"model": map[string]any{"providerID": from, "id": id}, "timestamps": "segment", "language": "en",
+			"audio": map[string]any{"data": r.Audio.Data, "mime": r.Audio.MediaType, "name": r.Audio.Name}}, &got)
+	})
+	if err != nil {
+		return nil, m.refusedBy(err, r.Model)
+	}
+	lines := make([]map[string]any, 0, len(got.Data.Segments))
+	for _, v := range got.Data.Segments {
+		lines = append(lines, map[string]any{"text": v.Text, "start": v.Start, "end": v.End})
+	}
+	return json.Marshal(map[string]any{"text": got.Data.Text, "duration": got.Data.Duration, "segments": lines})
+}
+
+// refusedBy logs why OpenCode turned a call away, and keeps its words out of the error.
+func (m *Manager) refusedBy(err error, model string) error {
+	var refused *apiError
+	if errors.As(err, &refused) {
+		m.logger().Warn("opencode call failed", "provider", ownProvider, "model", model, "error", err)
+		return ErrRefused
+	}
+	return err
+}
+
+// Question asks a model to pick one of some choices.
+type Question struct {
+	Model string
+	// Ask says what to decide, and Text is what it is decided about.
+	Ask, Text string
+	Choices   []Choice
+	// Sending runs right before the text leaves; an error there stops it.
+	Sending func(context.Context) error
+}
+
+// Choice is one possible answer and what it stands for.
+type Choice struct{ Key, About string }
+
+// Decided is the choice a model picked, and how sure it is, from 0 to 1.
+type Decided struct {
+	Key                       string
+	Confidence                float64
+	InputTokens, OutputTokens int
+}
+
+// Decide puts a question to one of the decision models that an OpenCode account brings.
+func (m *Manager) Decide(ctx context.Context, endpoint string, q Question) (Decided, error) {
+	own, mark := cut(endpoint)
+	if own != openCodeEndpoint+ownProvider {
+		return Decided{}, ErrPart
+	}
+	from, id := m.routed(ownProvider, q.Model)
+	choices := make([]map[string]any, 0, len(q.Choices))
+	for _, c := range q.Choices {
+		choices = append(choices, map[string]any{"value": c.Key, "description": c.About})
+	}
+	var got struct {
+		Data struct {
+			Answers []struct {
+				Type       string  `json:"type"`
+				Choice     string  `json:"choice"`
+				Confidence float64 `json:"confidence"`
+			} `json:"answers"`
+			Tokens struct {
+				Input  int `json:"input"`
+				Output int `json:"output"`
+			} `json:"tokens"`
+		} `json:"data"`
+	}
+	err := m.openCode(ctx, mark, func(s openCodeAPI) error {
+		if err := (Request{Sending: q.Sending}).sending(ctx); err != nil {
+			return err
+		}
+		return s.api(ctx, http.MethodPost, "/api/experimental/generate/decisions", map[string]any{
+			"model": map[string]any{"providerID": from, "id": id}, "input": []map[string]any{{"type": "text", "text": q.Text}},
+			"questions": []map[string]any{{"type": "choice", "name": "category", "instructions": q.Ask, "choices": choices}}}, &got)
+	})
+	if err != nil {
+		return Decided{}, m.refusedBy(err, q.Model)
+	}
+	for _, a := range got.Data.Answers {
+		if a.Type == "choice" {
+			return Decided{Key: a.Choice, Confidence: a.Confidence, InputTokens: got.Data.Tokens.Input, OutputTokens: got.Data.Tokens.Output}, nil
+		}
+	}
+	return Decided{}, ErrRefused
 }
 
 // grokToken returns the account's current token. OpenCode renews it when it asks something,

@@ -626,6 +626,7 @@ func (m *Manager) openCodeModels(ctx context.Context, mark, provider string) ([]
 					Provider string `json:"providerID"`
 					Name     string `json:"name"`
 					Enabled  bool   `json:"enabled"`
+					Type     string `json:"type"`
 					Cost     []struct {
 						Input float64 `json:"input"`
 					} `json:"cost"`
@@ -634,7 +635,7 @@ func (m *Manager) openCodeModels(ctx context.Context, mark, provider string) ([]
 					} `json:"variants"`
 				} `json:"data"`
 			}
-			if err := s.api(ctx, http.MethodGet, "/api/model", nil, &got); err != nil {
+			if err := s.api(ctx, http.MethodGet, "/api/model?types=chat&types=decision&types=transcription", nil, &got); err != nil {
 				return err
 			}
 			if provider == ownProvider {
@@ -643,7 +644,9 @@ func (m *Manager) openCodeModels(ctx context.Context, mark, provider string) ([]
 			out = out[:0]
 			onlyFree := provider == ownProvider
 			for _, v := range got.Data {
-				if !v.Enabled || !m.brings(provider, v.Provider) {
+				speech := v.Type == "transcription"
+				// OpenCode passes on when things were said from Whisper models alone.
+				if !v.Enabled || !m.brings(provider, v.Provider) || speech && !strings.HasPrefix(v.ID, "whisper-") {
 					continue
 				}
 				for _, c := range v.Cost {
@@ -657,7 +660,7 @@ func (m *Manager) openCodeModels(ctx context.Context, mark, provider string) ([]
 				for _, l := range v.Variants {
 					levels = append(levels, l.ID)
 				}
-				out = append(out, Model{ID: v.ID, Name: v.Name, Efforts: efforts(levels)})
+				out = append(out, Model{ID: v.ID, Name: v.Name, Efforts: efforts(levels), Speech: speech, Decision: v.Type == "decision"})
 			}
 			if len(out) > 0 && reflect.DeepEqual(out, before) {
 				same++
