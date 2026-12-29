@@ -1,17 +1,17 @@
 === RUN   TestChatPageInBrowser
-2026/12/29 03:57:41 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+2026/12/29 04:01:15 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
 ok   the page opens with the box ready to type in
 ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
 ok   Shift and Enter start a new line
 ok   Enter sends, and the box is empty at once
 ok   the reply shows as it is written
-2026/12/29 03:57:54 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+2026/12/29 04:01:29 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
 ok   the reply's table and list are drawn
 ok   the address keeps the open chat
-2026/12/29 03:57:54 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+2026/12/29 04:01:29 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
 ok   the newest reply is in view
 ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
-2026/12/29 03:57:55 core: a chat reply from office-model failed after 0.1 s: context canceled
+2026/12/29 04:01:30 core: a chat reply from office-model failed after 0.1 s: context canceled
 ok   the next message is still in the box
 ok   a reload comes back to the chat and its draft
 ok   sharing, filing and task links open from the menu
@@ -20,23 +20,235 @@ ok   a search finds a chat by what was said in it
 ok   a deleted chat leaves the list
 ok   Undo brings the chat back
 ok   the slider follows the number
-2026/12/29 03:57:58 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+2026/12/29 04:01:33 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
 ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
 ok   a file is held back from a model that may not read client files
-2026/12/29 03:57:59 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+2026/12/29 04:01:33 core: a chat reply from client-model: first words after 0.0 s, all of it after 0.0 s
 ok   a file goes with a message
-2026/12/29 03:57:59 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+2026/12/29 04:01:34 core: a chat reply from client-model: first words after 0.0 s, all of it after 0.0 s
+ok   an edited message is sent again
+2026/12/29 04:01:34 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+ok   another answer takes the place of the last, which can still be read
+ok   chats are pinned, and kept in folders
+ok   a slash finds a saved prompt
+ok   a chat with folders and files fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+2026/12/29 04:01:35 modules: check relink settlement: failed to deallocate cached statement(s): context canceled
+ok   a new chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":241,"top":447}
+ok   a chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":21,"top":644}
+ok   every control is big enough for a finger: []
+ok   Enter starts a line on a phone
+2026/12/29 04:01:37 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+ok   the button sends on a phone
+--- PASS: TestChatPageInBrowser (22.69s)
+=== RUN   TestChatPageInBrowser
+2026/12/29 04:01:38 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+ok   the page opens with the box ready to type in
+ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+ok   Shift and Enter start a new line
+ok   Enter sends, and the box is empty at once
+ok   the reply shows as it is written
+2026/12/29 04:01:42 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.1 s
+ok   the reply's table and list are drawn
+ok   the address keeps the open chat
+2026/12/29 04:01:42 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+ok   the newest reply is in view
+ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+2026/12/29 04:01:43 core: a chat reply from office-model failed after 0.1 s: context canceled
+ok   the next message is still in the box
+ok   a reload comes back to the chat and its draft
+ok   sharing, filing and task links open from the menu
+ok   New chat is empty and ready to type in
+ok   a search finds a chat by what was said in it
+ok   a deleted chat leaves the list
+ok   Undo brings the chat back
+ok   the slider follows the number
+2026/12/29 04:01:46 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+ok   a file is held back from a model that may not read client files
+2026/12/29 04:01:46 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+ok   a file goes with a message
+2026/12/29 04:01:47 core: a chat reply from client-model: first words after 0.0 s, all of it after 0.0 s
 ok   an edited message is sent again
 FAIL console error: Failed to load resource: the server responded with a status of 409 (Conflict)
+     409 POST /api/v1/pasu/chat/messages/01a2bff6-1875-7b15-9d67-d37f49c19472/retry  -> {"code":"conflict","message":"this model isn't allowed to read client files, and every file and matter counts as one; choose another model","status":409}
+
+     page: is-user is-complete:01a2bff6-0324-707c-96a8-79d2286ead2e is-reply is-complete:01a2bff6-0324-7ece-9f5f-615352885948 is-user is-complete:01a2bff6-0b67-729c-b5b9-2f5eec3640e0 is-reply is-complete:01a2bff6-0b67-781b-a2c8-22459fd8939a is-user is-complete:01a2bff6-0c20-71e8-bd2f-da04b421087c is-reply is-cancelled:01a2bff6-0c20-79b7-a223-24f9d4949786 is-user is-complete:01a2bff6-1875-7b4e-985b-626c8c576b14 is-reply is-complete:01a2bff6-1875-7b15-9d67-d37f49c19472 is-user is-complete:01a2bff6-1c18-7283-bdf7-773d7d6f754f is-reply is-complete:01a2bff6-1c18-7ec1-accb-2af4a8512761 | this model isn't allowed to read client files, and every file and matter counts as one; choose another model
 FAIL TimeoutError: Waiting failed: 15000ms exceeded
     at new WaitTask (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/common/WaitTask.js:48:34)
     at IsolatedWorld.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Realm.js:25:26)
     at CdpFrame.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Frame.js:571:43)
     at CdpFrame.<anonymous> (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/util/decorators.js:109:27)
     at CdpPage.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Page.js:1434:37)
-    at file:///home/runner/work/togavsu/togavsu/internal/dashboard/compose/qc/chat-page.mjs:241:14
+    at file:///home/runner/work/togavsu/togavsu/internal/dashboard/compose/qc/chat-page.mjs:248:14
     qc_pg_test.go:771: chat page browser case failed: exit status 1
---- FAIL: TestChatPageInBrowser (34.40s)
+--- FAIL: TestChatPageInBrowser (24.96s)
+=== RUN   TestChatPageInBrowser
+2026/12/29 04:02:03 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+ok   the page opens with the box ready to type in
+ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+ok   Shift and Enter start a new line
+ok   Enter sends, and the box is empty at once
+ok   the reply shows as it is written
+2026/12/29 04:02:07 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+ok   the reply's table and list are drawn
+ok   the address keeps the open chat
+2026/12/29 04:02:07 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+ok   the newest reply is in view
+ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+2026/12/29 04:02:07 core: a chat reply from office-model failed after 0.1 s: context canceled
+ok   the next message is still in the box
+ok   a reload comes back to the chat and its draft
+ok   sharing, filing and task links open from the menu
+ok   New chat is empty and ready to type in
+ok   a search finds a chat by what was said in it
+ok   a deleted chat leaves the list
+ok   Undo brings the chat back
+ok   the slider follows the number
+2026/12/29 04:02:11 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+ok   a file is held back from a model that may not read client files
+2026/12/29 04:02:11 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+ok   a file goes with a message
+2026/12/29 04:02:11 core: a chat reply from client-model: first words after 0.0 s, all of it after 0.0 s
+ok   an edited message is sent again
+FAIL console error: Failed to load resource: the server responded with a status of 409 (Conflict)
+     409 POST /api/v1/pasu/chat/messages/01a2bff6-79a8-7b11-a6b4-fce76e86a43c/retry  -> {"code":"conflict","message":"this model isn't allowed to read client files, and every file and matter counts as one; choose another model","status":409}
+
+     page: is-user is-complete:01a2bff6-647b-7409-8921-14250f2af152 is-reply is-complete:01a2bff6-647b-78d4-b18a-71ca8dd95a6d is-user is-complete:01a2bff6-6ca9-716e-888e-59cef38ddc22 is-reply is-complete:01a2bff6-6ca9-74b8-97c3-f7ef3a8cd5ff is-user is-complete:01a2bff6-6d66-7ff5-8e7c-e4e4ad6b265c is-reply is-cancelled:01a2bff6-6d66-7407-8c27-1e88e4833443 is-user is-complete:01a2bff6-79a8-7411-8374-672faafa88f1 is-reply is-complete:01a2bff6-79a8-7b11-a6b4-fce76e86a43c is-user is-complete:01a2bff6-7d16-75a9-a379-42a2cbcda85e is-reply is-complete:01a2bff6-7d16-7db3-96c4-6b04a2feccb5 | this model isn't allowed to read client files, and every file and matter counts as one; choose another model
+FAIL TimeoutError: Waiting failed: 15000ms exceeded
+    at new WaitTask (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/common/WaitTask.js:48:34)
+    at IsolatedWorld.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Realm.js:25:26)
+    at CdpFrame.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Frame.js:571:43)
+    at CdpFrame.<anonymous> (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/util/decorators.js:109:27)
+    at CdpPage.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Page.js:1434:37)
+    at file:///home/runner/work/togavsu/togavsu/internal/dashboard/compose/qc/chat-page.mjs:248:14
+    qc_pg_test.go:771: chat page browser case failed: exit status 1
+--- FAIL: TestChatPageInBrowser (24.80s)
+=== RUN   TestChatPageInBrowser
+2026/12/29 04:02:27 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+ok   the page opens with the box ready to type in
+ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+ok   Shift and Enter start a new line
+ok   Enter sends, and the box is empty at once
+ok   the reply shows as it is written
+2026/12/29 04:02:32 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+ok   the reply's table and list are drawn
+ok   the address keeps the open chat
+2026/12/29 04:02:32 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+ok   the newest reply is in view
+ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+2026/12/29 04:02:32 core: a chat reply from office-model failed after 0.1 s: context canceled
+ok   the next message is still in the box
+ok   a reload comes back to the chat and its draft
+ok   sharing, filing and task links open from the menu
+ok   New chat is empty and ready to type in
+ok   a search finds a chat by what was said in it
+ok   a deleted chat leaves the list
+ok   Undo brings the chat back
+ok   the slider follows the number
+2026/12/29 04:02:35 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+ok   a file is held back from a model that may not read client files
+2026/12/29 04:02:36 core: a chat reply from client-model: first words after 0.0 s, all of it after 0.0 s
+ok   a file goes with a message
+2026/12/29 04:02:36 core: a chat reply from client-model: first words after 0.0 s, all of it after 0.0 s
+ok   an edited message is sent again
+2026/12/29 04:02:36 core: a chat reply from client-model: first words after 0.0 s, all of it after 0.0 s
+ok   another answer takes the place of the last, which can still be read
+ok   chats are pinned, and kept in folders
+ok   a slash finds a saved prompt
+ok   a chat with folders and files fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+ok   a new chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":241,"top":447}
+ok   a chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":21,"top":644}
+ok   every control is big enough for a finger: []
+ok   Enter starts a line on a phone
+2026/12/29 04:02:39 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+ok   the button sends on a phone
+--- PASS: TestChatPageInBrowser (12.70s)
+=== RUN   TestChatPageInBrowser
+2026/12/29 04:02:40 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+ok   the page opens with the box ready to type in
+ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+ok   Shift and Enter start a new line
+ok   Enter sends, and the box is empty at once
+ok   the reply shows as it is written
+2026/12/29 04:02:45 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+ok   the reply's table and list are drawn
+ok   the address keeps the open chat
+2026/12/29 04:02:45 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+ok   the newest reply is in view
+ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+2026/12/29 04:02:45 core: a chat reply from office-model failed after 0.1 s: context canceled
+ok   the next message is still in the box
+ok   a reload comes back to the chat and its draft
+ok   sharing, filing and task links open from the menu
+ok   New chat is empty and ready to type in
+ok   a search finds a chat by what was said in it
+ok   a deleted chat leaves the list
+ok   Undo brings the chat back
+ok   the slider follows the number
+2026/12/29 04:02:48 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+ok   a file is held back from a model that may not read client files
+2026/12/29 04:02:49 core: a chat reply from client-model: first words after 0.0 s, all of it after 0.0 s
+ok   a file goes with a message
+2026/12/29 04:02:49 core: a chat reply from client-model: first words after 0.0 s, all of it after 0.0 s
+ok   an edited message is sent again
+FAIL console error: Failed to load resource: the server responded with a status of 409 (Conflict)
+     409 POST /api/v1/pasu/chat/messages/01a2bff7-0c4c-7128-98ac-0b988b7763d8/retry  -> {"code":"conflict","message":"this model isn't allowed to read client files, and every file and matter counts as one; choose another model","status":409}
+
+     page: is-user is-complete:01a2bff6-f6f1-7e00-87f2-f59f0d48a9e5 is-reply is-complete:01a2bff6-f6f1-7e85-abbe-5536d4e0c240 is-user is-complete:01a2bff6-ff31-7f07-a42f-3c9af80d7bb0 is-reply is-complete:01a2bff6-ff31-7854-9f75-4a1ff3581894 is-user is-complete:01a2bff6-ffe0-790d-b9ba-abf2a3e2e273 is-reply is-cancelled:01a2bff6-ffe0-73a1-956e-5ccf68a26aed is-user is-complete:01a2bff7-0c4c-7dfa-88e2-c9278930c0cb is-reply is-complete:01a2bff7-0c4c-7128-98ac-0b988b7763d8 is-user is-complete:01a2bff7-0fc2-706a-a6b7-192c1aa17c43 is-reply is-complete:01a2bff7-0fc2-79ff-aa6e-7fcf627b55fa | this model isn't allowed to read client files, and every file and matter counts as one; choose another model
+FAIL TimeoutError: Waiting failed: 15000ms exceeded
+    at new WaitTask (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/common/WaitTask.js:48:34)
+    at IsolatedWorld.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Realm.js:25:26)
+    at CdpFrame.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Frame.js:571:43)
+    at CdpFrame.<anonymous> (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/util/decorators.js:109:27)
+    at CdpPage.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Page.js:1434:37)
+    at file:///home/runner/work/togavsu/togavsu/internal/dashboard/compose/qc/chat-page.mjs:248:14
+    qc_pg_test.go:771: chat page browser case failed: exit status 1
+--- FAIL: TestChatPageInBrowser (24.85s)
+=== RUN   TestChatPageInBrowser
+2026/12/29 04:03:05 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+ok   the page opens with the box ready to type in
+ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+ok   Shift and Enter start a new line
+ok   Enter sends, and the box is empty at once
+ok   the reply shows as it is written
+2026/12/29 04:03:09 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+ok   the reply's table and list are drawn
+ok   the address keeps the open chat
+2026/12/29 04:03:10 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+ok   the newest reply is in view
+ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+2026/12/29 04:03:10 core: a chat reply from office-model failed after 0.1 s: context canceled
+ok   the next message is still in the box
+ok   a reload comes back to the chat and its draft
+ok   sharing, filing and task links open from the menu
+ok   New chat is empty and ready to type in
+ok   a search finds a chat by what was said in it
+ok   a deleted chat leaves the list
+ok   Undo brings the chat back
+ok   the slider follows the number
+2026/12/29 04:03:13 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+ok   a file is held back from a model that may not read client files
+2026/12/29 04:03:14 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+ok   a file goes with a message
+2026/12/29 04:03:14 core: a chat reply from client-model: first words after 0.0 s, all of it after 0.0 s
+ok   an edited message is sent again
+FAIL console error: Failed to load resource: the server responded with a status of 409 (Conflict)
+     409 POST /api/v1/pasu/chat/messages/01a2bff7-6d7a-7dd6-b3af-96dc691794cf/retry  -> {"code":"conflict","message":"this model isn't allowed to read client files, and every file and matter counts as one; choose another model","status":409}
+
+     page: is-user is-complete:01a2bff7-5834-747d-b7f8-e0d683c2472b is-reply is-complete:01a2bff7-5834-7240-a28a-d3499b2cfd39 is-user is-complete:01a2bff7-6065-7012-a3d5-2cd86504a285 is-reply is-complete:01a2bff7-6065-7909-95eb-fc93266538eb is-user is-complete:01a2bff7-610f-7dbc-8ea5-28f986bded0f is-reply is-cancelled:01a2bff7-610f-7136-a307-8d77f5c6e923 is-user is-complete:01a2bff7-6d7a-7053-9b12-24cc74185490 is-reply is-complete:01a2bff7-6d7a-7dd6-b3af-96dc691794cf is-user is-complete:01a2bff7-714d-7584-ac2a-18adfb821a3a is-reply is-complete:01a2bff7-714d-774f-90f5-c27ad814298e | this model isn't allowed to read client files, and every file and matter counts as one; choose another model
+FAIL TimeoutError: Waiting failed: 15000ms exceeded
+    at new WaitTask (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/common/WaitTask.js:48:34)
+    at IsolatedWorld.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Realm.js:25:26)
+    at CdpFrame.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Frame.js:571:43)
+    at CdpFrame.<anonymous> (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/util/decorators.js:109:27)
+    at CdpPage.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Page.js:1434:37)
+    at file:///home/runner/work/togavsu/togavsu/internal/dashboard/compose/qc/chat-page.mjs:248:14
+    qc_pg_test.go:771: chat page browser case failed: exit status 1
+--- FAIL: TestChatPageInBrowser (24.97s)
 FAIL
-FAIL	github.com/CharitonMedia/togavsu/internal/dashboard/compose	34.426s
+FAIL	github.com/CharitonMedia/togavsu/internal/dashboard/compose	134.990s
 FAIL
