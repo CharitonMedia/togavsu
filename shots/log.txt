@@ -1,17 +1,17 @@
 === RUN   TestChatPageInBrowser
-2026/12/29 03:01:36 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+2026/12/29 03:16:59 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
 ok   the page opens with the box ready to type in
 ok   a new chat fits the window: {"wide":0,"bottom":342,"top":454}
 ok   Shift and Enter start a new line
 ok   Enter sends, and the box is empty at once
 ok   the reply shows as it is written
-2026/12/29 03:01:41 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+2026/12/29 03:17:13 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
 ok   the reply's table and list are drawn
 ok   the address keeps the open chat
-2026/12/29 03:01:41 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+2026/12/29 03:17:13 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
 ok   the newest reply is in view
 ok   a long chat fits the window: {"wide":0,"bottom":16,"top":780}
-2026/12/29 03:01:41 core: a chat reply from office-model failed after 0.1 s: context canceled
+2026/12/29 03:17:13 core: a chat reply from office-model failed after 0.1 s: context canceled
 ok   the next message is still in the box
 ok   a reload comes back to the chat and its draft
 ok   sharing, filing and task links open from the menu
@@ -20,14 +20,23 @@ ok   a search finds a chat by what was said in it
 ok   a deleted chat leaves the list
 ok   Undo brings the chat back
 ok   the slider follows the number
-2026/12/29 03:01:45 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+2026/12/29 03:17:16 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
 ok   a chat beside its controls fits the window: {"wide":0,"bottom":342,"top":454}
+2026/12/29 03:17:17 core: a chat reply from office-model: first words after 0.1 s, all of it after 0.1 s
+ok   a file goes with a message
+2026/12/29 03:17:17 core: a chat reply from office-model: first words after 0.1 s, all of it after 0.1 s
+ok   an edited message is sent again
+2026/12/29 03:17:17 core: a chat reply from office-model: first words after 0.1 s, all of it after 0.1 s
+ok   another answer takes the place of the last, which can still be read
+ok   chats are pinned, and kept in folders
+ok   a slash finds a saved prompt
+ok   a chat with folders and files fits the window: {"wide":0,"bottom":100,"top":696}
 ok   a new chat on a phone fits the window: {"wide":0,"bottom":241,"top":447}
-ok   a chat on a phone fits the window: {"wide":0,"bottom":21,"top":667}
+ok   a chat on a phone fits the window: {"wide":0,"bottom":21,"top":644}
 ok   every control is big enough for a finger: []
 ok   Enter starts a line on a phone
-2026/12/29 03:01:47 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+2026/12/29 03:17:20 core: a chat reply from office-model: first words after 0.1 s, all of it after 0.1 s
 ok   the button sends on a phone
---- PASS: TestChatPageInBrowser (12.68s)
+--- PASS: TestChatPageInBrowser (22.69s)
 PASS
-ok  	github.com/CharitonMedia/togavsu/internal/dashboard/compose	12.707s
+ok  	github.com/CharitonMedia/togavsu/internal/dashboard/compose	22.712s
