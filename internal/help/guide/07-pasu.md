@@ -15,7 +15,7 @@ Click **Customize** to arrange the panels. Set their size and, on a board, choos
 An admin can use **Set starting layout** while customizing to set a role's starting layout. For a read-only look at someone else's board or Inbox, select their name under **View a staff workspace** and click **View workspace**. This doesn't change that person's tasks, handoffs, or layout.
 
 ### If a tab is missing
-In [Administrative > AI and inference](/admin?tab=ai), the Pasu settings control each surface separately. Turning off **Kanban & Inbox** hides the boards and Inbox without deleting tasks, handoffs, or saved setups. Conventional tasks still work. **Bots** and **Chat** may appear when their respective switches are on. Worker runs aren't available from the Bots tab yet.
+In [Administrative > AI and inference](/admin?tab=ai), the Pasu settings control each surface separately. Turning off **Kanban & Inbox** hides the boards and Inbox without deleting tasks, handoffs, or saved setups. Conventional tasks still work. **Bots** and **Chat** may appear when their respective switches are on.
 
 ### AI Chat {#pasu-chat}
 **Chat** opens ready to type in. Press **Enter** to send and **Shift+Enter** for a new line. On a phone, Enter starts a new line and the arrow button sends.
@@ -70,6 +70,27 @@ A bot reads the firm's notes, your own notes and, in a matter's chat, that matte
 
 ### If there are no bots
 An administrator switches **Bots** on in [AI and inference](/admin?tab=ai). Chats with them need **Chat** as well.
+
+## Jobs for bots {#pasu-bot-jobs}
+<!-- template: pasu/bots.html | path: /pasu?view=bots | where: Pasu > Bots | keywords: bot job, run, approve, save a note, plan, steps, learned, archived bots -->
+A chat is for talking with a bot. A job is for work that it does by itself: you can leave the page and come back to the result.
+
+### Steps
+1. Open **Pasu** and press **Bots** at the top.
+2. Say what should be done. Pick who does it under **Who**, and a matter under **About** if it is for one.
+3. Press **Start**. The job shows under **Jobs**, where **Read what it wrote** opens the result.
+
+To keep what the bot writes, tick **Save what it writes**, pick where, and give it a name. The bot shows you the text first. It is saved only when you press **Yes, save it**. A job that waits for you stands first in the list, and the bot at the left says **Needs you**.
+
+A job that broke off has a button to try again or to carry on where it stopped. If a model that you picked can't be used any more, the page says so and starts nothing. No other model takes its place.
+
+### Jobs in steps
+Under **Jobs in steps**, say what you need and press **Show me the steps**. You get steps to look over: summing up a document, suggesting dates, or writing a draft. Press **Yes, use these steps**, then **Start the job**, and start each step when you are ready. A step that needs your check waits until you say that it is right.
+
+### What a bot knows and may do
+The last part of the page says what the bot in **Who** reads, where it can save, and what it learned from your corrections. You can make it forget a lesson or go back to an earlier one. The notes that it reads are there too, and you can change them.
+
+**Archived bots** lists the bots that were taken off the list. **Bring back** returns one with its history.
 
 ## Pasu notice history {#pasu-notice-history}
 <!-- template: trust/pasu-history.html | path: /pasu/notices, /pasu/notices/{notification_id} | where: Notifications > My Pasu notice history | keywords: historical notices, dismissed, audit, archive -->

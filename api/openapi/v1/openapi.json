@@ -104381,10 +104381,15 @@
                           "updated_at"
                         ]
                       }
+                    },
+                    "more": {
+                      "type": "boolean",
+                      "description": "Whether older runs follow the last one."
                     }
                   },
                   "required": [
-                    "runs"
+                    "runs",
+                    "more"
                   ]
                 }
               }

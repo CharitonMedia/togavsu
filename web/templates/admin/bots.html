@@ -1,0 +1,41 @@
+{{define "bots-admin-panel"}}
+<link rel="stylesheet" href="/ui/static/bots-admin.css">
+<section class="card settings bots-admin" id="ai-bots" data-bots-admin-panel>
+  <h2>Bots</h2>
+  <p data-bots-now role="status">Loading…</p>
+  <form data-bots-limits>
+    <label>Learning
+      <select name="skill_learning"><option value="automatic">Bots learn by themselves</option><option value="ask">Bots ask before they keep a lesson</option><option value="off">Off</option></select></label>
+    <p class="hint">A bot looks back over a job after a correction, after a hard one, and after every 20 office jobs, and that takes extra model calls. Off also stops it from using what it learned.</p>
+    <label>Jobs at the same time <input type="number" name="max_concurrent_jobs" min="1" max="16" required></label>
+    <label>Longest job, in seconds <input type="number" name="max_run_seconds" min="5" max="3600" required></label>
+    <label>Longest answer, in tokens <input type="number" name="max_tokens_per_run" min="256" max="128000" required></label>
+    <label class="bots-admin-check"><input type="checkbox" name="allow_background"> A bot may be allowed to work while nobody has asked it to</label>
+    <details><summary>Memory limits</summary>
+      <label>Warn at, in MB <input type="number" name="memory_warn_mb" min="0" max="65536" required></label>
+      <label>Start no job above, in MB <input type="number" name="memory_budget_mb" min="64" max="65536" required></label>
+      <label>Graphics memory, in MB <input type="number" name="vram_budget_mb" min="0" max="131072" required></label>
+    </details>
+    <button type="submit">Save</button>
+    <output aria-live="polite"></output>
+  </form>
+</section>
+<section class="card settings bots-admin" id="ai-bot-skills" data-bot-skills>
+  <h2>Steps that bots follow</h2>
+  <p>Write down how your firm does something once, and choose which bots follow it. Leave client information out: every bot that you tick reads it in every job.</p>
+  <form data-skill-form>
+    <label>Which steps <select name="library"><option value="">New</option></select></label>
+    <label>Name <input name="slug" maxlength="160" pattern="[a-z0-9][a-z0-9_-]*" placeholder="discovery-review" title="Small letters, numbers and dashes" required></label>
+    <label>Bring in a SKILL.md file <input type="file" name="upload" accept=".md,text/markdown"></label>
+    <label>The steps <textarea name="markdown" rows="10" required maxlength="32000"></textarea></label>
+    <fieldset><legend>Who follows them</legend><div data-skill-bots></div>
+      <details><summary>Someone's private bot</summary>
+        <label>Its number, one on each line <textarea name="extra" rows="2"></textarea></label></details>
+    </fieldset>
+    <p class="hint">With no bot ticked, nobody follows them. A change counts from the next answer on.</p>
+    <button type="submit">Save</button>
+    <output aria-live="polite"></output>
+  </form>
+</section>
+<script defer src="/ui/static/bots-admin.js"></script>
+{{end}}

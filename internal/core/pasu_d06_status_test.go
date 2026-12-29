@@ -18,7 +18,7 @@ func TestPasuStageRowRecoveryControls(t *testing.T) {
 		State: "failed", Attempt: 1,
 		Checkpoint: &pasuassist.Checkpoint{Outcome: "failed"},
 	}}
-	if failed.StateLabel() != "failed" || !failed.CanRetry() || failed.CanResume() || failed.CanStart() {
+	if failed.StateLabel() != "didn't finish" || !failed.CanRetry() || failed.CanResume() || failed.CanStart() {
 		t.Fatalf("failed stage controls: %+v label=%s", failed, failed.StateLabel())
 	}
 
@@ -31,7 +31,7 @@ func TestPasuStageRowRecoveryControls(t *testing.T) {
 	}
 
 	review := pasuStageRow{Run: &pasuassist.StageRun{State: "review", Attempt: 1}}
-	if review.StateLabel() != "awaiting review" || !review.CanReview() || review.CanResume() {
+	if review.StateLabel() != "waits for your check" || !review.CanReview() || review.CanResume() {
 		t.Fatalf("review stage controls: %+v label=%s", review, review.StateLabel())
 	}
 
@@ -52,7 +52,7 @@ func TestPasuStageRowRecoveryControls(t *testing.T) {
 		State: "running", Attempt: 1, UpdatedAt: domain.FormatUTC(time.Now().UTC()),
 		Checkpoint: &pasuassist.Checkpoint{ID: domain.ID("cp"), Outcome: "started"},
 	}}
-	if freshRunning.StateLabel() != "dispatching" || freshRunning.CanResume() || freshRunning.CanRetry() || freshRunning.CanStart() {
+	if freshRunning.StateLabel() != "being worked on" || freshRunning.CanResume() || freshRunning.CanRetry() || freshRunning.CanStart() {
 		t.Fatalf("fresh running stage offered recovery: %+v label=%s", freshRunning, freshRunning.StateLabel())
 	}
 
@@ -60,7 +60,7 @@ func TestPasuStageRowRecoveryControls(t *testing.T) {
 		State: "running", Attempt: 1, UpdatedAt: domain.FormatUTC(time.Now().UTC().Add(-11 * time.Minute)),
 		Checkpoint: &pasuassist.Checkpoint{ID: domain.ID("cp"), Outcome: "started"},
 	}}
-	if expiredRunning.StateLabel() == "dispatching" || !expiredRunning.CanResume() || expiredRunning.CanRetry() || expiredRunning.CanStart() {
+	if expiredRunning.StateLabel() == "being worked on" || !expiredRunning.CanResume() || expiredRunning.CanRetry() || expiredRunning.CanStart() {
 		t.Fatalf("expired running lease stayed stuck: %+v label=%s", expiredRunning, expiredRunning.StateLabel())
 	}
 }

@@ -107,27 +107,23 @@ function el(tag, attrs = {}) {
 const root = el("section", { "data-pasu-bots": "" });
 const nodes = {
   notice: el("p", { "data-bots-notice": "", hidden: true }),
-  runtime: el("p", { "data-bots-runtime": "" }),
-  list: el("ul", { "data-bots-list": "" }),
-  showArchived: el("input", { "data-bots-show-archived": "" }),
-  refresh: el("button", { "data-bots-refresh": "" }),
-  detail: el("section", { "data-bot-detail": "", hidden: true }),
-  name: el("h3", { "data-bot-name": "" }),
-  meta: el("p", { "data-bot-meta": "" }),
-  picker: el("span", { "data-bot-picker": "" }),
-  toggle: el("button", { "data-bot-toggle-enabled": "" }),
-  archive: el("button", { "data-bot-archive": "" }),
-  blocked: el("p", { "data-bot-blocked": "", hidden: true }),
   runForm: el("form", { "data-bot-run-form": "" }),
-  runMatter: el("select", { "data-bot-run-matter": "" }),
   runInput: el("textarea", { "data-bot-run-input": "" }),
-  runAction: el("select", { "data-bot-run-action": "" }),
-  runNamespace: el("select", { "data-bot-run-namespace": "" }),
-  runActionPath: el("input", { "data-bot-run-action-path": "" }),
-  effective: el("p", { "data-bot-effective": "" }),
+  pick: el("select", { "data-bot-pick": "" }),
+  runMatter: el("select", { "data-bot-run-matter": "" }),
+  picker: el("span", { "data-bot-picker": "" }),
   runSubmit: el("button", { "data-bot-run-submit": "" }),
-  runs: el("ul", { "data-bot-runs": "" }),
+  saveOffer: el("label", { "data-bot-save-offer": "" }),
+  save: el("input", { "data-bot-run-save": "" }),
+  saveWhere: el("div", { "data-bot-save-where": "", hidden: true }),
+  saveKind: el("select", { "data-bot-save-kind": "", value: "note" }),
+  runNamespace: el("select", { "data-bot-run-namespace": "" }),
+  saveName: el("input", { "data-bot-save-name": "" }),
+  blocked: el("p", { "data-bot-blocked": "", hidden: true }),
+  filter: el("select", { "data-bots-filter": "" }),
+  runs: el("ol", { "data-bot-runs": "" }),
   runsEmpty: el("p", { "data-bot-runs-empty": "" }),
+  runsMore: el("button", { "data-bot-runs-more": "", hidden: true }),
 };
 for (const node of Object.values(nodes)) root.appendChild(node);
 
@@ -144,6 +140,7 @@ const document = {
 };
 
 const posts = [];
+let arrive; // answers the question for the slow bot
 function jsonResponse(body, ok = true, status = 200) {
   return {
     ok,
@@ -163,7 +160,9 @@ async function fetchImpl(url, options = {}) {
     return jsonResponse({ bots: [fixture.bot] });
   }
   if (path === "/api/v1/pasu/bots/" + fixture.bot.id) return jsonResponse(fixture.bot);
-  if (path.startsWith("/api/v1/pasu/bots/runs?")) return jsonResponse({ runs: fixture.runs });
+  if (path === "/api/v1/pasu/bots/slow" || path === "/api/v1/pasu/bots/gone") return new Promise((resolve) => { arrive = resolve; });
+  if (path.startsWith("/api/v1/pasu/bots/runs?")) return jsonResponse({ runs: fixture.runs, more: !!fixture.more });
+  if (method === "GET" && path.startsWith("/api/v1/pasu/bots/runs/")) return jsonResponse(fixture.now);
   if (path.startsWith("/api/v1/pasu/bots/icm")) return jsonResponse({ documents: [] });
   if (method === "POST") {
     posts.push({ path, body: options.body || "" });
@@ -194,8 +193,8 @@ const sandbox = {
     return option;
   },
   URLSearchParams,
-  setInterval() { return 1; },
-  clearInterval() {},
+  setTimeout() { return 1; },
+  clearTimeout() {},
   console,
 };
 sandbox.window.document = document;
@@ -242,14 +241,14 @@ for (const expect of fixture.expect) {
   };
   visit(card);
   const labels = buttons.map((b) => b.textContent);
-  const recovery = labels.filter((label) => label === "Retry run" || label === "Resume from checkpoint");
+  const recovery = labels.filter((label) => label === "Try again" || label === "Carry on where it stopped");
   assert.deepEqual(recovery, expect.button ? [expect.button] : [],
     run.state + " with checkpoints " + run.checkpoints.map((cp) => cp.status).join(","));
   if (expect.button) {
     assert.ok(labels.includes(expect.button), expect.id + " missing " + expect.button + ": " + labels.join(","));
   } else {
-    assert.ok(!labels.includes("Resume from checkpoint"), expect.id + " unexpectedly offered Resume: " + labels.join(","));
-    assert.ok(!labels.includes("Retry run"), expect.id + " unexpectedly offered Retry: " + labels.join(","));
+    assert.ok(!labels.includes("Carry on where it stopped"), expect.id + " unexpectedly offered Resume: " + labels.join(","));
+    assert.ok(!labels.includes("Try again"), expect.id + " unexpectedly offered Retry: " + labels.join(","));
   }
   if (expect.absent) {
     for (const label of expect.absent) {
@@ -266,5 +265,53 @@ for (const expect of fixture.expect) {
     assert.equal(posts[0].path, "/api/v1/pasu/bots/runs/" + expect.id + expect.path);
   }
 }
+
+// An older job that was opened shows what became of it, though the newest page doesn't hold it.
+const wait = () => new Promise((resolve) => setTimeout(resolve, 10));
+const fresh = { ...fixture.runs[0], id: "newest", state: "complete", pending_approval: null, checkpoints: [] };
+const old = { ...fresh, id: "older", state: "awaiting_approval", pending_approval: { status: "pending", target_namespace: "user", target_path: "a.md" } };
+fixture.runs = [fresh];
+fixture.more = true;
+await nodes.filter.dispatch("change");
+await wait();
+fixture.runs = [old];
+await nodes.runsMore.dispatch("click");
+await wait();
+fixture.runs = [fresh];
+fixture.now = { ...old, state: "complete", pending_approval: null };
+const card = nodes.runs.children.find((c) => collectText(c).includes("Needs you"));
+assert.ok(card, "the older job asks");
+const yes = [];
+(function visit(n) { if (n.tag === "button" && n.textContent === "Yes, save it") yes.push(n); (n.children || []).forEach(visit); })(card);
+await yes[0].dispatch("click");
+await wait();
+assert.equal(nodes.runs.children.length, 2, "the older job stays in the list");
+assert.ok(!collectText(nodes.runs).includes("Needs you"), "an older job that was answered no longer asks");
+
+// A job goes to the bot that is picked, and none starts before that bot is here.
+nodes.runInput.value = "Write a letter";
+nodes.pick.value = "slow";
+const picked = nodes.pick.dispatch("change");
+await wait();
+assert.ok(nodes.runSubmit.disabled, "Start waits for the bot that was picked");
+posts.length = 0;
+await nodes.runForm.dispatch("submit");
+assert.equal(posts.length, 0, "nothing goes to the bot that was picked before");
+arrive(jsonResponse({ ...fixture.bot, id: "slow", name: "Slow", enabled: true, archived: false }));
+await picked;
+await wait();
+assert.ok(!nodes.runSubmit.disabled, "Start is ready once the bot is here");
+await nodes.runForm.dispatch("submit");
+assert.deepEqual(posts.map((p) => p.path), ["/api/v1/pasu/bots/slow/runs"], "the job goes to the bot that was picked");
+
+// When it can't be read, the page shows the one that a job still goes to.
+nodes.pick.value = "gone";
+const failed = nodes.pick.dispatch("change");
+await wait();
+arrive(jsonResponse({ message: "Not just now." }, false, 503));
+await failed;
+await wait();
+assert.equal(nodes.pick.value, "slow");
+assert.ok(!nodes.runSubmit.disabled && nodes.notice.textContent === "Not just now.", "the page says why");
 
 console.log("pasu-bots paused recovery controls ok");

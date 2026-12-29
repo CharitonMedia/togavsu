@@ -12,7 +12,7 @@
 
 {{if eq .Tab "modules"}}{{with .Modules}}{{range .Ready}}<div class="notice module-ready" role="status">{{.ProviderName}} is ready. Link it to {{.ConsumerName}} for {{.For}}? {{template "contract-link-form" dict "Option" . "CSRF" $.CSRF}}</div>
 {{end}}{{end}}{{end}}
-{{if and (eq .Tab "ai") (not .DemoUnavailable)}}{{template "ai-setup-panel" .}}{{end}}
+{{if and (eq .Tab "ai") (not .DemoUnavailable)}}{{template "ai-setup-panel" .}}{{template "bots-admin-panel" .}}{{end}}
 {{template "admin-arranged" .}}
 {{if eq .Tab "ai"}}<details class="ai-earlier"{{if or .AdvancedOpen .Error}} open{{end}}><summary>Other AI settings</summary>
 <p class="hint">These older settings choose models only until you pick one for Everyday work above. The wait and the prices always apply.</p>{{template "ai-effective-models" .}}{{end}}
