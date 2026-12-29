@@ -261,6 +261,7 @@ type pasuBotRunRecord struct {
 	ActionNamespace        string                    `json:"action_namespace,omitempty"`
 	ActionPath             string                    `json:"action_path,omitempty"`
 	SeesDays               int                       `json:"sees_days,omitempty"`
+	Shown                  string                    `json:"shown,omitempty"` // the tasks and dates that it saw
 	Quiet                  bool                      `json:"quiet,omitempty"` // it may answer that there is nothing to report
 	Stages                 []pasuBotStageRecord      `json:"stages,omitempty"`
 	Checkpoints            []pasuBotCheckpointRecord `json:"checkpoints,omitempty"`

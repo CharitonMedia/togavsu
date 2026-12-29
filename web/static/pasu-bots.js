@@ -261,6 +261,7 @@
       li.appendChild(fold("Read what it wrote", written(r.output)));
     }
     if (r.error) li.appendChild(make("p", "bots-why", r.error));
+    if (r.shown) li.appendChild(fold("Check it against your tasks and dates", written(r.shown)));
 
     if (r.state === "queued" || r.state === "running" || asks) acts.appendChild(button("Stop", act("/cancel", undefined, "Stopped.")));
     // A job that was turned down is over. One that broke off carries on from the last step that

@@ -106,6 +106,8 @@ A job that broke off has a button to try again or to carry on where it stopped. 
 ### What a job sees
 A bot knows only what you write, its notes and, under **It sees**, as much of your work as you pick: your own open tasks, deadlines and calendar for today, or for 3, 7 or 14 days, with what is overdue. If the job is about a matter, it sees that matter's instead. Such a job runs only over a connection that may read client files.
 
+A model can still put a date beside the wrong thing. **Check it against your tasks and dates** under the result opens the list that the bot was given. Go by that list and your calendar.
+
 ### Regular jobs
 A bot can do a job again and again, such as telling you each morning what is due.
 
