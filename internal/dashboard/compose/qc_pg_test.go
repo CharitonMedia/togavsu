@@ -661,3 +661,93 @@ func TestAISetupInBrowser(t *testing.T) {
 		t.Fatal("setting up sent something to a model server")
 	}
 }
+
+// TestChatPageInBrowser runs qc/chat-page.mjs in headless Chrome: AI Chat opens ready to
+// type in, sends, draws the reply, and keeps, finds, renames and deletes chats, on a desktop
+// and on a phone. A stand-in plays the model. It runs only with TOGAVSU_UI_QC_NODE_MODULES
+// set (tests/ui/run.sh).
+func TestChatPageInBrowser(t *testing.T) {
+	mods := os.Getenv("TOGAVSU_UI_QC_NODE_MODULES")
+	if mods == "" {
+		t.Skip("TOGAVSU_UI_QC_NODE_MODULES is not set")
+	}
+	const reply = `A pour-over will sends whatever was left outside the trust into it. In Missouri it still has to be **signed like any other will**.
+
+### What the will needs
+
+1. The person signs it, or someone signs for them in front of them.
+2. Two witnesses sign while the person is there.
+3. A notary can make it self-proving, so the witnesses need not appear later.
+
+| Step | Who | When |
+|:--|:--|--:|
+| Sign the trust | Settlor | Day 1 |
+| Sign the will | Settlor, two witnesses | Day 1 |
+| Retitle accounts | Settlor | Within 30 days |
+
+> Check the statute before you rely on this.
+
+` + "```text\nI give the rest of my estate to the trustee of the trust named above.\n```"
+	var mu sync.Mutex
+	asked := 0
+	wait := make(chan struct{})
+	model := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `{"data":[{"id":"office-model"}]}`)
+			return
+		}
+		mu.Lock()
+		asked++
+		n := asked
+		mu.Unlock()
+		say := func(words, finish string) {
+			raw, _ := json.Marshal(map[string]any{"model": "office-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": words}, "finish_reason": finish}}})
+			fmt.Fprintf(w, "data: %s\n\n", raw)
+			_ = http.NewResponseController(w).Flush()
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n == 3 { // the reply that the page stops
+			say("MEMORANDUM begins", "")
+			select {
+			case <-r.Context().Done():
+			case <-wait:
+			}
+			return
+		}
+		half := strings.Index(reply, "###")
+		say(reply[:half], "")
+		if n == 1 { // long enough for the page to show the first half by itself
+			time.Sleep(2 * time.Second)
+		}
+		say(reply[half:], "stop")
+	}))
+	defer model.Close()
+	defer close(wait)
+	e := newEnvConfig(t, Options{}, func(c *core.Config) {
+		c.PasuTLSRoots = x509.NewCertPool()
+		c.PasuTLSRoots.AddCert(model.Certificate())
+	})
+	matter, _, _ := e.matter("Estate of Browser", nil)
+	route := map[string]any{"connection_id": "office", "connection_revision": 1, "model": "office-model", "operation": "chat"}
+	e.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": 1, "revision": 2,
+		"connections": []any{map[string]any{"id": "office", "revision": 1, "provider": "local", "endpoint_id": "office", "base_url": model.URL + "/v1", "account_id": "office", "mode": "local", "enabled": true, "has_credential": false}},
+		"approvals":   []any{map[string]any{"route": route, "revision": 1, "approved": true, "allow_general": true, "allow_protected": false}}})
+	target, _ := url.Parse(e.srv.URL)
+	var cookies []map[string]string
+	for _, ck := range e.staff.http.Jar.Cookies(target) {
+		if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+			cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+		}
+	}
+	raw, _ := json.Marshal(map[string]any{"base": e.srv.URL, "cookies": cookies, "matter": matter})
+	planFile := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(planFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("node", "qc/chat-page.mjs", planFile, os.Getenv("TOGAVSU_UI_QC_OUT"))
+	cmd.Env = append(os.Environ(), "QC_NODE_MODULES="+mods)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("chat page browser case failed: %v", err)
+	}
+}

@@ -101,6 +101,16 @@ class Element {
     this.children = [];
     for (const node of nodes) this.appendChild(node);
   }
+  replaceWith(node) {
+    const parent = this.parentNode;
+    const at = parent.children.indexOf(this);
+    this.remove();
+    if (node.parentNode) node.parentNode.removeChild(node);
+    parent.children.splice(at, 0, node);
+    node.parentNode = parent;
+  }
+  contains(node) { return node === this || this.children.some((c) => c.contains(node)); }
+  focus() {}
   add(option) { this.appendChild(option); }
   contains(node) {
     for (let el = node; el; el = el.parentNode) if (el === this) return true;
@@ -234,6 +244,7 @@ async function boot(world) {
     const capturedRows = listURL ? world.list(url) : undefined;
     const capturedPage = listURL ? (world.page || { next_cursor: null, next_before: null }) : undefined;
     if (world.delay) await world.delay(url, method);
+    if (url.startsWith("/api/v1/pasu/chat/start")) return jsonResponse(200, { text: "", blocked: false });
     if (url === "/api/v1/me") return jsonResponse(200, { id: world.me });
     if (url.startsWith("/api/v1/user-directory")) {
       return jsonResponse(200, { data: world.users || [], page: {} });

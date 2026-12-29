@@ -18,6 +18,8 @@ _MESSAGE = _obj({
     "connection_id": {"type": "string"}, "connection_revision": {"type": "integer", "minimum": 1},
     "model": {"type": "string"}, "effort": _EFFORT,
     "provider": {"type": "string"}, "marker": {"type": "string"},
+    "connection_name": {"type": "string", "description": "The connection's name, for people."},
+    "model_name": {"type": "string", "description": "The model's name, for people."},
     "attachments": {"type": "array", "items": _ATTACHMENT, "maxItems": 8},
     "project_manifest": {"type": "object"},
     "created_at": _STAMP, "updated_at": _STAMP,
@@ -35,14 +37,18 @@ _FILING = _obj({"file_id": _ID, "version_id": _ID, "destination": {"type": "stri
                 "matter_id": _ID, "folder_id": _ID, "created_at": _STAMP},
                ["file_id", "version_id", "destination", "created_at"])
 _CONVERSATION = _obj({
-    "id": _ID, "owner_id": _ID, "matter_id": _ID, "project_id": _ID,
+    "id": _ID, "owner_id": _ID,
+    "title": {"type": "string", "maxLength": 120, "description": "The start of the first message until the owner renames it; empty while nothing has been sent."},
+    "matter_id": _ID, "matter_name": {"type": "string"}, "project_id": _ID,
     "visibility": {"type": "string", "enum": ["private", "shared"]},
+    "message_count": {"type": "integer", "minimum": 0},
+    "trashed_at": {**_STAMP, "description": "When the owner deleted it. Only in the trash."},
     "version": {"type": "integer", "minimum": 1},
     "created_at": _STAMP, "updated_at": _STAMP,
     "draft": _DRAFT, "messages": {"type": "array", "items": _MESSAGE},
     "shares": {"type": "array", "items": _SHARE}, "filing": _FILING,
     "task_links": {"type": "array", "items": _ID},
-}, ["id", "owner_id", "visibility", "version", "created_at", "updated_at"])
+}, ["id", "owner_id", "title", "visibility", "message_count", "version", "created_at", "updated_at"])
 _OVERSIGHT = _obj({
     "id": _ID, "owner_id": _ID, "matter_id": _ID,
     "visibility": {"type": "string", "enum": ["shared"]},
@@ -100,6 +106,12 @@ def add_pasu_chat_routes(api) -> None:
             query=["limit"], extra_parameters=[_KEYSET, _CURSOR, {
                 "in": "query", "name": "matter_id", "required": False, "schema": _ID,
                 "description": "Only conversations bound to this matter.",
+            }, {
+                "in": "query", "name": "q", "required": False, "schema": {"type": "string", "maxLength": 200},
+                "description": "Only conversations that hold every one of these words, in the name, the matter's name or what was said.",
+            }, {
+                "in": "query", "name": "trashed", "required": False, "schema": {"type": "boolean", "default": False},
+                "description": "The caller's own deleted conversations instead of the current ones.",
             }], **read)
     api.add("post", "/api/v1/pasu/chat/conversations", operation_id="createPasuChatConversation",
             summary="Start a private chat conversation",
@@ -111,10 +123,11 @@ def add_pasu_chat_routes(api) -> None:
             description=_ACCESS + " Owners also see the draft, shares, filing and task links; shared and oversight readers see messages only.",
             response_schema=_CONVERSATION, **read)
     api.add("patch", "/api/v1/pasu/chat/conversations/{conversation_id}", operation_id="editPasuChatConversation",
-            summary="Change visibility or the saved draft",
+            summary="Change the name, visibility or saved draft",
             description="Owner only. Version is optimistic concurrency: a stale version is a conflict, never a lost write. Setting visibility back to private revokes every share in the same transaction. A blocked draft selection blocks send but never deletes the draft. An API token holding pasu_chat:write without pasu_chat:read receives only the conversation envelope: no draft, messages, shares, filing or task links come back through this write route.",
             body_schema=_obj({
                 "version": {"type": "integer", "minimum": 1},
+                "title": _null({"type": "string", "minLength": 1, "maxLength": 120}),
                 "visibility": _null({"type": "string", "enum": ["private", "shared"]}),
                 "draft_text": _null({"type": "string", "maxLength": 16000}),
                 "draft_connection_id": _null({"type": "string"}),
@@ -124,6 +137,22 @@ def add_pasu_chat_routes(api) -> None:
                 "draft_effort": _null(_EFFORT),
             }, ["version"]),
             response_schema=_CONVERSATION, **write)
+    trashed = _obj({"id": _ID, "trashed": {"type": "boolean"}}, ["id", "trashed"])
+    api.add("delete", "/api/v1/pasu/chat/conversations/{conversation_id}", operation_id="trashPasuChatConversation",
+            summary="Move a conversation to the trash",
+            description="Owner only. The conversation reads as absent to everyone until its owner restores it, and a reply still being written is stopped. Transcripts already filed stay in the files under the same access rules.",
+            response_schema=trashed, **write)
+    api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/restore", operation_id="restorePasuChatConversation",
+            summary="Restore a conversation from the trash",
+            description="Owner only. Brings back the messages, shares, filing and task links as they were.",
+            response_schema=trashed, **write)
+    api.add("get", "/api/v1/pasu/chat/start", operation_id="startPasuChat",
+            summary="Read what a new conversation begins with",
+            description="The model the administrator chose for chat, before a conversation exists. Blocked says that this work may not use it. Nothing is created and no provider is asked.",
+            response_schema=_DRAFT, extra_parameters=[{
+                "in": "query", "name": "matter_id", "required": False, "schema": _ID,
+                "description": "The matter the conversation will be bound to.",
+            }], **read)
     api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/messages", operation_id="sendPasuChatMessage",
             summary="Send a message to the firm's Pasu assistant",
             description="Owner only. The selection must be an approved catalog key at the revision the picker showed; a blocked or stale choice is a conflict before anything is stored and the draft stays intact. There is no fallback route. The exact route, provider and privacy marker are recorded on the message. Attachments are validated under the caller's own file access.",

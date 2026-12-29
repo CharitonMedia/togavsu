@@ -94276,6 +94276,26 @@
               "description": "UUIDv7."
             },
             "description": "Only conversations bound to this matter."
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Only conversations that hold every one of these words, in the name, the matter's name or what was said."
+          },
+          {
+            "in": "query",
+            "name": "trashed",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "The caller's own deleted conversations instead of the current ones."
           }
         ],
         "responses": {
@@ -94308,10 +94328,18 @@
                             "format": "uuid",
                             "description": "UUIDv7."
                           },
+                          "title": {
+                            "type": "string",
+                            "maxLength": 120,
+                            "description": "The start of the first message until the owner renames it; empty while nothing has been sent."
+                          },
                           "matter_id": {
                             "type": "string",
                             "format": "uuid",
                             "description": "UUIDv7."
+                          },
+                          "matter_name": {
+                            "type": "string"
                           },
                           "project_id": {
                             "type": "string",
@@ -94324,6 +94352,15 @@
                               "private",
                               "shared"
                             ]
+                          },
+                          "message_count": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "trashed_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the owner deleted it. Only in the trash."
                           },
                           "version": {
                             "type": "integer",
@@ -94436,6 +94473,14 @@
                                 },
                                 "marker": {
                                   "type": "string"
+                                },
+                                "connection_name": {
+                                  "type": "string",
+                                  "description": "The connection's name, for people."
+                                },
+                                "model_name": {
+                                  "type": "string",
+                                  "description": "The model's name, for people."
                                 },
                                 "attachments": {
                                   "type": "array",
@@ -94577,7 +94622,9 @@
                         "required": [
                           "id",
                           "owner_id",
+                          "title",
                           "visibility",
+                          "message_count",
                           "version",
                           "created_at",
                           "updated_at"
@@ -94736,10 +94783,18 @@
                       "format": "uuid",
                       "description": "UUIDv7."
                     },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 120,
+                      "description": "The start of the first message until the owner renames it; empty while nothing has been sent."
+                    },
                     "matter_id": {
                       "type": "string",
                       "format": "uuid",
                       "description": "UUIDv7."
+                    },
+                    "matter_name": {
+                      "type": "string"
                     },
                     "project_id": {
                       "type": "string",
@@ -94752,6 +94807,15 @@
                         "private",
                         "shared"
                       ]
+                    },
+                    "message_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "trashed_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When the owner deleted it. Only in the trash."
                     },
                     "version": {
                       "type": "integer",
@@ -94864,6 +94928,14 @@
                           },
                           "marker": {
                             "type": "string"
+                          },
+                          "connection_name": {
+                            "type": "string",
+                            "description": "The connection's name, for people."
+                          },
+                          "model_name": {
+                            "type": "string",
+                            "description": "The model's name, for people."
                           },
                           "attachments": {
                             "type": "array",
@@ -95005,7 +95077,9 @@
                   "required": [
                     "id",
                     "owner_id",
+                    "title",
                     "visibility",
+                    "message_count",
                     "version",
                     "created_at",
                     "updated_at"
@@ -95163,10 +95237,18 @@
                       "format": "uuid",
                       "description": "UUIDv7."
                     },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 120,
+                      "description": "The start of the first message until the owner renames it; empty while nothing has been sent."
+                    },
                     "matter_id": {
                       "type": "string",
                       "format": "uuid",
                       "description": "UUIDv7."
+                    },
+                    "matter_name": {
+                      "type": "string"
                     },
                     "project_id": {
                       "type": "string",
@@ -95179,6 +95261,15 @@
                         "private",
                         "shared"
                       ]
+                    },
+                    "message_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "trashed_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When the owner deleted it. Only in the trash."
                     },
                     "version": {
                       "type": "integer",
@@ -95291,6 +95382,14 @@
                           },
                           "marker": {
                             "type": "string"
+                          },
+                          "connection_name": {
+                            "type": "string",
+                            "description": "The connection's name, for people."
+                          },
+                          "model_name": {
+                            "type": "string",
+                            "description": "The model's name, for people."
                           },
                           "attachments": {
                             "type": "array",
@@ -95432,7 +95531,9 @@
                   "required": [
                     "id",
                     "owner_id",
+                    "title",
                     "visibility",
+                    "message_count",
                     "version",
                     "created_at",
                     "updated_at"
@@ -95508,7 +95609,7 @@
       },
       "patch": {
         "operationId": "editPasuChatConversation",
-        "summary": "Change visibility or the saved draft",
+        "summary": "Change the name, visibility or saved draft",
         "description": "Owner only. Version is optimistic concurrency: a stale version is a conflict, never a lost write. Setting visibility back to private revokes every share in the same transaction. A blocked draft selection blocks send but never deletes the draft. An API token holding pasu_chat:write without pasu_chat:read receives only the conversation envelope: no draft, messages, shares, filing or task links come back through this write route.",
         "tags": [
           "Pasu"
@@ -95554,10 +95655,18 @@
                       "format": "uuid",
                       "description": "UUIDv7."
                     },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 120,
+                      "description": "The start of the first message until the owner renames it; empty while nothing has been sent."
+                    },
                     "matter_id": {
                       "type": "string",
                       "format": "uuid",
                       "description": "UUIDv7."
+                    },
+                    "matter_name": {
+                      "type": "string"
                     },
                     "project_id": {
                       "type": "string",
@@ -95570,6 +95679,15 @@
                         "private",
                         "shared"
                       ]
+                    },
+                    "message_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "trashed_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "When the owner deleted it. Only in the trash."
                     },
                     "version": {
                       "type": "integer",
@@ -95682,6 +95800,14 @@
                           },
                           "marker": {
                             "type": "string"
+                          },
+                          "connection_name": {
+                            "type": "string",
+                            "description": "The connection's name, for people."
+                          },
+                          "model_name": {
+                            "type": "string",
+                            "description": "The model's name, for people."
                           },
                           "attachments": {
                             "type": "array",
@@ -95823,7 +95949,9 @@
                   "required": [
                     "id",
                     "owner_id",
+                    "title",
                     "visibility",
+                    "message_count",
                     "version",
                     "created_at",
                     "updated_at"
@@ -95922,6 +96050,18 @@
                     "type": "integer",
                     "minimum": 1
                   },
+                  "title": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "visibility": {
                     "anyOf": [
                       {
@@ -95998,6 +96138,404 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "trashPasuChatConversation",
+        "summary": "Move a conversation to the trash",
+        "description": "Owner only. The conversation reads as absent to everyone until its owner restores it, and a reply still being written is stopped. Transcripts already filed stay in the files under the same access rules.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter conversation_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "trashed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "trashed"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "Pasu chat is private by default. Moving a conversation to the trash lands in the audit log only; no activity-stream event names it.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "trashPasuChatConversation",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pasu/chat/conversations/{conversation_id}/restore": {
+      "post": {
+        "operationId": "restorePasuChatConversation",
+        "summary": "Restore a conversation from the trash",
+        "description": "Owner only. Brings back the messages, shares, filing and task links as they were.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter conversation_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "trashed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "trashed"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "Pasu chat is private by default. Restoring a conversation lands in the audit log only; no activity-stream event names it.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "restorePasuChatConversation",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pasu/chat/start": {
+      "get": {
+        "operationId": "startPasuChat",
+        "summary": "Read what a new conversation begins with",
+        "description": "The model the administrator chose for chat, before a conversation exists. Blocked says that this work may not use it. Nothing is created and no provider is asked.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "matter_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "The matter the conversation will be bound to."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "maxLength": 16000
+                    },
+                    "connection_id": {
+                      "type": "string"
+                    },
+                    "connection_revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "effort": {
+                      "type": "string",
+                      "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
+                    },
+                    "connection_name": {
+                      "type": "string"
+                    },
+                    "model_name": {
+                      "type": "string"
+                    },
+                    "blocked": {
+                      "type": "boolean",
+                      "description": "True when the saved selection no longer matches an approved catalog key at the exact connection, revision and model it was saved with, or the catalog could not be read. The draft is kept; send stays blocked until a current choice is made."
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "blocked"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "startPasuChat",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/pasu/chat/conversations/{conversation_id}/messages": {
@@ -96096,6 +96634,14 @@
                         },
                         "marker": {
                           "type": "string"
+                        },
+                        "connection_name": {
+                          "type": "string",
+                          "description": "The connection's name, for people."
+                        },
+                        "model_name": {
+                          "type": "string",
+                          "description": "The model's name, for people."
                         },
                         "attachments": {
                           "type": "array",
@@ -96202,6 +96748,14 @@
                         },
                         "marker": {
                           "type": "string"
+                        },
+                        "connection_name": {
+                          "type": "string",
+                          "description": "The connection's name, for people."
+                        },
+                        "model_name": {
+                          "type": "string",
+                          "description": "The model's name, for people."
                         },
                         "attachments": {
                           "type": "array",
@@ -97994,6 +98548,14 @@
                     "marker": {
                       "type": "string"
                     },
+                    "connection_name": {
+                      "type": "string",
+                      "description": "The connection's name, for people."
+                    },
+                    "model_name": {
+                      "type": "string",
+                      "description": "The model's name, for people."
+                    },
                     "attachments": {
                       "type": "array",
                       "items": {
@@ -98212,6 +98774,14 @@
                     },
                     "marker": {
                       "type": "string"
+                    },
+                    "connection_name": {
+                      "type": "string",
+                      "description": "The connection's name, for people."
+                    },
+                    "model_name": {
+                      "type": "string",
+                      "description": "The model's name, for people."
                     },
                     "attachments": {
                       "type": "array",

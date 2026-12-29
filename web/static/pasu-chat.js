@@ -1,17 +1,19 @@
-// Pasu native chat panel (PASU-06). The template renders the shell; this
-// controller drives the /api/v1/pasu/chat endpoints. The reusable Model·Effort
-// picker lives in pasu-picker.js and owns both model and effort selection.
+// Pasu's chat page. The template draws the page; this script drives the
+// /api/v1/pasu/chat endpoints. pasu-picker.js picks the model and its effort, and
+// pasu-markdown.js draws replies.
 //
 // Behaviour notes:
-// - Drafts save automatically (debounced, on blur, and before switching) with
-//   the conversation's optimistic version; a blocked selection blocks Send but
-//   never discards the draft text.
-// - Pending replies are refreshed by polling the conversation detail while a
-//   reply is pending. This is message-state refresh only: the model list is
-//   fetched when the picker opens, never polled, and sending never health
-//   checks a provider.
-// - A send that the catalog refuses (409) keeps the draft and requires a fresh
-//   pick before the next send; there is no fallback model.
+// - The page opens on a new chat with the box ready to type in. Nothing is stored on the
+//   server until the first message is sent; words not yet sent stay in this tab.
+// - A chat that exists keeps its draft on the server (debounced, on blur, and before
+//   switching) with the conversation's optimistic version; a blocked selection blocks Send
+//   but never discards the text.
+// - A reply shows as it is written, over one stream per pending message. The conversation
+//   detail is polled beside it, slowly, and faster where no stream can be had. The model
+//   list is fetched when the picker opens, never polled, and sending
+//   never health checks a provider.
+// - A send that the catalog refuses (409) keeps the text and requires a fresh pick before
+//   the next send; there is no fallback model.
 (function () {
   "use strict";
   var root = document.querySelector("[data-pasu-chat]");
@@ -51,6 +53,26 @@
   var filingFolderField = root.querySelector("[data-chat-folder-field]");
   var filingSubmitEl = root.querySelector("[data-chat-filing-submit]");
   var newMatterEl = root.querySelector("[data-chat-new-matter]");
+  var matterEl = root.querySelector("[data-chat-matter]");
+  var matterButton = root.querySelector("[data-chat-matter-button]");
+  var matterNameEl = root.querySelector("[data-chat-matter-name]");
+  var matterPanel = root.querySelector("[data-chat-matter-panel]");
+  var matterSearchEl = root.querySelector("[data-chat-matter-search]");
+  var matterListEl = root.querySelector("[data-chat-matter-list]");
+  var matterStatusEl = root.querySelector("[data-chat-matter-status]");
+  var noticeAction = root.querySelector("[data-chat-notice-action]");
+  var noticeClose = root.querySelector("[data-chat-notice-close]");
+  var greetingEl = root.querySelector("[data-chat-greeting]");
+  var readonlyEl = root.querySelector("[data-chat-readonly]");
+  var scrollEl = root.querySelector("[data-chat-scroll]");
+  var downBtn = root.querySelector("[data-chat-down]");
+  var stopBtn = root.querySelector("[data-chat-stop]");
+  var menuBtn = root.querySelector("[data-chat-menu]");
+  var searchEl = root.querySelector("[data-chat-search]");
+  var trashBtn = root.querySelector("[data-chat-trash]");
+  var trashTitleEl = root.querySelector("[data-chat-trash-title]");
+  var renameForm = root.querySelector("[data-chat-rename]");
+  var renameTextEl = root.querySelector("[data-chat-rename-text]");
   var filingStateEl = root.querySelector("[data-chat-filing-state]");
   var taskLinkEl = root.querySelector("[data-chat-tasklink]");
   var taskLinkForm = root.querySelector("[data-chat-tasklink-form]");
@@ -93,6 +115,62 @@
   var listEpoch = 0;
   var usersCache = null;
   var picker = null;
+  var live = null; // the reply being written: {id, source, text, open, due}
+  var saving = 0; // changes to the open chat on their way to the server
+  var sending = null; // the message on its way: {id: the chat it goes to, text: ...}
+  var unsent = null; // a chat made for a first message that was then refused
+  var pickedModel = false; // chosen by hand for the new chat, not the firm's default
+  var trashView = false;
+  var searchTimer = null;
+  var listedAt = 0;
+  var lastDay = "";
+  var renaming = "";
+  var zone = document.documentElement.getAttribute("data-time-zone") || undefined; // the firm's
+
+  function store(kind) {
+    try { return window[kind] || null; } catch (e) { return null; }
+  }
+
+  function kept(kind, key) {
+    var at = key ? store(kind) : null;
+    try { return (at && at.getItem(key)) || ""; } catch (e) { return ""; }
+  }
+
+  function keep(kind, key, value) {
+    var at = key ? store(kind) : null;
+    try {
+      if (at && value) at.setItem(key, value);
+      else if (at) at.removeItem(key);
+    } catch (e) { /* a private window keeps nothing */ }
+  }
+
+  function matches(query) {
+    return !!(window.matchMedia && window.matchMedia(query).matches);
+  }
+
+  function icon(name) {
+    if (!document.createElementNS) return null;
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "chat-i");
+    svg.setAttribute("aria-hidden", "true");
+    var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "#chat-i-" + name);
+    svg.appendChild(use);
+    return svg;
+  }
+
+  function tool(name, label, action) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "pasu-chat-tool";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    var drawn = icon(name);
+    if (drawn) b.appendChild(drawn);
+    else b.textContent = label;
+    b.addEventListener("click", action);
+    return b;
+  }
 
   async function api(method, path, body, apiBase, signal) {
     var options = {method: method, credentials: "same-origin", headers: {Accept: "application/json"}};
@@ -219,31 +297,108 @@
     syncFilingDestination();
   }
 
-  newMatterEl.addEventListener("focus", async function loadMatters() {
-    try {
-      var matters = await resourceList("/matters");
-      var selected = newMatterEl.value;
-      newMatterEl.replaceChildren(new Option("Office", ""));
-      matters.forEach(function (matter) {
-        newMatterEl.add(new Option(matter.name || matter.number || matter.id, matter.id));
-      });
-      newMatterEl.value = selected;
-      newMatterEl.removeEventListener("focus", loadMatters);
-    } catch (e) {
-      notice(e.message);
-    }
-  });
   filingDestEl.addEventListener("change", loadFilingFolders);
 
-  function notice(message) {
+  // notice says one thing on the page, and in the open dialog, which covers it.
+  function notice(message, action, run) {
     noticeEl.textContent = message;
     noticeEl.hidden = !message;
+    if (noticeAction) {
+      noticeAction.hidden = !message || !action;
+      noticeAction.textContent = action || "";
+      noticeAction.onclick = action ? function () { notice(""); run(); } : null;
+    }
+    var note = root.querySelector("dialog[open] [data-chat-dialog-note]");
+    if (note) note.textContent = message;
   }
+  if (noticeClose) noticeClose.addEventListener("click", function () { notice(""); });
 
   function fmtTime(value) {
     var d = new Date(value);
-    var zone = document.documentElement.getAttribute("data-time-zone") || undefined; // the firm's
-    return Number.isFinite(d.getTime()) ? d.toLocaleString([], {timeZone: zone}) : value;
+    return Number.isFinite(d.getTime()) ? d.toLocaleString([], {timeZone: zone, dateStyle: "medium", timeStyle: "short"}) : value;
+  }
+
+  function fmtClock(value) {
+    var d = new Date(value);
+    if (!Number.isFinite(d.getTime())) return value;
+    if (dayNumber(d) !== dayNumber(new Date())) return fmtTime(value);
+    return d.toLocaleTimeString([], {timeZone: zone, hour: "numeric", minute: "2-digit"});
+  }
+
+  // dayNumber counts days in the firm's time zone, so that Yesterday is yesterday there.
+  function dayNumber(d) {
+    var parts = {};
+    new Intl.DateTimeFormat("en-US", {timeZone: zone, year: "numeric", month: "numeric", day: "numeric"}).formatToParts(d)
+      .forEach(function (p) { parts[p.type] = Number(p.value); });
+    return Math.round(Date.UTC(parts.year, parts.month - 1, parts.day) / 86400000);
+  }
+
+  function dayGroup(value) {
+    var d = new Date(value);
+    if (!Number.isFinite(d.getTime())) return "Earlier";
+    var ago = dayNumber(new Date()) - dayNumber(d);
+    if (ago <= 0) return "Today";
+    if (ago === 1) return "Yesterday";
+    if (ago <= 7) return "Previous 7 days";
+    if (ago <= 30) return "Previous 30 days";
+    return d.toLocaleDateString([], {timeZone: zone, month: "long", year: "numeric"});
+  }
+
+  // setState says which of its forms the page has: "loading", "new" before a chat exists,
+  // "sending" while its first message makes it, "open", or "gone" when it was taken away.
+  function setState(state) {
+    root.setAttribute("data-chat-state", state);
+    if (matterButton) matterButton.disabled = state !== "new";
+    if (menuBtn) menuBtn.hidden = state !== "open" || !isOwner;
+    if (readonlyEl) readonlyEl.hidden = state !== "open" || isOwner;
+    closeMenu();
+    openMatters(false);
+  }
+
+  function showMatter(name) {
+    if (matterNameEl) matterNameEl.textContent = name || "Office";
+  }
+
+  // grow fits the box to what is written in it, up to the height the style sheet allows.
+  function grow() {
+    if (!textEl.style) return;
+    textEl.style.height = "auto";
+    textEl.style.height = textEl.scrollHeight + "px";
+  }
+
+  function setText(text) {
+    textEl.value = text;
+    grow();
+  }
+
+  // newTextKey is empty until the page knows whose words these are.
+  function newTextKey() { return me && me.id ? "togavsu-chat-new " + me.id : ""; }
+
+  // unsavedKey is where words wait that a closed or reloaded page had no time to save.
+  function unsavedKey(id) { return "togavsu-chat-unsaved " + id; }
+
+  // takeUnsaved puts them back, on the version that they were written on, so that a draft
+  // saved in another tab since then is not overwritten.
+  function takeUnsaved() {
+    var held = null;
+    try { held = JSON.parse(kept("sessionStorage", unsavedKey(current.id)) || "null"); } catch (e) { held = null; }
+    if (!held || held.text === textEl.value) return;
+    setText(held.text);
+    if (held.version != null) draftVersion = held.version;
+    markDraftDirty();
+  }
+
+  function atEnd() {
+    return !scrollEl || scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 80;
+  }
+
+  function toEnd() {
+    if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+    showDown();
+  }
+
+  function showDown() {
+    if (downBtn) downBtn.hidden = atEnd() || threadEl.hidden;
   }
 
   function selection() {
@@ -288,7 +443,11 @@
 
   function updateSendState() {
     var sel = selection();
-    sendBtn.disabled = blocked || needsPick || !sel || sel.blocked;
+    // Without a model, Send stays on and says that one is needed.
+    sendBtn.disabled = !!sending || blocked || needsPick || !!(sel && sel.blocked) || !textEl.value.trim();
+    var waiting = !sending && !!current && isOwner && pendingIds(current).length > 0;
+    if (stopBtn) stopBtn.hidden = !waiting;
+    sendBtn.hidden = !!stopBtn && waiting;
   }
 
   function showBlocked(message) {
@@ -301,7 +460,7 @@
   async function loadModels() {
     var params = [];
     if (current && current.id) params.push("conversation_id=" + encodeURIComponent(current.id));
-    else if (current && current.matter_id) params.push("matter_id=" + encodeURIComponent(current.matter_id));
+    else if (!current && newMatterEl.value) params.push("matter_id=" + encodeURIComponent(newMatterEl.value));
     var q = params.length ? "?" + params.join("&") : "";
     return window.PasuPicker.pages(function (cursor) {
       return api("GET", "/models" + q + (cursor ? (q ? "&" : "?") + "cursor=" + encodeURIComponent(cursor) : ""));
@@ -310,116 +469,180 @@
 
   // ---------------------------------------------------------------- messages
 
+  // copyText puts words on the clipboard. An address without https has no clipboard of its
+  // own, so the older way stands in.
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) { /* tried below */ }
+    var box = document.createElement("textarea");
+    box.value = text;
+    box.className = "visually-hidden";
+    root.appendChild(box);
+    box.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    box.remove();
+    return ok;
+  }
+
+  function copyTool(text) {
+    var b = tool("copy", "Copy", async function () {
+      if (!await copyText(text)) { notice("The browser didn't allow copying. Select the text and copy it by hand."); return; }
+      b.replaceChildren(icon("done"));
+      setTimeout(function () { b.replaceChildren(icon("copy")); }, 1500);
+    });
+    return b;
+  }
+
+  function actOn(m, step, button) {
+    return async function () {
+      if (button) button.disabled = true;
+      try {
+        await api("POST", "/messages/" + encodeURIComponent(m.id) + "/" + step);
+        notice("");
+        await refreshThread();
+      } catch (e) {
+        notice(e.message);
+        if (button) button.disabled = false;
+      }
+    };
+  }
+
+  function plainBody(text) {
+    var body = document.createElement("p");
+    body.className = "pasu-chat-body";
+    body.textContent = text;
+    return body;
+  }
+
+  function replyBody(text) {
+    if (!window.PasuMarkdown) return plainBody(text);
+    var body = window.PasuMarkdown.render(text);
+    body.className += " pasu-chat-body";
+    return body;
+  }
+
   function messageNode(m) {
+    var mine = m.role === "user";
     var li = document.createElement("li");
-    li.className = "pasu-chat-message";
-    li.dataset.messageId = m.id;
+    li.className = "pasu-chat-message " + (mine ? "is-user" : "is-reply") + " is-" + m.state;
+    li.setAttribute("data-message-id", m.id);
+    if (m.state === "pending") li.setAttribute("aria-busy", "true"); // read out once it is whole
     var head = document.createElement("header");
     var who = document.createElement("strong");
-    who.textContent = m.role === "user" ? "You" : "Assistant";
+    who.textContent = mine ? "You" : m.model_name || m.model || "Assistant";
     var when = document.createElement("time");
     when.dateTime = m.created_at;
-    when.textContent = fmtTime(m.created_at);
+    when.textContent = fmtClock(m.created_at);
     head.appendChild(who);
     head.appendChild(when);
-    if (m.retry_of) {
-      var retryNote = document.createElement("span");
-      retryNote.className = "muted";
-      retryNote.textContent = "retry of " + m.retry_of;
-      head.appendChild(retryNote);
-    }
     li.appendChild(head);
-    var note = document.createElement("p");
-    note.className = "pasu-chat-state muted";
-    if (m.state === "pending") note.textContent = "Waiting for the model's reply…";
-    else if (m.state === "failed") note.textContent = "The reply failed.";
-    else if (m.state === "cancelled") note.textContent = "The reply was cancelled.";
-    else note.hidden = true;
-    li.appendChild(note);
-    if (m.body) {
-      var body = document.createElement("p");
-      body.textContent = m.body;
-      li.appendChild(body);
-    }
-    if (m.connection_id) {
-      var route = document.createElement("p");
-      route.className = "pasu-chat-route muted";
-      var parts = ["route: " + m.connection_id + " · " + (m.model || "")];
-      if (m.effort) parts.push("effort " + m.effort);
-      if (m.provider) parts.push("provider " + m.provider);
-      if (m.marker) parts.push("marker " + m.marker);
-      route.textContent = parts.join(" · ");
-      li.appendChild(route);
-    }
+    if (m.body) li.appendChild(mine ? plainBody(m.body) : replyBody(m.body));
     (m.attachments || []).forEach(function (ref) {
       var att = document.createElement("p");
-      att.className = "muted";
-      att.textContent = "attachment: file " + ref.file_id + " version " + ref.version_id;
+      att.className = "pasu-chat-attachment";
+      var file = document.createElement("a");
+      file.href = "/files/" + encodeURIComponent(ref.file_id);
+      file.textContent = "Attached file";
+      att.appendChild(file);
       li.appendChild(att);
     });
-    if (isOwner && (m.state === "pending" || m.state === "failed" || m.state === "cancelled")) {
-      var actions = document.createElement("p");
-      actions.className = "pasu-chat-message-actions";
-      if (m.state === "pending") {
-        var cancel = document.createElement("button");
-        cancel.type = "button";
-        cancel.textContent = "Cancel reply";
-        cancel.addEventListener("click", async function () {
-          cancel.disabled = true;
-          try {
-            await api("POST", "/messages/" + encodeURIComponent(m.id) + "/cancel");
-            notice("Reply cancelled.");
-            await refreshThread();
-          } catch (e) {
-            notice(e.message);
-            cancel.disabled = false;
-          }
-        });
-        actions.appendChild(cancel);
-      }
-      if (m.state === "failed" || m.state === "cancelled") {
-        var retry = document.createElement("button");
-        retry.type = "button";
-        retry.textContent = "Retry with the recorded model";
-        retry.addEventListener("click", async function () {
-          retry.disabled = true;
-          try {
-            await api("POST", "/messages/" + encodeURIComponent(m.id) + "/retry");
-            notice("Retry started with the recorded selection.");
-            await refreshThread();
-          } catch (e) {
-            notice(e.message);
-            retry.disabled = false;
-          }
-        });
-        actions.appendChild(retry);
-      }
-      li.appendChild(actions);
+    var note = document.createElement("p");
+    note.className = "pasu-chat-state muted";
+    if (m.state === "pending") note.textContent = "Thinking…";
+    else if (m.state === "failed") note.textContent = "The reply failed.";
+    else if (m.state === "cancelled") note.textContent = "Stopped.";
+    else note.hidden = true;
+    li.appendChild(note);
+    var route = null;
+    if (!mine && m.connection_id) {
+      route = document.createElement("p");
+      route.className = "pasu-chat-route muted";
+      var parts = ["Answered by " + (m.model_name || m.model || "an unnamed model") + ", through " + (m.connection_name || m.connection_id)];
+      if (m.effort) parts.push("effort " + m.effort);
+      if (m.provider) parts.push("provider " + m.provider);
+      if (m.marker) parts.push("privacy " + m.marker);
+      parts.push(fmtTime(m.updated_at));
+      if (m.retry_of) parts.push("a second try");
+      route.textContent = parts.join(" · ");
+      route.hidden = true;
+      li.appendChild(route);
     }
+    var actions = document.createElement("p");
+    actions.className = "pasu-chat-message-actions";
+    if (m.body) actions.appendChild(copyTool(m.body));
+    if (isOwner && m.id && (m.state === "failed" || m.state === "cancelled")) {
+      var again = document.createElement("button");
+      again.type = "button";
+      again.textContent = "Try again";
+      again.addEventListener("click", actOn(m, "retry", again));
+      actions.appendChild(again);
+    }
+    if (route && m.state !== "pending") {
+      var about = tool("info", "How this was answered", function () {
+        route.hidden = !route.hidden;
+        about.setAttribute("aria-expanded", String(!route.hidden));
+      });
+      about.setAttribute("aria-expanded", "false");
+      actions.appendChild(about);
+    }
+    li.appendChild(actions);
     return li;
+  }
+
+  // showSending puts the message on the page before the server has it. The page is drawn
+  // again from what the server answers, or as it was when the message is refused.
+  function showSending(text, sel) {
+    var now = new Date().toISOString();
+    threadEl.hidden = false;
+    threadEmptyEl.hidden = true;
+    [
+      {id: "", role: "user", body: text, state: "complete", created_at: now, updated_at: now},
+      {id: "", role: "assistant", body: "", state: "pending", model: sel.model, model_name: sel.model_name, created_at: now, updated_at: now}
+    ].forEach(function (m) { messagesEl.appendChild(messageNode(m)); });
+    toEnd();
   }
 
   function pendingIds(view) {
     return (view.messages || []).filter(function (m) { return m.state === "pending"; }).map(function (m) { return m.id; });
   }
 
+  function renderMessages() {
+    var messages = (current && current.messages) || [];
+    // A message that didn't change keeps its place on the page, or each refresh would undo
+    // a selection and jump the reader.
+    messages.forEach(function (m, i) {
+      var key = JSON.stringify([m, isOwner]);
+      var there = messagesEl.children[i];
+      if (there && there.dataset.key === key) return;
+      var node = messageNode(m);
+      node.dataset.key = key;
+      if (there) there.replaceWith(node);
+      else messagesEl.appendChild(node);
+    });
+    while (messagesEl.children.length > messages.length) messagesEl.children[messages.length].remove();
+    threadEmptyEl.hidden = messages.length > 0 || isOwner;
+  }
+
   function renderThread() {
     var view = current;
-    messagesEl.replaceChildren();
-    (view.messages || []).forEach(function (m) { messagesEl.appendChild(messageNode(m)); });
-    threadEmptyEl.hidden = (view.messages || []).length > 0;
-    threadTitleEl.textContent = view.owner_id === (me && me.id) ? "Conversation" : "Shared conversation";
-    var meta = [];
-    meta.push(view.visibility === "shared" ? "Shared" : "Private");
-    if (view.matter_id) meta.push("matter conversation");
-    meta.push("updated " + fmtTime(view.updated_at));
-    threadMetaEl.textContent = meta.join(" · ");
+    var follow = atEnd();
+    if (!sending || sending.id !== view.id) renderMessages();
+    threadTitleEl.textContent = view.title || "New chat";
+    threadMetaEl.textContent = !isOwner || view.visibility === "shared" ? "Shared" : "";
+    showMatter(view.matter_name || (view.matter_id ? "Linked matter" : ""));
     filingStateEl.textContent = view.filing ? "Last filed " + fmtTime(view.filing.created_at) + " to " + (view.filing.destination === "matter" ? "the matter folder" : "the office library") + "." : "";
     if (view.id !== filingConversationID || view.matter_id !== filingMatterID) resetFilingContext(view);
     loadFilingFolders();
     renderShares();
     renderTaskLinks();
+    followReply();
     schedulePoll();
+    updateSendState();
+    if (follow) toEnd();
+    else showDown();
   }
 
   function renderShares() {
@@ -591,13 +814,73 @@
     // Keep draftVersion decoupled from background message/thread refreshes so
     // an edit made in another tab is never silently overwritten on the next
     // autosave. Surface a conflict immediately if the server draft moved ahead.
-    var remoteMoved = draftVersion != null && view.version > draftVersion;
+    // A save of our own that is still on its way is not another tab's.
+    var remoteMoved = !saving && !draftSave && draftVersion != null && view.version > draftVersion;
     current = view;
     isOwner = viewIsOwner(view);
     renderThread();
     if (remoteMoved && isOwner && !draftConflict) {
       showDraftConflict(view);
     }
+  }
+
+  function stopLive() {
+    if (!live) return;
+    live.source.close();
+    live = null;
+  }
+
+  // drawLive puts the words that have arrived in the message's own place.
+  function drawLive() {
+    if (!live) return;
+    live.due = false;
+    var li = messagesEl.querySelector('li[data-message-id="' + live.id + '"]');
+    if (!li || !live.text) return;
+    var follow = atEnd();
+    var body = replyBody(live.text);
+    var there = li.querySelector(".pasu-chat-body");
+    if (there) there.replaceWith(body);
+    else li.insertBefore(body, li.querySelector(".pasu-chat-state"));
+    li.querySelector(".pasu-chat-state").hidden = true;
+    if (follow) toEnd();
+    else showDown();
+  }
+
+  // followReply opens the stream of the reply that is being written.
+  function followReply() {
+    var ids = current ? pendingIds(current) : [];
+    var id = ids[ids.length - 1];
+    if (live && live.id === id) { drawLive(); return; }
+    stopLive();
+    if (!id || !window.EventSource) return;
+    var mine = live = {id: id, source: new window.EventSource(base + "/messages/" + encodeURIComponent(id) + "/stream"), text: "", open: false, due: false};
+    // The browser connects again by itself, and each connection starts from the first word.
+    mine.source.addEventListener("open", function () {
+      mine.text = "";
+      mine.open = true;
+      if (live === mine) schedulePoll();
+    });
+    mine.source.addEventListener("delta", function (e) {
+      if (live !== mine) return;
+      mine.text += JSON.parse(e.data).text;
+      if (mine.due) return;
+      mine.due = true;
+      window.requestAnimationFrame(function () { if (live === mine) drawLive(); });
+    });
+    mine.source.addEventListener("done", function (e) {
+      if (live !== mine) return;
+      stopLive();
+      var settled = JSON.parse(e.data);
+      if (!current) return;
+      current.messages = (current.messages || []).map(function (m) { return m.id === settled.id ? settled : m; });
+      renderThread();
+    });
+    mine.source.addEventListener("error", function () {
+      if (live !== mine) return;
+      mine.open = false;
+      if (mine.source.readyState === 2) stopLive(); // refused for good: the poll below finds out why
+      schedulePoll();
+    });
   }
 
   function schedulePoll() {
@@ -626,9 +909,11 @@
         // A transient poll failure must not spam: stop and let the user retry.
         clearInterval(pollTimer);
         pollTimer = null;
-        notice("Reply updates stopped: " + e.message);
+        notice("The reply may still be coming, but this page lost touch: " + e.message, "Look again", function () {
+          refreshThread().catch(function (err) { notice(err.message); });
+        });
       }
-    }, 2500);
+    }, live && live.open ? 15000 : 1500);
   }
 
   async function refreshThread() {
@@ -657,9 +942,10 @@
     return err && (err.status === 404 || err.status === 403);
   }
 
-  function dropUnavailableConversation() {
-    navSequence++;
+  // leaveThread takes the open chat off the page.
+  function leaveThread() {
     openSequence++;
+    stopLive();
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
     current = null;
@@ -671,11 +957,10 @@
     showBlocked("");
     if (picker) picker.reset();
     messagesEl.replaceChildren();
-    threadTitleEl.textContent = "Conversation";
+    threadTitleEl.textContent = "New chat";
     threadMetaEl.textContent = "";
     threadEmptyEl.hidden = true;
     threadEl.hidden = true;
-    composerEl.hidden = true;
     shareForm.hidden = true;
     filingForm.hidden = true;
     taskLinkEl.hidden = true;
@@ -687,15 +972,172 @@
     invalidateTaskSearch();
     taskLinkRender++;
     resetFilingContext(null);
-    textEl.value = "";
+    setText("");
     sharedEl.checked = false;
     sharesListEl.replaceChildren();
     taskLinksEl.replaceChildren();
     filingStateEl.textContent = "";
+    closeDialogs();
+    markCurrent("");
+    keepAddress("");
+    if (downBtn) downBtn.hidden = true;
+  }
+
+  function dropUnavailableConversation() {
+    navSequence++;
+    leaveThread();
+    composerEl.hidden = true;
+    setState("gone");
+    notice("This conversation is no longer available.", "New chat", function () { startNew(); });
+  }
+
+  function markCurrent(id) {
     Array.prototype.forEach.call(listEl.querySelectorAll("button"), function (b) {
-      b.removeAttribute("aria-current");
+      if (id && b.dataset.conversationId === id) b.setAttribute("aria-current", "true");
+      else b.removeAttribute("aria-current");
     });
-    notice("This conversation is no longer available.");
+  }
+
+  // keepAddress lets a reload, or a link that was copied, come back to the open chat.
+  function keepAddress(id) {
+    if (!window.history || !window.history.replaceState) return;
+    var at = new URL(window.location.href);
+    if (id) at.searchParams.set("conversation", id);
+    else at.searchParams.delete("conversation");
+    at.searchParams.set("view", "chat");
+    window.history.replaceState(window.history.state, "", at);
+  }
+
+  // ---------------------------------------------------------------- a new chat
+
+  // startNew opens the box for a chat that doesn't exist yet.
+  async function startNew() {
+    var nav = ++navSequence;
+    try {
+      await flushDraft();
+    } catch (e) {
+      notice(e.message);
+      return;
+    }
+    if (nav !== navSequence) return;
+    var typed = current ? "" : textEl.value;
+    leaveThread();
+    pickedModel = false;
+    newMatterEl.value = "";
+    showMatter("");
+    setText(kept("sessionStorage", newTextKey()) || typed);
+    composerEl.hidden = false;
+    setState("new");
+    notice("");
+    showSide(false, true);
+    updateSendState();
+    if (!matches("(pointer: coarse)")) textEl.focus();
+    loadStart(nav);
+  }
+
+  // loadStart puts the model for this kind of work in the picker.
+  async function loadStart(nav) {
+    var matter = newMatterEl.value;
+    try {
+      var draft = await api("GET", "/start" + (matter ? "?matter_id=" + encodeURIComponent(matter) : ""));
+      if (nav !== navSequence || current || matter !== newMatterEl.value) return;
+      if (pickedModel) return;
+      await applyDraftSelection(draft, openSequence, "");
+    } catch (e) {
+      if (nav === navSequence && !current) notice(e.message);
+    }
+    updateSendState();
+  }
+
+  function openMatters(show) {
+    if (!matterPanel || matterPanel.hidden === !show) return;
+    matterPanel.hidden = !show;
+    matterButton.setAttribute("aria-expanded", String(show));
+    if (!show) return;
+    matterSearchEl.value = "";
+    findMatters();
+    matterSearchEl.focus();
+  }
+
+  var matterSearch = 0;
+  async function findMatters() {
+    var mine = ++matterSearch;
+    var q = matterSearchEl.value.trim();
+    matterStatusEl.textContent = "Looking…";
+    try {
+      var out = await api("GET", "/matters/lookup" + (q ? "?q=" + encodeURIComponent(q) : ""), undefined, "/api/v1");
+      if (mine !== matterSearch) return;
+      var rows = (out.data || []).map(function (m) { return {id: String(m.matter_id), name: m.label, client: m.client}; });
+      matterListEl.replaceChildren();
+      if (!q) rows.unshift({id: "", name: "Office", client: "No matter"});
+      rows.slice(0, 50).forEach(function (row) {
+        var li = document.createElement("li");
+        var b = document.createElement("button");
+        b.type = "button";
+        var name = document.createElement("span");
+        name.textContent = row.name;
+        b.appendChild(name);
+        if (row.client) {
+          var client = document.createElement("small");
+          client.textContent = row.client;
+          b.appendChild(client);
+        }
+        if (row.id === newMatterEl.value) b.setAttribute("aria-current", "true");
+        b.addEventListener("click", function () { chooseMatter(row); });
+        li.appendChild(b);
+        matterListEl.appendChild(li);
+      });
+      matterStatusEl.textContent = !rows.length ? "No matter matches." : out.more || rows.length > 50 ? "Type to find the rest." : "";
+    } catch (e) {
+      if (mine === matterSearch) matterStatusEl.textContent = e.message;
+    }
+  }
+
+  async function chooseMatter(row) {
+    openMatters(false);
+    textEl.focus();
+    if (current || row.id === newMatterEl.value) return;
+    newMatterEl.value = row.id;
+    showMatter(row.id ? row.name : "");
+    showBlocked("");
+    needsPick = false;
+    var nav = navSequence;
+    if (!pickedModel) { await loadStart(nav); return; }
+    // The model picked by hand stays, unless it may not do this kind of work.
+    var sel = selection();
+    try {
+      var out = await loadModels();
+      if (nav !== navSequence || current || row.id !== newMatterEl.value || !pickedModel) return;
+      if (sel && out.options.some(function (o) { return window.PasuPicker.sameOption(o, sel); })) return;
+      pickedModel = false;
+      await loadStart(nav);
+      var now = selection();
+      notice((sel && (sel.model_name || sel.model) || "That model") + " may not be used for this matter." + (now ? " This chat uses " + (now.model_name || now.model) + "." : " Choose another model."));
+    } catch (e) { /* the server checks the choice again when the message is sent */ }
+  }
+
+  if (matterButton) {
+    matterButton.addEventListener("click", function () { openMatters(matterPanel.hidden); });
+    matterSearchEl.addEventListener("input", function () {
+      if (searchTimer) clearTimeout(searchTimer);
+      searchTimer = setTimeout(findMatters, 200);
+    });
+    matterSearchEl.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        var only = matterListEl.querySelectorAll("button");
+        if (only.length && !e.isComposing) only[0].click();
+      }
+    });
+    matterEl.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || matterPanel.hidden) return;
+      e.preventDefault();
+      openMatters(false);
+      matterButton.focus();
+    });
+    document.addEventListener("click", function (e) {
+      if (!matterPanel.hidden && !matterEl.contains(e.target)) openMatters(false);
+    });
   }
 
   async function reconcileActiveConversation(seq) {
@@ -721,7 +1163,12 @@
   // ---------------------------------------------------------------- drafts
 
   function markDraftDirty() {
+    if (!current) {
+      keep("sessionStorage", newTextKey(), textEl.value);
+      return;
+    }
     draftDirty = true;
+    keep("sessionStorage", unsavedKey(current.id), JSON.stringify({version: draftVersion, text: textEl.value}));
     if (draftConflict) return;
     if (draftTimer) clearTimeout(draftTimer);
     draftTimer = setTimeout(function () { saveDraft(); }, 1200);
@@ -757,7 +1204,10 @@
             draftVersion = view.version;
             clearDraftConflict();
           }
-          if (draftSnapshot() === snap) draftDirty = false;
+          if (draftSnapshot() === snap) {
+            draftDirty = false;
+            keep("sessionStorage", unsavedKey(id), "");
+          }
         }
         return true;
       } catch (err) {
@@ -797,7 +1247,7 @@
   async function applyDraftSelection(draft, opening, id) {
     picker.reset();
     if (!draft || !draft.connection_id || !draft.model) return;
-    if (opening !== openSequence || !current || current.id !== id) return;
+    if (opening !== openSequence || (current ? current.id : "") !== id) return;
     // Hydrate from server-computed stored metadata only; provider catalog
     // refresh is reserved strictly for opening the Model·Effort picker (P05-02).
     picker.setSavedSelection(draft, null);
@@ -832,11 +1282,12 @@
       clearDraftConflict();
       current = fresh;
       draftVersion = fresh.version;
+      keep("sessionStorage", unsavedKey(fresh.id), "");
       isOwner = viewIsOwner(fresh);
       draftDirty = false;
       needsPick = false;
       showBlocked("");
-      textEl.value = fresh.draft ? fresh.draft.text : "";
+      setText(fresh.draft ? fresh.draft.text : "");
       sharedEl.checked = fresh.visibility === "shared";
       renderThread();
       if (isOwner) await applyDraftSelection(fresh.draft || {}, opening, fresh.id);
@@ -847,7 +1298,8 @@
 
   // ---------------------------------------------------------------- thread
 
-  async function openConversation(id) {
+  // fresh says that the chat was just made on this page, which already shows its first message.
+  async function openConversation(id, fresh) {
     var nav = ++navSequence;
     var listed = listSequence;
     var epoch = listEpoch;
@@ -875,6 +1327,7 @@
         if (nav !== navSequence) return;
       }
       var opening = ++openSequence;
+      stopLive();
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       clearDraftConflict();
       taskNextCursor = null;
@@ -885,27 +1338,41 @@
       isOwner = viewIsOwner(view);
       needsPick = false;
       showBlocked("");
-      textEl.value = view.draft ? view.draft.text : "";
-      picker.reset();
+      if (!fresh) {
+        messagesEl.replaceChildren();
+        setText(view.draft ? view.draft.text : "");
+        picker.reset();
+      }
       threadEl.hidden = false;
+      setState("open");
       composerEl.hidden = !isOwner;
       shareForm.hidden = !isOwner;
       filingForm.hidden = !isOwner;
       taskLinkEl.hidden = !isOwner;
       sharedEl.checked = view.visibility === "shared";
       renderThread();
+      toEnd();
+      keepAddress(id);
+      markCurrent(id);
+      notice("");
+      showSide(false, true);
       if (isOwner) {
         loadShareUsers();
-        await applyDraftSelection(view.draft || {}, opening, id);
+        if (fresh) {
+          // The chat goes on with the model that its first message went to, and with what
+          // was written while it was made.
+          keep("sessionStorage", newTextKey(), "");
+          draftDirty = true;
+          saveDraft();
+        } else {
+          await applyDraftSelection(view.draft || {}, opening, id);
+          if (opening !== openSequence || !current || current.id !== id) return;
+          takeUnsaved();
+        }
         searchTaskCards();
       }
       if (opening !== openSequence || !current || current.id !== id) return;
       updateSendState();
-      Array.prototype.forEach.call(listEl.querySelectorAll("button"), function (b) {
-        if (b.dataset.conversationId === id) b.setAttribute("aria-current", "true");
-        else b.removeAttribute("aria-current");
-      });
-      notice("");
     } catch (e) {
       if (nav === navSequence) notice(e.message);
     }
@@ -913,47 +1380,101 @@
 
   // ---------------------------------------------------------------- list
 
+  function isShared(c) { return c.owner_id !== (me && me.id); }
+
+  // A chat that was opened and never written in says nothing in a list.
+  function isBlank(c) {
+    return c.message_count === 0 && !isShared(c) && c.visibility !== "shared" && !(c.draft && c.draft.text) && !(current && current.id === c.id);
+  }
+
   function conversationListItem(c, keepSelection) {
     var li = document.createElement("li");
-    var b = document.createElement("button");
-    b.type = "button";
-    b.dataset.conversationId = c.id;
-    if (keepSelection && current && c.id === current.id) b.setAttribute("aria-current", "true");
-    var parts = [c.owner_id === (me && me.id) ? "My conversation" : "Shared conversation"];
-    parts.push(c.matter_id ? "matter" : "office");
-    parts.push(c.visibility);
-    if (c.draft && c.draft.text) parts.push("draft saved");
-    parts.push("updated " + fmtTime(c.updated_at));
-    b.textContent = parts.join(" · ");
-    b.addEventListener("click", function () { openConversation(c.id); });
+    li.className = "pasu-chat-item";
+    var b = document.createElement(trashView ? "span" : "button");
+    b.className = "pasu-chat-row";
+    if (!trashView) {
+      b.type = "button";
+      b.dataset.conversationId = c.id;
+      if (keepSelection && current && c.id === current.id) b.setAttribute("aria-current", "true");
+      b.addEventListener("click", function () { openConversation(c.id); });
+    }
+    var name = document.createElement("span");
+    name.className = "pasu-chat-name";
+    name.textContent = c.title || "New chat";
+    b.title = name.textContent;
+    b.appendChild(name);
+    var about = [];
+    if (isShared(c)) about.push("Shared with you");
+    if (c.matter_id) about.push(c.matter_name || "Linked matter");
+    if (c.draft && c.draft.text) about.push("Draft");
+    if (about.length) {
+      var line = document.createElement("small");
+      line.textContent = about.join(" · ");
+      b.appendChild(line);
+    }
     li.appendChild(b);
+    if (trashView) {
+      li.appendChild(tool("again", "Restore " + name.textContent, function () { restoreChat(c.id); }));
+    } else if (!isShared(c)) {
+      var more = tool("more", "Rename or delete " + name.textContent, function () {
+        openMenu(more, [
+          {text: "Rename", icon: "new", run: function () { openRename(c.id, c.title); }},
+          {text: "Delete", icon: "trash", danger: true, run: function () { trashChat(c.id); }}
+        ]);
+      });
+      more.setAttribute("aria-haspopup", "menu");
+      more.setAttribute("aria-expanded", "false");
+      li.appendChild(more);
+    }
     return li;
+  }
+
+  function addRows(rows, keepSelection) {
+    rows.forEach(function (c) {
+      if (!trashView && isBlank(c)) return;
+      var day = dayGroup(trashView ? c.trashed_at : c.updated_at);
+      if (day !== lastDay) {
+        var head = document.createElement("li");
+        head.className = "pasu-chat-day";
+        head.textContent = day;
+        listEl.appendChild(head);
+        lastDay = day;
+      }
+      listEl.appendChild(conversationListItem(c, keepSelection));
+    });
   }
 
   async function loadList(keepSelection, append) {
     var seq = append ? listSequence : ++listSequence;
     var epoch = listEpoch;
     try {
-      var path = "/conversations";
+      var params = [];
+      var q = searchEl ? searchEl.value.trim() : "";
+      if (q) params.push("q=" + encodeURIComponent(q));
+      if (trashView) params.push("trashed=true");
       if (append) {
         if (!listNextCursor || listNextBefore == null) return;
-        path += "?before=" + encodeURIComponent(String(listNextBefore)) + "&cursor=" + encodeURIComponent(listNextCursor);
+        params.push("before=" + encodeURIComponent(String(listNextBefore)), "cursor=" + encodeURIComponent(listNextCursor));
       }
-      var out = await api("GET", path);
+      var out = await api("GET", "/conversations" + (params.length ? "?" + params.join("&") : ""));
       // A refresh that started or finished after this request must win. Load
       // more reuses listSequence, so listEpoch is what discards an append that
       // began while Refresh list was already in flight.
       if (seq !== listSequence || epoch !== listEpoch) return;
       var rows = out.conversations || [];
-      if (!append) listEl.replaceChildren();
-      rows.forEach(function (c) {
-        listEl.appendChild(conversationListItem(c, keepSelection));
-      });
+      if (!append) {
+        listEl.replaceChildren();
+        lastDay = "";
+        listedAt = Date.now();
+      }
+      addRows(rows, keepSelection);
       var page = out.page || {};
       listNextCursor = page.next_cursor || null;
       listNextBefore = page.next_before != null ? page.next_before : null;
       if (loadMoreBtn) loadMoreBtn.hidden = !(listNextCursor && listNextBefore != null);
       listEmptyEl.hidden = listEl.children.length > 0;
+      if (trashView || q) listEmptyEl.textContent = q ? "No chat matches." : "The trash is empty.";
+      else listEmptyEl.textContent = "No chats yet.";
       if (!append) listEpoch++;
       if (!append && keepSelection) await reconcileActiveConversation(seq);
     } catch (e) {
@@ -964,20 +1485,7 @@
 
   // ---------------------------------------------------------------- actions
 
-  root.querySelector("[data-chat-new]").addEventListener("click", async function () {
-    var button = this;
-    button.disabled = true;
-    try {
-      await flushDraft();
-      var view = await api("POST", "/conversations", newMatterEl.value ? {matter_id: newMatterEl.value} : {});
-      await loadList(false, false);
-      await openConversation(view.id);
-    } catch (e) {
-      notice(e.message);
-    } finally {
-      button.disabled = false;
-    }
-  });
+  root.querySelector("[data-chat-new]").addEventListener("click", function () { startNew(); });
 
   root.querySelector("[data-chat-refresh]").addEventListener("click", function () { loadList(true, false); });
   if (loadMoreBtn) {
@@ -988,56 +1496,156 @@
     });
   }
 
-  textEl.addEventListener("input", markDraftDirty);
+  textEl.addEventListener("input", function () {
+    grow();
+    markDraftDirty();
+    updateSendState();
+  });
   textEl.addEventListener("blur", function () { saveDraft(); });
-
-  composerEl.addEventListener("submit", async function (e) {
+  // Enter sends and Shift+Enter starts a line. On a phone's keyboard Enter starts a line,
+  // since it has no Shift+Enter, and the button sends.
+  textEl.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229) return;
+    if (matches("(pointer: coarse)") && !matches("(any-pointer: fine)") && !e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
+    send();
+  });
+
+  composerEl.addEventListener("submit", function (e) {
+    e.preventDefault();
+    send();
+  });
+
+  if (stopBtn) {
+    stopBtn.addEventListener("click", async function () {
+      var ids = current ? pendingIds(current) : [];
+      if (!ids.length) return;
+      stopBtn.disabled = true;
+      await actOn({id: ids[ids.length - 1]}, "cancel", null)();
+      stopBtn.disabled = false;
+      textEl.focus();
+    });
+  }
+
+  async function send() {
+    if (sending) return;
+    var text = textEl.value;
+    if (!text.trim()) return;
     var sel = selection();
-    if (!sel) { notice("Choose an approved model before sending."); return; }
+    if (!sel || needsPick) { notice("Choose a model before sending."); return; }
     if (sel.blocked) { showBlocked(sel.blocked_reason + " Your draft text is kept."); return; }
-    if (!current) return;
-    var threadID = current.id;
-    var endpoint = "/conversations/" + encodeURIComponent(threadID);
-    sendBtn.disabled = true;
+    if (blocked) return;
+    if (current && !isOwner) return;
+    if (current && pendingIds(current).length) { notice("Wait for the reply, or stop it first."); return; }
+    if (draftConflict) { notice("Choose which draft to keep first."); return; }
+    var body = {
+      text: text,
+      connection_id: sel.connection_id,
+      connection_revision: sel.connection_revision,
+      model: sel.model,
+      effort: sel.effort
+    };
+    var mine = sending = {id: current ? current.id : "", text: text};
+    if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
+    draftDirty = false;
+    setText("");
+    keep("sessionStorage", current ? unsavedKey(current.id) : newTextKey(), "");
+    notice("");
+    showSending(text, sel);
+    if (!current) setState("sending");
+    updateSendState();
     try {
-      var body = {
-        text: textEl.value,
-        connection_id: sel.connection_id,
-        connection_revision: sel.connection_revision,
-        model: sel.model,
-        effort: sel.effort
-      };
-      await flushDraft();
-      if (!current || current.id !== threadID) return;
-      await api("POST", endpoint + "/messages", body);
-      if (!current || current.id !== threadID || textEl.value !== body.text) return;
-      textEl.value = "";
-      draftDirty = false;
-      needsPick = false;
-      showBlocked("");
-      // The send carries the text, so the stored draft no longer needs it.
+      if (current) await sendTo(current.id, body);
+      else await sendFirst(body);
+    } catch (e) {
+      sending = null;
+      sendRefused(mine, e);
+    } finally {
+      if (sending === mine) sending = null;
+      updateSendState();
+    }
+  }
+
+  // sendRefused puts the words back in the box. Nothing falls back to another model: a
+  // refused choice needs a new pick first.
+  function sendRefused(mine, e) {
+    var here = (current ? current.id : "") === mine.id && !threadEl.hidden;
+    if (!here) {
+      notice("A message was not sent: " + e.message);
+      if (mine.id) return;
+      keep("sessionStorage", newTextKey(), mine.text);
+      if (!current && !textEl.value) setText(mine.text);
+      return;
+    }
+    if (current) renderMessages();
+    else {
+      messagesEl.replaceChildren();
+      threadEl.hidden = true;
+      setState("new");
+    }
+    setText(textEl.value ? mine.text + "\n" + textEl.value : mine.text);
+    markDraftDirty();
+    notice(e.message);
+    if (e.status === 409) needsPick = true;
+    textEl.focus();
+  }
+
+  async function sendTo(threadID, body) {
+    var endpoint = "/conversations/" + encodeURIComponent(threadID);
+    if (draftSave) await draftSave;
+    var sel = selection();
+    var out = await api("POST", endpoint + "/messages", body);
+    var still = function () { return current && current.id === threadID; };
+    if (!still()) { loadList(true, false); return; }
+    sending = null;
+    needsPick = false;
+    showBlocked("");
+    if (out && out.assistant) {
+      out.assistant.model_name = (sel && sel.model === body.model && sel.model_name) || "";
+      current.messages = (current.messages || []).concat([out.user, out.assistant]);
+      renderThread();
+      toEnd();
+    }
+    // The message carries the words, so the stored draft no longer needs them. It keeps the
+    // model for the next message.
+    var was = current.draft || {};
+    if (was.text || was.connection_id !== body.connection_id || was.connection_revision !== body.connection_revision || was.model !== body.model || (was.effort || "") !== (body.effort || "")) {
+      saving++;
       try {
-        var updated = await api("PATCH", endpoint, {version: draftVersion != null ? draftVersion : current.version, draft_text: ""});
-        if (current && current.id === threadID && updated.version >= current.version) {
+        var updated = await api("PATCH", endpoint, {
+          version: draftVersion != null ? draftVersion : current.version, draft_text: textEl.value,
+          draft_connection_id: body.connection_id, draft_connection_revision: body.connection_revision, draft_model: body.model, draft_effort: body.effort || ""
+        });
+        if (still() && updated.version >= current.version) {
           current = updated;
           draftVersion = updated.version;
         }
-      } catch (e2) { /* the draft clearing is best-effort; the message is sent */ }
-      notice("");
-      await refreshThread();
-      loadList(true, false);
-    } catch (e) {
-      // A refused selection keeps the draft exactly as typed; the user picks
-      // a current model (or effort) before the next send. No fallback happens.
-      if (!current || current.id !== threadID) return;
-      notice(e.message);
-      if (e.status === 409) needsPick = true;
-      updateSendState();
-    } finally {
-      updateSendState();
+      } catch (e) { /* clearing the draft is best effort; the message is sent */ } finally {
+        saving--;
+      }
+      if (!still()) return;
     }
-  });
+    try { await refreshThread(); } catch (e) { notice(e.message); } // the message itself is sent
+    loadList(true, false);
+  }
+
+  // sendFirst makes the chat and sends its first message.
+  async function sendFirst(body) {
+    var nav = navSequence;
+    var matter = newMatterEl.value;
+    if (!unsent || unsent.matter !== matter) {
+      var made = await api("POST", "/conversations", matter ? {matter_id: matter} : {});
+      unsent = {id: made.id, matter: matter};
+    }
+    var id = unsent.id;
+    await api("POST", "/conversations/" + encodeURIComponent(id) + "/messages", body);
+    unsent = null;
+    if (nav === navSequence) {
+      sending = null;
+      await openConversation(id, true);
+    }
+    loadList(true, false);
+  }
 
   sharedEl.addEventListener("change", async function () {
     if (!current) return;
@@ -1129,7 +1737,7 @@
       await api("POST", "/conversations/" + encodeURIComponent(current.id) + "/task-links", {task_id: taskId});
       clearTaskSelection();
       if (taskSearchEl) taskSearchEl.value = "";
-      notice("Card linked.");
+      notice("Task linked.");
       await refreshThread();
     } catch (e2) {
       notice(e2.message);
@@ -1186,10 +1794,12 @@
     mount: pickerMount,
     label: "Model",
     load: loadModels,
+    empty: "Choose a model",
     onChange: function (sel) {
       needsPick = false;
       var reason = sel ? sel.blocked_reason : "";
       showBlocked(reason ? reason + " Your draft text is kept." : "");
+      if (!current) pickedModel = true;
       markDraftDirty();
       updateSendState();
     },
@@ -1204,15 +1814,266 @@
     }
   });
 
+  // ---------------------------------------------------------------- menus and dialogs
+
+  var menu = null;
+
+  function closeMenu(back) {
+    if (!menu) return;
+    var at = menu;
+    menu = null;
+    at.anchor.setAttribute("aria-expanded", "false");
+    at.el.remove();
+    if (back) at.anchor.focus();
+  }
+
+  function openMenu(anchor, items) {
+    var again = menu && menu.anchor === anchor;
+    closeMenu();
+    if (again) return;
+    var el = document.createElement("div");
+    el.className = "pasu-chat-menu";
+    el.setAttribute("role", "menu");
+    items.forEach(function (item) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "menuitem");
+      if (item.danger) b.className = "is-danger";
+      var drawn = item.icon && icon(item.icon);
+      if (drawn) b.appendChild(drawn);
+      var text = document.createElement("span");
+      text.textContent = item.text;
+      b.appendChild(text);
+      b.addEventListener("click", function () { closeMenu(true); item.run(); });
+      el.appendChild(b);
+    });
+    root.appendChild(el);
+    var box = anchor.getBoundingClientRect();
+    var below = box.bottom + el.offsetHeight + 8 < window.innerHeight;
+    el.style.top = Math.max(8, below ? box.bottom + 4 : box.top - el.offsetHeight - 4) + "px";
+    el.style.left = Math.max(8, Math.min(box.left, window.innerWidth - el.offsetWidth - 8)) + "px";
+    menu = {el: el, anchor: anchor};
+    anchor.setAttribute("aria-expanded", "true");
+    el.querySelector("button").focus();
+    el.addEventListener("keydown", function (e) {
+      var all = Array.prototype.slice.call(el.querySelectorAll("button"));
+      var at = all.indexOf(document.activeElement);
+      if (e.key === "Escape") { e.preventDefault(); closeMenu(true); }
+      else if (e.key === "Tab") closeMenu();
+      else if (e.key === "ArrowDown") { e.preventDefault(); all[(at + 1) % all.length].focus(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); all[(at - 1 + all.length) % all.length].focus(); }
+      else if (e.key === "Home") { e.preventDefault(); all[0].focus(); }
+      else if (e.key === "End") { e.preventDefault(); all[all.length - 1].focus(); }
+    });
+  }
+
+  document.addEventListener("click", function (e) {
+    if (menu && !menu.el.contains(e.target) && !menu.anchor.contains(e.target)) closeMenu();
+  });
+
+  function openDialog(name) {
+    var d = root.querySelector('[data-chat-dialog="' + name + '"]');
+    if (!d) return;
+    d.querySelector("[data-chat-dialog-note]").textContent = "";
+    d.showModal();
+  }
+
+  function closeDialogs() {
+    Array.prototype.forEach.call(root.querySelectorAll("dialog"), function (d) { if (d.open) d.close(); });
+  }
+
+  Array.prototype.forEach.call(root.querySelectorAll("[data-chat-dialog-close]"), function (b) {
+    b.addEventListener("click", closeDialogs);
+  });
+  Array.prototype.forEach.call(root.querySelectorAll("dialog"), function (d) {
+    // A press on the dimmed page around the dialog lands on the dialog itself.
+    d.addEventListener("click", function (e) { if (e.target === d) d.close(); });
+  });
+
+  if (menuBtn) {
+    menuBtn.addEventListener("click", function () {
+      if (!current || !isOwner) return;
+      openMenu(menuBtn, [
+        {text: "Rename", icon: "new", run: function () { openRename(current.id, current.title); }},
+        {text: "Share with colleagues", icon: "share", run: function () { openDialog("share"); }},
+        {text: "File the transcript", icon: "file", run: function () { openDialog("filing"); }},
+        {text: "Link a board task", icon: "task", run: function () { openDialog("tasklink"); }},
+        {text: "Delete", icon: "trash", danger: true, run: function () { trashChat(current.id); }}
+      ]);
+    });
+  }
+
+  function openRename(id, title) {
+    renaming = id;
+    renameTextEl.value = title || "";
+    openDialog("rename");
+    renameTextEl.select();
+  }
+
+  if (renameForm) {
+    renameForm.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      var id = renaming;
+      var title = renameTextEl.value.trim();
+      if (!title) return;
+      try {
+        if (current && current.id === id) await flushDraft();
+        var path = "/conversations/" + encodeURIComponent(id);
+        saving++;
+        try {
+          var now = await api("GET", path);
+          var updated = await api("PATCH", path, {version: now.version, title: title});
+          if (current && current.id === id) {
+            if (draftVersion === now.version) draftVersion = updated.version;
+            current = updated;
+            renderThread();
+          }
+        } finally {
+          saving--;
+        }
+        closeDialogs();
+        loadList(true, false);
+      } catch (err) {
+        notice(err.message);
+      }
+    });
+  }
+
+  async function trashChat(id) {
+    try {
+      await api("DELETE", "/conversations/" + encodeURIComponent(id));
+      if (current && current.id === id) {
+        draftDirty = false;
+        if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
+        leaveThread();
+        await startNew();
+      }
+      loadList(true, false);
+      notice("The chat is in the trash.", "Undo", function () { restoreChat(id, true); });
+    } catch (e) {
+      notice(e.message);
+    }
+  }
+
+  async function restoreChat(id, open) {
+    try {
+      await api("POST", "/conversations/" + encodeURIComponent(id) + "/restore");
+      if (!open) notice("The chat is back in your list.", "Open it", function () { showTrash(false); openConversation(id); });
+      await loadList(true, false);
+      if (open) await openConversation(id);
+    } catch (e) {
+      notice(e.message);
+    }
+  }
+
+  function showTrash(on) {
+    trashView = on;
+    if (trashTitleEl) trashTitleEl.hidden = !on;
+    var label = root.querySelector("[data-chat-trash-label]");
+    if (label) label.textContent = on ? "Back to chats" : "Trash";
+    listEl.setAttribute("aria-label", on ? "Deleted chats" : "Your chats");
+    listEl.replaceChildren();
+    if (loadMoreBtn) loadMoreBtn.hidden = true;
+    return loadList(true, false);
+  }
+  if (trashBtn) trashBtn.addEventListener("click", function () { showTrash(!trashView); });
+
+  var listSearchTimer = null;
+  if (searchEl) {
+    searchEl.addEventListener("input", function () {
+      if (listSearchTimer) clearTimeout(listSearchTimer);
+      listSearchTimer = setTimeout(function () { loadList(true, false); }, 250);
+    });
+  }
+
+  // ---------------------------------------------------------------- the page itself
+
+  // The list stands beside the chat on a wide screen and slides over it on a narrow one,
+  // where it closes again once something in it was chosen.
+  var narrow = "(max-width: 55rem)";
+  function showSide(show, chosen) {
+    if (chosen && !matches(narrow)) return;
+    if (matches(narrow)) {
+      if (show) root.setAttribute("data-chat-list-open", "");
+      else root.removeAttribute("data-chat-list-open");
+    } else {
+      if (show) root.removeAttribute("data-chat-list-shut");
+      else root.setAttribute("data-chat-list-shut", "");
+      keep("localStorage", "togavsu-chat-list", show ? "" : "shut");
+    }
+  }
+  if (kept("localStorage", "togavsu-chat-list") === "shut") root.setAttribute("data-chat-list-shut", "");
+  [["[data-chat-side-open]", true], ["[data-chat-side-close]", false], ["[data-chat-shade]", false]].forEach(function (pair) {
+    var b = root.querySelector(pair[0]);
+    if (b) b.addEventListener("click", function () { showSide(pair[1]); });
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && root.getAttribute("data-chat-list-open") !== null) showSide(false);
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "O" || e.key === "o")) { e.preventDefault(); startNew(); }
+  });
+
+  if (scrollEl) scrollEl.addEventListener("scroll", function () { showDown(); closeMenu(); });
+  if (downBtn) downBtn.addEventListener("click", toEnd);
+  // A press on Send must not first close the phone's keyboard, which would move the button.
+  [sendBtn, stopBtn].forEach(function (b) {
+    if (b) b.addEventListener("mousedown", function (e) { e.preventDefault(); });
+  });
+
+  messagesEl.addEventListener("click", async function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('[data-copy="code"]') : null;
+    if (!b) return;
+    var ok = await copyText(b.parentNode.nextSibling.textContent);
+    b.textContent = ok ? "Copied" : "Select and copy by hand";
+    setTimeout(function () { b.textContent = "Copy"; }, 1500);
+  });
+
+  // A phone's keyboard covers the page instead of shrinking it, so the page is fitted to
+  // what is left in view.
+  var view = window.visualViewport;
+  if (view) {
+    var fit = function () {
+      var covered = matches("(pointer: coarse)") && window.innerHeight - view.height > 120;
+      if (covered) document.documentElement.style.setProperty("--chat-view", view.height + "px");
+      else document.documentElement.style.removeProperty("--chat-view");
+      root.toggleAttribute("data-chat-keyboard", covered);
+      if (covered) window.scrollTo(0, 0);
+    };
+    view.addEventListener("resize", fit);
+  }
+
+  // Back on the page, what colleagues shared or another tab did shows without a refresh.
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && Date.now() - listedAt > 15000) loadList(true, false);
+  });
+
   (async function init() {
+    var wanted = new URLSearchParams(window.location.search).get("conversation");
+    var nav = navSequence;
+    if (wanted) {
+      composerEl.hidden = true;
+      setState("loading");
+    } else {
+      startNew();
+      nav = navSequence;
+    }
     try {
       var res = await fetch("/api/v1/me", {credentials: "same-origin", headers: {Accept: "application/json"}});
       me = await res.json();
     } catch (e) {
       me = null;
     }
+    if (greetingEl && me && me.name) greetingEl.textContent = "Hello, " + me.name.trim().split(/\s+/)[0];
+    if (!wanted && nav === navSequence) {
+      if (textEl.value) markDraftDirty();
+      else setText(kept("sessionStorage", newTextKey()));
+      updateSendState();
+    }
     await loadList(false, false);
-    var wanted = new URLSearchParams(window.location.search).get("conversation");
-    if (wanted) await openConversation(wanted);
+    if (!wanted || nav !== navSequence) return;
+    await openConversation(wanted);
+    if (current || nav + 1 !== navSequence) return;
+    var why = noticeEl.textContent;
+    await startNew();
+    notice(why || "That chat could not be opened.");
   })();
 })();

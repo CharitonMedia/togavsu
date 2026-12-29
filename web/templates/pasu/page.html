@@ -9,6 +9,7 @@
   <h2>From your notifications</h2>
   {{if eq .Selection.Tab "inbox"}}{{template "pasu-inbox" .}}{{else}}{{template "pasu-board" .}}{{end}}
 </section>
+{{else if eq .Selection.Tab "chat"}}{{template "pasu-chat" .}}
 {{else}}
 {{if and .Admin .Members}}
 <form class="pasu-filter card" method="get" action="/pasu" aria-label="Inspect another workspace">
@@ -206,87 +207,167 @@
     </div>
     <script defer src="/ui/static/pasu-picker.js"></script>
     <script defer src="/ui/static/pasu-bots.js"></script>
-  {{else if eq $p.ID "chat"}}
-    <link rel="stylesheet" href="/ui/static/pasu-picker.css">
-    <link rel="stylesheet" href="/ui/static/pasu-chat.css">
-    <div class="pasu-chat" data-pasu-chat>
-      <p class="pasu-chat-notice" data-chat-notice role="status" aria-live="polite" hidden></p>
-      <div class="pasu-chat-columns">
-        <section class="pasu-chat-pane" aria-label="Conversations">
-          <div class="pasu-chat-toolbar">
-            <label>Conversation workspace
-              <select data-chat-new-matter><option value="">Office</option></select>
-            </label>
-            <button type="button" data-chat-new>New conversation</button>
-            <button type="button" data-chat-refresh>Refresh list</button>
-          </div>
-          <ul class="pasu-chat-list" data-chat-list role="list" aria-label="Your conversations"></ul>
-          <button type="button" data-chat-load-more hidden>Load older conversations</button>
-          <p class="muted" data-chat-list-empty hidden>No conversations yet. Start one with New conversation.</p>
-        </section>
-        <section class="pasu-chat-pane pasu-chat-thread" aria-label="Conversation thread" data-chat-thread hidden>
-          <h3 data-chat-thread-title>Conversation</h3>
-          <p class="muted" data-chat-thread-meta></p>
-          <ol class="pasu-chat-messages" data-chat-messages role="log" aria-live="polite" aria-label="Messages"></ol>
-          <p class="muted" data-chat-thread-empty hidden>No messages yet. Write the first one below.</p>
-          <form class="pasu-chat-composer" data-chat-composer hidden>
-            <p class="pasu-chat-blocked" data-chat-blocked role="alert" hidden></p>
-            <div class="pasu-chat-conflict" data-chat-conflict role="alert" hidden>
-              <p data-chat-conflict-message></p>
-              <p class="muted" data-chat-conflict-preview></p>
-              <div class="pasu-chat-conflict-actions">
-                <button type="button" data-chat-conflict-keep>Keep my draft</button>
-                <button type="button" data-chat-conflict-load>Load newer draft</button>
-              </div>
-            </div>
-            <label>Message
-              <textarea data-chat-text name="text" rows="3" maxlength="16000" placeholder="Write to the firm's Pasu assistant…"></textarea>
-            </label>
-            <div class="pasu-chat-picker-row">
-              <span data-chat-picker></span>
-              <button type="submit" data-chat-send>Send</button>
-            </div>
-          </form>
-          <form class="pasu-filter pasu-chat-share" data-chat-share hidden>
-            <label><input type="checkbox" data-chat-shared> Shared with named colleagues</label>
-            <label>Share with <select data-chat-share-user name="user_id"><option value="">Choose a colleague</option></select></label>
-            <button type="button" data-chat-share-add>Share conversation</button>
-            <ul class="pasu-chat-shares" data-chat-shares role="list" aria-label="People with access"></ul>
-          </form>
-          <form class="pasu-filter pasu-chat-filing" data-chat-filing hidden>
-            <label>File the transcript to
-              <select data-chat-filing-destination name="destination">
-                <option value="office">Office library</option>
-              </select>
-            </label>
-            <p class="muted" data-chat-filing-matter-missing hidden>This office conversation has no matter context. File the transcript to the office library.</p>
-            <p class="muted" data-chat-filing-matter-ineligible hidden>This matter is closed or archived. File the transcript to the office library.</p>
-            <label data-chat-folder-field hidden>Matter folder
-              <select data-chat-filing-folder></select>
-            </label>
-            <button type="submit" data-chat-filing-submit>File transcript</button>
-            <span class="muted" data-chat-filing-state role="status"></span>
-          </form>
-          <details class="pasu-chat-tasklink" data-chat-tasklink hidden>
-            <summary>Link a board task</summary>
-            <form class="pasu-filter" data-chat-tasklink-form>
-              <label>Find a card
-                <input data-chat-task-search type="search" maxlength="250" placeholder="Search by title or owner" autocomplete="off">
-              </label>
-              <input type="hidden" data-chat-task-id>
-              <button type="submit" data-chat-task-submit disabled>Link card</button>
-            </form>
-            <ul class="pasu-chat-task-results" data-chat-task-results role="listbox" aria-label="Authorized board cards"></ul>
-            <button type="button" data-chat-task-more hidden>Load more cards</button>
-            <ul class="pasu-chat-tasklinks" data-chat-tasklinks role="list" aria-label="Linked tasks"></ul>
-          </details>
-        </section>
-      </div>
-    </div>
-    <script defer src="/ui/static/pasu-picker.js"></script>
-    <script defer src="/ui/static/pasu-chat.js"></script>
   {{end}}
 </section>
+{{end}}
+
+{{define "pasu-chat"}}
+<link rel="stylesheet" href="/ui/static/pasu-picker.css">
+<link rel="stylesheet" href="/ui/static/pasu-chat.css">
+<div class="pasu-chat" data-pasu-chat data-chat-state="new">
+  <svg class="pasu-chat-icons" aria-hidden="true" focusable="false">
+    <symbol id="chat-i-new" viewBox="0 0 24 24"><path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z"/></symbol>
+    <symbol id="chat-i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></symbol>
+    <symbol id="chat-i-side" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M9.5 4.5v15"/></symbol>
+    <symbol id="chat-i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+    <symbol id="chat-i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></symbol>
+    <symbol id="chat-i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15M20 20v-5h-5"/></symbol>
+    <symbol id="chat-i-matter" viewBox="0 0 24 24"><path d="M3 8h18v11H3zM9 8V5h6v3M3 13h18"/></symbol>
+    <symbol id="chat-i-send" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></symbol>
+    <symbol id="chat-i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/></symbol>
+    <symbol id="chat-i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></symbol>
+    <symbol id="chat-i-done" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="chat-i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="chat-i-again" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.6M20 4v7h-7"/></symbol>
+    <symbol id="chat-i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="chat-i-share" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M19 8v6M16 11h6"/></symbol>
+    <symbol id="chat-i-file" viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></symbol>
+    <symbol id="chat-i-task" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12.5l3 3 5.5-6"/></symbol>
+    <symbol id="chat-i-down" viewBox="0 0 24 24"><path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/></symbol>
+  </svg>
+
+  <aside class="pasu-chat-side" id="chat-side" data-chat-side aria-label="Chats">
+    <div class="pasu-chat-side-top">
+      <button type="button" class="pasu-chat-row" data-chat-new><svg class="chat-i" aria-hidden="true"><use href="#chat-i-new"/></svg>New chat</button>
+      <button type="button" class="pasu-chat-tool" data-chat-side-close aria-label="Hide the chat list" title="Hide the chat list"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-side"/></svg></button>
+    </div>
+    <label class="pasu-chat-search"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-search"/></svg><span class="visually-hidden">Search chats</span>
+      <input type="search" data-chat-search maxlength="200" placeholder="Search" autocomplete="off"></label>
+    <div class="pasu-chat-side-list">
+      <h2 class="pasu-chat-trash-title" data-chat-trash-title hidden>Trash</h2>
+      <ul class="pasu-chat-list" data-chat-list role="list" aria-label="Your chats"></ul>
+      <p class="muted" data-chat-list-empty hidden>No chats yet.</p>
+      <button type="button" class="pasu-chat-row" data-chat-load-more hidden>Show older chats</button>
+    </div>
+    <div class="pasu-chat-side-foot">
+      <button type="button" class="pasu-chat-row" data-chat-trash><svg class="chat-i" aria-hidden="true"><use href="#chat-i-trash"/></svg><span data-chat-trash-label>Trash</span></button>
+      <button type="button" class="pasu-chat-tool" data-chat-refresh aria-label="Refresh list" title="Refresh list"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-refresh"/></svg></button>
+    </div>
+  </aside>
+  <button type="button" class="pasu-chat-shade" data-chat-shade tabindex="-1" aria-label="Hide the chat list"></button>
+
+  <section class="pasu-chat-main" aria-label="Chat">
+    <header class="pasu-chat-head">
+      <button type="button" class="pasu-chat-tool" data-chat-side-open aria-controls="chat-side" aria-label="Show the chat list" title="Show the chat list"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-side"/></svg></button>
+      <span class="pasu-chat-picker" data-chat-picker></span>
+      <h2 class="visually-hidden" data-chat-thread-title>New chat</h2>
+      <span class="pasu-chat-meta muted" data-chat-thread-meta></span>
+      <button type="button" class="pasu-chat-tool" data-chat-menu aria-haspopup="menu" aria-expanded="false" aria-label="More for this chat" title="More" hidden><svg class="chat-i" aria-hidden="true"><use href="#chat-i-more"/></svg></button>
+    </header>
+    <div class="pasu-chat-toast">
+      <p data-chat-notice role="status" aria-live="polite" hidden></p>
+      <button type="button" data-chat-notice-action hidden></button>
+      <button type="button" class="pasu-chat-tool" data-chat-notice-close aria-label="Close this message"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-close"/></svg></button>
+    </div>
+
+    <div class="pasu-chat-scroll" data-chat-scroll>
+      <section class="pasu-chat-thread" aria-label="Conversation" data-chat-thread hidden>
+        <ol class="pasu-chat-messages" data-chat-messages role="log" aria-live="polite" aria-label="Messages"></ol>
+        <p class="muted" data-chat-thread-empty hidden>No messages yet.</p>
+      </section>
+    </div>
+    <button type="button" class="pasu-chat-tool pasu-chat-down" data-chat-down aria-label="Go to the newest message" hidden><svg class="chat-i" aria-hidden="true"><use href="#chat-i-down"/></svg></button>
+
+    <div class="pasu-chat-dock">
+      <p class="pasu-chat-greeting" data-chat-greeting>How can I help?</p>
+      <p class="pasu-chat-readonly muted" data-chat-readonly hidden>Shared with you. Only the person who started this chat can write in it.</p>
+      <form class="pasu-chat-composer" data-chat-composer>
+        <p class="pasu-chat-blocked" data-chat-blocked role="alert" hidden></p>
+        <div class="pasu-chat-conflict" data-chat-conflict role="alert" hidden>
+          <p data-chat-conflict-message></p>
+          <p class="muted" data-chat-conflict-preview></p>
+          <div class="pasu-chat-conflict-actions">
+            <button type="button" data-chat-conflict-keep>Keep my draft</button>
+            <button type="button" data-chat-conflict-load>Load newer draft</button>
+          </div>
+        </div>
+        <textarea data-chat-text name="text" rows="1" maxlength="16000" placeholder="Send a message" aria-label="Message" autofocus></textarea>
+        <div class="pasu-chat-picker-row">
+          <span class="pasu-chat-matter" data-chat-matter>
+            <input type="hidden" data-chat-new-matter value="">
+            <button type="button" class="pasu-chat-chip" data-chat-matter-button aria-expanded="false" aria-controls="chat-matter-panel" title="What this chat is about"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-matter"/></svg><span data-chat-matter-name>Office</span></button>
+            <span class="pasu-chat-matter-panel" id="chat-matter-panel" data-chat-matter-panel hidden>
+              <input type="search" data-chat-matter-search placeholder="Find a matter by name, number or client" aria-label="Find a matter" autocomplete="off">
+              <ul data-chat-matter-list role="list" aria-label="Matters"></ul>
+              <span class="muted" data-chat-matter-status role="status"></span>
+            </span>
+          </span>
+          <button type="button" class="pasu-chat-send" data-chat-stop aria-label="Stop the reply" title="Stop" hidden><svg class="chat-i" aria-hidden="true"><use href="#chat-i-stop"/></svg></button>
+          <button type="submit" class="pasu-chat-send" data-chat-send aria-label="Send" title="Send"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-send"/></svg></button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <dialog class="pasu-chat-dialog" data-chat-dialog="rename" aria-labelledby="chat-rename-title">
+    <h2 id="chat-rename-title">Rename chat</h2>
+    <p class="pasu-chat-dialog-note" data-chat-dialog-note role="status"></p>
+    <form data-chat-rename>
+      <input data-chat-rename-text maxlength="120" required aria-label="Name" autocomplete="off">
+      <div class="pasu-chat-dialog-foot"><button type="button" data-chat-dialog-close>Cancel</button><button type="submit">Save</button></div>
+    </form>
+  </dialog>
+  <dialog class="pasu-chat-dialog" data-chat-dialog="share" aria-labelledby="chat-share-title">
+    <h2 id="chat-share-title">Share with colleagues</h2>
+    <p class="pasu-chat-dialog-note" data-chat-dialog-note role="status"></p>
+    <form class="pasu-chat-share" data-chat-share hidden>
+      <label class="pasu-chat-check"><input type="checkbox" data-chat-shared> Colleagues I name can read this chat</label>
+      <label>Share with <select data-chat-share-user name="user_id"><option value="">Choose a colleague</option></select></label>
+      <button type="button" data-chat-share-add>Share</button>
+      <ul class="pasu-chat-shares" data-chat-shares role="list" aria-label="People with access"></ul>
+    </form>
+    <div class="pasu-chat-dialog-foot"><button type="button" data-chat-dialog-close>Done</button></div>
+  </dialog>
+  <dialog class="pasu-chat-dialog" data-chat-dialog="filing" aria-labelledby="chat-filing-title">
+    <h2 id="chat-filing-title">File the transcript</h2>
+    <p class="pasu-chat-dialog-note" data-chat-dialog-note role="status"></p>
+    <form class="pasu-chat-filing" data-chat-filing hidden>
+      <label>File it to
+        <select data-chat-filing-destination name="destination">
+          <option value="office">Office library</option>
+        </select>
+      </label>
+      <p class="muted" data-chat-filing-matter-missing hidden>This office conversation has no matter context. File the transcript to the office library.</p>
+      <p class="muted" data-chat-filing-matter-ineligible hidden>This matter is closed or archived. File the transcript to the office library.</p>
+      <label data-chat-folder-field hidden>Matter folder
+        <select data-chat-filing-folder></select>
+      </label>
+      <button type="submit" data-chat-filing-submit>File transcript</button>
+      <span class="muted" data-chat-filing-state role="status"></span>
+    </form>
+    <div class="pasu-chat-dialog-foot"><button type="button" data-chat-dialog-close>Done</button></div>
+  </dialog>
+  <dialog class="pasu-chat-dialog" data-chat-dialog="tasklink" aria-labelledby="chat-task-title">
+    <h2 id="chat-task-title">Link a board task</h2>
+    <p class="pasu-chat-dialog-note" data-chat-dialog-note role="status"></p>
+    <div class="pasu-chat-tasklink" data-chat-tasklink hidden>
+      <form data-chat-tasklink-form>
+        <label>Find a card
+          <input data-chat-task-search type="search" maxlength="250" placeholder="Search by title or owner" autocomplete="off">
+        </label>
+        <input type="hidden" data-chat-task-id>
+        <ul class="pasu-chat-task-results" data-chat-task-results role="listbox" aria-label="Authorized board cards"></ul>
+        <button type="button" data-chat-task-more hidden>Load more cards</button>
+        <button type="submit" data-chat-task-submit disabled>Link card</button>
+      </form>
+      <ul class="pasu-chat-tasklinks" data-chat-tasklinks role="list" aria-label="Linked tasks"></ul>
+    </div>
+    <div class="pasu-chat-dialog-foot"><button type="button" data-chat-dialog-close>Done</button></div>
+  </dialog>
+</div>
+<script defer src="/ui/static/pasu-picker.js"></script>
+<script defer src="/ui/static/pasu-markdown.js"></script>
+<script defer src="/ui/static/pasu-chat.js"></script>
 {{end}}
 
 {{define "pasu-form-nav"}}

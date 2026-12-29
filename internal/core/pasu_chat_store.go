@@ -39,7 +39,13 @@ func pasuChatFileKey(id domain.ID) string { return pasuChatFileKeyPrefix + strin
 
 // pasuChatRecord is one full conversation, sealed in its own settings row.
 type pasuChatRecord struct {
-	ID                      domain.ID               `json:"id"`
+	ID domain.ID `json:"id"`
+	// Title is what the owner reads in the list: the start of the first message until the
+	// owner renames it.
+	Title string `json:"title,omitempty"`
+	// TrashedAt is set while the conversation is in its owner's trash. It reads as absent
+	// everywhere but there; its filed transcripts stay where they were filed.
+	TrashedAt               int64                   `json:"trashed_at,omitempty"`
 	OwnerID                 domain.ID               `json:"owner_id"`
 	MatterID                string                  `json:"matter_id,omitempty"`
 	ProjectID               domain.ID               `json:"project_id,omitempty"`
@@ -107,6 +113,8 @@ type pasuChatTaskLink struct {
 // oversight row reports.
 type pasuChatIndexEntry struct {
 	ID                      domain.ID             `json:"id"`
+	Title                   string                `json:"title,omitempty"`
+	TrashedAt               int64                 `json:"trashed_at,omitempty"`
 	OwnerID                 domain.ID             `json:"owner_id"`
 	MatterID                string                `json:"matter_id,omitempty"`
 	Visibility              string                `json:"visibility"`
@@ -122,9 +130,13 @@ type pasuChatIndexEntry struct {
 	Messages                int                   `json:"messages"`
 }
 
+func (rec pasuChatRecord) trashed() bool { return rec.TrashedAt > int64(none) }
+
+func (e pasuChatIndexEntry) trashed() bool { return e.TrashedAt > int64(none) }
+
 func pasuChatIndexEntryOf(rec *pasuChatRecord) pasuChatIndexEntry {
 	return pasuChatIndexEntry{
-		ID: rec.ID, OwnerID: rec.OwnerID, MatterID: rec.MatterID, Visibility: rec.Visibility,
+		ID: rec.ID, Title: rec.Title, TrashedAt: rec.TrashedAt, OwnerID: rec.OwnerID, MatterID: rec.MatterID, Visibility: rec.Visibility,
 		Shares: rec.Shares, DraftText: rec.DraftText, DraftConnectionID: rec.DraftConnectionID,
 		DraftModel: rec.DraftModel, DraftEffort: rec.DraftEffort,
 		DraftConnectionRevision: rec.DraftConnectionRevision,
@@ -258,8 +270,21 @@ func (s *pasuChatStore) create(ctx context.Context, actor domain.ID, rec pasuCha
 
 // mutate runs fn against one locked conversation record, then persists the
 // document, refreshes its index stub, and seals a message-ref row for every
-// id fn reports. fn returns errPasuChatSkip to commit without writing.
+// id fn reports. fn returns errPasuChatSkip to commit without writing. A
+// conversation in the trash reads as absent.
 func (s *pasuChatStore) mutate(ctx context.Context, actor domain.ID, id domain.ID,
+	fn func(rec *pasuChatRecord) ([]domain.ID, error),
+) (*pasuChatRecord, error) {
+	return s.mutateAny(ctx, actor, id, func(rec *pasuChatRecord) ([]domain.ID, error) {
+		if rec.trashed() {
+			return nil, domain.NotFound("conversation")
+		}
+		return fn(rec)
+	})
+}
+
+// mutateAny is mutate for the trash itself: it reaches a trashed conversation too.
+func (s *pasuChatStore) mutateAny(ctx context.Context, actor domain.ID, id domain.ID,
 	fn func(rec *pasuChatRecord) ([]domain.ID, error),
 ) (*pasuChatRecord, error) {
 	var out *pasuChatRecord
@@ -285,6 +310,9 @@ func (s *pasuChatStore) mutate(ctx context.Context, actor domain.ID, id domain.I
 		}
 		if err != nil {
 			return err
+		}
+		if rec.Title == "" {
+			rec.Title = pasuChatTitleOf(rec.Messages)
 		}
 		doc, err := json.Marshal(&rec)
 		if err != nil {

@@ -78,7 +78,8 @@ try {
 
   const loadedHidden = await snapshot(recipient);
   assertHidden("thread pane on load", loadedHidden.thread);
-  assertHidden("composer on load", loadedHidden.composer);
+  assert.equal(loadedHidden.composer.visible, true, "the box of a new chat is not ready on load");
+  assert.equal(loadedHidden.transcript.visible, false, "a transcript is shown before a chat was opened");
   assertHidden("share form on load", loadedHidden.share);
   assertHidden("filing form on load", loadedHidden.filing);
 
@@ -88,9 +89,11 @@ try {
   assert.equal(evidence.before.thread.visible, true, "recipient thread pane was not visible before refresh");
   assert.match(evidence.before.transcript.text, /SUNFLOWER/);
   assert.equal(evidence.before.transcript.visible, true, "recipient transcript was not visible before refresh");
-  assert.match(evidence.before.list, /Shared conversation/);
+  assert.match(evidence.before.list, /SUNFLOWER\s+Shared with you/);
 
   owner.once("dialog", (dialog) => dialog.dismiss());
+  await owner.locator("[data-chat-menu]").click();
+  await owner.locator("[role=menuitem]", {hasText: "Share with colleagues"}).click();
   await owner.locator("[data-chat-shares] button", {hasText: "Revoke access"}).click();
   await owner.waitForFunction(() => {
     const notice = document.querySelector("[data-chat-notice]");
