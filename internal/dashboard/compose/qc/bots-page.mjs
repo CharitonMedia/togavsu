@@ -45,6 +45,28 @@ try {
       f.tagName === "IMG" ? !f.naturalWidth : [...f.querySelectorAll("use")].some((u) => !u.getBoundingClientRect().width)).length);
     check(!empty, what + ": every bot has its face");
   };
+  // tidy finds what a look at the page would: words that run out of their box, and parts beside
+  // or under one another that overlap.
+  const tidy = async (scope, what) => {
+    const wrong = await page.evaluate((q) => {
+      const out = [], root = document.querySelector(q);
+      const name = (n) => n.tagName.toLowerCase() + (typeof n.className === "string" && n.className ? "." + n.className.split(" ")[0] : "") + " " + (n.innerText || n.value || "").trim().slice(0, 24);
+      const seen = (n) => n.getClientRects().length && getComputedStyle(n).visibility !== "hidden" && getComputedStyle(n).opacity !== "0" && !n.closest(".visually-hidden") && !["absolute", "fixed", "sticky"].includes(getComputedStyle(n).position);
+      for (const n of root.querySelectorAll("*")) {
+        if (n.closest("svg, option, .pasu-md") || !seen(n)) continue;
+        const style = getComputedStyle(n);
+        if (style.overflowX === "visible" && style.display !== "inline" && n.scrollWidth > n.clientWidth + 2 && n.clientWidth) out.push("runs out: " + name(n));
+        const kids = [...n.children].filter((k) => seen(k) && getComputedStyle(k).display !== "inline" && !k.closest("svg"));
+        for (let i = 1; i < kids.length; i++) {
+          const a = kids[i - 1].getBoundingClientRect(), b = kids[i].getBoundingClientRect();
+          const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (w > 2 && h > 2) out.push("overlap: " + name(kids[i - 1]) + " and " + name(kids[i]));
+        }
+      }
+      return out.slice(0, 8);
+    }, scope);
+    check(!wrong.length, what + " is tidy" + (wrong.length ? ": " + JSON.stringify(wrong) : ""));
+  };
   const rail = "[data-pasu-rail]";
   const box = "[data-chat-text]";
   const bot = (name) => `${rail} ::-p-xpath(.//a[contains(@class, "pasu-rail-bot")][contains(., "${name}")])`;
@@ -63,11 +85,13 @@ try {
   await page.goto(plan.base + "/pasu?view=my", { waitUntil: "networkidle0" });
   check((await width(rail)) > 200, "a wide window shows names beside the faces");
   await shot("1-board");
+  await tidy("[data-pasu-rail]", "the list of bots");
   await page.click("[data-rail-fold]");
   await page.waitForFunction((s) => document.querySelector(s).getBoundingClientRect().width < 120, {}, rail);
   await page.reload({ waitUntil: "networkidle0" });
   check((await width(rail)) < 120, "folding the list is remembered");
   await shot("2-folded");
+  await tidy("[data-pasu-rail]", "the folded list");
   await page.click("[data-rail-fold]");
 
   // A new bot, dressed by hand.
@@ -81,6 +105,7 @@ try {
   check((await page.$eval("[data-bot-look] .bot-face", (f) => f.dataset.shape + " " + f.dataset.color)) === "inkwell teal", "the face shows as it is picked");
   check((await page.$$("[data-bot-form] [name=kind]")).length === 0, "only an administrator is offered a bot for the firm");
   await shot("3-new");
+  await tidy("[data-bot-dialog]", "the box for a new bot");
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(".bot-dialog-save")]);
   await visible(`${rail} a[aria-current]`);
   await shows("[data-chat-bot-head]", "Quill");
@@ -102,6 +127,7 @@ try {
   await shows(`${rail} a[aria-current] .bot-line`, "Here is a short letter");
   check(!(await page.$(`${rail} .bot-badge`)), "an answer that was read on the page doesn't count as new");
   await shot("6-chat");
+  await tidy("[data-pasu-chat]", "a chat with a bot");
 
   // The other bots, and the chats without a bot, each keep their own.
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(bot("Scout"))]);
@@ -166,18 +192,21 @@ try {
     await (await visible('[data-bot-picker] ::-p-xpath(.//*[@role="option"][contains(normalize-space(), "office-model")])')).click();
   }
   await shot("d-job");
+  await tidy("[data-pasu-bots]", "the page for jobs");
   await page.click("[data-bot-run-submit]");
   await shows(jobs + " .is-awaiting_approval", "Quill wants to save this in your notes, as outputs/hearing-steps.md.");
   await shows(jobs + " .is-awaiting_approval .pasu-md ol", "Call the clerk");
   await shows(".pasu-rail-bot.is-asking", "Quill");
   check((await sideways()) <= 0, "a job that waits for a yes fits the page");
   await shot("e-job-asks");
+  await tidy("[data-pasu-bots]", "a job that waits for a yes");
   await press(jobs, "Yes, save it");
   await shows(jobs + " .is-complete .bots-state", "Done");
   await page.click("[data-bot-about] > summary");
   await shows("[data-bot-icm-list]", "outputs/hearing-steps.md");
   await shows("[data-bot-effective]", "It can save something in your notes, and only after you say yes.");
   await shot("f-about");
+  await tidy("[data-pasu-bots]", "what a bot knows");
 
   // A bot that is archived leaves the list and can come back.
   page.once("dialog", (d) => d.accept());
@@ -208,15 +237,18 @@ try {
   const small = await page.$$eval("[data-pasu-rail] a, [data-pasu-rail] button", (all) => all.map((b) => [b.getAttribute("aria-label") || b.innerText, b.getBoundingClientRect()]).filter(([, r]) => r.width && (r.height < 44 || r.width < 44)).map(([n]) => n));
   check(!small.length, "every bot is big enough for a finger: " + JSON.stringify(small));
   await shot("a-phone-board");
+  await tidy("[data-pasu-rail]", "the row of bots on a phone");
   await page.goto(plan.base + "/pasu?view=bots", { waitUntil: "networkidle0" });
   await shows(jobs, "Write down what we do before a hearing.");
   check((await sideways()) <= 0, "the jobs fit a phone");
   await shot("g-phone-jobs");
+  await tidy("[data-pasu-bots]", "the jobs on a phone");
   await page.goto(plan.base + "/pasu?view=my", { waitUntil: "networkidle0" });
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.tap(bot("Quill"))]);
   await shows(".pasu-chat-message", "Dear Ms. Example");
   check(!(await page.$eval(rail, (n) => n.getClientRects().length)) && (await sideways()) <= 0, "inside a chat the row makes room");
   await shot("b-phone-chat");
+  await tidy("[data-pasu-chat]", "a chat with a bot on a phone");
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.tap(".pasu-chat-back")]);
   await visible(bot("Scout"));
   check(true, "an arrow leads back to the bots");
@@ -224,6 +256,7 @@ try {
   await visible("[data-bot-dialog][open]");
   check((await sideways()) <= 0, "the box for a new bot fits a phone");
   await shot("c-phone-new");
+  await tidy("[data-bot-dialog]", "the box on a phone");
 } catch (e) {
   check(false, e.stack);
   if (out && page) await page.screenshot({ path: path.join(out, "bots-failed.png") }).catch(() => {});
