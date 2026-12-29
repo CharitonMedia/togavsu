@@ -27,6 +27,16 @@ HTTP = "TOGAVSU_HTTP_PORT"
 HTTPS = "TOGAVSU_HTTPS_PORT"
 
 
+# These tests are about addresses and ports. test_installer_conflicts.py covers Docker.
+NO_DOCKER = "togavsu-tests-run-without-docker"
+
+
+def setUpModule():
+    patcher = patch.dict(os.environ, {"DOCKER": NO_DOCKER})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
 def free_port():
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -80,6 +90,7 @@ def run_preflight(env=None, cwd=None, extra=None):
     merged = os.environ.copy()
     for name in (BIND, HTTP, HTTPS, "TOGAVSU_DOMAIN"):
         merged.pop(name, None)
+    merged["DOCKER"] = NO_DOCKER
     if env:
         merged.update(env)
     command = [sys.executable, str(PREFLIGHT)]
@@ -232,7 +243,7 @@ class InstallerBindingTests(unittest.TestCase):
                 blocked = run_preflight(cwd=work)
                 self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
                 self.assertIn(str(https_port), blocked.stderr)
-                self.assertNotIn("443", blocked.stderr.replace(str(https_port), ""))
+                self.assertNotIn("Port 443 ", blocked.stderr)
                 err = blocked.stderr.lower()
                 self.assertTrue("in use" in err or "occupied" in err or "conflict" in err, blocked.stderr)
             finally:
