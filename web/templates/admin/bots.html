@@ -10,7 +10,7 @@
     <label>Jobs at the same time <input type="number" name="max_concurrent_jobs" min="1" max="16" required></label>
     <label>Longest job, in seconds <input type="number" name="max_run_seconds" min="5" max="3600" required></label>
     <label>Longest answer, in tokens <input type="number" name="max_tokens_per_run" min="256" max="128000" required></label>
-    <label class="bots-admin-check"><input type="checkbox" name="allow_background"> A bot may be allowed to work while nobody has asked it to</label>
+    <label class="bots-admin-check"><input type="checkbox" name="allow_background"> Bots may do regular jobs, such as every morning. Each bot is allowed on its own, on the Bots page</label>
     <details><summary>Memory limits</summary>
       <label>Warn at, in MB <input type="number" name="memory_warn_mb" min="0" max="65536" required></label>
       <label>Start no job above, in MB <input type="number" name="memory_budget_mb" min="64" max="65536" required></label>
