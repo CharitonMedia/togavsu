@@ -376,7 +376,7 @@ On [Administrative > AI and inference](/admin?tab=ai), go to **Which model does 
 ### Set up transcription for recordings
 **Recordings** on [Administrative > AI and inference](/admin?tab=ai) needs a model that transcribes with times. It uses nothing else, so audio and video wait until you pick one. Grok is listed first: it hears a whole recording at once and tells the speakers apart. If xAI doesn't let your Grok sign-in transcribe, click **Add an xAI key** in that row. OpenRouter, an OpenAI key, and your own speech server work too. Gemini, Claude, and ChatGPT sign-ins, and NVIDIA, can't take recordings. **Connections that can't take recordings** in the same row says why for each of yours.
 
-The backup model never transcribes. **Recordings, second listen**, under **More jobs**, hears a recording again when the first transcript has a gap.
+The backup model never transcribes. **Recordings, second listen**, under **More jobs**, hears a recording again when the first transcript has a gap. If it can't answer, recordings don't wait for it: the first model hears the recording once more, and a transcript that still has a gap goes to Doc Tender's review queue.
 
 ### Use a decision model such as Gemini Decision 2
 A decision model picks a document's category before any language model is asked, and says how sure it is. In the **Decision model** row on [Administrative > AI and inference](/admin?tab=ai), pick one from your connections. Gemini Decision 2 comes with an OpenCode account, an OpenRouter key, or a Gemini key from a paid plan; a Gemini sign-in doesn't have it.
