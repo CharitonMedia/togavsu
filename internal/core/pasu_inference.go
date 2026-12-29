@@ -594,6 +594,7 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 		return doctender.Response{}, nil, err
 	}
 	var answer doctender.Response
+	var why doctender.Refusal // the reason in our own words, which the gateway doesn't pass on
 	gateway := inference.Gateway{
 		Current: store.Current, CheckGrant: grant, Now: a.now,
 		Send: func(ctx context.Context, d inference.Dispatch) ([]byte, error) {
@@ -667,6 +668,7 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 			}
 			a.noteConnection(d.Connection.ID, err)
 			if err != nil {
+				errors.As(err, &why)
 				return nil, err
 			}
 			answer = got
@@ -675,6 +677,9 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 	}
 	res, err := gateway.Call(ctx, req)
 	if err != nil {
+		if why != "" && errors.Is(err, inference.ErrProvider) {
+			err = errors.Join(err, why)
+		}
 		return doctender.Response{}, res.Attempts, err
 	}
 	return answer, res.Attempts, nil

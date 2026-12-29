@@ -147,6 +147,21 @@ try {
   await shows(".pasu-chat-offer.is-undone", "Taken back.");
   check((await tasks()) === "waived 2027-01-15", "undo takes the task back");
 
+  // A list that somebody talked through becomes one card each, with one yes for what is left.
+  await page.type(box, "Everything on my mind: call the clerk about Miller, two certified copies of the deed, Mrs. Avery's letter by Friday, the conference room, and that thing with the roof.");
+  await page.keyboard.press("Enter");
+  await shows(".pasu-chat-offer.is-open", "Ask about the thing with the roof");
+  await shows(".pasu-chat-offer-all", "Yes to all 5");
+  await tidy("[data-pasu-chat]", "a list of offers");
+  await shot("h-offers");
+  await press(".pasu-chat-offer.is-open", "No");
+  await shows(".pasu-chat-offer-all", "Yes to all 4");
+  await press(".pasu-chat-offer-all", "Yes to all 4");
+  await page.waitForFunction(() => document.querySelectorAll(".pasu-chat-offer.is-done").length === 4 && !document.querySelector(".pasu-chat-offer-all"));
+  const listed = await page.evaluate(async () => (await (await fetch("/api/v1/pasu/tasks?scope=mine")).json()).data.map((t) => t.title));
+  check(listed.includes("Ask about the thing with the roof") && !listed.includes("Call the clerk about the Miller hearing"), "one yes puts the rest of the list on the board: " + JSON.stringify(listed));
+  await shot("h-offers-done");
+
   // The other bots, and the chats without a bot, each keep their own.
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(bot("Scout"))]);
   await shows("[data-chat-greeting]", "What can Scout do for you?");

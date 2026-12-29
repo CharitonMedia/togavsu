@@ -19,7 +19,7 @@
   var opener = null; // where the keyboard was when the dialog opened
   var flow = null; // the sign-in that the dialog shows
   var looks = 3; // how often the screen looks again for names and lists still on their way
-  var mainJobs = ["everyday", "check", "backup", "chat", "assistant", "speech", "decision"];
+  var mainJobs = ["everyday", "check", "backup", "chat", "assistant", "voice", "speech", "decision"];
 
   async function api(method, path, body) {
     var options = { method: method, credentials: "same-origin", headers: { Accept: "application/json" } };
@@ -443,10 +443,10 @@
     setup.connections.forEach(function (c) {
       c.models.forEach(function (m) {
         // A server with one model may give it any name, so nothing is hidden there.
-        var fits = decides(job) && m.decision || (c.card === "local" ? m.writes || hears(job) : hears(job) ? m.speech : m.writes && !other(m.id));
+        var fits = job.id === "voice" ? m.voice || c.card === "local" : decides(job) && m.decision || (c.card === "local" ? m.writes || hears(job) : hears(job) ? m.speech : m.writes && !other(m.id));
         if (fits) out.push({ connection_id: c.id, connection_revision: 1, connection_name: c.name, model: m.id, model_name: m.name, efforts: m.efforts, availability: "available", assigned: used(c.id, m.id),
           best: decides(job) && /(^|\/)gemini-decision-2$/.test(m.id),
-          first: hears(job) ? /^(x-ai\/)?grok-/.test(m.id) : decides(job) && m.decision });
+          first: job.id === "voice" ? /^gpt-transcribe/.test(m.id) : hears(job) ? /^(x-ai\/)?grok-/.test(m.id) : decides(job) && m.decision });
       });
     });
     if (decides(job)) return out.sort(function (a, b) { return b.best - a.best; });
@@ -471,6 +471,12 @@
         el("ul", {}, not.map(function (c) { return el("li", { text: c.no_speech }); }))]));
     }
     return out.length ? el("div", { "class": "ai-job-help" }, out) : null;
+  }
+
+  // voiceHelp says what happens in a client's chat when the connection may not read client files.
+  function voiceHelp(from) {
+    if (!from || from.client_files) return null;
+    return el("p", { "class": "ai-sub", text: from.name + " may not read client files, so the microphone is off in chats about a matter or with a file. It works in office chats. To use it everywhere, allow client files for " + from.name + " above." });
   }
 
   // ------------------------------------------------------- the decision model
@@ -610,13 +616,13 @@
     var row = el("div", { "class": "ai-job", "data-job": job.id }, [
       el("div", {}, [el("h3", { text: job.name }), el("p", { "class": "ai-sub", text: job.about })]), pick,
       lost ? el("p", { "class": "ai-problem", text: lost }) : null,
-      job.id === "speech" ? speechHelp() : job.id === "decision" ? decisionHelp(choice) : null
+      job.id === "voice" ? voiceHelp(from) : job.id === "speech" ? speechHelp() : job.id === "decision" ? decisionHelp(choice) : null
     ]);
     var picker = window.PasuPicker.create({
       mount: pick, label: "Model for " + job.name,
       empty: follows || /^check_/.test(job.id) ? "Same as " + followed : "Choose a model",
       loading: "Loading models…",
-      none: hears(job) ? "No connection here can take recordings yet." : "Connect a provider first.",
+      none: job.id === "voice" ? "No connection here can type what you say yet. An OpenAI API key can." : hears(job) ? "No connection here can take recordings yet." : "Connect a provider first.",
       lead: decides(job) ? "Made for decisions" : "",
       rest: decides(job) ? "Other text models" : "",
       load: function () { return options(job); },

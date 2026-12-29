@@ -147,6 +147,8 @@ type Request struct {
 	// Choices are the answers a decision model may pick from. It answers with a category and
 	// a confidence, in JSON.
 	Choices []harness.Choice
+	// WordsOnly asks for a recording's text without times or speakers.
+	WordsOnly bool
 	// noLogging asks a broker for upstream providers that keep nothing. Set for client files.
 	noLogging bool
 	FileID    domain.ID

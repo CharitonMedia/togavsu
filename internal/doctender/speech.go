@@ -89,6 +89,20 @@ var speechNames = regexp.MustCompile(`(?i)whisper|transcribe|speech-to-text|voxt
 // needs. The others return bare text.
 var openAISpeech = []string{"whisper-1", openAIDiarize}
 
+// openAIVoice are the ones that return bare text. They can type what a person says.
+var openAIVoice = regexp.MustCompile(`^gpt-(4o-(mini-)?)?transcribe(-\d{4}-\d{2}-\d{2})?$`)
+
+// HearsVoice reports whether a model can type what a person says: one that is marked for
+// recordings, or one of OpenAI's that gives no times.
+func HearsVoice(base, model string, speech bool) bool {
+	return speech || OnlyHearsVoice(base, model)
+}
+
+// OnlyHearsVoice reports whether a model does that and nothing else.
+func OnlyHearsVoice(base, model string) bool {
+	return base == wire().OpenAIBaseURL && openAIVoice.MatchString(model)
+}
+
 // withSpeech marks the models that transcribe, and adds the ones that a provider keeps out
 // of its model list.
 func withSpeech(ctx context.Context, client *http.Client, base string, list inference.Listing) inference.Listing {
@@ -190,7 +204,7 @@ func (r *Router) transcribe(ctx context.Context, base, key string, rt Route, req
 	if grokBase(base) {
 		hreq, err = harness.GrokSpeechRequest(ctx, base, rt.Model, harness.Part{Name: audio.Name, MediaType: audio.MediaType, Data: audio.Data})
 	} else {
-		hreq, err = openAISpeechRequest(ctx, base, rt.Model, audio)
+		hreq, err = openAISpeechRequest(ctx, base, rt.Model, audio, req.WordsOnly)
 	}
 	if err != nil {
 		return Response{}, err
@@ -205,10 +219,15 @@ func (r *Router) transcribe(ctx context.Context, base, key string, rt Route, req
 
 type formField struct{ name, value string }
 
-func openAISpeechRequest(ctx context.Context, base, model string, audio Part) (*http.Request, error) {
+func openAISpeechRequest(ctx context.Context, base, model string, audio Part, wordsOnly bool) (*http.Request, error) {
 	fields := []formField{{"model", model}, {"response_format", "verbose_json"}, {"timestamp_granularities[]", "segment"}}
+	form := "diarized_json"
+	if wordsOnly {
+		form = "json" // the one form that all of them know
+		fields = []formField{{"model", model}, {"response_format", form}}
+	}
 	if model == openAIDiarize {
-		fields = []formField{{"model", model}, {"response_format", "diarized_json"}, {"chunking_strategy", "auto"}}
+		fields = []formField{{"model", model}, {"response_format", form}, {"chunking_strategy", "auto"}}
 	}
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)

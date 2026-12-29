@@ -59,6 +59,41 @@ func TestSpeechThroughAGrokKey(t *testing.T) {
 	}
 }
 
+// A voice in the chat box needs its words alone, in the one form that every model gives.
+func TestWordsOnly(t *testing.T) {
+	for _, tc := range []struct {
+		model string
+		words bool
+		want  string
+	}{
+		{"gpt-transcribe", true, "model=gpt-transcribe response_format=json"},
+		{"whisper-1", true, "model=whisper-1 response_format=json"},
+		{openAIDiarize, true, "chunking_strategy=auto model=" + openAIDiarize + " response_format=json"},
+		{"whisper-1", false, "model=whisper-1 response_format=verbose_json timestamp_granularities[]=segment"},
+		{openAIDiarize, false, "chunking_strategy=auto model=" + openAIDiarize + " response_format=diarized_json"},
+	} {
+		r := &Router{HTTP: &http.Client{Transport: wireFunc(func(req *http.Request) (*http.Response, error) {
+			if err := req.ParseMultipartForm(1 << 20); err != nil {
+				t.Error(err)
+			}
+			var got []string
+			for name, values := range req.MultipartForm.Value {
+				got = append(got, name+"="+values[0])
+			}
+			slices.Sort(got)
+			if strings.Join(got, " ") != tc.want {
+				t.Errorf("sent %v, want %s", got, tc.want)
+			}
+			return answers(200, `{"text":"Call the clerk."}`), nil
+		})}}
+		got, err := r.transcribe(t.Context(), wire().OpenAIBaseURL, "k", Route{Provider: ProviderOpenAI, Model: tc.model},
+			Request{Task: TaskTranscription, WordsOnly: tc.words, Parts: []Part{{Name: "voice.webm", MediaType: "audio/webm", Data: []byte("sound")}}})
+		if err != nil || got.Text != "Call the clerk." {
+			t.Errorf("%s: %+v %v", tc.model, got, err)
+		}
+	}
+}
+
 func TestSpeechThroughOpenRouter(t *testing.T) {
 	var asked []map[string]any
 	r := &Router{HTTP: &http.Client{Transport: wireFunc(func(req *http.Request) (*http.Response, error) {

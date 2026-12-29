@@ -1144,6 +1144,9 @@ EVENT_EXEMPTIONS = {
         "Pasu chat is private by default. Restoring a conversation lands in the audit log only; no "
         "activity-stream event names it."
     ),
+    "typePasuChatVoice": (
+        "No event: the words go back to the caller's own message box and nothing is stored."
+    ),
     "seePasuChatConversation": (
         "Pasu chat is private by default. When a person last read a conversation stays with it; no "
         "activity-stream event is emitted."

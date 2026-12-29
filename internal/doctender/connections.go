@@ -16,7 +16,9 @@ const (
 	JobSpeechAgain = "speech_again"
 	// JobDecision picks a document's folder before a language model is asked.
 	JobDecision = "decision"
-	JobModules  = "modules"
+	// JobVoice types what a person says into the chat box.
+	JobVoice   = "voice"
+	JobModules = "modules"
 )
 
 // connectionPrefix marks a route to a connection from the AI screen, apart from the four

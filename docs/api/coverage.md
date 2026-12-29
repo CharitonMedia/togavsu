@@ -637,6 +637,8 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/files` | `addPasuChatFile` | required:addPasuChatFile | admin, attorney, staff | pasu_chat:write, files:write |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/messages` | `sendPasuChatMessage` | required:sendPasuChatMessage | admin, attorney, staff | pasu_chat:write |
 | pasu-chat | `GET` | `/api/v1/pasu/chat/models` | `listPasuChatModels` | required:listPasuChatModels | admin, attorney, staff | pasu_chat:read |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/voice` | `getPasuChatVoice` | required:getPasuChatVoice | admin, attorney, staff | pasu_chat:read |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/voice` | `typePasuChatVoice` | required:typePasuChatVoice | admin, attorney, staff | pasu_chat:write |
 | pasu-chat | `GET` | `/api/v1/pasu/chat/oversight` | `listPasuChatOversight` | required:listPasuChatOversight | admin | pasu_chat:read |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/shares` | `sharePasuChatConversation` | required:sharePasuChatConversation | admin, attorney, staff | pasu_chat:write |
 | pasu-chat | `DELETE` | `/api/v1/pasu/chat/shares/{share_id}` | `revokePasuChatShare` | required:revokePasuChatShare | admin, attorney, staff | pasu_chat:write |
@@ -689,4 +691,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 683.
+Operations: 685.

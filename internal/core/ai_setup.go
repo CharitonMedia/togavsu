@@ -110,6 +110,7 @@ func aiJobs() []aiJobInfo {
 		{ID: doctender.TaskCategorizing, Name: "Sorting documents", About: "Picks the folder a document belongs in.", Follows: doctender.JobEveryday, ClientFiles: true},
 		{ID: doctender.JobSpeech, Name: "Recordings", About: "Turns recordings and the sound of videos into text, with who spoke and when.", ClientFiles: true},
 		{ID: doctender.JobSpeechAgain, Name: "Recordings, second listen", About: "Hears a recording again when the first transcript has a gap. A different model catches more.", ClientFiles: true},
+		{ID: doctender.JobVoice, Name: "Voice typing", About: "Types what people say into the microphone in AI Chat. Each person reads and fixes the words before sending them."},
 		{ID: doctender.JobDecision, Name: "Decision model", About: "Picks a document's folder first. When it isn't sure enough, the model for sorting documents decides.", ClientFiles: true},
 		{ID: doctender.JobModules, Name: "Modules", About: "Work that your modules ask for.", Follows: doctender.JobEveryday, ClientFiles: true},
 	}
@@ -129,6 +130,8 @@ type aiModelView struct {
 	// Speech marks a model for recordings alone, and Decision one that only picks a choice.
 	Speech   bool `json:"speech"`
 	Decision bool `json:"decision"`
+	// Voice marks a model that can type what a person says, with times or without.
+	Voice bool `json:"voice"`
 	// Writes marks a decision model that can do the other jobs too.
 	Writes bool `json:"writes"`
 }
@@ -320,7 +323,8 @@ func (a *App) aiSetup(ctx context.Context) (aiSetupView, error) {
 			if levels == nil {
 				levels = []string{}
 			}
-			row.Models = append(row.Models, aiModelView{ID: id, Name: cmp.Or(m.Name, id), Efforts: levels, Speech: m.Speech, Decision: m.Decision, Writes: !m.Speech && (!m.Decision || doctender.DecidesAndWrites(id))})
+			row.Models = append(row.Models, aiModelView{ID: id, Name: cmp.Or(m.Name, id), Efforts: levels, Speech: m.Speech, Decision: m.Decision,
+				Voice: doctender.HearsVoice(c.BaseURL, id, m.Speech), Writes: !m.Speech && !doctender.OnlyHearsVoice(c.BaseURL, id) && (!m.Decision || doctender.DecidesAndWrites(id))})
 			heard = heard || m.Speech
 		}
 		if !heard {
@@ -1380,15 +1384,22 @@ func (a *App) putAIJobs(w http.ResponseWriter, r *http.Request) {
 // make decisions too. A model on the firm's own server may have any name, so a recording can
 // go to each of those.
 func aiMisfit(job string, c inference.Connection, id string, m inference.CatalogModelMeta) string {
+	voice := doctender.OnlyHearsVoice(c.BaseURL, id)
 	hears, picks := job == doctender.JobSpeech || job == doctender.JobSpeechAgain, job == doctender.JobDecision
 	switch {
 	case !picks && m.Decision && !doctender.DecidesAndWrites(id):
 		return "that is a decision model, which writes nothing. Pick another."
 	case c.Provider == inference.Local:
 		return ""
+	case job == doctender.JobVoice:
+		if !voice && !m.Speech {
+			return "that model doesn't turn speech into words. Pick one that does."
+		}
+	case hears && voice:
+		return "that model doesn't say when each thing was said, which a transcript needs. Pick another."
 	case hears && !m.Speech:
 		return "that model doesn't transcribe. Pick one that does."
-	case !hears && m.Speech:
+	case !hears && (m.Speech || voice):
 		return "that model only transcribes recordings. Pick another."
 	}
 	return ""

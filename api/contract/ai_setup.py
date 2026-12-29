@@ -15,7 +15,8 @@ _CARD = _obj({
 }, ["id", "name", "about", "sign_in", "through", "key", "key_page", "address", "import"])
 _MODEL = _obj({"id": _ID, "name": _ID, "efforts": _LIST, "speech": {"type": "boolean", "description": "This model turns recordings into text and does nothing else."},
     "decision": {"type": "boolean", "description": "This model picks one of the choices it is given and says how sure it is."},
-    "writes": {"type": "boolean", "description": "This model writes text, so it can do the other jobs."}}, ["id", "name", "efforts", "speech", "decision", "writes"])
+    "voice": {"type": "boolean", "description": "This model can type what a person says into the chat box."},
+    "writes": {"type": "boolean", "description": "This model writes text, so it can do the other jobs."}}, ["id", "name", "efforts", "speech", "decision", "voice", "writes"])
 _CONNECTION = _obj({
     "id": _ID, "name": _ID, "card": _ID, "how": _TEXT, "signed_in": _BOOL,
     "account": {"type": "string", "description": "Whose sign-in this is, such as an email address; empty when the provider has not said."},

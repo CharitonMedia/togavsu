@@ -33,7 +33,7 @@ An admin can use **Set starting layout** while customizing to set a role's start
 An administrator turns each part of Pasu on or off in [Administrative > AI and inference](/admin?tab=ai). **Kanban & Inbox** is the boards and Inbox, **AI Assistants & Workers** is **Bots**, and **AI Chat** is **Chat**. Turning one off hides its tabs. It deletes no tasks, handoffs, chats, or saved setups. If all three are off, Pasu leaves the sidebar. Accountants and clients don't have Pasu.
 
 ## AI Chat {#pasu-chat}
-<!-- where: Sidebar > Pasu > Chat | roles: admin, attorney, staff | keywords: chatgpt, claude, gemini, grok, ask ai, model, system prompt, temperature, attach a file, saved prompts, folders, pin, share a chat, transcript, stop, retry | summary: Ask a model you've connected, about the office or one matter, with files, saved prompts, and your own instructions. -->
+<!-- where: Sidebar > Pasu > Chat | roles: admin, attorney, staff | keywords: chatgpt, claude, gemini, grok, ask ai, model, system prompt, temperature, attach a file, saved prompts, folders, pin, share a chat, transcript, stop, retry, voice, voice typing, microphone, mic, talk, speak, dictate, dictation, speech to text | summary: Ask a model you've connected, about the office or one matter, with files, saved prompts, and your own instructions. -->
 **Chat** in Pasu opens ready to type in. Press **Enter** to send and **Shift+Enter** for a new line. On a phone, Enter starts a new line and the arrow button sends.
 
 1. Pick the model at the top. Everything you've connected is in the list, and you can search it.
@@ -49,6 +49,17 @@ The three dots at the top of an open chat let you share it with colleagues you n
 In a chat, press the pencil under your message to change it and send it again. The chat goes on from there. For another answer, press the round arrow under a reply and pick the same model or another.
 
 What was there before stays under **Earlier version**. It stays in the filed transcript too, and no model is given it again.
+
+### Talk instead of typing
+Press the microphone beside the send button, talk, and press **Done**. Your words come into the box. Read and fix them, then send them like any other message. Nothing is sent before you do. This works in every chat, with a bot or without, on a computer and on a phone.
+
+- The first time, your browser asks whether the page may use the microphone. Say yes. If you said no before, allow it in the browser's settings for this site.
+- One recording can be up to 15 minutes. Stop and start as often as you like: new words go where the cursor is.
+- If the words don't come, the recording stays on the page, and **Try again** sends it once more. Togavsu keeps no recording.
+- If the page says that voice typing has no model yet, an administrator picks one under **Voice typing** in [AI and inference](/admin?tab=ai).
+- In a chat about a matter or with a file, the microphone works only if the connection for voice typing may read client files. If it may not, the page says so before you talk.
+
+To turn a long list in your head into tasks, open a chat with a bot, talk it all through and send it. The bot answers with one card for each thing. See [When a bot offers to do something](/help/topics/pasu-bot-chats).
 
 ### Add files and saved prompts to a chat
 In a chat, the plus sign by the box adds files and saved prompts. You can also drop files on the chat or paste a picture.
@@ -74,7 +85,7 @@ An administrator can also write a prompt for the whole firm there. It goes first
 Type the question in a chat, the way you'd ask a colleague: "How do I void an invoice?" or "Where do I add a court date?" Pasu looks it up in this guide and in the guides of the modules your firm has turned on, answers in steps, and links to the screen or the Help page. It knows your role, so it says when a step needs an administrator. If the guide has no answer, it says so. It reads the guide only for this, not your matters or settings.
 
 ## Your bots {#pasu-bot-chats}
-<!-- template: pasu/rail.html | path: /pasu?view=chat | where: Pasu > the left side of every page | roles: admin, attorney, staff | keywords: bot, bots, assistant, avatar, face, picture, chat with a bot, pause a bot, personal assistant | summary: The bots at the left of every Pasu page: chat with one, make your own, and give it a face. -->
+<!-- template: pasu/rail.html | path: /pasu?view=chat | where: Pasu > the left side of every page | roles: admin, attorney, staff | keywords: bot, bots, assistant, avatar, face, picture, chat with a bot, pause a bot, personal assistant, brain dump, list of tasks, ramble | summary: The bots at the left of every Pasu page: chat with one, make your own, and give it a face. -->
 The bots stand at the left of every Pasu page. Press one to open a chat with it. Under **Mine** are the bots that only you can use. Under **Firm** are the ones that everyone can.
 
 ### Chat with a bot
@@ -108,6 +119,8 @@ Ask a bot to put something on your list, to mark a task as done, or to remember 
 - A task goes on your board. In a matter's chat it is on that matter.
 - A change marks a task as done, moves its due date or renames it.
 - Something to remember goes in your own notes, which all your bots read. In a matter's chat it goes in the matter's notes instead. A chat with a client's file in it, outside a matter, makes no such offer.
+
+Tell it several things at once, typed or [spoken](/help/topics/pasu-chat), and each one gets its own card, up to 25. Press **No** on the ones you don't want, then **Yes to all** for the rest.
 
 **Undo** takes it back. A task that was added is then marked as waived, because tasks are never deleted. If somebody changed the task in the meantime, change it on the board instead.
 

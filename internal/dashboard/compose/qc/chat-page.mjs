@@ -16,7 +16,8 @@ const out = process.argv[3];
 const base = new URL(plan.base);
 const browser = await puppeteer.launch({
   executablePath: process.env.CHROME || "/usr/bin/google-chrome",
-  args: ["--no-sandbox", "--disable-gpu", "--font-render-hinting=none"],
+  // Chrome's own stand-in for a microphone beeps, and says yes to the page.
+  args: ["--no-sandbox", "--disable-gpu", "--font-render-hinting=none", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
 });
 let failed = false;
 function check(ok, what) {
@@ -29,7 +30,8 @@ try {
   page.setDefaultTimeout(15000);
   await page.setViewport({ width: 1366, height: 900 });
   page.on("pageerror", (e) => check(false, "page error: " + e.message));
-  page.on("console", (m) => { if (m.type() === "error") check(false, "console error: " + m.text()); });
+  let refusal = false; // an answer that says no is expected, and Chrome logs it
+  page.on("console", (m) => { if (m.type() === "error" && !(refusal && m.text().includes("status of 409"))) check(false, "console error: " + m.text()); });
   await page.setCookie(...plan.cookies.map((c) => ({ name: c.name, value: c.value, domain: base.hostname, path: "/", httpOnly: true })));
   const shot = async (name) => { if (out) await page.screenshot({ path: path.join(out, "chat-page-" + name + ".png") }); };
   const visible = (s) => page.waitForSelector(s, { visible: true });
@@ -304,6 +306,70 @@ try {
   check((await page.$eval(box, (n) => n.value)).startsWith("Write a short letter"), "a slash finds a saved prompt");
   await fits("a chat with folders and files");
 
+  // Talking instead of typing: the words come into the box, and nothing is sent.
+  await page.click("[data-chat-new]");
+  await page.waitForFunction(() => document.querySelector("[data-pasu-chat]").dataset.chatState === "new");
+  await empty();
+  const voice = "[data-chat-voice]", mic = "[data-chat-mic]";
+  const quiet = () => page.waitForFunction((s) => document.querySelector(s).hidden, {}, voice);
+  const holds = (text) => page.waitForFunction((s, t) => document.querySelector(s).value.includes(t), {}, box, text);
+  const messages = () => page.$$eval(".pasu-chat-message", (all) => all.length);
+  const talk = async () => {
+    await page.click(mic);
+    await shows(voice, "Listening");
+    await page.waitForFunction(() => document.querySelector("[data-voice-time]").textContent === "0:02");
+  };
+  await page.type(box, "For this week:");
+  await talk();
+  check(await page.$eval("[data-chat-send]", (b) => b.disabled), "nothing can be sent while somebody talks");
+  await page.waitForFunction(() => [...document.querySelectorAll("[data-voice-level] i")].some((i) => Number(i.style.getPropertyValue("--level")) > 0.05), { polling: 50 });
+  check(true, "the page shows that the microphone hears something");
+  await fits("a chat that listens");
+  await shot("v-talk");
+  await press(voice, "Done");
+  await holds("For this week: Call the clerk about the Miller hearing");
+  await quiet();
+  check(!(await messages()) && !(await page.$eval("[data-chat-send]", (b) => b.disabled)), "the words wait in the box to be fixed and sent");
+  await fits("the words of a voice");
+  await shot("v-words");
+  refusal = true;
+  await talk();
+  await page.click(mic); // the microphone ends it too
+  await shows(voice, "Your recording is still here.");
+  refusal = false;
+  await shot("v-again");
+  await press(voice, "Try again");
+  await holds("by Friday. And book the conference room for Thursday.");
+  await quiet();
+  await talk();
+  await press(voice, "Cancel");
+  await quiet();
+  check(!(await page.$eval(box, (n) => n.value)).includes("undefined"), "Cancel sends no recording and leaves the box alone");
+  // Words never land in another chat by themselves, not even in the next new one.
+  const before = await page.$eval(box, (n) => n.value);
+  await talk();
+  await page.click("[data-chat-new]");
+  await page.waitForFunction((s) => document.activeElement === document.querySelector(s), {}, box);
+  await press(voice, "Done");
+  await shows(voice, "You said this in another chat");
+  check((await page.$eval(box, (n) => n.value)) === before, "what was said in one new chat isn't typed into the next");
+  await press(voice, "Throw it away");
+  await quiet();
+  // This connection isn't cleared for client files.
+  await page.click("[data-chat-matter-button]");
+  await press("[data-chat-matter-list]", "Estate of Browser");
+  await shows("[data-chat-matter-button]", "Estate of Browser");
+  await page.click(mic);
+  await shows("[data-pasu-chat]", "Office speech may not read client files, so voice typing is off in this chat.");
+  await quiet();
+  await shot("v-client");
+  await page.click("[data-chat-matter-button]");
+  await press("[data-chat-matter-list]", "Office");
+  await shows("[data-chat-matter-button]", "Office");
+  await empty();
+  await page.click("[data-chat-list] button[data-conversation-id]");
+  await shows(".pasu-chat-message", "in Missouri?");
+
   if (out) {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
     await page.evaluate(() => { document.documentElement.dataset.mode = "dark"; });
@@ -317,6 +383,12 @@ try {
   await visible(box);
   await fits("a new chat on a phone");
   await shot("9-phone-new");
+  await page.tap(mic);
+  await shows(voice, "Listening");
+  await fits("a phone that listens");
+  await shot("9-phone-talk");
+  await page.tap("[data-voice-drop]");
+  await quiet();
   await page.tap("[data-chat-side-open]");
   await page.waitForFunction(() => document.querySelector("[data-chat-side]").getBoundingClientRect().left === 0);
   await shot("9-phone-list");

@@ -132,6 +132,8 @@
   var lastDay = "";
   var renaming = "";
   var files = null; // what goes with the next message, of pasu-chat-files.js
+  var voice = null; // talking instead of typing, of pasu-chat-voice.js
+  var newChats = 0; // tells one new chat from the next, before either has an ID
   var prompts = null; // the saved prompts, of pasu-chat-prompts.js
   var addBtn = root.querySelector("[data-chat-add]");
   var folderForm = root.querySelector("[data-chat-folder]");
@@ -499,7 +501,8 @@
     var sel = selection();
     // Without a model, Send stays on and says that one is needed.
     var holds = !!files && files.count() > 0;
-    sendBtn.disabled = !!sending || blocked || needsPick || !!(sel && sel.blocked) || !(textEl.value.trim() || holds);
+    var talks = !!voice && voice.busy(); // the words come first, to be read
+    sendBtn.disabled = talks || !!sending || blocked || needsPick || !!(sel && sel.blocked) || !(textEl.value.trim() || holds);
     var waiting = !sending && !!current && isOwner && pendingIds(current).length > 0;
     if (stopBtn) stopBtn.hidden = !waiting;
     sendBtn.hidden = !!stopBtn && waiting;
@@ -512,13 +515,18 @@
     updateSendState();
   }
 
-  async function loadModels() {
+  // placeQuery says which chat this is, so that the server knows whether it counts as a client's.
+  function placeQuery() {
     var params = [];
     if (current && current.id) params.push("conversation_id=" + encodeURIComponent(current.id));
     else if (!current && newMatterEl.value) params.push("matter_id=" + encodeURIComponent(newMatterEl.value));
     if (!current && bot) params.push("bot_id=" + encodeURIComponent(bot));
     if (files && files.count()) params.push("files=true");
-    var q = params.length ? "?" + params.join("&") : "";
+    return params.length ? "?" + params.join("&") : "";
+  }
+
+  async function loadModels() {
+    var q = placeQuery();
     var out = await window.PasuPicker.pages(function (cursor) {
       return api("GET", "/models" + q + (cursor ? (q ? "&" : "?") + "cursor=" + encodeURIComponent(cursor) : ""));
     });
@@ -641,6 +649,31 @@
     }
     card.appendChild(foot);
     return card;
+  }
+
+  // yesToAll answers a list that is right as it stands. Each one is done by itself, so one that
+  // can't be done stays open and the others are not lost.
+  function yesToAll(m, offers) {
+    var foot = document.createElement("p");
+    foot.className = "pasu-chat-offer-foot pasu-chat-offer-all";
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "pasu-chat-yes";
+    b.textContent = "Yes to all " + offers.length;
+    b.addEventListener("click", async function () {
+      b.closest(".pasu-chat-message").querySelectorAll(".pasu-chat-offer-foot button").forEach(function (x) { x.disabled = true; });
+      var wrong = "";
+      for (var i = 0; i < offers.length; i++) {
+        b.textContent = "Doing " + (i + 1) + " of " + offers.length + "…";
+        try {
+          await api("POST", "/messages/" + encodeURIComponent(m.id) + "/offers/" + encodeURIComponent(offers[i].id), {decision: "yes"});
+        } catch (e) { wrong = e.message; }
+      }
+      notice(wrong);
+      try { await refreshThread(); } catch (e) { notice(e.message); }
+    });
+    foot.appendChild(b);
+    return foot;
   }
 
   function plainBody(text) {
@@ -816,6 +849,8 @@
       li.appendChild(att);
     });
     (m.offers || []).forEach(function (o) { li.appendChild(offerNode(m, o)); });
+    var asked = (m.offers || []).filter(function (o) { return o.state === "open"; });
+    if (asked.length > 1 && isOwner && !m.replaced) li.appendChild(yesToAll(m, asked));
     var note = document.createElement("p");
     note.className = "pasu-chat-state muted";
     if (m.state === "pending") note.textContent = "Thinking…";
@@ -1260,6 +1295,7 @@
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
     current = null;
+    newChats++;
     isOwner = false;
     draftDirty = false;
     draftVersion = null;
@@ -1992,6 +2028,7 @@
 
   async function send() {
     if (sending) return;
+    if (voice && voice.busy()) { notice("Finish talking first. Your words come into the box, where you can fix them."); return; }
     var text = textEl.value;
     if (!text.trim() && !(files && files.count())) return;
     if (files && files.busy()) { notice("Wait until the files are uploaded."); return; }
@@ -2562,6 +2599,32 @@
       if (!e.clipboardData || !e.clipboardData.files.length || e.clipboardData.getData("text/plain")) return;
       e.preventDefault();
       files.add(e.clipboardData.files);
+    });
+  }
+
+  // hear puts what was said in the box, where the cursor is, to be read and fixed before it goes.
+  function hear(text) {
+    var from = textEl.selectionStart, to = textEl.selectionEnd;
+    if (from === to && document.activeElement !== textEl && !from) from = to = textEl.value.length;
+    var before = textEl.value.slice(0, from), after = textEl.value.slice(to);
+    if (before && !/\s$/.test(before)) text = " " + text;
+    if (after && !/^\s/.test(after)) text += " ";
+    setText(before + text + after);
+    markDraftDirty();
+    updateSendState();
+    // On a phone the keyboard would cover the words.
+    if (!window.matchMedia("(pointer: coarse)").matches) {
+      textEl.focus();
+      textEl.setSelectionRange(before.length + text.length, before.length + text.length);
+    }
+    textEl.scrollTop = textEl.scrollHeight;
+    if (textEl.value.length > textEl.maxLength) notice("That is longer than one message can be. Take some out, or send it in two parts.");
+  }
+
+  if (window.PasuChatVoice && root.querySelector("[data-chat-voice]")) {
+    voice = window.PasuChatVoice.create({
+      root: root.querySelector("[data-chat-voice]"), button: root.querySelector("[data-chat-mic]"), csrf: csrf,
+      chat: function () { return current ? current.id : "new " + newChats; }, place: placeQuery, api: api, hear: hear, changed: updateSendState, say: notice
     });
   }
 
