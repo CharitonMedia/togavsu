@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -139,6 +138,8 @@ type pasuChatSendInput struct {
 	Model              string                  `json:"model"`
 	Effort             string                  `json:"effort"`
 	Attachments        []pasuChatAttachmentRef `json:"attachments"`
+	// Replaces is the caller's own earlier message that this one is an edit of.
+	Replaces domain.ID `json:"replaces"`
 }
 
 func pasuChatValidateSend(in pasuChatSendInput) error {
@@ -221,11 +222,8 @@ func (a *App) pasuChatValidateAttachments(ctx context.Context, p domain.Principa
 		if v.Quarantined {
 			return domain.NotFound("version")
 		}
-		if !strings.HasPrefix(v.MediaType, "image/") {
-			// PONYTAIL: the wire carries more part kinds, but sending non-image
-			// content to a chat model is refused here rather than silently
-			// dropped. Extend deliberately if the product needs it.
-			return domain.Invalid("attachments", "only image attachments can be sent to the model")
+		if !pasuChatReadable(f.Name, v.MediaType) {
+			return domain.Invalid("attachments", f.Name+" can't be read in chat. Attach a picture, a PDF, a Word file, a spreadsheet or text")
 		}
 	}
 	return nil
@@ -265,6 +263,11 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// A document that has no words to read is refused before the message is stored.
+	if _, err := a.pasuChatAttachmentParts(r.Context(), p, in.Attachments, len(in.Attachments)); err != nil {
+		writeErr(w, err)
+		return
+	}
 	class, err := a.pasuChatEffectiveClass(r.Context(), p, rec, int64(none))
 	if err != nil {
 		writeErr(w, err)
@@ -296,6 +299,11 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 		if c.OwnerID != p.UserID {
 			return nil, domain.Forbidden("only the conversation owner can post")
 		}
+		if in.Replaces != "" {
+			if err := c.replaceFrom(in.Replaces, "user", micros); err != nil {
+				return nil, err
+			}
+		}
 		for i := range c.Messages {
 			if c.Messages[i].Seq > lastSeq {
 				lastSeq = c.Messages[i].Seq
@@ -324,12 +332,13 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 	// user text travels separately into startPasuChatRun, so only the pending
 	// assistant placeholder is omitted (by its state).
 	history := pasuChatHistory(*saved, lastSeq+1)
-	a.startPasuChatRun(r.Context(), p, id, selected, in.Effort, class, assistantID, in.Text, history, in.Attachments)
+	refs := a.pasuChatWithEarlierFiles(r.Context(), p, *saved, userSeq, in.Attachments)
+	a.startPasuChatRun(r.Context(), p, id, selected, in.Effort, class, assistantID, in.Text, history, refs)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"user": pasuChatMessageView{
 			ID: userID, Seq: userSeq, Role: "user", Body: in.Text, State: "complete",
 			ConnectionID: in.ConnectionID, ConnectionRevision: in.ConnectionRevision, Model: in.Model, Effort: in.Effort,
-			Attachments: in.Attachments, CreatedAt: domain.FormatUTC(time.UnixMicro(micros)), UpdatedAt: domain.FormatUTC(time.UnixMicro(micros)),
+			Attachments: pasuChatAttachmentViewsOf(in.Attachments), CreatedAt: domain.FormatUTC(time.UnixMicro(micros)), UpdatedAt: domain.FormatUTC(time.UnixMicro(micros)),
 		},
 		"assistant": pasuChatMessageView{
 			ID: assistantID, Seq: userSeq + 1, Role: "assistant", State: "pending",
@@ -339,11 +348,12 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// pasuChatHistory returns the complete messages before beforeSeq, oldest first.
+// pasuChatHistory returns the complete messages before beforeSeq, oldest first, without those
+// that an edit or a new answer replaced.
 func pasuChatHistory(rec pasuChatRecord, beforeSeq int64) []pasuChatMessageView {
 	out := make([]pasuChatMessageView, 0, len(rec.Messages))
 	for _, m := range rec.Messages {
-		if m.Seq >= beforeSeq || m.State != "complete" {
+		if m.Seq >= beforeSeq || m.State != "complete" || m.replaced() {
 			continue
 		}
 		out = append(out, pasuChatMessageViewOf(m))
@@ -507,15 +517,27 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("message_id", "retry a reply, not a question"))
 		return
 	}
-	if msg.State != "failed" && msg.State != "cancelled" {
-		writeErr(w, domain.Conflict("only a failed or cancelled reply can be retried"))
+	if msg.State == "pending" {
+		writeErr(w, domain.Conflict("wait for the reply, or stop it first"))
+		return
+	}
+	if msg.replaced() {
+		writeErr(w, domain.Conflict("a later version took the place of this reply"))
 		return
 	}
 	// A retry re-runs the recorded selection exactly: the same model on the same
 	// connection. Only a new key for that connection moves its revision on. Anything
-	// else that changed is a conflict, never a silent re-route.
+	// else that changed is a conflict, never a silent re-route. Another model answers
+	// only when the owner picked it for this retry.
 	in := pasuChatSendInput{ConnectionID: msg.ConnectionID, ConnectionRevision: msg.ConnectionRevision, Model: msg.Model, Effort: msg.Effort}
-	if in.ConnectionID != "" {
+	picked, err := pasuChatRetryPick(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if picked != nil {
+		in = *picked
+	} else if in.ConnectionID != "" {
 		in.ConnectionRevision = a.aiSelection(r.Context(), aiJobChat, pasuBotPickerSelection{ConnectionID: in.ConnectionID, ConnectionRevision: in.ConnectionRevision, Model: in.Model}).ConnectionRevision
 	}
 	if in.ConnectionID == "" || in.Model == "" || in.ConnectionRevision <= int64(none) {
@@ -554,7 +576,7 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	var refs []pasuChatAttachmentRef
 	for i := len(rec.Messages) - 1; i >= 0; i-- {
-		if rec.Messages[i].Role == "user" && rec.Messages[i].Seq < original.Seq {
+		if rec.Messages[i].Role == "user" && rec.Messages[i].Seq < original.Seq && !rec.Messages[i].replaced() {
 			refs = rec.Messages[i].Attachments
 			if err := a.pasuChatValidateAttachments(r.Context(), p, rec, refs); err != nil {
 				writeErr(w, err)
@@ -574,6 +596,15 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 	saved, err := rows.mutate(r.Context(), p.UserID, convID, func(c *pasuChatRecord) ([]domain.ID, error) {
 		if c.OwnerID != p.UserID {
 			return nil, domain.Forbidden("only the conversation owner can retry a reply")
+		}
+		// A new answer in place of a good one starts the conversation over from there. One
+		// that failed only steps aside for the next try.
+		if msg.State == "complete" || picked != nil {
+			if err := c.replaceFrom(msgID, "assistant", micros); err != nil {
+				return nil, err
+			}
+		} else if err := c.stepAside(msgID, micros); err != nil {
+			return nil, err
 		}
 		for i := range c.Messages {
 			if c.Messages[i].Seq > newSeq {
@@ -595,6 +626,7 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	history := pasuChatHistory(*saved, original.Seq)
+	refs = a.pasuChatWithEarlierFiles(r.Context(), p, *saved, original.Seq, refs)
 	a.startPasuChatRun(r.Context(), p, convID, selected, in.Effort, class, assistantID, "", history, refs)
 	writeJSON(w, http.StatusCreated, pasuChatMessageView{
 		ID: assistantID, Seq: newSeq + 1, Role: "assistant", State: "pending", RetryOf: msgID,
@@ -862,6 +894,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 						c.Messages[i].Provider = provider
 						c.Messages[i].Marker = marker
 						c.Messages[i].ProjectManifest = projectManifest
+						c.Messages[i].InputTokens, c.Messages[i].OutputTokens = resp.PromptTokens, resp.CompletionTokens
 						c.Messages[i].UpdatedAt = domain.UnixMicroUTC(a.now())
 						return nil, nil
 					}
@@ -901,21 +934,11 @@ func (a *App) pasuChatPrompt(ctx context.Context, p domain.Principal, history []
 	if text != "" {
 		parts = append(parts, doctender.Part{Text: text})
 	}
-	for _, ref := range refs {
-		dl, err := a.Files.OpenVersion(ctx, p, ref.FileID, ref.VersionID, false)
-		if err != nil {
-			return doctender.Request{}, err
-		}
-		data, readErr := io.ReadAll(dl.Body)
-		closeErr := dl.Body.Close()
-		if readErr != nil {
-			return doctender.Request{}, readErr
-		}
-		if closeErr != nil {
-			return doctender.Request{}, closeErr
-		}
-		parts = append(parts, doctender.Part{MediaType: dl.MediaType, Name: dl.Name, Data: data})
+	attached, err := a.pasuChatAttachmentParts(ctx, p, refs, none)
+	if err != nil {
+		return doctender.Request{}, err
 	}
+	parts = append(parts, attached...)
 	return doctender.Request{Task: "pasu_chat", Parts: parts, Effort: effort}, nil
 }
 
