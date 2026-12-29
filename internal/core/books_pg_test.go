@@ -151,6 +151,30 @@ func TestCORE02BooksReads(t *testing.T) {
 		t.Fatalf("books profile without books:read: %d %s", r.code, r.body)
 	}
 
+	// One invoice reads as its notice: what a reminder needs and no more.
+	whole := x.admin.must(http.StatusOK, "GET", "/api/v1/invoices/"+openInv, nil)
+	notice := nobooks.must(http.StatusOK, "GET", "/api/v1/invoices/"+openInv, nil)
+	noticeFields := []string{"id", "matter_id", "number", "status", "due_on", "balance_due_cents"}
+	if len(notice.json) != len(noticeFields) {
+		t.Fatalf("invoice notice has other fields: %s", notice.body)
+	}
+	for _, k := range noticeFields {
+		if v, ok := notice.json[k]; !ok || v != whole.json[k] {
+			t.Fatalf("invoice notice %s = %v, the invoice has %v", k, v, whole.json[k])
+		}
+	}
+	if full := bot.must(http.StatusOK, "GET", "/api/v1/invoices/"+openInv, nil); len(full.json) <= len(noticeFields) {
+		t.Fatalf("books reader got the notice instead of the invoice: %s", full.body)
+	}
+	for _, path := range []string{"/api/v1/invoices/" + openInv + "/history", "/api/v1/payments", "/api/v1/expenses", "/api/v1/trust-ledger"} {
+		if r := nobooks.do("GET", path, nil); r.code != http.StatusForbidden {
+			t.Fatalf("%s without books:read: %d %s", path, r.code, r.body)
+		}
+	}
+	if r := nobooks.do("GET", "/api/v1/invoices/00000000-0000-4000-8000-000000000000", nil); r.code != http.StatusNotFound {
+		t.Fatalf("missing invoice: %d %s", r.code, r.body)
+	}
+
 	// Staff session, client session and viewer-context calls must not read books PII.
 	for _, c := range []*client{x.staff, x.admin} {
 		if r := c.do("GET", "/api/v1/books/matters/"+open, nil); r.code != http.StatusForbidden {

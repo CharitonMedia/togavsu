@@ -351,6 +351,7 @@ class Stage1InventoryTest(unittest.TestCase):
                 "contact-address-service-writes",
                 "intake-workflow-adoption",
                 "invoice-history-dates",
+                "invoice-notice-read",
                 "core-update-3-events-and-portal-links",
                 "portal-link-signature-kind",
                 "staff-full-access",

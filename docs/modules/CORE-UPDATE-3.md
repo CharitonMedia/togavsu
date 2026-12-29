@@ -26,6 +26,11 @@ for how to use each piece from the kit.
 
 Every event also needs `events:read` and a matching subscription. Bodies carry ids and amounts only, never card or bank details.
 
+To word a reminder, read the invoice with the module's own token: `GET /api/v1/invoices/{invoice_id}`
+needs only `invoices:read` and answers `id`, `matter_id`, `number`, `status`, `due_on` and
+`balance_due_cents`. A module that also holds `books:read` gets the whole invoice, and
+listing invoices still needs `books:read`.
+
 How it works:
 
 - `invoices.sent` and `calendar.event_*` are second names for rows the core already

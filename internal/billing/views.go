@@ -176,6 +176,23 @@ type invoiceClientJSON struct {
 	DocumentOfRecordVersionID *domain.ID `json:"document_of_record_version_id,omitempty"`
 }
 
+// InvoiceNotice is what a module's own token, with no viewer and no books:read, reads of an
+// invoice: which one it is, where it stands, what is owed and when, enough to word a
+// reminder. Its lines, payments, notes, disputes and write-offs stay with staff, the client
+// and the books reader.
+type InvoiceNotice struct {
+	ID              domain.ID `json:"id"`
+	MatterID        domain.ID `json:"matter_id"`
+	Number          string    `json:"number"`
+	Status          string    `json:"status"`
+	DueOn           string    `json:"due_on"`
+	BalanceDueCents int64     `json:"balance_due_cents"`
+}
+
+func invoiceNotice(i Invoice) InvoiceNotice {
+	return InvoiceNotice{i.ID, i.MatterID, i.Number, i.Status, i.DueOn, int64(i.BalanceDueCents)}
+}
+
 // knownMicro is a stored time for the API: null when unset, or when it only stands in for
 // a date the import did not have.
 func knownMicro(micros int64, unknown bool) *string {
