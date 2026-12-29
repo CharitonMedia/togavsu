@@ -104,9 +104,9 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{end}}
 {{else if eq $id "help-sections"}}
 {{range .Help}}<div class="help-admin-section"><h3>{{.Title}} <span class="muted">order {{.SortOrder}}</span></h3>
-  <form method="post" action="/admin/help/sections/{{.ID}}/delete" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Remove section</button></form>
+  <form method="post" action="/admin/help/sections/{{.ID}}/delete" class="inline" data-confirm="Remove {{.Title}}{{if .Items}} and everything in it ({{len .Items}}){{end}}? You can't undo this."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Remove section</button></form>
   {{if .Items}}<ul>{{range .Items}}<li>{{.Title}} <span class="tag">{{.Kind}}</span> <span class="muted">order {{.SortOrder}}</span>
-    <form method="post" action="/admin/help/items/{{.ID}}/delete" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Remove</button></form></li>{{end}}</ul>{{else}}<p class="hint">No items in this section yet.</p>{{end}}
+    <form method="post" action="/admin/help/items/{{.ID}}/delete" class="inline" data-confirm="Remove {{.Title}}? You can't undo this."><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Remove</button></form></li>{{end}}</ul>{{else}}<p class="hint">No items in this section yet.</p>{{end}}
 </div>{{else}}<p class="hint">No firm help sections yet. Add one below.</p>{{end}}
 <form method="post" action="/admin/help/sections" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
   <h3>Add a section</h3>

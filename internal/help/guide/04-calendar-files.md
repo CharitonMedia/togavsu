@@ -50,7 +50,7 @@ The Event screen shows one calendar event: its kind and time, where it is, who's
 If the event is on a connected outside calendar, your change goes there too. Nobody is emailed about the change. **Travel minutes** is only a note; [Available dates](/calendar/available-dates) doesn't count it.
 
 ### Cancel or delete an event
-On the Event screen, click **Delete event**. It's deleted as soon as you click. Togavsu doesn't ask first, and there's no undo. It also comes off any connected outside calendar. Attendees aren't told. If you delete one by mistake, add it again with **New event**.
+On the Event screen, click **Delete event** and confirm. There's no undo. It also comes off any connected outside calendar. Attendees aren't told. If you delete one by mistake, add it again with **New event**.
 
 ### If an event won't save or can't be changed
 On the Event screen:
