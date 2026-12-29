@@ -17,6 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/access"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/harness"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
@@ -87,7 +88,7 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	class := inference.General
-	last, tuned := "", pasuChatRecord{}
+	last, tuned := "", pasuChatRecord{OwnerID: p.UserID}
 	if raw := r.URL.Query().Get("conversation_id"); raw != "" {
 		convID, err := domain.ParseID(raw)
 		if err != nil {
@@ -124,8 +125,9 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 				last = registry.Jobs[aiJobChat].ConnectionID
 			}
 		}
-		system, _ := pasuChatTuning(tuned)
-		a.warmPasuChat(r.Context(), last, system)
+		if system, _, err := a.pasuChatTuning(r.Context(), tuned); err == nil {
+			a.warmPasuChat(r.Context(), last, system)
+		}
 	}
 	a.writePickerModels(w, r, p, pickerAsk{operation: inference.Chat, class: class, job: aiJobChat, cursor: cursor, size: size, allow: pasuChatCatalogAllow})
 }
@@ -751,14 +753,16 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		var attempts []inference.Attempt
 		var projectManifest *pasuProjectContextManifest
 		var projectBundle *pasuProjectContextBundle
-		system, settings := pasuChatTuning(pasuChatRecord{})
+		var system string
+		var settings harness.Settings
 		actor, err := a.pasuChatRunActor(runCtx, p, convID, class, refs)
 		if err == nil {
 			var projectPrompt string
 			rec, _, loadErr := a.pasuChatLoadRecord(runCtx, actor, convID)
 			if loadErr == nil {
-				system, settings = pasuChatTuning(rec)
+				system, settings, loadErr = a.pasuChatTuning(runCtx, rec)
 			}
+			err = loadErr // a message never goes out without the firm's words in front of it
 			if loadErr == nil && rec.ProjectID != "" {
 				ctxBundle, bErr := a.pasuProjectBuildContext(runCtx, actor, rec.ProjectID, rec.ProjectSourceIDs)
 				if bErr != nil {

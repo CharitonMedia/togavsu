@@ -191,12 +191,6 @@ func (a *App) pasuChatStream(w http.ResponseWriter, r *http.Request) {
 	send("done", view)
 }
 
-// pasuChatTuning is what one conversation asks of the model besides its question: the
-// finished system prompt and the settings.
-func pasuChatTuning(_ pasuChatRecord) (system string, settings harness.Settings) {
-	return pasuChatSystemPrompt, harness.Settings{}
-}
-
 // pasuChatControls names the settings that a model takes on its connection.
 func pasuChatControls(c inference.Connection, model string) []string {
 	return append([]string{}, doctender.Controls(c, model)...)

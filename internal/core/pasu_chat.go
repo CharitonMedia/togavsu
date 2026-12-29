@@ -17,6 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
+	"github.com/CharitonMedia/togavsu/internal/harness"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
@@ -42,6 +43,9 @@ func (a *App) pasuChatRoutes(m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/v1/pasu/chat/conversations/{conversation_id}", a.pasuChatConversationTrash)
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/restore", a.pasuChatConversationRestore)
 	m.HandleFunc("GET /api/v1/pasu/chat/start", a.pasuChatStart)
+	m.HandleFunc("GET /api/v1/pasu/chat/defaults", a.pasuChatDefaultsGet)
+	m.HandleFunc("PUT /api/v1/pasu/chat/defaults", a.pasuChatDefaultsPut)
+	m.HandleFunc("PUT /api/v1/pasu/chat/defaults/firm", a.pasuChatFirmDefaultsPut)
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/messages", a.pasuChatMessageSend)
 	m.HandleFunc("GET /api/v1/pasu/chat/models", a.pasuChatModels)
 	m.HandleFunc("GET /api/v1/pasu/chat/oversight", a.pasuChatOversight)
@@ -289,23 +293,26 @@ type pasuChatFilingView struct {
 }
 
 type pasuChatConversationView struct {
-	ID         domain.ID             `json:"id"`
-	OwnerID    domain.ID             `json:"owner_id"`
-	Title      string                `json:"title"`
-	MatterID   string                `json:"matter_id,omitempty"`
-	MatterName string                `json:"matter_name,omitempty"`
-	ProjectID  domain.ID             `json:"project_id,omitempty"`
-	Visibility string                `json:"visibility"`
-	Count      int                   `json:"message_count"`
-	TrashedAt  string                `json:"trashed_at,omitempty"`
-	Version    int64                 `json:"version"`
-	CreatedAt  string                `json:"created_at"`
-	UpdatedAt  string                `json:"updated_at"`
-	Draft      *pasuChatDraftView    `json:"draft,omitempty"`
-	Messages   []pasuChatMessageView `json:"messages,omitempty"`
-	Shares     []pasuChatShareView   `json:"shares,omitempty"`
-	Filing     *pasuChatFilingView   `json:"filing,omitempty"`
-	TaskLinks  []domain.ID           `json:"task_links,omitempty"`
+	ID         domain.ID          `json:"id"`
+	OwnerID    domain.ID          `json:"owner_id"`
+	Title      string             `json:"title"`
+	MatterID   string             `json:"matter_id,omitempty"`
+	MatterName string             `json:"matter_name,omitempty"`
+	ProjectID  domain.ID          `json:"project_id,omitempty"`
+	Visibility string             `json:"visibility"`
+	Count      int                `json:"message_count"`
+	TrashedAt  string             `json:"trashed_at,omitempty"`
+	Version    int64              `json:"version"`
+	CreatedAt  string             `json:"created_at"`
+	UpdatedAt  string             `json:"updated_at"`
+	Draft      *pasuChatDraftView `json:"draft,omitempty"`
+	// SystemPrompt and Settings are the chat's own, for its owner alone.
+	SystemPrompt string                `json:"system_prompt,omitempty"`
+	Settings     *harness.Settings     `json:"settings,omitempty"`
+	Messages     []pasuChatMessageView `json:"messages,omitempty"`
+	Shares       []pasuChatShareView   `json:"shares,omitempty"`
+	Filing       *pasuChatFilingView   `json:"filing,omitempty"`
+	TaskLinks    []domain.ID           `json:"task_links,omitempty"`
 }
 
 func (a *App) pasuChatVisibleMessages(ctx context.Context, p domain.Principal, records []pasuChatMessageRecord) []pasuChatMessageView {
@@ -352,6 +359,7 @@ func (a *App) pasuChatView(ctx context.Context, p domain.Principal, rec pasuChat
 	}
 	draft := a.pasuChatDraftViewOf(ctx, p, rec)
 	view.Draft = &draft
+	view.SystemPrompt, view.Settings = rec.SystemPrompt, &rec.Settings
 	shares := make([]pasuChatShareView, 0, len(rec.Shares))
 	for _, s := range rec.Shares {
 		shares = append(shares, pasuChatShareViewOf(s, rec.ID))
@@ -561,7 +569,9 @@ func (a *App) pasuChatConversationCreate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var in struct {
-		MatterID json.RawMessage `json:"matter_id"`
+		MatterID     json.RawMessage  `json:"matter_id"`
+		SystemPrompt string           `json:"system_prompt"`
+		Settings     harness.Settings `json:"settings"`
 	}
 	if _, err := decodePasu(r, &in, "matter_id"); err != nil {
 		writeErr(w, err)
@@ -579,13 +589,21 @@ func (a *App) pasuChatConversationCreate(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+	if in.SystemPrompt, err = pasuChatCleanPrompt(in.SystemPrompt); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := checkPasuChatSettings(in.Settings); err != nil {
+		writeErr(w, err)
+		return
+	}
 	id, err := domain.NewID()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	at := domain.UnixMicroUTC(a.now())
-	rec := pasuChatRecord{ID: id, OwnerID: p.UserID, MatterID: string(matterID), Visibility: "private", Version: int64(oneTask), CreatedBy: p.UserID, CreatedAt: at, UpdatedAt: at}
+	rec := pasuChatRecord{ID: id, OwnerID: p.UserID, MatterID: string(matterID), SystemPrompt: in.SystemPrompt, Settings: in.Settings, Visibility: "private", Version: int64(oneTask), CreatedBy: p.UserID, CreatedAt: at, UpdatedAt: at}
 	rows, err := a.pasuChatRows()
 	if err != nil {
 		writeErr(w, err)
@@ -637,17 +655,27 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Version            int64           `json:"version"`
-		Title              json.RawMessage `json:"title"`
-		Visibility         json.RawMessage `json:"visibility"`
-		DraftText          json.RawMessage `json:"draft_text"`
-		DraftConnectionID  json.RawMessage `json:"draft_connection_id"`
-		DraftConnectionRev json.RawMessage `json:"draft_connection_revision"`
-		DraftModel         json.RawMessage `json:"draft_model"`
-		DraftEffort        json.RawMessage `json:"draft_effort"`
+		Version            int64            `json:"version"`
+		Title              json.RawMessage  `json:"title"`
+		Visibility         json.RawMessage  `json:"visibility"`
+		DraftText          json.RawMessage  `json:"draft_text"`
+		DraftConnectionID  json.RawMessage  `json:"draft_connection_id"`
+		DraftConnectionRev json.RawMessage  `json:"draft_connection_revision"`
+		DraftModel         json.RawMessage  `json:"draft_model"`
+		DraftEffort        json.RawMessage  `json:"draft_effort"`
+		SystemPrompt       string           `json:"system_prompt"`
+		Settings           harness.Settings `json:"settings"`
 	}
 	fields, err := decodePasu(r, &in, "title", "visibility", "draft_text", "draft_connection_id", "draft_connection_revision", "draft_model", "draft_effort")
 	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if in.SystemPrompt, err = pasuChatCleanPrompt(in.SystemPrompt); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := checkPasuChatSettings(in.Settings); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -712,6 +740,12 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 			}
 			*field.dst = value
 		}
+		if _, given := fields["system_prompt"]; given {
+			c.SystemPrompt = in.SystemPrompt
+		}
+		if _, given := fields["settings"]; given {
+			c.Settings = in.Settings
+		}
 		c.Title = title
 		c.Visibility = visibility
 		c.DraftText = draftText
@@ -726,7 +760,7 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 		c.Version++
 		// A new name is not new activity: the conversation keeps its place in the list.
 		for name := range fields {
-			if name != "version" && name != "title" {
+			if name != "version" && name != "title" && name != "system_prompt" && name != "settings" {
 				c.UpdatedAt = domain.UnixMicroUTC(a.now())
 			}
 		}

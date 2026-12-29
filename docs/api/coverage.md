@@ -622,6 +622,9 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-chat | `GET` | `/api/v1/pasu/chat/conversations/{conversation_id}` | `getPasuChatConversation` | required:getPasuChatConversation | admin, attorney, staff | pasu_chat:read |
 | pasu-chat | `PATCH` | `/api/v1/pasu/chat/conversations/{conversation_id}` | `editPasuChatConversation` | required:editPasuChatConversation | admin, attorney, staff | pasu_chat:write |
 | pasu-chat | `DELETE` | `/api/v1/pasu/chat/conversations/{conversation_id}` | `trashPasuChatConversation` | required:trashPasuChatConversation | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/defaults` | `getPasuChatDefaults` | required:getPasuChatDefaults | admin, attorney, staff | pasu_chat:read |
+| pasu-chat | `PUT` | `/api/v1/pasu/chat/defaults` | `setPasuChatDefaults` | required:setPasuChatDefaults | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `PUT` | `/api/v1/pasu/chat/defaults/firm` | `setPasuChatFirmPrompt` | required:setPasuChatFirmPrompt | admin | pasu_chat:write |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/restore` | `restorePasuChatConversation` | required:restorePasuChatConversation | admin, attorney, staff | pasu_chat:write |
 | pasu-chat | `GET` | `/api/v1/pasu/chat/start` | `startPasuChat` | required:startPasuChat | admin, attorney, staff | pasu_chat:read |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/messages` | `sendPasuChatMessage` | required:sendPasuChatMessage | admin, attorney, staff | pasu_chat:write |
@@ -671,4 +674,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 665.
+Operations: 668.
