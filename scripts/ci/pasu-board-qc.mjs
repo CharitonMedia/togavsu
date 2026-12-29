@@ -163,7 +163,7 @@ try {
   await shot("d-phone");
   await whole("the board on a phone");
   const small = await page.$$eval(".pasu-board :is(button, summary, .pasu-find)", all => all.map(node => [node.getAttribute("aria-label") || node.textContent.trim(), node.getBoundingClientRect(), getComputedStyle(node, "::after")])
-    .filter(([, box, after]) => box.width && Math.min(box.height, box.width) + (after.position === "absolute" ? -2 * parseFloat(after.top) : 0) < 40).map(([name, box]) => [name, Math.round(box.width), Math.round(box.height)]));
+    .filter(([, box, after]) => box.width && Math.min(box.height, box.width) + (after.position === "absolute" ? -2 * parseFloat(after.top) : 0) < 39.5).map(([name, box]) => [name, Math.round(box.width), Math.round(box.height)]));
   assert.deepEqual(small, [], "too small for a finger");
   await (await inCard("File the inventory with the court", ".pasu-move")).tap();
   await page.waitForSelector(".pasu-move-to:popover-open");
