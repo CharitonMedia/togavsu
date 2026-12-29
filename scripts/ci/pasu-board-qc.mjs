@@ -36,7 +36,7 @@ async function whole(where) {
     const over = [];
     for (const node of document.querySelectorAll(".pasu-board *")) {
       const box = node.getBoundingClientRect();
-      if (box.width && (box.right > innerWidth + 1 || box.left < -1) && !node.closest("svg, .pasu-toast, .visually-hidden")) over.push(node.className || node.tagName);
+      if (box.width && node.checkVisibility() && (box.right > innerWidth + 1 || box.left < -1) && !node.closest("svg, .pasu-toast, .visually-hidden")) over.push(node.className || node.tagName);
     }
     for (const row of document.querySelectorAll(".pasu-card-facts")) {
       const all = [...row.children].map(node => node.getBoundingClientRect()).filter(box => box.width);
