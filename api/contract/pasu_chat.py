@@ -21,6 +21,24 @@ _OFFER = _obj({
     "task_state": {"type": "string", "enum": ["open", "done", "waived"]},
     "meeting_id": _ID,
 }, ["id", "do", "state"])
+_MAKE_KIND = {"type": "string", "enum": ["picture", "video"]}
+_SHAPE = {"type": "string", "enum": ["16:9", "4:3", "1:1", "9:16"], "description": "Width to height. A video is 16:9 or 9:16."}
+_SECONDS = {"type": "integer", "minimum": 3, "maximum": 15, "description": "A video's length."}
+_MAKE = _obj({
+    "kind": _MAKE_KIND, "text": {"type": "string", "maxLength": 16000}, "shape": _SHAPE, "seconds": _SECONDS,
+    "from": {**_ID, "description": "The message whose picture or video this one starts from."},
+}, ["kind", "text", "shape"])
+_MEDIA = _obj({
+    "kind": _MAKE_KIND, "file_id": _ID, "version_id": _ID, "media_type": {"type": "string"},
+    "size": {"type": "integer", "minimum": 0}, "seconds": _SECONDS,
+    "cost_cents": {"type": "number", "minimum": 0, "description": "What the provider's own count comes to at its published price. Absent when no price is known."},
+}, ["kind", "file_id", "version_id", "media_type", "size"])
+_MAKER = _obj({
+    "ready": {"type": "boolean"}, "why": {"type": "string", "description": "What is missing when it isn't ready."},
+    "connection_name": {"type": "string"}, "model_name": {"type": "string"},
+    "client_files": {"type": "boolean", "description": "The administrator lets this connection read client files."},
+    "cents": {"type": "number", "minimum": 0, "description": "About what one picture costs, or one second of video; 0 when no price is known."},
+}, ["ready", "why", "connection_name", "model_name", "client_files", "cents"])
 _MESSAGE = _obj({
     "id": _ID, "seq": {"type": "integer", "minimum": 1},
     "role": {"type": "string", "enum": ["user", "assistant"]},
@@ -37,6 +55,9 @@ _MESSAGE = _obj({
     "replaced": {"type": "boolean", "description": "An edit or another answer took its place. It stays on record and is never given to a model again."},
     "input_tokens": {"type": "integer", "minimum": 0}, "output_tokens": {"type": "integer", "minimum": 0},
     "project_manifest": {"type": "object"},
+    "make": {**_MAKE, "description": "The picture or video that was asked for."},
+    "media": {**_MEDIA, "description": "The finished picture or video; read it with getPasuChatMedia."},
+    "problem": {"type": "string", "description": "Why there is no picture or video, for people."},
     "created_at": _STAMP, "updated_at": _STAMP,
 }, ["id", "seq", "role", "body", "state", "created_at", "updated_at"])
 _DRAFT = _obj({
@@ -370,7 +391,7 @@ def add_pasu_chat_routes(api) -> None:
             response_schema=_MESSAGE, **write)
     api.add("post", "/api/v1/pasu/chat/messages/{message_id}/retry", operation_id="retryPasuChatMessage",
             summary="Ask for another answer in place of a reply",
-            description="Owner only. Without a body it re-runs the recorded connection, revision, model and effort exactly: a stale revision is a conflict, never a silent re-route. With a body, the model it names answers instead. The new reply carries retry_of the original message, which is marked as replaced. Replacing a complete reply also marks everything after it.",
+            description="Owner only. Without a body it re-runs the recorded connection, revision, model and effort exactly: a stale revision is a conflict, never a silent re-route. With a body, the model it names answers instead. The new reply carries retry_of the original message, which is marked as replaced. Replacing a complete reply also marks everything after it. A picture or video is asked for again, and paid for again, with the recorded model, and takes no body.",
             body_schema=_obj({
                 "connection_id": {"type": "string"}, "connection_revision": {"type": "integer", "minimum": 1},
                 "model": {"type": "string"}, "effort": _EFFORT,
@@ -383,3 +404,43 @@ def add_pasu_chat_routes(api) -> None:
             body_schema=_obj({"decision": {"type": "string", "enum": ["yes", "no", "undo"]}}, ["decision"]),
             events=["pasu_task.created", "pasu_task.updated"], extra_access={"event_read_scopes": ["pasu_tasks:read"]},
             response_schema=_MESSAGE, **write)
+    making = _obj({"picture": _MAKER, "video": _MAKER, "lengths": {"type": "array", "items": {"type": "integer"}, "description": "Video lengths to offer, in seconds."},
+                   "manage": {"type": "string", "description": "Where an administrator chooses the models; empty for everyone else."}},
+                  ["picture", "video", "lengths", "manage"])
+    api.add("get", "/api/v1/pasu/chat/conversations/{conversation_id}/making", operation_id="getPasuChatMaking",
+            summary="What makes pictures and videos in this conversation",
+            description="The administrator's model for each, about what it costs, and what is missing when this conversation can't use it. A conversation that can hold client information needs a connection that may read client files.",
+            response_schema=making, **read)
+    api.add("get", "/api/v1/pasu/chat/making", operation_id="startPasuChatMaking",
+            summary="What makes pictures and videos in a new conversation",
+            description="The same as getPasuChatMaking, before a conversation exists. Nothing is created and no provider is asked.",
+            response_schema=making, extra_parameters=[{
+                "in": "query", "name": "matter_id", "required": False, "schema": _ID,
+                "description": "The matter the conversation will be bound to.",
+            }, {
+                "in": "query", "name": "bot_id", "required": False, "schema": _ID,
+                "description": "The bot the conversation will be with.",
+            }], **read)
+    api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/making", operation_id="makePasuChatMedia",
+            summary="Make a picture or a short video",
+            description="Owner only. Sends the words, and the picture or video to start from, to the administrator's model for that kind, and costs money at the provider. It answers at once with a pending reply; the work goes on when nobody waits for it, and the reply ends as complete with media, or as failed with a problem. One at a time in a conversation. A changed video keeps its length. The result stays with the conversation until filePasuChatMedia saves a copy.",
+            body_schema=_obj({"kind": _MAKE_KIND, "text": {"type": "string", "minLength": 1, "maxLength": 16000}, "shape": _SHAPE, "seconds": _SECONDS,
+                              "from": {**_ID, "description": "A message of this conversation whose picture or video to change, or whose picture a video starts from."}}, ["kind", "text"]),
+            response_schema=_obj({"user": _MESSAGE, "assistant": _MESSAGE}, ["user", "assistant"]),
+            success="201", **write)
+    api.add("get", "/api/v1/pasu/chat/messages/{message_id}/media", operation_id="getPasuChatMedia",
+            summary="Read a picture or video of a conversation",
+            description="For everyone who can read the conversation. It answers range requests. With download=true it comes as a file, and the download is logged.",
+            extra_parameters=[{"in": "query", "name": "download", "required": False, "schema": {"type": "boolean", "default": False},
+                               "description": "Send it as a file to keep."}],
+            response_content={"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
+            **{**read, "scopes": ["pasu_chat:read", "files:read"]})
+    api.add("post", "/api/v1/pasu/chat/messages/{message_id}/media/filing", operation_id="filePasuChatMedia",
+            summary="Save a picture or video to the firm's files",
+            description="Owner only. Saves a copy to the office files, or to an open matter and, if given, one of its folders. A matter's own conversation saves only to that matter or to the office files. The copy is named as made by AI, and document processing never reads it.",
+            body_schema={"oneOf": [
+                _obj({"destination": {"type": "string", "enum": ["office"]}}, ["destination"]),
+                _obj({"destination": {"type": "string", "enum": ["matter"]}, "matter_id": _FILING_ID, "folder_id": _FILING_ID}, ["destination", "matter_id"]),
+            ]},
+            response_schema=_obj({"file_id": _ID, "name": {"type": "string"}, "destination": {"type": "string", "enum": ["matter", "office"]}}, ["file_id", "name", "destination"]),
+            success="201", **{**write, "scopes": ["pasu_chat:write", "pasu_chat:read", "files:write"]})

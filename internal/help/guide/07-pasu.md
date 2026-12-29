@@ -33,7 +33,7 @@ An admin can use **Set starting layout** while customizing to set a role's start
 An administrator turns each part of Pasu on or off in [Administrative > AI and inference](/admin?tab=ai). **Kanban & Inbox** is the boards and Inbox, **AI Assistants & Workers** is **Bots**, and **AI Chat** is **Chat**. Turning one off hides its tabs. It deletes no tasks, handoffs, chats, or saved setups. If all three are off, Pasu leaves the sidebar. Accountants and clients don't have Pasu.
 
 ## AI Chat {#pasu-chat}
-<!-- where: Sidebar > Pasu > Chat | roles: admin, attorney, staff | keywords: chatgpt, claude, gemini, grok, ask ai, model, system prompt, temperature, attach a file, saved prompts, folders, pin, share a chat, transcript, stop, retry, voice, voice typing, microphone, mic, talk, speak, dictate, dictation, speech to text | summary: Ask a model you've connected, about the office or one matter, with files, saved prompts, and your own instructions. -->
+<!-- where: Sidebar > Pasu > Chat | roles: admin, attorney, staff | keywords: chatgpt, claude, gemini, grok, ask ai, model, system prompt, temperature, attach a file, saved prompts, folders, pin, share a chat, transcript, stop, retry, voice, voice typing, microphone, mic, talk, speak, dictate, dictation, speech to text, picture, image, video, presentation | summary: Ask a model you've connected, about the office or one matter, with files, saved prompts, and your own instructions. -->
 **Chat** in Pasu opens ready to type in. Press **Enter** to send and **Shift+Enter** for a new line. On a phone, Enter starts a new line and the arrow button sends.
 
 1. Pick the model at the top. Everything you've connected is in the list, and you can search it.
@@ -68,6 +68,19 @@ In a chat, the plus sign by the box adds files and saved prompts. You can also d
 - In a matter's chat, new files are saved with the matter's files. In an office chat, only people who can read the chat can open them.
 - Every file counts as a client file. Once a chat has one, only connections allowed to read client files can answer in it, and the list of models says which ones are left out for that. An administrator sets this for each connection in [AI and inference](/admin?tab=ai).
 - **Saved prompts** are messages you use often. Type **/** in an empty box to open them. An administrator can save prompts for everyone.
+
+### Make a picture or a short video
+In a chat, choose **A picture** or **A video** at **Ask for** under the box, such as for a presentation.
+
+1. Pick a shape and, for a video, a length of up to 15 seconds.
+2. Describe it. The button shows about what it costs. Press it.
+3. You can leave the page while it works. The chat shows the result, or says why there is none.
+
+After each one the box goes back to asking for a reply. **Change it** asks for a new one with your changes. **Make a video from it** starts a video with that picture. **Download** gives you the file. **Save to files** puts a copy in the office files or in an open matter.
+
+Until you save it, a picture or video stays in its chat, and only people who can read the chat can open it. A saved copy has "AI picture" or "AI video" in its name, and Doc Tender doesn't read it. Google puts a hidden mark in everything it makes that says AI made it. The mark can't be seen, but others can check for it, so don't present a picture as a real photo.
+
+In a chat about a matter or with a file, this works only if an administrator lets the Gemini key read client files. Otherwise, keep client details out of what you ask for. If no model is chosen yet, the chat says so.
 
 ### Pin a chat or put it in a folder
 Press the three dots beside a chat in the list, then **Pin** or **Move to a folder**. A folder is made with its first chat and goes when it is empty. Pins and folders are yours alone, even on a shared chat.

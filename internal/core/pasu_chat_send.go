@@ -461,6 +461,9 @@ func (a *App) pasuChatCancel(w http.ResponseWriter, r *http.Request) {
 					return nil, domain.Conflict("the reply finished before the cancel landed")
 				}
 				c.Messages[i].State = "cancelled"
+				if c.Messages[i].Make != nil {
+					c.Messages[i].Problem = a.pasuMakeProblem(pasuMaker{}, context.Canceled)
+				}
 				c.Messages[i].UpdatedAt = domain.UnixMicroUTC(a.now())
 				return nil, nil
 			}
@@ -573,6 +576,10 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg.replaced() {
 		writeErr(w, domain.Conflict("a later version took the place of this reply"))
+		return
+	}
+	if msg.Make != nil {
+		a.retryPasuChatMake(w, r, p, rec, msg)
 		return
 	}
 	// A retry re-runs the recorded selection exactly: the same model on the same

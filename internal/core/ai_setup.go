@@ -113,6 +113,8 @@ func aiJobs() []aiJobInfo {
 		{ID: doctender.JobVoice, Name: "Voice typing", About: "Types what people say into the microphone in AI Chat. Each person reads and fixes the words before sending them."},
 		{ID: doctender.JobMeeting, Name: "Staff meetings", About: "Finds the assignments in what is said in a staff meeting. The model for recordings hears it.", Follows: doctender.JobEveryday, ClientFiles: true},
 		{ID: doctender.JobDecision, Name: "Decision model", About: "Picks a document's folder first. When it isn't sure enough, the model for sorting documents decides.", ClientFiles: true},
+		{ID: doctender.MakePicture, Name: "Pictures", About: "Makes the pictures that someone asks for in AI Chat."},
+		{ID: doctender.MakeVideo, Name: "Videos", About: "Makes the short videos, with sound, that someone asks for in AI Chat."},
 		{ID: doctender.JobModules, Name: "Modules", About: "Work that your modules ask for.", Follows: doctender.JobEveryday, ClientFiles: true},
 	}
 	for _, job := range slices.Clone(jobs) {
@@ -133,8 +135,11 @@ type aiModelView struct {
 	Decision bool `json:"decision"`
 	// Voice marks a model that can type what a person says, with times or without.
 	Voice bool `json:"voice"`
-	// Writes marks a decision model that can do the other jobs too.
+	// Writes marks a model that can do the other jobs too.
 	Writes bool `json:"writes"`
+	// Picture and Video mark a model that makes those, for AI Chat.
+	Picture bool `json:"picture"`
+	Video   bool `json:"video"`
 }
 
 type aiConnectionView struct {
@@ -324,8 +329,8 @@ func (a *App) aiSetup(ctx context.Context) (aiSetupView, error) {
 			if levels == nil {
 				levels = []string{}
 			}
-			row.Models = append(row.Models, aiModelView{ID: id, Name: cmp.Or(m.Name, id), Efforts: levels, Speech: m.Speech, Decision: m.Decision,
-				Voice: doctender.HearsVoice(c.BaseURL, id, m.Speech), Writes: !m.Speech && !doctender.OnlyHearsVoice(c.BaseURL, id) && (!m.Decision || doctender.DecidesAndWrites(id))})
+			row.Models = append(row.Models, aiModelView{ID: id, Name: cmp.Or(m.Name, id), Efforts: levels, Speech: m.Speech, Decision: m.Decision, Picture: m.Picture, Video: m.Video,
+				Voice: doctender.HearsVoice(c.BaseURL, id, m.Speech), Writes: !m.Speech && !m.Picture && !m.Video && !doctender.OnlyHearsVoice(c.BaseURL, id) && (!m.Decision || doctender.DecidesAndWrites(id))})
 			heard = heard || m.Speech
 		}
 		if !heard {
@@ -1385,6 +1390,15 @@ func (a *App) putAIJobs(w http.ResponseWriter, r *http.Request) {
 // make decisions too. A model on the firm's own server may have any name, so a recording can
 // go to each of those.
 func aiMisfit(job string, c inference.Connection, id string, m inference.CatalogModelMeta) string {
+	if job == doctender.MakePicture || job == doctender.MakeVideo {
+		if !aiMakes(job, m) {
+			return "that model doesn't make " + pasuMakeWord(job) + ". Pick one that does, from a Gemini API key."
+		}
+		return ""
+	}
+	if m.Picture || m.Video {
+		return "that model only makes pictures or videos. Pick another."
+	}
 	voice := doctender.OnlyHearsVoice(c.BaseURL, id)
 	hears, picks := job == doctender.JobSpeech || job == doctender.JobSpeechAgain, job == doctender.JobDecision
 	switch {

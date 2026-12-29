@@ -183,6 +183,7 @@
           <button type="button" data-voice-drop>Cancel</button>
           <button type="button" class="pasu-chat-yes" data-voice-go>Done</button>
         </div>
+        <p class="pasu-chat-from" data-chat-from hidden><span data-chat-from-text></span><button type="button" data-chat-from-clear>Start fresh</button></p>
         <textarea data-chat-text name="text" rows="1" maxlength="16000" placeholder="{{with .Rail.Bot}}Message {{.Name}}{{else}}Send a message{{end}}" aria-label="Message" autofocus></textarea>
         <div class="pasu-chat-picker-row">
           <button type="button" class="pasu-chat-tool" data-chat-add aria-haspopup="menu" aria-expanded="false" aria-label="Add a file or a saved prompt" title="Add"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-plus"/></svg></button>
@@ -195,10 +196,18 @@
               <span class="muted" data-chat-matter-status role="status"></span>
             </span>
           </span>
-          <button type="button" class="pasu-chat-tool pasu-chat-mic" data-chat-mic aria-label="Talk instead of typing" title="Voice typing" aria-pressed="false"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-mic"/></svg></button>
-          <button type="button" class="pasu-chat-send" data-chat-stop aria-label="Stop the reply" title="Stop" hidden><svg class="chat-i" aria-hidden="true"><use href="#chat-i-stop"/></svg></button>
-          <button type="submit" class="pasu-chat-send" data-chat-send aria-label="Send" title="Send"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-send"/></svg></button>
+          <label><span class="pasu-chat-ask">Ask for</span>
+            <select data-chat-kind aria-label="Ask for"><option value="">A reply</option><option value="picture">A picture</option><option value="video">A video</option></select>
+          </label>
+          <select data-chat-shape aria-label="Shape" hidden></select>
+          <select data-chat-length aria-label="Length" hidden></select>
+          <span class="pasu-chat-end">
+            <button type="button" class="pasu-chat-tool pasu-chat-mic" data-chat-mic aria-label="Talk instead of typing" title="Voice typing" aria-pressed="false"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-mic"/></svg></button>
+            <button type="button" class="pasu-chat-send" data-chat-stop aria-label="Stop the reply" title="Stop" hidden><svg class="chat-i" aria-hidden="true"><use href="#chat-i-stop"/></svg></button>
+            <button type="submit" class="pasu-chat-send" data-chat-send aria-label="Send" title="Send"><span data-chat-send-label hidden></span><svg class="chat-i" aria-hidden="true"><use href="#chat-i-send"/></svg></button>
+          </span>
         </div>
+        <p class="pasu-chat-making muted" data-chat-making role="status" hidden></p>
       </form>
     </div>
   </section>

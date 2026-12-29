@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -60,6 +61,9 @@ var Version = "dev"
 type Config struct {
 	// PasuTLSRoots is for trusted in-process wiring (nil uses system trust).
 	PasuTLSRoots *x509.CertPool
+	// PasuResolve and PasuDial let a test stand in for a provider whose address is fixed.
+	PasuResolve func(context.Context, string) ([]net.IPAddr, error)
+	PasuDial    func(context.Context, string, string) (net.Conn, error)
 	// SetupLog receives setup credentials and refusals. Nil uses the core log.
 	SetupLog      io.Writer
 	LawPayGateway func(string, string) adapters.LawPay
@@ -154,6 +158,8 @@ type App struct {
 	activeProjectRuns   map[string]struct{}
 	pasuModelCatalog    inference.Catalog
 	pasuTLSRoots        *x509.CertPool
+	pasuResolve         func(context.Context, string) ([]net.IPAddr, error)
+	pasuDial            func(context.Context, string, string) (net.Conn, error)
 	pasuCatalogChecks   sync.Map
 	// harness runs the providers' own sign-in programs; aiProblems is what only the
 	// administrator can fix, by connection.
@@ -477,7 +483,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	recoveryCtx, recoveryCancel := context.WithCancel(context.Background())
 	app := &App{setupKey: append([]byte(nil), cfg.Key...), installKey: installKey, now: now, domainName: cfg.Domain,
-		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users, pasuTLSRoots: cfg.PasuTLSRoots,
+		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users, pasuTLSRoots: cfg.PasuTLSRoots, pasuResolve: cfg.PasuResolve, pasuDial: cfg.PasuDial,
 		pasuBots: newPasuBotRuntime(), recoveryMail: recoveryMail,
 		recoveryCtx: recoveryCtx, recoveryCancel: recoveryCancel,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store,

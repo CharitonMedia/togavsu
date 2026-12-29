@@ -19,7 +19,7 @@
   var opener = null; // where the keyboard was when the dialog opened
   var flow = null; // the sign-in that the dialog shows
   var looks = 3; // how often the screen looks again for names and lists still on their way
-  var mainJobs = ["everyday", "check", "backup", "chat", "assistant", "voice", "speech", "decision"];
+  var mainJobs = ["everyday", "check", "backup", "chat", "assistant", "picture", "video", "voice", "speech", "decision"];
 
   async function api(method, path, body) {
     var options = { method: method, credentials: "same-origin", headers: { Accept: "application/json" } };
@@ -428,7 +428,7 @@
 
   // -------------------------------------------------------------------- jobs
 
-  function other(id) { return /embed|tts|dall-e|image|imagen|veo|sora|moderation|realtime|rerank|guard/i.test(id); }
+  function other(id) { return /embed|tts|dall-e|image|imagen|veo|sora|moderation|realtime|rerank|guard|nano-banana|gemini-omni|lyria/i.test(id); }
 
   function used(connection, model) {
     return Object.keys(setup.choices).some(function (j) { return setup.choices[j].connection_id === connection && setup.choices[j].model === model; });
@@ -438,18 +438,21 @@
 
   function decides(job) { return job.id === "decision"; }
 
+  function makes(job) { return job.id === "picture" || job.id === "video"; }
+
   function options(job) {
     var out = [];
     setup.connections.forEach(function (c) {
       c.models.forEach(function (m) {
         // A server with one model may give it any name, so nothing is hidden there.
-        var fits = job.id === "voice" ? m.voice || c.card === "local" : decides(job) && m.decision || (c.card === "local" ? m.writes || hears(job) : hears(job) ? m.speech : m.writes && !other(m.id));
+        var fits = makes(job) ? m[job.id] : job.id === "voice" ? m.voice || c.card === "local" : decides(job) && m.decision || (c.card === "local" ? m.writes || hears(job) : hears(job) ? m.speech : m.writes && !other(m.id));
         if (fits) out.push({ connection_id: c.id, connection_revision: 1, connection_name: c.name, model: m.id, model_name: m.name, efforts: m.efforts, availability: "available", assigned: used(c.id, m.id),
           best: decides(job) && /(^|\/)gemini-decision-2$/.test(m.id),
-          first: job.id === "voice" ? /^gpt-transcribe/.test(m.id) : hears(job) ? /^(x-ai\/)?grok-/.test(m.id) : decides(job) && m.decision });
+          first: makes(job) ? /^gemini-(nano-banana-3|omni-1\.2-flash)$/.test(m.id) : job.id === "voice" ? /^gpt-transcribe/.test(m.id) : hears(job) ? /^(x-ai\/)?grok-/.test(m.id) : decides(job) && m.decision });
       });
     });
     if (decides(job)) return out.sort(function (a, b) { return b.best - a.best; });
+    if (makes(job)) return out.sort(function (a, b) { return b.first - a.first; }); // Google's newest on top
     // Grok's own service hears a whole recording at once, so it goes before a reseller of it.
     return out.sort(function (a, b) { return a.first && b.first ? /^x-ai/.test(a.model) - /^x-ai/.test(b.model) : 0; });
   }
@@ -477,6 +480,17 @@
   function voiceHelp(from) {
     if (!from || from.client_files) return null;
     return el("p", { "class": "ai-sub", text: from.name + " may not read client files, so the microphone is off in chats about a matter or with a file. It works in office chats. To use it everywhere, allow client files for " + from.name + " above." });
+  }
+
+  // makerHelp says what these need, and what the key's plan means for client work.
+  function makerHelp(job) {
+    var some = options(job).length > 0;
+    var card = setup.cards.find(function (c) { return c.id === "gemini"; });
+    return el("div", { "class": "ai-job-help" }, [
+      el("p", { "class": "ai-sub", text: (some ? "" : (job.id === "video" ? "Gemini Omni Flash" : "Nano Banana") + " takes a Gemini API key; the Google sign-in doesn't include it. ") +
+        "A key on Google's free plan isn't for client material: Google uses what it is sent to improve its products." }),
+      !some && card ? button("Add a Gemini key", function () { keyDialog(card); }) : null
+    ].filter(Boolean));
   }
 
   // ------------------------------------------------------- the decision model
@@ -616,13 +630,13 @@
     var row = el("div", { "class": "ai-job", "data-job": job.id }, [
       el("div", {}, [el("h3", { text: job.name }), el("p", { "class": "ai-sub", text: job.about })]), pick,
       lost ? el("p", { "class": "ai-problem", text: lost }) : null,
-      job.id === "voice" ? voiceHelp(from) : job.id === "speech" ? speechHelp() : job.id === "decision" ? decisionHelp(choice) : null
+      job.id === "voice" ? voiceHelp(from) : job.id === "speech" ? speechHelp() : job.id === "decision" ? decisionHelp(choice) : makes(job) ? makerHelp(job) : null
     ]);
     var picker = window.PasuPicker.create({
       mount: pick, label: "Model for " + job.name,
       empty: follows || /^check_/.test(job.id) ? "Same as " + followed : "Choose a model",
       loading: "Loading models…",
-      none: job.id === "voice" ? "No connection here can type what you say yet. An OpenAI API key can." : hears(job) ? "No connection here can take recordings yet." : "Connect a provider first.",
+      none: makes(job) ? "No connection here makes these yet." : job.id === "voice" ? "No connection here can type what you say yet. An OpenAI API key can." : hears(job) ? "No connection here can take recordings yet." : "Connect a provider first.",
       lead: decides(job) ? "Made for decisions" : "",
       rest: decides(job) ? "Other text models" : "",
       load: function () { return options(job); },

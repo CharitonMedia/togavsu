@@ -230,29 +230,34 @@ func (a *App) pasuChatSetTrashed(w http.ResponseWriter, r *http.Request, trash b
 // pasuChatStart answers what a new conversation begins with, before one exists: the model the
 // administrator chose for chat, and whether this work may use it.
 func (a *App) pasuChatStart(w http.ResponseWriter, r *http.Request) {
-	p, err := a.principal(r)
+	p, rec, err := a.pasuChatStartFor(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	if err := a.pasuChatGuard(r.Context(), p, false); err != nil {
-		writeErr(w, err)
-		return
+	pasuResult(w, a.pasuChatDraftViewOf(r.Context(), p, rec), nil)
+}
+
+// pasuChatStartFor reads who starts a conversation, and the matter and bot it is to have.
+func (a *App) pasuChatStartFor(r *http.Request) (domain.Principal, pasuChatRecord, error) {
+	p, err := a.principal(r)
+	if err != nil {
+		return p, pasuChatRecord{}, err
 	}
-	matter := r.URL.Query().Get("matter_id")
-	if matter != "" {
+	if err := a.pasuChatGuard(r.Context(), p, false); err != nil {
+		return p, pasuChatRecord{}, err
+	}
+	rec := pasuChatRecord{OwnerID: p.UserID, MatterID: r.URL.Query().Get("matter_id"), BotID: domain.ID(r.URL.Query().Get("bot_id"))}
+	if rec.MatterID != "" {
 		gate := access.Gate{Policy: a.Practice.Policy}
-		if err := gate.VisibleMatter(r.Context(), p, domain.ID(matter)); err != nil {
-			writeErr(w, domain.NotFound("matter"))
-			return
+		if gate.VisibleMatter(r.Context(), p, domain.ID(rec.MatterID)) != nil {
+			return p, rec, domain.NotFound("matter")
 		}
 	}
-	rec := pasuChatRecord{OwnerID: p.UserID, MatterID: matter, BotID: domain.ID(r.URL.Query().Get("bot_id"))}
 	if rec.BotID != "" {
 		if _, _, err := a.pasuChatBot(r.Context(), p, rec, false); err != nil {
-			writeErr(w, err)
-			return
+			return p, rec, err
 		}
 	}
-	pasuResult(w, a.pasuChatDraftViewOf(r.Context(), p, rec), nil)
+	return p, rec, nil
 }

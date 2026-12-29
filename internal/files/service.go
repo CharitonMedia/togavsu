@@ -370,6 +370,21 @@ func (s *Service) moduleDecision(ctx context.Context, p domain.Principal, in dom
 	return domain.Decision{Allow: true}, true, nil
 }
 
+// Where a file that Pasu made came from.
+const (
+	// SourceChatDraft is a picture or video that stays with its chat until someone saves it.
+	// No file list shows it.
+	SourceChatDraft = "pasu_draft"
+	// SourceMade is a picture or video that someone saved from a chat. Doc Tender never reads
+	// one: it is no evidence and no document of the client's.
+	SourceMade = "pasu_made"
+)
+
+// chatOwned reports whether a chat decides who may open a file.
+func chatOwned(f fileRow) bool {
+	return f.Library && (f.Source == "pasu" || f.Source == SourceChatDraft)
+}
+
 func (s *Service) decide(ctx context.Context, p domain.Principal, f fileRow, action domain.Action, views map[domain.ID]domain.MatterView) (domain.Decision, error) {
 	in := domain.AccessInput{
 		Resource: domain.ResFile, Action: action, MatterID: f.MatterID, AttorneyOnly: f.AttorneyOnly,
@@ -385,7 +400,7 @@ func (s *Service) decide(ctx context.Context, p domain.Principal, f fileRow, act
 	}
 	// Pasu office-library transcripts keep the conversation's participant and
 	// oversight restrictions rather than opening to the whole firm library.
-	if f.Source == "pasu" && f.Library && p.Source != domain.SourceSystem {
+	if chatOwned(f) && p.Source != domain.SourceSystem {
 		if s.pasuFileAccess == nil {
 			return domain.Decision{Allow: false, Reason: domain.ReasonRole}, nil
 		}

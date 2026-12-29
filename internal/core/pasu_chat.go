@@ -65,6 +65,11 @@ func (a *App) pasuChatRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/pasu/chat/messages/{message_id}/stream", a.pasuChatStream)
 	m.HandleFunc("POST /api/v1/pasu/chat/messages/{message_id}/cancel", a.pasuChatCancel)
 	m.HandleFunc("POST /api/v1/pasu/chat/messages/{message_id}/retry", a.pasuChatRetry)
+	m.HandleFunc("GET /api/v1/pasu/chat/making", a.pasuChatMakingStart)
+	m.HandleFunc("GET /api/v1/pasu/chat/conversations/{conversation_id}/making", a.pasuChatMakingGet)
+	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/making", a.pasuChatMakingPost)
+	m.HandleFunc("GET /api/v1/pasu/chat/messages/{message_id}/media", a.pasuChatMediaGet)
+	m.HandleFunc("POST /api/v1/pasu/chat/messages/{message_id}/media/filing", a.pasuChatMediaFile)
 }
 
 // pasuChatGuard is the shared admission for every chat route: an authorized
@@ -256,6 +261,9 @@ type pasuChatMessageView struct {
 	InputTokens        int                             `json:"input_tokens,omitempty"`
 	OutputTokens       int                             `json:"output_tokens,omitempty"`
 	ProjectManifest    *pasuProjectContextManifestView `json:"project_manifest,omitempty"`
+	Make               *pasuChatMake                   `json:"make,omitempty"`
+	Media              *pasuChatMedia                  `json:"media,omitempty"`
+	Problem            string                          `json:"problem,omitempty"`
 	CreatedAt          string                          `json:"created_at"`
 	UpdatedAt          string                          `json:"updated_at"`
 }
@@ -271,6 +279,7 @@ func pasuChatMessageViewOf(m pasuChatMessageRecord) pasuChatMessageView {
 		ConnectionID: m.ConnectionID, ConnectionRevision: m.ConnectionRevision, Model: m.Model, Effort: m.Effort,
 		Provider: m.Provider, Marker: m.Marker, Attachments: pasuChatAttachmentViewsOf(m.Attachments), Offers: pasuChatOfferViewsOf(m.Offers), ProjectManifest: manifestView,
 		Replaced: m.replaced(), InputTokens: m.InputTokens, OutputTokens: m.OutputTokens,
+		Make: m.Make, Media: m.Media, Problem: m.Problem,
 		CreatedAt: domain.FormatUTC(time.UnixMicro(m.CreatedAt)), UpdatedAt: domain.FormatUTC(time.UnixMicro(m.UpdatedAt)),
 	}
 }
@@ -369,6 +378,7 @@ func (a *App) pasuChatVisibleMessages(ctx context.Context, p domain.Principal, r
 		refs := messages[i].Attachments
 		messages[i].Attachments = nil
 		if a.Files == nil || (p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "files:read")) {
+			messages[i].Media = nil
 			continue
 		}
 		for _, ref := range refs {
@@ -1367,6 +1377,9 @@ func pasuChatTranscript(c pasuChatRecord, messages []pasuChatMessageView) string
 		}
 		for _, ref := range m.Attachments {
 			fmt.Fprintf(&sb, "\n- attachment: file %s version %s\n", string(ref.FileID), string(ref.VersionID))
+		}
+		if m.Media != nil {
+			fmt.Fprintf(&sb, "\n- %s made by AI: file %s version %s\n", m.Media.Kind, string(m.Media.FileID), string(m.Media.VersionID))
 		}
 	}
 	return sb.String()
