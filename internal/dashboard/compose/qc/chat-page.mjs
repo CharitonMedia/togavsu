@@ -34,7 +34,13 @@ try {
   const shot = async (name) => { if (out) await page.screenshot({ path: path.join(out, "chat-page-" + name + ".png") }); };
   const visible = (s) => page.waitForSelector(s, { visible: true });
   const shows = (s, text) => page.waitForFunction((q, t) => [...document.querySelectorAll(q)].some((n) => n.innerText.includes(t)), {}, s, text);
-  const press = async (s, label) => (await visible(`${s} ::-p-xpath(.//button[contains(normalize-space(), "${label}")])`)).click();
+  const press = async (s, label) => {
+    for (let again = 3; ; again--) {
+      const button = await visible(`${s} ::-p-xpath(.//button[contains(normalize-space(), "${label}")])`);
+      // A list can be drawn again between finding a button and pressing it.
+      try { return await button.click(); } catch (e) { if (!again) throw e; }
+    }
+  };
   const box = "[data-chat-text]";
   const replies = (n) => page.waitForFunction((want) => document.querySelectorAll(".pasu-chat-message.is-reply.is-complete").length === want, {}, n);
   // fits says whether the page keeps to the window: no scrolling sideways, and the box in view.
@@ -77,6 +83,8 @@ try {
   await page.keyboard.press("Enter");
   check((await page.$eval(box, (n) => n.value)) === "", "Enter sends, and the box is empty at once");
   await shows(".pasu-chat-message.is-user", "in Missouri?");
+  await shows(".pasu-chat-message.is-pending .pasu-md strong", "signed like any other will");
+  check(!(await page.$(".pasu-md table")), "the reply shows as it is written");
   await replies(1);
   check((await page.$$(".pasu-md table tbody tr")).length === 3 && (await page.$$(".pasu-md ol > li")).length === 3, "the reply's table and list are drawn");
   await shows("[data-chat-list] [aria-current]", "What does a pour-over will need in Missouri?");
@@ -94,10 +102,11 @@ try {
   // A reply that takes long can be stopped, and what is written meanwhile stays.
   await page.type(box, "Write me a very long memo");
   await page.keyboard.press("Enter");
-  await visible("[data-chat-stop]");
+  await shows(".pasu-chat-message.is-pending", "MEMORANDUM begins");
   await page.type(box, "Actually, a short one");
   await page.click("[data-chat-stop]");
   await shows(".pasu-chat-message.is-cancelled", "Stopped.");
+  await shows(".pasu-chat-message.is-cancelled", "MEMORANDUM begins");
   check((await page.$eval(box, (n) => n.value)) === "Actually, a short one", "the next message is still in the box");
   await page.reload({ waitUntil: "networkidle0" });
   await shows(".pasu-chat-message", "in Missouri?");
