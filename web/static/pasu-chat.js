@@ -175,6 +175,16 @@
     return svg;
   }
 
+  // labeled puts a drawing and words in a button or a link.
+  function labeled(node, name, text) {
+    var drawn = icon(name);
+    if (drawn) node.appendChild(drawn);
+    var words = document.createElement("span");
+    words.textContent = text;
+    node.appendChild(words);
+    return node;
+  }
+
   function tool(name, label, action) {
     var b = document.createElement("button");
     b.type = "button";
@@ -654,8 +664,7 @@
     b.type = "button";
     var open = !!shownOld[first];
     b.setAttribute("aria-expanded", String(open));
-    b.appendChild(icon("open") || document.createTextNode(""));
-    b.appendChild(document.createTextNode("Earlier version, " + count + (count === 1 ? " message" : " messages")));
+    labeled(b, "open", "Earlier version, " + count + (count === 1 ? " message" : " messages"));
     b.addEventListener("click", function () {
       shownOld[first] = !open;
       renderMessages();
@@ -691,9 +700,7 @@
       att.className = "pasu-chat-attachment";
       var file = document.createElement(ref.file_id ? "a" : "span");
       if (ref.file_id) file.href = "/files/" + encodeURIComponent(ref.file_id);
-      var clip = icon("clip");
-      if (clip) file.appendChild(clip);
-      file.appendChild(document.createTextNode(ref.name || "Attached file"));
+      labeled(file, "clip", ref.name || "Attached file");
       att.appendChild(file);
       li.appendChild(att);
     });
@@ -1696,11 +1703,7 @@
       b.type = "button";
       b.className = "pasu-chat-row";
       b.setAttribute("aria-expanded", String(!!openFolders[name]));
-      b.appendChild(icon("open"));
-      var label = document.createElement("span");
-      label.className = "pasu-chat-name";
-      label.textContent = name;
-      b.appendChild(label);
+      labeled(b, "open", name).lastChild.className = "pasu-chat-name";
       b.addEventListener("click", function () {
         openFolders[name] = !openFolders[name];
         keep("localStorage", "togavsu-chat-folders", JSON.stringify(folders.filter(function (n) { return openFolders[n]; })));
@@ -2184,11 +2187,7 @@
       b.type = "button";
       b.setAttribute("role", "menuitem");
       if (item.danger) b.className = "is-danger";
-      var drawn = item.icon && icon(item.icon);
-      if (drawn) b.appendChild(drawn);
-      var text = document.createElement("span");
-      text.textContent = item.text;
-      b.appendChild(text);
+      labeled(b, item.icon, item.text);
       b.addEventListener("click", function () { closeMenu(true); item.run(); });
       el.appendChild(b);
     });
@@ -2298,9 +2297,7 @@
         var b = document.createElement("button");
         b.type = "button";
         b.className = "pasu-chat-row";
-        var drawn = icon(n ? "file" : "close");
-        if (drawn) b.appendChild(drawn);
-        b.appendChild(document.createTextNode(n || "Take it out of " + what.chat.folder));
+        labeled(b, n ? "file" : "close", n || "Take it out of " + what.chat.folder);
         b.addEventListener("click", function () { closeDialogs(); tidyAndList(what.chat.id, {folder: n}); });
         li.appendChild(b);
         list.appendChild(li);
@@ -2402,8 +2399,7 @@
         var b = document.createElement("button");
         b.type = "button";
         b.className = "pasu-chat-row";
-        b.appendChild(icon("clip"));
-        b.appendChild(document.createTextNode(f.name));
+        labeled(b, "clip", f.name);
         b.addEventListener("click", function () {
           closeDialogs();
           files.addKnown({file_id: f.id, version_id: f.current_version_id, name: f.name});

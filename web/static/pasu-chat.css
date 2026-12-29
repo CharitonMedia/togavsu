@@ -264,7 +264,7 @@
 @media (prefers-reduced-motion: reduce) { .pasu-chat .pasu-chat-side { transition: none; } }
 /* A finger needs more room than a mouse. */
 @media (pointer: coarse) {
-  .pasu-chat :is(.pasu-chat-tool, .pasu-chat-row, .pasu-chat-chip, .pasu-chat-picker-row select, .pasu-picker-trigger, .pasu-picker-effort-select, .pasu-chat-message-actions button, .pasu-md-code-bar button, .pasu-chat-menu button, .pasu-controls button, .pasu-controls summary) { min-block-size: 2.75rem; }
+  .pasu-chat :is(.pasu-chat-tool, .pasu-chat-row, .pasu-chat-chip, .pasu-chat-picker-row select, .pasu-picker-trigger, .pasu-picker-effort-select, .pasu-chat-message-actions button, .pasu-chat-old button, .pasu-chat-dialog button, .pasu-md-code-bar button, .pasu-chat-menu button, .pasu-controls button, .pasu-controls summary) { min-block-size: 2.75rem; }
   .pasu-chat .pasu-chat-tool { min-inline-size: 2.75rem; }
   .pasu-chat .pasu-chat-down { inline-size: 2.75rem; }
   .pasu-chat .pasu-chat-send { inline-size: 2.75rem; block-size: 2.75rem; }
