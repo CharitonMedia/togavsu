@@ -65,30 +65,32 @@ func TestARecordingDoesNotWaitForADeadSecondListener(t *testing.T) {
 // When the first transcript has a gap and the second listener can't answer, the first one
 // hears the recording once more and the file goes to review. It doesn't wait.
 func TestAGapWithADeadSecondListenerGoesToReview(t *testing.T) {
-	for _, up := range []bool{false, true} {
-		e := newEnv(t)
-		e.set("doctender.retry_schedule", `["0s","0s","0s","0s","0s","0s"]`)
-		dead := &deadListener{Models: e.svc.d.Models, up: up}
-		e.svc.d.Models = dead
-		pattern := onFor(100)
-		for s := 30; s < 70; s++ {
-			pattern[s] = false
-		}
-		f := e.upload(e.staff, e.open, "gap.wav", "audio/wav", toneWAV(pattern))
-		e.drain()
-		j := e.jobFor(f.ID)
-		if j.Status != StatusException {
-			t.Fatalf("up %v: job %s %s", up, j.Status, j.LastError)
-		}
-		u := e.unitsFor(j.ID)[0]
-		if u.Status != unitFailed || !strings.Contains(u.LastError, "unexplained gap 00:00:30 to 00:01:10") {
-			t.Fatalf("up %v: unit %s %q", up, u.Status, u.LastError)
-		}
-		if dead.asked != 1 {
-			t.Fatalf("up %v: the second listener was asked %d times", up, dead.asked)
-		}
-		if ex := e.openExceptions(f.ID); len(ex) != 1 || ex[0].Kind != "extraction_failed" {
-			t.Fatalf("up %v: exceptions %+v", up, ex)
-		}
+	for name, up := range map[string]bool{"known to be down": false, "fails when asked": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.set("doctender.retry_schedule", `["0s","0s","0s","0s","0s","0s"]`)
+			dead := &deadListener{Models: e.svc.d.Models, up: up}
+			e.svc.d.Models = dead
+			pattern := onFor(100)
+			for s := 30; s < 70; s++ {
+				pattern[s] = false
+			}
+			f := e.upload(e.staff, e.open, "gap.wav", "audio/wav", toneWAV(pattern))
+			e.drain()
+			j := e.jobFor(f.ID)
+			if j.Status != StatusException {
+				t.Fatalf("job %s %s", j.Status, j.LastError)
+			}
+			u := e.unitsFor(j.ID)[0]
+			if u.Status != unitFailed || !strings.Contains(u.LastError, "unexplained gap 00:00:30 to 00:01:10") {
+				t.Fatalf("unit %s %q", u.Status, u.LastError)
+			}
+			if dead.asked != 1 {
+				t.Fatalf("the second listener was asked %d times", dead.asked)
+			}
+			if ex := e.openExceptions(f.ID); len(ex) != 1 || ex[0].Kind != "extraction_failed" {
+				t.Fatalf("exceptions %+v", ex)
+			}
+		})
 	}
 }
