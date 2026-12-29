@@ -54,7 +54,7 @@ A closed matter stays in the portal for 14 days by default. An admin changes tha
 - You hid the panel, or an admin's starting layout hides it. Click **Customize** and look under Hidden panels.
 - The thing isn't in the right state. An invoice shows **Send by email** only after **Approve**, a closed matter has no **Close matter** button, and **Apply trust** needs a sent invoice with a balance.
 - The feature is off or belongs to a module that isn't installed or enabled. An admin checks [Modules and marketplace](/admin?tab=modules) or the setting for that feature.
-- You're on a phone. The sidebar, the **Timers** button, and the search menu are hidden on narrow screens.
+- You're on a phone. Tap the menu button at the left of the header to open the sidebar. The **Timers** button and the search menu are hidden on narrow screens.
 
 ## How do I... {#common-jobs}
 <!-- where: Several screens; each job below links to them | roles: admin, attorney, staff | keywords: how to, steps, tutorial, walkthrough, new client, new case, open a file, billing, retainer, deposit, court date, hearing, find a document, share, print, export, close a case, reset password, new employee, former employee | summary: Step-by-step answers for everyday jobs that cross more than one screen. -->
@@ -367,7 +367,7 @@ Any other refusal says why in a red line at the top of the page or beside the fi
 Check the spam folder and the address on the contact or user first. Then ask an admin to look at [Administrative > Notifications and mail](/admin?tab=notifications_mail). Until a mail server and **System mail from address** are filled in there, Togavsu can't send invoices, reminders, password resets, or portal sign-ins. The top of that tab says whether the last password reset mail went out.
 
 ### Tell someone about a problem
-Click **Report a problem** near the bottom of the sidebar, say what you were doing and what happened, and click **Send report**. It goes to your firm's admins with the page you were on, and stays on [Administrative > System](/admin?tab=system). It doesn't go to Togavsu's makers. On a phone, or before you can sign in, call or email your admin instead. The [Sidebar](/help/topics/sidebar) topic has more.
+Click **Report a problem** near the bottom of the sidebar, say what you were doing and what happened, and click **Send report**. It goes to your firm's admins with the page you were on, and stays on [Administrative > System](/admin?tab=system). It doesn't go to Togavsu's makers. On a phone, tap the menu button at the left of the header first. If you can't sign in, call or email your admin instead. The [Sidebar](/help/topics/sidebar) topic has more.
 
 ### Where admins look when something is wrong
 - [Administrative > System](/admin?tab=system): problem reports, and the audit log of who changed what.

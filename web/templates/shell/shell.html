@@ -18,7 +18,7 @@
 </head>
 <body class="shell{{if .Nav.SidebarCollapsed}} sidebar-collapsed{{end}}" data-idle-seconds="{{if .WorkInFrame}}0{{else}}{{.IdleSeconds}}{{end}}">
 <a class="skip" href="#main">Skip to content</a>
-<aside class="sidebar" aria-label="Sidebar">
+<aside class="sidebar" id="sidebar" aria-label="Sidebar">
   <a class="brand" href="/"><span class="firm">{{.Nav.FirmShortName}}</span><span class="portal">{{.Nav.StaffPortalLabel}}</span></a>
   <nav class="nav" aria-label="Main">
   {{range .Nav.Groups}}{{$path := $.Active}}
@@ -45,11 +45,12 @@
   </details>
   <footer class="who"><span class="name">{{.UserName}}</span><span class="role">{{.RoleLabel}}, signed in</span></footer>
 </aside>
+<div class="nav-scrim" id="nav-scrim" hidden></div>
 <header class="topbar">
   <form method="post" action="/ui/sidebar" class="inline">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Path}}">
     <input type="hidden" name="collapsed" value="{{if .Nav.SidebarCollapsed}}false{{else}}true{{end}}">
-    <button type="submit" class="icon-btn" id="sidebar-toggle" aria-label="Collapse or expand the sidebar" aria-pressed="{{.Nav.SidebarCollapsed}}">{{template "icon" "menu"}}</button>
+    <button type="submit" class="icon-btn" id="sidebar-toggle" aria-controls="sidebar" aria-label="Collapse or expand the sidebar" aria-pressed="{{.Nav.SidebarCollapsed}}">{{template "icon" "menu"}}</button>
   </form>
   <form class="search" role="search" action="/search" method="get" autocomplete="off">
     <label class="visually-hidden" for="search-q">Search</label>
