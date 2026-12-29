@@ -1,269 +1,1784 @@
 === RUN   TestChatPageInBrowser
-2026/12/29 04:05:27 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+2026/12/29 04:10:11 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 168.63.129.16:53: no such host
+     > 905 GET /api/v1/pasu/chat/conversations
+     > 905 GET /api/v1/pasu/chat/conversations
 ok   the page opens with the box ready to type in
 ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
 ok   Shift and Enter start a new line
+     > 2450 POST /api/v1/pasu/chat/conversations
+     > 2463 POST /conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/messages
+     > 2482 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
 ok   Enter sends, and the box is empty at once
+     > 2539 PATCH pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 2539 GET sations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/task-candidates
+     > 2540 GET /api/v1/pasu/chat/conversations
+     > 2540 GET /api/v1/pasu/chat/conversations
+     < 2542 GET v1 e38e:complete 235a:pending
+     > 2542 GET su/chat/messages/01a2bffe-0957-798f-8195-0eccfb26235a/stream
+     > 2571 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 2582 PATCH v2 e38e:complete 235a:pending
+     < 2590 GET v2 e38e:complete 235a:pending
 ok   the reply shows as it is written
-2026/12/29 04:05:32 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+2026/12/29 04:10:28 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
 ok   the reply's table and list are drawn
 ok   the address keeps the open chat
-2026/12/29 04:05:32 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 4613 POST /conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/messages
+     > 4633 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 4633 GET su/chat/messages/01a2bffe-11c0-75d6-8ead-0f4dbcaddd53/stream
+     > 4665 GET /api/v1/pasu/chat/conversations
+     > 4666 GET /api/v1/pasu/chat/conversations
+     < 4666 GET v2 e38e:complete 235a:complete de39:complete dd53:pending
+2026/12/29 04:10:28 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 4678 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 4706 GET v2 e38e:complete 235a:complete de39:complete dd53:complete
 ok   the newest reply is in view
 ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
-2026/12/29 04:05:33 core: a chat reply from office-model failed after 0.1 s: context canceled
+     > 4883 POST /conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/messages
+     > 4902 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 4905 GET su/chat/messages/01a2bffe-12cb-7bde-8754-87a9cfafce8f/stream
+     > 4923 GET /api/v1/pasu/chat/conversations
+     > 4923 GET /api/v1/pasu/chat/conversations
+     < 4924 GET v2 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:pending
+     > 4938 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 4958 GET v2 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:pending
+     > 5031 POST su/chat/messages/01a2bffe-12cb-7bde-8754-87a9cfafce8f/cancel
+     > 5039 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+2026/12/29 04:10:29 core: a chat reply from office-model failed after 0.1 s: context canceled
+     < 5057 GET v2 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled
 ok   the next message is still in the box
+     > 5150 GET /api/v1/pasu/chat/conversations
+     > 5151 GET /api/v1/pasu/chat/conversations
+     > 5160 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 5185 GET sations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/task-candidates
+     < 5185 GET v2 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled
 ok   a reload comes back to the chat and its draft
+     > 6218 PATCH pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 6234 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 6235 PATCH v3 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled
+     > 6252 PATCH pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 6252 GET v3 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled
+     > 6288 GET /api/v1/pasu/chat/conversations
+     > 6288 GET /api/v1/pasu/chat/conversations
+     < 6289 PATCH v4 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled
+     > 6293 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 6309 GET v4 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled
+     > 6531 GET sations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/task-candidates
 ok   sharing, filing and task links open from the menu
 ok   New chat is empty and ready to type in
+     > 6864 GET /api/v1/pasu/chat/conversations
+     > 7137 GET /api/v1/pasu/chat/conversations
+     > 7137 GET /api/v1/pasu/chat/conversations
 ok   a search finds a chat by what was said in it
+     > 7221 DELETE pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 7235 GET /api/v1/pasu/chat/conversations
+     > 7236 GET /api/v1/pasu/chat/conversations
+     < 7236 DELETE vundefined 
 ok   a deleted chat leaves the list
+     > 7270 GET /api/v1/pasu/chat/conversations
+     > 7386 GET /api/v1/pasu/chat/conversations
+     > 7386 GET /api/v1/pasu/chat/conversations
+     > 7404 POST t/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/restore
+     > 7417 GET /api/v1/pasu/chat/conversations
+     > 7418 GET /api/v1/pasu/chat/conversations
+     > 7423 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 7447 GET sations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/task-candidates
+     < 7447 GET v6 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled
 ok   Undo brings the chat back
+     > 8210 PATCH pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 8245 PATCH v7 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled
 ok   the slider follows the number
-2026/12/29 04:05:36 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 8385 POST /conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/messages
+     > 8404 PATCH pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 8404 GET su/chat/messages/01a2bffe-2077-7eed-87fb-92510259d340/stream
+     > 8430 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+2026/12/29 04:10:32 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     < 8434 PATCH v8 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:pending
+     > 8472 GET /api/v1/pasu/chat/conversations
+     > 8472 GET /api/v1/pasu/chat/conversations
+     > 8474 GET su/chat/messages/01a2bffe-2077-7eed-87fb-92510259d340/stream
+     < 8474 GET v8 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:pending
+     > 8480 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 8505 GET v8 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete
 ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+     > 8605 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 8634 GET sations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/task-candidates
+     < 8638 GET v8 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete
 ok   a file is held back from a model that may not read client files
-2026/12/29 04:05:37 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 8965 PATCH pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 8990 PATCH v9 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete
+     > 9206 POST hat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/files
+     > 9231 POST /conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/messages
+     > 9254 PATCH pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 9255 GET su/chat/messages/01a2bffe-23cb-70d5-bec4-5e5d78d319a0/stream
+     > 9287 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 9288 PATCH v10 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete 19a0:pending
+2026/12/29 04:10:33 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 9320 GET /api/v1/pasu/chat/conversations
+     > 9320 GET /api/v1/pasu/chat/conversations
+     < 9321 GET v10 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete 19a0:pending
+     > 9333 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
 ok   a file goes with a message
-     press Edit and send again of 01a2bff9-9e4c-76ca-a364-92487860314d at 469
-2026/12/29 04:05:37 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 9353 GET v10 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete 19a0:complete
+     seen 1798517432449 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-pending
+          1798517432512 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete
+          1798517432516 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-pending
+          1798517432541 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete
+          1798517432601 
+          1798517432676 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete
+          1798517433251 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete oldis-complete oldis-pending
+          1798517433299 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete 54fbis-complete 19a0is-pending
+          1798517433372 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete 54fbis-complete 19a0is-complete
+     now 1798517433579 start 1798517424046
+     press Edit and send again of 01a2bffe-23cb-71c1-9036-4a6bd86854fb at 469
+     > 9718 POST /conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/messages
+     > 9741 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 9769 GET /api/v1/pasu/chat/conversations
+     > 9770 GET /api/v1/pasu/chat/conversations
+     < 9776 GET v10 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:pending
+     > 9777 GET su/chat/messages/01a2bffe-25b5-7854-ba84-0e389ad488ab/stream
+     > 9790 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+2026/12/29 04:10:33 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 9818 GET v10 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:pending
 ok   an edited message is sent again
-     press Ask for another answer of 01a2bff9-a023-7f6c-87e2-37b91cc0b5c1 at 711
-2026/12/29 04:05:37 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
-     press How this was answered of 01a2bff9-a169-7f24-b09d-9ee440836440 at 711
+     seen 1798517433598 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete 54fbis-editing 19a0is-complete
+          1798517433814 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete oldold ac35is-complete 88abis-pending
+          1798517433864 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete oldold ac35is-complete 88abis-complete
+     now 1798517434063 start 1798517424046
+     press Ask for another answer of 01a2bffe-25b5-7854-ba84-0e389ad488ab at 711
+     > 10054 POST asu/chat/messages/01a2bffe-25b5-7854-ba84-0e389ad488ab/retry
+     > 10070 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 10113 GET /api/v1/pasu/chat/conversations
+     > 10113 GET /api/v1/pasu/chat/conversations
+     < 10113 GET v10 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:complete! 926a:pending
+     > 10113 GET su/chat/messages/01a2bffe-26ff-7b8a-baee-58f27568926a/stream
+     > 10133 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+2026/12/29 04:10:34 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 10172 GET v10 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:complete! 926a:pending
+     > 10173 GET su/chat/messages/01a2bffe-26ff-7b8a-baee-58f27568926a/stream
+     seen 1798517434157 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete oldold ac35is-complete oldold 926ais-pending
+          1798517434205 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete oldold ac35is-complete oldold 926ais-complete
+          1798517434217 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete oldold ac35is-complete oldold 926ais-pending
+          1798517434226 e38eis-complete 235ais-complete de39is-complete dd53is-complete 1d46is-complete ce8fis-cancelled 45f5is-complete d340is-complete oldold ac35is-complete oldold 926ais-complete
+     now 1798517434429 start 1798517424046
+     press How this was answered of 01a2bffe-26ff-7b8a-baee-58f27568926a at 711
 ok   another answer takes the place of the last, which can still be read
+     > 10554 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 10575 PATCH pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 10575 GET v10 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:complete! 926a:complete
+     > 10596 GET /api/v1/pasu/chat/conversations
+     > 10597 GET /api/v1/pasu/chat/conversations
+     < 10597 PATCH v11 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:complete! 926a:complete
+     > 10602 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 10619 POST /api/v1/pasu/chat/conversations
+     < 10624 GET v11 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:complete! 926a:complete
+     > 10627 PATCH pasu/chat/conversations/01a2bffe-292c-7925-87a7-a6a97a103f7c
+     > 10633 POST /api/v1/pasu/chat/conversations
+     > 10641 PATCH pasu/chat/conversations/01a2bffe-2939-7c37-9f46-5b279cb7676f
+     > 10646 POST /api/v1/pasu/chat/conversations
+     > 10653 PATCH pasu/chat/conversations/01a2bffe-2946-76f4-a8dc-1cafefc7456f
+     > 10667 GET /api/v1/pasu/chat/conversations
+     > 10667 GET /api/v1/pasu/chat/conversations
+     > 10672 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 10686 PATCH v2 
+     < 10693 GET v11 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:complete! 926a:complete
+     < 10696 PATCH v2 
+     > 10703 GET /api/v1/pasu/chat/conversations
+     > 10704 GET /api/v1/pasu/chat/conversations
+     > 10704 GET /api/v1/pasu/chat/conversations
+     > 10718 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     < 10720 PATCH v2 
+     < 10739 GET v11 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:complete! 926a:complete
+     > 10893 GET pasu/chat/conversations/01a2bffe-2939-7c37-9f46-5b279cb7676f
+     > 10901 PATCH pasu/chat/conversations/01a2bffe-2939-7c37-9f46-5b279cb7676f
+     < 10902 GET v2 
+     > 10910 GET /api/v1/pasu/chat/conversations
+     > 10910 GET /api/v1/pasu/chat/conversations
+     > 10911 GET /api/v1/pasu/chat/conversations
+     < 10911 PATCH v3 
+     > 10922 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
 ok   chats are pinned, and kept in folders
+     < 10946 GET v11 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:complete! 926a:complete
+     > 11261 PATCH pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
 ok   a slash finds a saved prompt
 ok   a chat with folders and files fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
-2026/12/29 04:05:39 modules: check relink settlement: context canceled
+     < 11308 PATCH v12 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:complete! 926a:complete
+     > 11586 GET /api/v1/pasu/chat/conversations
+     > 11587 GET /api/v1/pasu/chat/conversations
+     > 11587 GET /api/v1/pasu/chat/conversations
+     > 11613 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+2026/12/29 04:10:35 modules: check relink settlement: context canceled
+     > 11705 GET /api/v1/pasu/chat/conversations
+     > 11705 GET /api/v1/pasu/chat/conversations
+     > 11706 GET /api/v1/pasu/chat/conversations
 ok   a new chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":241,"top":447}
+     > 12768 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 12812 GET sations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/task-candidates
+     < 12818 GET v12 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:complete! 926a:complete
 ok   a chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":21,"top":644}
 ok   every control is big enough for a finger: []
 ok   Enter starts a line on a phone
-2026/12/29 04:05:40 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 13354 POST /conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d/messages
+     > 13378 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
+     > 13378 GET su/chat/messages/01a2bffe-33df-7f1e-80b3-c7888e63adf9/stream
+     > 13445 GET /api/v1/pasu/chat/conversations
+     > 13445 GET /api/v1/pasu/chat/conversations
+     > 13446 GET /api/v1/pasu/chat/conversations
+     < 13446 GET v12 e38e:complete 235a:complete de39:complete dd53:complete 1d46:complete ce8f:cancelled 45f5:complete d340:complete 54fb:complete! 19a0:complete! ac35:complete 88ab:complete! 926a:complete 0b32:complete adf9:pending
+2026/12/29 04:10:37 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 13476 GET pasu/chat/conversations/01a2bffe-0942-7b6d-8a1f-ea8437718c2d
 ok   the button sends on a phone
---- PASS: TestChatPageInBrowser (15.24s)
+--- PASS: TestChatPageInBrowser (27.26s)
 === RUN   TestChatPageInBrowser
-2026/12/29 04:05:42 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+2026/12/29 04:10:38 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 168.63.129.16:53: no such host
+     > 197 GET /api/v1/pasu/chat/conversations
+     > 199 GET /api/v1/pasu/chat/conversations
 ok   the page opens with the box ready to type in
 ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
 ok   Shift and Enter start a new line
+     > 2139 POST /api/v1/pasu/chat/conversations
 ok   Enter sends, and the box is empty at once
+     > 2149 POST /conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/messages
+     > 2163 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 2191 PATCH pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 2191 GET sations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/task-candidates
+     > 2191 GET /api/v1/pasu/chat/conversations
+     > 2200 GET /api/v1/pasu/chat/conversations
+     < 2200 GET v1 bf2b:complete 458d:pending
+     > 2201 GET su/chat/messages/01a2bffe-48a3-795d-a3a2-1896812a458d/stream
+     > 2221 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 2226 PATCH v2 bf2b:complete 458d:pending
+     < 2238 GET v2 bf2b:complete 458d:pending
 ok   the reply shows as it is written
-2026/12/29 04:05:46 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+2026/12/29 04:10:44 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
 ok   the reply's table and list are drawn
 ok   the address keeps the open chat
-2026/12/29 04:05:46 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 4309 POST /conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/messages
+     > 4326 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 4326 GET su/chat/messages/01a2bffe-5114-76a2-9857-0af4918fbefe/stream
+2026/12/29 04:10:44 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 4361 GET /api/v1/pasu/chat/conversations
+     > 4362 GET /api/v1/pasu/chat/conversations
+     < 4362 GET v2 bf2b:complete 458d:complete d1f1:complete befe:pending
+     > 4370 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
 ok   the newest reply is in view
 ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
-2026/12/29 04:05:47 core: a chat reply from office-model failed after 0.2 s: context canceled
+     < 4385 GET v2 bf2b:complete 458d:complete d1f1:complete befe:complete
+     > 4518 POST /conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/messages
+     > 4535 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 4535 GET su/chat/messages/01a2bffe-51e4-7c71-9058-6246d5e8b929/stream
+     > 4564 GET /api/v1/pasu/chat/conversations
+     > 4564 GET /api/v1/pasu/chat/conversations
+     < 4565 GET v2 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:pending
+     > 4577 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 4591 GET v2 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:pending
+     > 4649 POST su/chat/messages/01a2bffe-51e4-7c71-9058-6246d5e8b929/cancel
+     > 4666 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+2026/12/29 04:10:45 core: a chat reply from office-model failed after 0.1 s: context canceled
+     < 4685 GET v2 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled
 ok   the next message is still in the box
+     > 4769 GET /api/v1/pasu/chat/conversations
+     > 4770 GET /api/v1/pasu/chat/conversations
+     > 4780 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 4803 GET sations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/task-candidates
+     < 4805 GET v2 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled
 ok   a reload comes back to the chat and its draft
+     > 5847 PATCH pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 5864 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 5864 PATCH v3 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled
+     > 5877 PATCH pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 5878 GET v3 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled
+     > 5895 GET /api/v1/pasu/chat/conversations
+     > 5896 GET /api/v1/pasu/chat/conversations
+     < 5898 PATCH v4 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled
+     > 5902 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 5920 GET v4 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled
+     > 6137 GET sations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/task-candidates
 ok   sharing, filing and task links open from the menu
 ok   New chat is empty and ready to type in
+     > 6479 GET /api/v1/pasu/chat/conversations
+     > 6750 GET /api/v1/pasu/chat/conversations
+     > 6750 GET /api/v1/pasu/chat/conversations
 ok   a search finds a chat by what was said in it
+     > 6834 DELETE pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 6847 GET /api/v1/pasu/chat/conversations
+     > 6847 GET /api/v1/pasu/chat/conversations
+     < 6847 DELETE vundefined 
 ok   a deleted chat leaves the list
+     > 6882 GET /api/v1/pasu/chat/conversations
+     > 6999 GET /api/v1/pasu/chat/conversations
+     > 6999 GET /api/v1/pasu/chat/conversations
+     > 7018 POST t/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/restore
+     > 7030 GET /api/v1/pasu/chat/conversations
+     > 7031 GET /api/v1/pasu/chat/conversations
+     > 7036 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 7061 GET sations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/task-candidates
+     < 7061 GET v6 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled
 ok   Undo brings the chat back
+     > 7806 PATCH pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 7822 PATCH v7 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled
 ok   the slider follows the number
-2026/12/29 04:05:50 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 7958 POST /conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/messages
+     > 7977 PATCH pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 7978 GET su/chat/messages/01a2bffe-5f55-7365-9495-ac2d0a8f38e0/stream
+     > 8004 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 8005 PATCH v8 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:pending
+2026/12/29 04:10:48 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 8027 GET /api/v1/pasu/chat/conversations
+     > 8027 GET /api/v1/pasu/chat/conversations
+     < 8027 GET v8 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:pending
+     > 8027 GET su/chat/messages/01a2bffe-5f55-7365-9495-ac2d0a8f38e0/stream
+     > 8035 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 8051 GET v8 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete
 ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+     > 8167 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 8191 GET sations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/task-candidates
+     < 8192 GET v8 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete
 ok   a file is held back from a model that may not read client files
-2026/12/29 04:05:51 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 8529 PATCH pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 8552 PATCH v9 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete
+     > 8772 POST hat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/files
+     > 8801 POST /conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/messages
+     > 8825 PATCH pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 8825 GET su/chat/messages/01a2bffe-62a6-79ea-9943-bcf83f2d5e35/stream
+     > 8868 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 8869 PATCH v10 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete 5e35:pending
+2026/12/29 04:10:49 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 8899 GET /api/v1/pasu/chat/conversations
+     > 8899 GET /api/v1/pasu/chat/conversations
+     < 8900 GET v10 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete 5e35:pending
+     > 8902 GET su/chat/messages/01a2bffe-62a6-79ea-9943-bcf83f2d5e35/stream
+     > 8906 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 8932 GET v10 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete 5e35:complete
 ok   a file goes with a message
-     press Edit and send again of 01a2bff9-d5da-7c6d-a977-3c2a6c10c1f6 at 469
-2026/12/29 04:05:56 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     seen 1798517448591 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-pending
+          1798517448609 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete
+          1798517448685 
+          1798517448753 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete
+          1798517449337 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete oldis-complete oldis-pending
+          1798517449390 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete 9269is-complete 5e35is-pending
+          1798517449462 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete 9269is-complete 5e35is-complete
+          1798517449464 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete 9269is-complete 5e35is-pending
+          1798517449491 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete 9269is-complete 5e35is-complete
+     now 1798517449695 start 1798517440566
+     press Edit and send again of 01a2bffe-62a6-75e7-b09c-c83b09c09269 at 469
+     > 9314 POST /conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/messages
+     > 9334 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 9363 GET /api/v1/pasu/chat/conversations
+     > 9364 GET /api/v1/pasu/chat/conversations
+     < 9367 GET v10 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:pending
+     > 9369 GET su/chat/messages/01a2bffe-64a6-73e0-92cf-47109b1c40a4/stream
+     > 9386 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+2026/12/29 04:10:49 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 9424 GET v10 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:pending
+     > 9425 GET su/chat/messages/01a2bffe-64a6-73e0-92cf-47109b1c40a4/stream
 ok   an edited message is sent again
-     press Ask for another answer of 01a2bff9-eb53-7a17-afea-355bb2a55d88 at 711
-2026/12/29 04:05:57 core: a chat reply from client-model: first words after 0.0 s, all of it after 0.0 s
-     press How this was answered of 01a2bff9-ecbb-7709-bcc5-34da607d66ed at 711
+     seen 1798517449714 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete 9269is-editing 5e35is-complete
+          1798517449927 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete oldold 24c2is-complete 40a4is-pending
+          1798517449988 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete oldold 24c2is-complete 40a4is-complete
+          1798517449990 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete oldold 24c2is-complete 40a4is-pending
+          1798517449998 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete oldold 24c2is-complete 40a4is-complete
+     now 1798517450212 start 1798517440566
+     press Ask for another answer of 01a2bffe-64a6-73e0-92cf-47109b1c40a4 at 711
+     > 9683 POST asu/chat/messages/01a2bffe-64a6-73e0-92cf-47109b1c40a4/retry
+     > 9699 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 9725 GET /api/v1/pasu/chat/conversations
+     > 9725 GET /api/v1/pasu/chat/conversations
+     < 9725 GET v10 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:complete! ea3f:pending
+     > 9726 GET su/chat/messages/01a2bffe-6613-7323-b71f-59cf4196ea3f/stream
+     > 9743 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+2026/12/29 04:10:50 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 9804 GET su/chat/messages/01a2bffe-6613-7323-b71f-59cf4196ea3f/stream
+     < 9805 GET v10 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:complete! ea3f:pending
+     seen 1798517450289 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete oldold 24c2is-complete oldold ea3fis-pending
+          1798517450358 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete oldold 24c2is-complete oldold ea3fis-complete
+          1798517450369 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete oldold 24c2is-complete oldold ea3fis-pending
+          1798517450382 bf2bis-complete 458dis-complete d1f1is-complete befeis-complete a407is-complete b929is-cancelled ee07is-complete 38e0is-complete oldold 24c2is-complete oldold ea3fis-complete
+     now 1798517450578 start 1798517440566
+     press How this was answered of 01a2bffe-5f55-7365-9495-ac2d0a8f38e0 at 469
 ok   another answer takes the place of the last, which can still be read
+     > 10184 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 10206 PATCH pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 10207 GET v10 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:complete! ea3f:complete
+     > 10248 GET /api/v1/pasu/chat/conversations
+     > 10249 GET /api/v1/pasu/chat/conversations
+     < 10249 PATCH v11 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:complete! ea3f:complete
+     > 10253 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 10265 POST /api/v1/pasu/chat/conversations
+     > 10274 PATCH pasu/chat/conversations/01a2bffe-6852-765e-a0e5-463460a54c80
+     < 10282 GET v11 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:complete! ea3f:complete
+     > 10287 POST /api/v1/pasu/chat/conversations
+     > 10298 PATCH pasu/chat/conversations/01a2bffe-686a-7867-a7d4-c7b2723c76e9
+     > 10304 POST /api/v1/pasu/chat/conversations
+     > 10311 PATCH pasu/chat/conversations/01a2bffe-6878-7812-8557-a5b9090d8bca
+     > 10332 GET /api/v1/pasu/chat/conversations
+     > 10332 GET /api/v1/pasu/chat/conversations
+     > 10347 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 10347 PATCH v2 
+     < 10354 PATCH v2 
+     < 10367 PATCH v2 
+     < 10373 GET v11 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:complete! ea3f:complete
+     > 10383 GET /api/v1/pasu/chat/conversations
+     > 10383 GET /api/v1/pasu/chat/conversations
+     > 10383 GET /api/v1/pasu/chat/conversations
+     > 10398 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 10417 GET v11 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:complete! ea3f:complete
+     > 10572 GET pasu/chat/conversations/01a2bffe-686a-7867-a7d4-c7b2723c76e9
+     > 10581 PATCH pasu/chat/conversations/01a2bffe-686a-7867-a7d4-c7b2723c76e9
+     < 10582 GET v2 
+     > 10588 GET /api/v1/pasu/chat/conversations
+     > 10588 GET /api/v1/pasu/chat/conversations
+     > 10588 GET /api/v1/pasu/chat/conversations
+     < 10588 PATCH v3 
+     > 10600 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
 ok   chats are pinned, and kept in folders
+     < 10623 GET v11 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:complete! ea3f:complete
+     > 10930 PATCH pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     < 10958 PATCH v12 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:complete! ea3f:complete
 ok   a slash finds a saved prompt
 ok   a chat with folders and files fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+     > 11175 GET /api/v1/pasu/chat/conversations
+     > 11175 GET /api/v1/pasu/chat/conversations
+     > 11175 GET /api/v1/pasu/chat/conversations
+     > 11193 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 11292 GET /api/v1/pasu/chat/conversations
+     > 11293 GET /api/v1/pasu/chat/conversations
+     > 11293 GET /api/v1/pasu/chat/conversations
 ok   a new chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":241,"top":447}
+     > 12414 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 12462 GET sations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/task-candidates
+     < 12468 GET v12 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:complete! ea3f:complete
 ok   a chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":21,"top":644}
 ok   every control is big enough for a finger: []
 ok   Enter starts a line on a phone
-2026/12/29 04:06:00 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 12983 POST /conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77/messages
+     > 13002 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+     > 13003 GET su/chat/messages/01a2bffe-72f4-790d-b382-57e11a3d16b8/stream
+     > 13049 GET /api/v1/pasu/chat/conversations
+     > 13050 GET /api/v1/pasu/chat/conversations
+     > 13050 GET /api/v1/pasu/chat/conversations
+     < 13052 GET v12 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:complete! ea3f:complete 42c9:complete 16b8:pending
+     > 13064 GET pasu/chat/conversations/01a2bffe-4892-7c68-b6fb-dd024abfbf77
+2026/12/29 04:10:53 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 13090 GET v12 bf2b:complete 458d:complete d1f1:complete befe:complete a407:complete b929:cancelled ee07:complete 38e0:complete 9269:complete! 5e35:complete! 24c2:complete 40a4:complete! ea3f:complete 42c9:complete 16b8:pending
 ok   the button sends on a phone
---- PASS: TestChatPageInBrowser (19.22s)
+--- PASS: TestChatPageInBrowser (16.07s)
 === RUN   TestChatPageInBrowser
-2026/12/29 04:06:01 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+2026/12/29 04:10:54 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 168.63.129.16:53: no such host
+     > 174 GET /api/v1/pasu/chat/conversations
+     > 175 GET /api/v1/pasu/chat/conversations
 ok   the page opens with the box ready to type in
 ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
 ok   Shift and Enter start a new line
+     > 1525 POST /api/v1/pasu/chat/conversations
 ok   Enter sends, and the box is empty at once
+     > 1536 POST /conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/messages
+     > 1554 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 1576 PATCH pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 1576 GET sations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/task-candidates
+     > 1576 GET /api/v1/pasu/chat/conversations
+     > 1580 GET /api/v1/pasu/chat/conversations
+     < 1581 GET v1 b95d:complete d3d7:pending
+     > 1586 GET su/chat/messages/01a2bffe-8373-721f-a9de-c5f59d6ad3d7/stream
+     < 1614 PATCH v2 b95d:complete d3d7:pending
+     > 1636 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
 ok   the reply shows as it is written
-2026/12/29 04:06:05 core: a chat reply from office-model: first words after 0.1 s, all of it after 2.1 s
+     < 1654 GET v2 b95d:complete d3d7:pending
+2026/12/29 04:10:59 core: a chat reply from office-model: first words after 0.1 s, all of it after 2.1 s
 ok   the reply's table and list are drawn
 ok   the address keeps the open chat
-2026/12/29 04:06:06 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 3728 POST /conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/messages
+     > 3746 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 3747 GET su/chat/messages/01a2bffe-8bff-7199-b969-0cc4494bed1e/stream
+     > 3774 GET /api/v1/pasu/chat/conversations
+     > 3774 GET /api/v1/pasu/chat/conversations
+     < 3775 GET v2 b95d:complete d3d7:complete 25fd:complete ed1e:pending
+2026/12/29 04:11:00 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 3787 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 3803 GET v2 b95d:complete d3d7:complete 25fd:complete ed1e:complete
 ok   the newest reply is in view
 ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
-2026/12/29 04:06:06 core: a chat reply from office-model failed after 0.1 s: context canceled
+     > 3955 POST /conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/messages
+     > 3972 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 3973 GET su/chat/messages/01a2bffe-8ce1-78a5-a79b-ce4542850e45/stream
+     > 4004 GET /api/v1/pasu/chat/conversations
+     > 4004 GET /api/v1/pasu/chat/conversations
+     < 4004 GET v2 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:pending
+     > 4009 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 4034 GET v2 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:pending
+     > 4069 POST su/chat/messages/01a2bffe-8ce1-78a5-a79b-ce4542850e45/cancel
+2026/12/29 04:11:00 core: a chat reply from office-model failed after 0.1 s: context canceled
+     > 4083 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 4095 GET v2 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled
 ok   the next message is still in the box
+     > 4187 GET /api/v1/pasu/chat/conversations
+     > 4188 GET /api/v1/pasu/chat/conversations
+     > 4199 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 4222 GET sations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/task-candidates
+     < 4223 GET v2 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled
 ok   a reload comes back to the chat and its draft
+     > 5116 PATCH pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 5137 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 5137 PATCH v3 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled
+     > 5152 PATCH pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 5153 GET v3 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled
+     > 5171 GET /api/v1/pasu/chat/conversations
+     > 5172 GET /api/v1/pasu/chat/conversations
+     < 5172 PATCH v4 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled
+     > 5178 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 5194 GET v4 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled
+     > 5406 GET sations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/task-candidates
 ok   sharing, filing and task links open from the menu
 ok   New chat is empty and ready to type in
+     > 5760 GET /api/v1/pasu/chat/conversations
+     > 6035 GET /api/v1/pasu/chat/conversations
+     > 6035 GET /api/v1/pasu/chat/conversations
 ok   a search finds a chat by what was said in it
+     > 6119 DELETE pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 6132 GET /api/v1/pasu/chat/conversations
+     > 6133 GET /api/v1/pasu/chat/conversations
+     < 6133 DELETE vundefined 
 ok   a deleted chat leaves the list
+     > 6167 GET /api/v1/pasu/chat/conversations
+     > 6284 GET /api/v1/pasu/chat/conversations
+     > 6285 GET /api/v1/pasu/chat/conversations
+     > 6302 POST t/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/restore
+     > 6315 GET /api/v1/pasu/chat/conversations
+     > 6315 GET /api/v1/pasu/chat/conversations
+     > 6321 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 6345 GET sations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/task-candidates
+     < 6345 GET v6 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled
 ok   Undo brings the chat back
+     > 7091 PATCH pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 7107 PATCH v7 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled
 ok   the slider follows the number
-2026/12/29 04:06:09 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 7243 POST /conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/messages
+     > 7260 PATCH pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 7261 GET su/chat/messages/01a2bffe-99ba-7671-9367-d08784e6f51e/stream
+     > 7285 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 7286 PATCH v8 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:pending
+2026/12/29 04:11:03 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 7328 GET /api/v1/pasu/chat/conversations
+     > 7328 GET /api/v1/pasu/chat/conversations
+     < 7328 GET v8 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:pending
+     > 7328 GET su/chat/messages/01a2bffe-99ba-7671-9367-d08784e6f51e/stream
+     > 7343 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 7359 GET v8 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete
 ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+     > 7468 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 7495 GET sations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/task-candidates
+     < 7496 GET v8 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete
 ok   a file is held back from a model that may not read client files
-2026/12/29 04:06:10 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 7801 PATCH pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 7829 PATCH v9 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete
+     > 8041 POST hat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/files
+     > 8066 POST /conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/messages
+     > 8090 PATCH pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 8090 GET su/chat/messages/01a2bffe-9cf6-7eaf-854a-793a16c91c86/stream
+     > 8127 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 8127 PATCH v10 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete 1c86:pending
+2026/12/29 04:11:04 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 8157 GET /api/v1/pasu/chat/conversations
+     > 8158 GET /api/v1/pasu/chat/conversations
+     < 8158 GET v10 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete 1c86:pending
+     > 8158 GET su/chat/messages/01a2bffe-9cf6-7eaf-854a-793a16c91c86/stream
+     > 8165 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
 ok   a file goes with a message
-     press Edit and send again of 01a2bffa-2041-768d-b5f6-0cdc01e7a136 at 469
-2026/12/29 04:06:10 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 8188 GET v10 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete 1c86:complete
+     seen 1798517463556 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-pending
+          1798517463571 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-complete
+          1798517463650 
+          1798517463720 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-complete
+          1798517464269 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-complete oldis-complete oldis-pending
+          1798517464318 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-complete adddis-complete 1c86is-pending
+          1798517464384 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-complete adddis-complete 1c86is-complete
+          1798517464386 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-complete adddis-complete 1c86is-pending
+          1798517464410 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-complete adddis-complete 1c86is-complete
+     now 1798517464612 start 1798517456230
+     press Edit and send again of 01a2bffe-9cf6-7dd8-bf15-a12afca8addd at 469
+     > 8566 POST /conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/messages
+     > 8593 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 8623 GET /api/v1/pasu/chat/conversations
+     > 8624 GET /api/v1/pasu/chat/conversations
+     > 8624 GET su/chat/messages/01a2bffe-9ef1-72e8-be60-34db968451f8/stream
+     < 8624 GET v10 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:pending
+     > 8647 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+2026/12/29 04:11:04 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 8690 GET v10 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:pending
 ok   an edited message is sent again
-     press Ask for another answer of 01a2bffa-2205-7037-9236-acfe07206a9d at 711
-2026/12/29 04:06:11 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
-     press How this was answered of 01a2bffa-234f-740e-a430-4a59b5d15f4f at 711
+     seen 1798517464630 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-complete adddis-editing 1c86is-complete
+          1798517464850 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-complete oldold 2eb7is-complete 51f8is-pending
+          1798517464937 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-complete oldold 2eb7is-complete 51f8is-complete
+     now 1798517465145 start 1798517456230
+     press Ask for another answer of 01a2bffe-9ef1-72e8-be60-34db968451f8 at 711
+     > 8952 POST asu/chat/messages/01a2bffe-9ef1-72e8-be60-34db968451f8/retry
+     > 8975 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 9004 GET /api/v1/pasu/chat/conversations
+     > 9004 GET /api/v1/pasu/chat/conversations
+     < 9004 GET v10 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:complete! 44dd:pending
+     > 9004 GET su/chat/messages/01a2bffe-a070-7e80-a9a1-814acbcc44dd/stream
+     > 9023 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+2026/12/29 04:11:05 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 9054 GET v10 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:complete! 44dd:pending
+     seen 1798517465232 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-complete oldold 2eb7is-complete oldold 44ddis-pending
+          1798517465288 b95dis-complete d3d7is-complete 25fdis-complete ed1eis-complete 50bais-complete 0e45is-cancelled ed2bis-complete f51eis-complete oldold 2eb7is-complete oldold 44ddis-complete
+     now 1798517465494 start 1798517456230
+     press How this was answered of 01a2bffe-a070-7e80-a9a1-814acbcc44dd at 711
 ok   another answer takes the place of the last, which can still be read
+     > 9435 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 9459 PATCH pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 9459 GET v10 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:complete! 44dd:complete
+     > 9487 GET /api/v1/pasu/chat/conversations
+     > 9487 GET /api/v1/pasu/chat/conversations
+     < 9488 PATCH v11 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:complete! 44dd:complete
+     > 9491 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 9500 POST /api/v1/pasu/chat/conversations
+     > 9509 PATCH pasu/chat/conversations/01a2bffe-a285-7d8f-9052-31a62f9f00ac
+     > 9518 POST /api/v1/pasu/chat/conversations
+     < 9518 GET v11 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:complete! 44dd:complete
+     > 9524 PATCH pasu/chat/conversations/01a2bffe-a296-78bc-8da0-5004e544c13e
+     > 9531 POST /api/v1/pasu/chat/conversations
+     > 9537 PATCH pasu/chat/conversations/01a2bffe-a2a3-7d8c-9da2-0983ba6a88cd
+     > 9551 GET /api/v1/pasu/chat/conversations
+     > 9551 GET /api/v1/pasu/chat/conversations
+     > 9556 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 9568 PATCH v2 
+     < 9577 GET v11 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:complete! 44dd:complete
+     < 9581 PATCH v2 
+     > 9586 GET /api/v1/pasu/chat/conversations
+     > 9586 GET /api/v1/pasu/chat/conversations
+     > 9586 GET /api/v1/pasu/chat/conversations
+     > 9600 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     < 9601 PATCH v2 
+     < 9636 GET v11 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:complete! 44dd:complete
+     > 9791 GET pasu/chat/conversations/01a2bffe-a296-78bc-8da0-5004e544c13e
+     > 9800 PATCH pasu/chat/conversations/01a2bffe-a296-78bc-8da0-5004e544c13e
+     < 9801 GET v2 
+     > 9807 GET /api/v1/pasu/chat/conversations
+     > 9807 GET /api/v1/pasu/chat/conversations
+     > 9807 GET /api/v1/pasu/chat/conversations
+     < 9808 PATCH v3 
+     > 9821 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
 ok   chats are pinned, and kept in folders
+     < 9966 GET v11 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:complete! 44dd:complete
+     > 10142 PATCH pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
 ok   a slash finds a saved prompt
 ok   a chat with folders and files fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+     < 10190 PATCH v12 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:complete! 44dd:complete
+     > 10385 GET /api/v1/pasu/chat/conversations
+     > 10385 GET /api/v1/pasu/chat/conversations
+     > 10385 GET /api/v1/pasu/chat/conversations
+     > 10403 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+2026/12/29 04:11:06 modules: check relink settlement: context canceled
+     > 10490 GET /api/v1/pasu/chat/conversations
+     > 10493 GET /api/v1/pasu/chat/conversations
+     > 10494 GET /api/v1/pasu/chat/conversations
 ok   a new chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":241,"top":447}
+     > 11517 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 11575 GET sations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/task-candidates
+     < 11581 GET v12 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:complete! 44dd:complete
 ok   a chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":21,"top":644}
 ok   every control is big enough for a finger: []
 ok   Enter starts a line on a phone
-2026/12/29 04:06:14 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 12102 POST /conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1/messages
+     > 12127 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
+     > 12127 GET su/chat/messages/01a2bffe-acb3-77e5-8895-a1c4244a92c5/stream
+     > 12180 GET /api/v1/pasu/chat/conversations
+     > 12180 GET /api/v1/pasu/chat/conversations
+     > 12181 GET /api/v1/pasu/chat/conversations
+     < 12181 GET v12 b95d:complete d3d7:complete 25fd:complete ed1e:complete 50ba:complete 0e45:cancelled ed2b:complete f51e:complete addd:complete! 1c86:complete! 2eb7:complete 51f8:complete! 44dd:complete 7e1a:complete 92c5:pending
+2026/12/29 04:11:08 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 12204 GET pasu/chat/conversations/01a2bffe-835e-7ed0-8ff2-77df768e9dd1
 ok   the button sends on a phone
---- PASS: TestChatPageInBrowser (14.02s)
+--- PASS: TestChatPageInBrowser (14.77s)
 === RUN   TestChatPageInBrowser
-2026/12/29 04:06:15 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+2026/12/29 04:11:09 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 168.63.129.16:53: no such host
+     > 190 GET /api/v1/pasu/chat/conversations
+     > 191 GET /api/v1/pasu/chat/conversations
 ok   the page opens with the box ready to type in
 ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
 ok   Shift and Enter start a new line
+     > 1540 POST /api/v1/pasu/chat/conversations
 ok   Enter sends, and the box is empty at once
+     > 1551 POST /conversations/01a2bffe-bd3e-777b-a591-d9f46e089944/messages
+     > 1564 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 1585 PATCH pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 1586 GET sations/01a2bffe-bd3e-777b-a591-d9f46e089944/task-candidates
+     > 1586 GET /api/v1/pasu/chat/conversations
+     > 1589 GET /api/v1/pasu/chat/conversations
+     < 1591 GET v1 e669:complete def6:pending
+     > 1595 GET su/chat/messages/01a2bffe-bd4d-789a-b1f2-b74af68ddef6/stream
+     > 1637 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 1641 PATCH v2 e669:complete def6:pending
+     < 1660 GET v2 e669:complete def6:pending
 ok   the reply shows as it is written
-2026/12/29 04:06:20 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+2026/12/29 04:11:14 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
 ok   the reply's table and list are drawn
 ok   the address keeps the open chat
-2026/12/29 04:06:20 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 3705 POST /conversations/01a2bffe-bd3e-777b-a591-d9f46e089944/messages
+     > 3723 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 3723 GET su/chat/messages/01a2bffe-c5b9-76b6-8eee-4aef56d3a263/stream
+2026/12/29 04:11:14 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 3760 GET /api/v1/pasu/chat/conversations
+     > 3761 GET /api/v1/pasu/chat/conversations
+     < 3761 GET v2 e669:complete def6:complete 2dec:complete a263:pending
+     > 3767 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
 ok   the newest reply is in view
 ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
-2026/12/29 04:06:20 core: a chat reply from office-model failed after 0.1 s: context canceled
+     < 3783 GET v2 e669:complete def6:complete 2dec:complete a263:complete
+     > 3920 POST /conversations/01a2bffe-bd3e-777b-a591-d9f46e089944/messages
+     > 3938 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 3938 GET su/chat/messages/01a2bffe-c68f-7aa8-a5f5-464e96a27ade/stream
+     > 3966 GET /api/v1/pasu/chat/conversations
+     > 3966 GET /api/v1/pasu/chat/conversations
+     < 3966 GET v2 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:pending
+     > 3977 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 3991 GET v2 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:pending
+     > 4050 POST su/chat/messages/01a2bffe-c68f-7aa8-a5f5-464e96a27ade/cancel
+2026/12/29 04:11:15 core: a chat reply from office-model failed after 0.1 s: context canceled
+     > 4064 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 4081 GET v2 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled
 ok   the next message is still in the box
+     > 4165 GET /api/v1/pasu/chat/conversations
+     > 4166 GET /api/v1/pasu/chat/conversations
+     > 4173 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 4200 GET sations/01a2bffe-bd3e-777b-a591-d9f46e089944/task-candidates
+     < 4200 GET v2 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled
 ok   a reload comes back to the chat and its draft
+     > 5115 PATCH pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 5131 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 5131 PATCH v3 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled
+     > 5144 PATCH pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 5144 GET v3 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled
+     > 5162 GET /api/v1/pasu/chat/conversations
+     > 5162 GET /api/v1/pasu/chat/conversations
+     < 5165 PATCH v4 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled
+     > 5168 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 5183 GET v4 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled
+     > 5404 GET sations/01a2bffe-bd3e-777b-a591-d9f46e089944/task-candidates
 ok   sharing, filing and task links open from the menu
 ok   New chat is empty and ready to type in
+     > 5748 GET /api/v1/pasu/chat/conversations
+     > 6018 GET /api/v1/pasu/chat/conversations
+     > 6018 GET /api/v1/pasu/chat/conversations
 ok   a search finds a chat by what was said in it
+     > 6101 DELETE pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 6114 GET /api/v1/pasu/chat/conversations
+     > 6114 GET /api/v1/pasu/chat/conversations
+     < 6114 DELETE vundefined 
 ok   a deleted chat leaves the list
+     > 6150 GET /api/v1/pasu/chat/conversations
+     > 6266 GET /api/v1/pasu/chat/conversations
+     > 6266 GET /api/v1/pasu/chat/conversations
+     > 6285 POST t/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944/restore
+     > 6298 GET /api/v1/pasu/chat/conversations
+     > 6298 GET /api/v1/pasu/chat/conversations
+     > 6303 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 6327 GET sations/01a2bffe-bd3e-777b-a591-d9f46e089944/task-candidates
+     < 6327 GET v6 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled
 ok   Undo brings the chat back
+     > 7089 PATCH pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 7106 PATCH v7 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled
 ok   the slider follows the number
-2026/12/29 04:06:23 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 7240 POST /conversations/01a2bffe-bd3e-777b-a591-d9f46e089944/messages
+     > 7257 PATCH pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 7259 GET su/chat/messages/01a2bffe-d388-71ce-92c0-ddab18f0d261/stream
+     > 7283 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 7284 PATCH v8 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:pending
+2026/12/29 04:11:18 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 7306 GET /api/v1/pasu/chat/conversations
+     > 7306 GET /api/v1/pasu/chat/conversations
+     < 7306 GET v8 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:pending
+     > 7307 GET su/chat/messages/01a2bffe-d388-71ce-92c0-ddab18f0d261/stream
+     > 7316 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 7333 GET v8 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete
 ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+     > 7450 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 7475 GET sations/01a2bffe-bd3e-777b-a591-d9f46e089944/task-candidates
+     < 7476 GET v8 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete
 ok   a file is held back from a model that may not read client files
-2026/12/29 04:06:24 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 7798 PATCH pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 7818 PATCH v9 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete
+     > 8039 POST hat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944/files
+     > 8060 POST /conversations/01a2bffe-bd3e-777b-a591-d9f46e089944/messages
+     > 8084 PATCH pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 8086 GET su/chat/messages/01a2bffe-d6c1-7bf6-9c74-e7c4a93132db/stream
+     > 8118 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 8119 PATCH v10 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete 32db:pending
+     > 8144 GET /api/v1/pasu/chat/conversations
+     > 8145 GET /api/v1/pasu/chat/conversations
+     < 8146 GET v10 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete 32db:pending
+2026/12/29 04:11:19 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 8169 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
 ok   a file goes with a message
-     press Edit and send again of 01a2bffa-5713-752f-b623-501e14f594c4 at 469
-2026/12/29 04:06:24 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 8187 GET v10 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete 32db:complete
+     seen 1798517478288 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-pending
+          1798517478333 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete
+          1798517478335 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-pending
+          1798517478355 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete
+          1798517478433 
+          1798517478502 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete
+          1798517479069 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete oldis-complete oldis-pending
+          1798517479114 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete 456fis-complete 32dbis-pending
+          1798517479191 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete 456fis-complete 32dbis-complete
+     now 1798517479411 start 1798517471031
+     press Edit and send again of 01a2bffe-d6c1-739c-b37d-965349ec456f at 469
+     > 8565 POST /conversations/01a2bffe-bd3e-777b-a591-d9f46e089944/messages
+     > 8587 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 8618 GET /api/v1/pasu/chat/conversations
+     > 8619 GET /api/v1/pasu/chat/conversations
+     > 8622 GET su/chat/messages/01a2bffe-d8bc-7cbb-8978-1818ed95ce9d/stream
+     < 8622 GET v10 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:pending
+     > 8647 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+2026/12/29 04:11:19 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
 ok   an edited message is sent again
-     press Ask for another answer of 01a2bffa-58ce-78ef-8227-4f1a69ac4d9d at 711
-2026/12/29 04:06:25 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
-     press How this was answered of 01a2bffa-5a2b-7b2b-ac98-e3902e25c4c6 at 711
+     < 8687 GET v10 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:pending
+     > 8688 GET su/chat/messages/01a2bffe-d8bc-7cbb-8978-1818ed95ce9d/stream
+     seen 1798517479429 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete 456fis-editing 32dbis-complete
+          1798517479646 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete oldold bbbfis-complete ce9dis-pending
+          1798517479706 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete oldold bbbfis-complete ce9dis-complete
+          1798517479718 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete oldold bbbfis-complete ce9dis-pending
+          1798517479727 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete oldold bbbfis-complete ce9dis-complete
+     now 1798517479927 start 1798517471031
+     press Ask for another answer of 01a2bffe-d8bc-7cbb-8978-1818ed95ce9d at 711
+     > 8934 POST asu/chat/messages/01a2bffe-d8bc-7cbb-8978-1818ed95ce9d/retry
+     > 8959 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 8992 GET /api/v1/pasu/chat/conversations
+     > 8993 GET /api/v1/pasu/chat/conversations
+     < 8993 GET v10 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:complete! 6ce1:pending
+     > 8994 GET su/chat/messages/01a2bffe-da2b-74a2-95eb-fd178dfa6ce1/stream
+     > 9018 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+2026/12/29 04:11:20 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 9049 GET su/chat/messages/01a2bffe-da2b-74a2-95eb-fd178dfa6ce1/stream
+     < 9050 GET v10 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:complete! 6ce1:pending
+     seen 1798517480021 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete oldold bbbfis-complete oldold 6ce1is-pending
+          1798517480069 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete oldold bbbfis-complete oldold 6ce1is-complete
+          1798517480078 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete oldold bbbfis-complete oldold 6ce1is-pending
+          1798517480087 e669is-complete def6is-complete 2decis-complete a263is-complete 1f6eis-complete 7adeis-cancelled f186is-complete d261is-complete oldold bbbfis-complete oldold 6ce1is-complete
+     now 1798517480294 start 1798517471031
+     press How this was answered of 01a2bffe-da2b-74a2-95eb-fd178dfa6ce1 at 711
 ok   another answer takes the place of the last, which can still be read
+     > 9434 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 9455 PATCH pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 9456 GET v10 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:complete! 6ce1:complete
+     > 9477 GET /api/v1/pasu/chat/conversations
+     > 9477 GET /api/v1/pasu/chat/conversations
+     < 9478 PATCH v11 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:complete! 6ce1:complete
+     > 9483 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 9500 POST /api/v1/pasu/chat/conversations
+     > 9509 PATCH pasu/chat/conversations/01a2bffe-dc55-7b2e-88f6-9beb721d154f
+     < 9509 GET v11 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:complete! 6ce1:complete
+     > 9515 POST /api/v1/pasu/chat/conversations
+     > 9522 PATCH pasu/chat/conversations/01a2bffe-dc65-7be1-b511-df3224bbac34
+     > 9528 POST /api/v1/pasu/chat/conversations
+     > 9533 PATCH pasu/chat/conversations/01a2bffe-dc70-7a95-8d04-9bfd288cdee3
+     > 9545 GET /api/v1/pasu/chat/conversations
+     > 9546 GET /api/v1/pasu/chat/conversations
+     > 9551 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 9566 PATCH v2 
+     < 9575 GET v11 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:complete! 6ce1:complete
+     < 9577 PATCH v2 
+     > 9583 GET /api/v1/pasu/chat/conversations
+     > 9583 GET /api/v1/pasu/chat/conversations
+     > 9583 GET /api/v1/pasu/chat/conversations
+     > 9598 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     < 9599 PATCH v2 
+     < 9616 GET v11 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:complete! 6ce1:complete
+     > 9772 GET pasu/chat/conversations/01a2bffe-dc65-7be1-b511-df3224bbac34
+     > 9781 PATCH pasu/chat/conversations/01a2bffe-dc65-7be1-b511-df3224bbac34
+     < 9782 GET v2 
+     > 9790 GET /api/v1/pasu/chat/conversations
+     > 9790 GET /api/v1/pasu/chat/conversations
+     > 9790 GET /api/v1/pasu/chat/conversations
+     < 9790 PATCH v3 
+     > 9802 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
 ok   chats are pinned, and kept in folders
+     < 9824 GET v11 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:complete! 6ce1:complete
+     > 10126 PATCH pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
 ok   a slash finds a saved prompt
 ok   a chat with folders and files fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
-2026/12/29 04:06:26 modules: check relink settlement: context canceled
+     < 10171 PATCH v12 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:complete! 6ce1:complete
+     > 10360 GET /api/v1/pasu/chat/conversations
+     > 10360 GET /api/v1/pasu/chat/conversations
+     > 10360 GET /api/v1/pasu/chat/conversations
+     > 10372 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 10482 GET /api/v1/pasu/chat/conversations
+     > 10483 GET /api/v1/pasu/chat/conversations
+     > 10483 GET /api/v1/pasu/chat/conversations
 ok   a new chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":241,"top":447}
+     > 11481 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 11524 GET sations/01a2bffe-bd3e-777b-a591-d9f46e089944/task-candidates
+     < 11528 GET v12 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:complete! 6ce1:complete
 ok   a chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":21,"top":644}
 ok   every control is big enough for a finger: []
 ok   Enter starts a line on a phone
-2026/12/29 04:06:28 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 12100 POST /conversations/01a2bffe-bd3e-777b-a591-d9f46e089944/messages
+     > 12125 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+     > 12126 GET su/chat/messages/01a2bffe-e683-7bae-b45b-c068fe02b462/stream
+     > 12158 GET /api/v1/pasu/chat/conversations
+     > 12158 GET /api/v1/pasu/chat/conversations
+     > 12159 GET /api/v1/pasu/chat/conversations
+     < 12159 GET v12 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:complete! 6ce1:complete 45a5:complete b462:pending
+     > 12173 GET pasu/chat/conversations/01a2bffe-bd3e-777b-a591-d9f46e089944
+2026/12/29 04:11:23 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 12216 GET v12 e669:complete def6:complete 2dec:complete a263:complete 1f6e:complete 7ade:cancelled f186:complete d261:complete 456f:complete! 32db:complete! bbbf:complete ce9d:complete! 6ce1:complete 45a5:complete b462:pending
+     > 12219 GET su/chat/messages/01a2bffe-e683-7bae-b45b-c068fe02b462/stream
 ok   the button sends on a phone
---- PASS: TestChatPageInBrowser (14.00s)
+--- PASS: TestChatPageInBrowser (14.82s)
 === RUN   TestChatPageInBrowser
-2026/12/29 04:06:29 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+2026/12/29 04:11:24 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 168.63.129.16:53: no such host
+     > 197 GET /api/v1/pasu/chat/conversations
+     > 198 GET /api/v1/pasu/chat/conversations
 ok   the page opens with the box ready to type in
 ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
 ok   Shift and Enter start a new line
+     > 1529 POST /api/v1/pasu/chat/conversations
 ok   Enter sends, and the box is empty at once
+     > 1542 POST /conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/messages
+     > 1560 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 1582 PATCH pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 1582 GET sations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/task-candidates
+     > 1582 GET /api/v1/pasu/chat/conversations
+     > 1582 GET /api/v1/pasu/chat/conversations
+     < 1582 GET v1 c352:complete dd3d:pending
+     > 1583 GET su/chat/messages/01a2bffe-f702-7fe3-9fe3-cff5b1fcdd3d/stream
+     > 1633 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
 ok   the reply shows as it is written
-2026/12/29 04:06:33 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+     < 1646 PATCH v2 c352:complete dd3d:pending
+     < 1652 GET v2 c352:complete dd3d:pending
+2026/12/29 04:11:29 core: a chat reply from office-model: first words after 0.1 s, all of it after 2.1 s
 ok   the reply's table and list are drawn
 ok   the address keeps the open chat
-2026/12/29 04:06:34 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 3704 POST /conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/messages
+     > 3723 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 3723 GET su/chat/messages/01a2bffe-ff71-7e54-a6db-5e59c9bac71f/stream
+2026/12/29 04:11:29 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 3753 GET /api/v1/pasu/chat/conversations
+     > 3754 GET /api/v1/pasu/chat/conversations
+     < 3755 GET v2 c352:complete dd3d:complete 52b0:complete c71f:pending
+     > 3773 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
 ok   the newest reply is in view
 ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
-2026/12/29 04:06:34 core: a chat reply from office-model failed after 0.1 s: context canceled
+     < 3790 GET v2 c352:complete dd3d:complete 52b0:complete c71f:complete
+     > 3941 POST /conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/messages
+     > 3957 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 3958 GET su/chat/messages/01a2bfff-005d-71a6-8985-6cd7926796f0/stream
+     > 3983 GET /api/v1/pasu/chat/conversations
+     > 3984 GET /api/v1/pasu/chat/conversations
+     < 3984 GET v2 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:pending
+     > 3991 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 4010 GET v2 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:pending
+     > 4073 POST su/chat/messages/01a2bfff-005d-71a6-8985-6cd7926796f0/cancel
+2026/12/29 04:11:29 core: a chat reply from office-model failed after 0.1 s: context canceled
+     > 4086 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 4101 GET v2 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled
 ok   the next message is still in the box
+     > 4193 GET /api/v1/pasu/chat/conversations
+     > 4194 GET /api/v1/pasu/chat/conversations
+     > 4206 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 4233 GET sations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/task-candidates
+     < 4233 GET v2 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled
 ok   a reload comes back to the chat and its draft
+     > 5120 PATCH pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 5137 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 5137 PATCH v3 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled
+     > 5152 PATCH pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 5152 GET v3 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled
+     > 5172 GET /api/v1/pasu/chat/conversations
+     > 5172 GET /api/v1/pasu/chat/conversations
+     < 5173 PATCH v4 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled
+     > 5178 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 5192 GET v4 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled
+     > 5410 GET sations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/task-candidates
 ok   sharing, filing and task links open from the menu
 ok   New chat is empty and ready to type in
+     > 5752 GET /api/v1/pasu/chat/conversations
+     > 6023 GET /api/v1/pasu/chat/conversations
+     > 6023 GET /api/v1/pasu/chat/conversations
 ok   a search finds a chat by what was said in it
+     > 6107 DELETE pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 6120 GET /api/v1/pasu/chat/conversations
+     > 6120 GET /api/v1/pasu/chat/conversations
+     < 6120 DELETE vundefined 
 ok   a deleted chat leaves the list
+     > 6155 GET /api/v1/pasu/chat/conversations
+     > 6273 GET /api/v1/pasu/chat/conversations
+     > 6273 GET /api/v1/pasu/chat/conversations
+     > 6290 POST t/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/restore
+     > 6303 GET /api/v1/pasu/chat/conversations
+     > 6303 GET /api/v1/pasu/chat/conversations
+     > 6309 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 6334 GET sations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/task-candidates
+     < 6335 GET v6 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled
 ok   Undo brings the chat back
+     > 7095 PATCH pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 7111 PATCH v7 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled
 ok   the slider follows the number
-2026/12/29 04:06:37 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 7246 POST /conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/messages
+     > 7264 PATCH pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 7264 GET su/chat/messages/01a2bfff-0d46-73ab-a67e-55d68913c654/stream
+     > 7289 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 7290 PATCH v8 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:pending
+2026/12/29 04:11:33 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 7313 GET /api/v1/pasu/chat/conversations
+     > 7313 GET /api/v1/pasu/chat/conversations
+     > 7313 GET su/chat/messages/01a2bfff-0d46-73ab-a67e-55d68913c654/stream
+     < 7313 GET v8 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:pending
+     > 7323 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 7339 GET v8 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete
 ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+     > 7456 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 7481 GET sations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/task-candidates
+     < 7481 GET v8 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete
 ok   a file is held back from a model that may not read client files
-2026/12/29 04:06:38 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 7803 PATCH pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 7823 PATCH v9 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete
+     > 8045 POST hat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/files
+     > 8070 POST /conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/messages
+     > 8093 PATCH pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 8093 GET su/chat/messages/01a2bfff-1084-7e92-8dea-71c2ac7e33fd/stream
+     > 8133 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 8134 PATCH v10 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete 33fd:pending
+2026/12/29 04:11:33 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 8160 GET /api/v1/pasu/chat/conversations
+     > 8161 GET /api/v1/pasu/chat/conversations
+     > 8161 GET su/chat/messages/01a2bfff-1084-7e92-8dea-71c2ac7e33fd/stream
+     < 8161 GET v10 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete 33fd:pending
 ok   a file goes with a message
-     press Edit and send again of 01a2bffa-8d6d-7f0c-b946-b8036d92abf2 at 469
-2026/12/29 04:06:38 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 8168 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 8194 GET v10 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete 33fd:complete
+     seen 1798517493119 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-pending
+          1798517493138 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete
+          1798517493216 
+          1798517493284 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete
+          1798517493852 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete oldis-complete oldis-pending
+          1798517493900 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete da1ais-complete 33fdis-pending
+          1798517493962 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete da1ais-complete 33fdis-complete
+          1798517493967 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete da1ais-complete 33fdis-pending
+          1798517493994 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete da1ais-complete 33fdis-complete
+     now 1798517494177 start 1798517485808
+     press Edit and send again of 01a2bfff-1084-72f6-a391-02089ba2da1a at 469
+     > 8571 POST /conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/messages
+     > 8598 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 8634 GET /api/v1/pasu/chat/conversations
+     > 8634 GET /api/v1/pasu/chat/conversations
+     < 8634 GET v10 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:pending
+     > 8635 GET su/chat/messages/01a2bfff-1280-7612-ae26-e888d451d684/stream
+     > 8667 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+2026/12/29 04:11:34 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 8698 GET v10 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:pending
 ok   an edited message is sent again
-     press Ask for another answer of 01a2bffa-8ab0-7a85-8e4e-62a2016a9eda at 469
+     seen 1798517494195 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete da1ais-editing 33fdis-complete
+          1798517494439 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete oldold 25c1is-complete d684is-pending
+          1798517494510 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete oldold 25c1is-complete d684is-complete
+     now 1798517494710 start 1798517485808
+     press Ask for another answer of 01a2bfff-1280-7612-ae26-e888d451d684 at 711
+     > 8939 POST asu/chat/messages/01a2bfff-1280-7612-ae26-e888d451d684/retry
+     > 8956 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 8985 GET /api/v1/pasu/chat/conversations
+     > 8985 GET /api/v1/pasu/chat/conversations
+     < 8989 GET v10 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:complete! 1e41:pending
+     > 8989 GET su/chat/messages/01a2bfff-13e6-7199-baf6-ab9c428d1e41/stream
+     > 9007 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+2026/12/29 04:11:34 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 9043 GET v10 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:complete! 1e41:pending
+     > 9044 GET su/chat/messages/01a2bfff-13e6-7199-baf6-ab9c428d1e41/stream
+     seen 1798517494792 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete oldold 25c1is-complete oldold 1e41is-pending
+          1798517494835 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete oldold 25c1is-complete oldold 1e41is-complete
+          1798517494851 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete oldold 25c1is-complete oldold 1e41is-pending
+          1798517494866 c352is-complete dd3dis-complete 52b0is-complete c71fis-complete a05bis-complete 96f0is-cancelled 4909is-complete c654is-complete oldold 25c1is-complete oldold 1e41is-complete
+     now 1798517495061 start 1798517485808
+     press How this was answered of 01a2bfff-0d46-73ab-a67e-55d68913c654 at 469
+ok   another answer takes the place of the last, which can still be read
+     > 9690 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 9713 PATCH pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 9713 GET v10 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:complete! 1e41:complete
+     > 9737 GET /api/v1/pasu/chat/conversations
+     > 9738 GET /api/v1/pasu/chat/conversations
+     < 9738 PATCH v11 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:complete! 1e41:complete
+     > 9742 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 9756 POST /api/v1/pasu/chat/conversations
+     > 9764 PATCH pasu/chat/conversations/01a2bfff-170e-7bee-9618-68e715edf809
+     < 9766 GET v11 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:complete! 1e41:complete
+     > 9771 POST /api/v1/pasu/chat/conversations
+     > 9778 PATCH pasu/chat/conversations/01a2bfff-171d-7c97-b7ea-a50b5634d7f8
+     > 9784 POST /api/v1/pasu/chat/conversations
+     > 9790 PATCH pasu/chat/conversations/01a2bfff-172a-79a5-b9d4-1ded16e89d6b
+     > 9803 GET /api/v1/pasu/chat/conversations
+     > 9803 GET /api/v1/pasu/chat/conversations
+     > 9809 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 9822 PATCH v2 
+     < 9830 GET v11 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:complete! 1e41:complete
+     < 9833 PATCH v2 
+     > 9839 GET /api/v1/pasu/chat/conversations
+     > 9839 GET /api/v1/pasu/chat/conversations
+     > 9840 GET /api/v1/pasu/chat/conversations
+     > 9855 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 9855 PATCH v2 
+     < 9875 GET v11 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:complete! 1e41:complete
+     > 10028 GET pasu/chat/conversations/01a2bfff-171d-7c97-b7ea-a50b5634d7f8
+     > 10038 PATCH pasu/chat/conversations/01a2bfff-171d-7c97-b7ea-a50b5634d7f8
+     < 10038 GET v2 
+     > 10045 GET /api/v1/pasu/chat/conversations
+     > 10045 GET /api/v1/pasu/chat/conversations
+     > 10045 GET /api/v1/pasu/chat/conversations
+     < 10046 PATCH v3 
+     > 10057 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+ok   chats are pinned, and kept in folders
+     < 10081 GET v11 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:complete! 1e41:complete
+     > 10379 PATCH pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     < 10411 PATCH v12 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:complete! 1e41:complete
+ok   a slash finds a saved prompt
+ok   a chat with folders and files fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+     > 10616 GET /api/v1/pasu/chat/conversations
+     > 10617 GET /api/v1/pasu/chat/conversations
+     > 10617 GET /api/v1/pasu/chat/conversations
+     > 10633 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+2026/12/29 04:11:36 modules: check relink settlement: context canceled
+     > 10746 GET /api/v1/pasu/chat/conversations
+     > 10746 GET /api/v1/pasu/chat/conversations
+     > 10747 GET /api/v1/pasu/chat/conversations
+ok   a new chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":241,"top":447}
+     > 11854 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 11897 GET sations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/task-candidates
+     < 11902 GET v12 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:complete! 1e41:complete
+ok   a chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":21,"top":644}
+ok   every control is big enough for a finger: []
+ok   Enter starts a line on a phone
+     > 12439 POST /conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab/messages
+     > 12465 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+     > 12466 GET su/chat/messages/01a2bfff-218e-7565-90c7-4c7cd08d9e42/stream
+     > 12501 GET /api/v1/pasu/chat/conversations
+     > 12503 GET /api/v1/pasu/chat/conversations
+     > 12503 GET /api/v1/pasu/chat/conversations
+     < 12505 GET v12 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:complete! 1e41:complete 7b3b:complete 9e42:pending
+     > 12527 GET pasu/chat/conversations/01a2bffe-f6ed-79b0-b88b-dd6ff3376eab
+2026/12/29 04:11:38 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 12561 GET v12 c352:complete dd3d:complete 52b0:complete c71f:complete a05b:complete 96f0:cancelled 4909:complete c654:complete da1a:complete! 33fd:complete! 25c1:complete d684:complete! 1e41:complete 7b3b:complete 9e42:pending
+ok   the button sends on a phone
+--- PASS: TestChatPageInBrowser (15.12s)
+=== RUN   TestChatPageInBrowser
+2026/12/29 04:11:39 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 168.63.129.16:53: no such host
+     > 188 GET /api/v1/pasu/chat/conversations
+     > 190 GET /api/v1/pasu/chat/conversations
+ok   the page opens with the box ready to type in
+ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+ok   Shift and Enter start a new line
+     > 1505 POST /api/v1/pasu/chat/conversations
+ok   Enter sends, and the box is empty at once
+     > 1517 POST /conversations/01a2bfff-3195-703b-bfac-3e366a186903/messages
+     > 1530 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 1559 PATCH pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 1559 GET sations/01a2bfff-3195-703b-bfac-3e366a186903/task-candidates
+     > 1560 GET /api/v1/pasu/chat/conversations
+     > 1560 GET /api/v1/pasu/chat/conversations
+     < 1563 GET v1 230f:complete 3ba2:pending
+     > 1566 GET su/chat/messages/01a2bfff-31a5-738e-8a2b-2dfd6b053ba2/stream
+     > 1603 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 1604 PATCH v2 230f:complete 3ba2:pending
+     < 1619 GET v2 230f:complete 3ba2:pending
+ok   the reply shows as it is written
+2026/12/29 04:11:44 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+ok   the reply's table and list are drawn
+ok   the address keeps the open chat
+     > 3667 POST /conversations/01a2bfff-3195-703b-bfac-3e366a186903/messages
+     > 3686 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 3686 GET su/chat/messages/01a2bfff-3a0c-7cd9-b40e-4011d451fcd3/stream
+     > 3717 GET /api/v1/pasu/chat/conversations
+     > 3717 GET /api/v1/pasu/chat/conversations
+2026/12/29 04:11:44 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     < 3719 GET v2 230f:complete 3ba2:complete bac4:complete fcd3:pending
+     > 3734 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+ok   the newest reply is in view
+ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+     < 3756 GET v2 230f:complete 3ba2:complete bac4:complete fcd3:complete
+     > 3883 POST /conversations/01a2bfff-3195-703b-bfac-3e366a186903/messages
+     > 3901 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 3902 GET su/chat/messages/01a2bfff-3ae4-798c-9e5d-94023bf4d952/stream
+     > 3926 GET /api/v1/pasu/chat/conversations
+     > 3926 GET /api/v1/pasu/chat/conversations
+     < 3927 GET v2 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:pending
+     > 3938 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 3952 GET v2 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:pending
+     > 4014 POST su/chat/messages/01a2bfff-3ae4-798c-9e5d-94023bf4d952/cancel
+2026/12/29 04:11:44 core: a chat reply from office-model failed after 0.1 s: context canceled
+     > 4028 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 4042 GET v2 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled
+ok   the next message is still in the box
+     > 4130 GET /api/v1/pasu/chat/conversations
+     > 4132 GET /api/v1/pasu/chat/conversations
+     > 4140 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 4165 GET sations/01a2bfff-3195-703b-bfac-3e366a186903/task-candidates
+     < 4165 GET v2 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled
+ok   a reload comes back to the chat and its draft
+     > 5112 PATCH pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 5129 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 5129 PATCH v3 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled
+     > 5142 PATCH pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 5143 GET v3 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled
+     > 5162 GET /api/v1/pasu/chat/conversations
+     > 5162 GET /api/v1/pasu/chat/conversations
+     < 5164 PATCH v4 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled
+     > 5168 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 5184 GET v4 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled
+     > 5402 GET sations/01a2bfff-3195-703b-bfac-3e366a186903/task-candidates
+ok   sharing, filing and task links open from the menu
+ok   New chat is empty and ready to type in
+     > 5743 GET /api/v1/pasu/chat/conversations
+     > 6015 GET /api/v1/pasu/chat/conversations
+     > 6015 GET /api/v1/pasu/chat/conversations
+ok   a search finds a chat by what was said in it
+     > 6099 DELETE pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 6112 GET /api/v1/pasu/chat/conversations
+     > 6112 GET /api/v1/pasu/chat/conversations
+     < 6112 DELETE vundefined 
+ok   a deleted chat leaves the list
+     > 6147 GET /api/v1/pasu/chat/conversations
+     > 6264 GET /api/v1/pasu/chat/conversations
+     > 6264 GET /api/v1/pasu/chat/conversations
+     > 6282 POST t/conversations/01a2bfff-3195-703b-bfac-3e366a186903/restore
+     > 6295 GET /api/v1/pasu/chat/conversations
+     > 6295 GET /api/v1/pasu/chat/conversations
+     > 6300 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 6326 GET sations/01a2bfff-3195-703b-bfac-3e366a186903/task-candidates
+     < 6326 GET v6 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled
+ok   Undo brings the chat back
+     > 7070 PATCH pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 7086 PATCH v7 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled
+ok   the slider follows the number
+     > 7220 POST /conversations/01a2bfff-3195-703b-bfac-3e366a186903/messages
+     > 7237 PATCH pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 7238 GET su/chat/messages/01a2bfff-47ee-7811-9551-3a9265de1fe8/stream
+2026/12/29 04:11:48 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 7267 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 7268 PATCH v8 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:pending
+     > 7285 GET /api/v1/pasu/chat/conversations
+     > 7286 GET /api/v1/pasu/chat/conversations
+     < 7287 GET v8 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete
+     > 7292 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 7315 GET v8 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete
+ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+     > 7397 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 7424 GET sations/01a2bfff-3195-703b-bfac-3e366a186903/task-candidates
+     < 7424 GET v8 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete
+ok   a file is held back from a model that may not read client files
+     > 7728 PATCH pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 7756 PATCH v9 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete
+     > 7970 POST hat/conversations/01a2bfff-3195-703b-bfac-3e366a186903/files
+     > 7997 POST /conversations/01a2bfff-3195-703b-bfac-3e366a186903/messages
+     > 8019 PATCH pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 8020 GET su/chat/messages/01a2bfff-4afc-7828-a69a-8c6a9223c303/stream
+     > 8057 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 8058 PATCH v10 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete c303:pending
+2026/12/29 04:11:48 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 8086 GET /api/v1/pasu/chat/conversations
+     > 8087 GET /api/v1/pasu/chat/conversations
+     < 8087 GET v10 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete c303:pending
+     > 8087 GET su/chat/messages/01a2bfff-4afc-7828-a69a-8c6a9223c303/stream
+     > 8093 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 8114 GET v10 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete c303:complete
+ok   a file goes with a message
+     seen 1798517508086 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-pending
+          1798517508125 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete
+          1798517508198 
+          1798517508267 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete
+          1798517508817 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete oldis-complete oldis-pending
+          1798517508868 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete acfcis-complete c303is-pending
+          1798517508932 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete acfcis-complete c303is-complete
+          1798517508934 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete acfcis-complete c303is-pending
+          1798517508954 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete acfcis-complete c303is-complete
+     now 1798517509159 start 1798517500849
+     press Edit and send again of 01a2bfff-4afc-7124-99c9-27e1a09facfc at 469
+     > 8512 POST /conversations/01a2bfff-3195-703b-bfac-3e366a186903/messages
+     > 8531 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 8563 GET /api/v1/pasu/chat/conversations
+     > 8564 GET /api/v1/pasu/chat/conversations
+     < 8568 GET v10 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:pending
+     > 8569 GET su/chat/messages/01a2bfff-4cfe-7d02-ab4e-699ba8e75c7b/stream
+     > 8582 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+2026/12/29 04:11:49 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 8614 GET v10 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:pending
+ok   an edited message is sent again
+     seen 1798517509178 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete acfcis-editing c303is-complete
+          1798517509411 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete oldold eb1eis-complete 5c7bis-pending
+          1798517509462 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete oldold eb1eis-complete 5c7bis-complete
+     now 1798517509660 start 1798517500849
+     press Ask for another answer of 01a2bfff-4cfe-7d02-ab4e-699ba8e75c7b at 711
+     > 8848 POST asu/chat/messages/01a2bfff-4cfe-7d02-ab4e-699ba8e75c7b/retry
+     > 8863 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 8896 GET /api/v1/pasu/chat/conversations
+     > 8896 GET /api/v1/pasu/chat/conversations
+     > 8900 GET su/chat/messages/01a2bfff-4e4b-73ff-aaa1-d15ef3795b36/stream
+     < 8901 GET v10 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:complete! 5b36:pending
+     > 8915 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+2026/12/29 04:11:49 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 8947 GET v10 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:complete! 5b36:pending
+     > 8948 GET su/chat/messages/01a2bfff-4e4b-73ff-aaa1-d15ef3795b36/stream
+     seen 1798517509742 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete oldold eb1eis-complete oldold 5b36is-pending
+          1798517509791 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete oldold eb1eis-complete oldold 5b36is-complete
+          1798517509796 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete oldold eb1eis-complete oldold 5b36is-pending
+          1798517509805 230fis-complete 3ba2is-complete bac4is-complete fcd3is-complete 831ais-complete d952is-cancelled ab9dis-complete 1fe8is-complete oldold eb1eis-complete oldold 5b36is-complete
+     now 1798517510010 start 1798517500849
+     press How this was answered of 01a2bfff-4e4b-73ff-aaa1-d15ef3795b36 at 711
+ok   another answer takes the place of the last, which can still be read
+     > 9331 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 9352 PATCH pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 9353 GET v10 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:complete! 5b36:complete
+     > 9375 GET /api/v1/pasu/chat/conversations
+     > 9376 GET /api/v1/pasu/chat/conversations
+     < 9376 PATCH v11 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:complete! 5b36:complete
+     > 9381 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 9396 POST /api/v1/pasu/chat/conversations
+     < 9403 GET v11 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:complete! 5b36:complete
+     > 9404 PATCH pasu/chat/conversations/01a2bfff-5068-7d50-8a67-7c858b3b06ae
+     > 9411 POST /api/v1/pasu/chat/conversations
+     > 9418 PATCH pasu/chat/conversations/01a2bfff-5076-7c10-82c9-54b1cc3d12f9
+     > 9423 POST /api/v1/pasu/chat/conversations
+     > 9430 PATCH pasu/chat/conversations/01a2bfff-5082-78bc-bceb-e59aa07d8475
+     > 9442 GET /api/v1/pasu/chat/conversations
+     > 9442 GET /api/v1/pasu/chat/conversations
+     > 9449 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 9464 PATCH v2 
+     < 9471 GET v11 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:complete! 5b36:complete
+     < 9473 PATCH v2 
+     > 9481 GET /api/v1/pasu/chat/conversations
+     > 9481 GET /api/v1/pasu/chat/conversations
+     > 9481 GET /api/v1/pasu/chat/conversations
+     > 9496 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     < 9497 PATCH v2 
+     < 9517 GET v11 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:complete! 5b36:complete
+     > 9669 GET pasu/chat/conversations/01a2bfff-5076-7c10-82c9-54b1cc3d12f9
+     > 9679 PATCH pasu/chat/conversations/01a2bfff-5076-7c10-82c9-54b1cc3d12f9
+     < 9680 GET v2 
+     > 9687 GET /api/v1/pasu/chat/conversations
+     > 9687 GET /api/v1/pasu/chat/conversations
+     > 9687 GET /api/v1/pasu/chat/conversations
+     < 9687 PATCH v3 
+     > 9698 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+ok   chats are pinned, and kept in folders
+     < 9720 GET v11 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:complete! 5b36:complete
+     > 10022 PATCH pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+ok   a slash finds a saved prompt
+ok   a chat with folders and files fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+     < 10068 PATCH v12 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:complete! 5b36:complete
+     > 10257 GET /api/v1/pasu/chat/conversations
+     > 10257 GET /api/v1/pasu/chat/conversations
+     > 10257 GET /api/v1/pasu/chat/conversations
+     > 10273 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 10356 GET /api/v1/pasu/chat/conversations
+     > 10357 GET /api/v1/pasu/chat/conversations
+     > 10357 GET /api/v1/pasu/chat/conversations
+ok   a new chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":241,"top":447}
+     > 11446 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 11491 GET sations/01a2bfff-3195-703b-bfac-3e366a186903/task-candidates
+     < 11496 GET v12 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:complete! 5b36:complete
+ok   a chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":21,"top":644}
+ok   every control is big enough for a finger: []
+ok   Enter starts a line on a phone
+     > 12031 POST /conversations/01a2bfff-3195-703b-bfac-3e366a186903/messages
+     > 12051 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+     > 12051 GET su/chat/messages/01a2bfff-5ab7-780a-94ed-914547f893c8/stream
+     > 12095 GET /api/v1/pasu/chat/conversations
+     > 12095 GET /api/v1/pasu/chat/conversations
+     > 12095 GET /api/v1/pasu/chat/conversations
+     < 12100 GET v12 230f:complete 3ba2:complete bac4:complete fcd3:complete 831a:complete d952:cancelled ab9d:complete 1fe8:complete acfc:complete! c303:complete! eb1e:complete 5c7b:complete! 5b36:complete 225e:complete 93c8:pending
+     > 12117 GET pasu/chat/conversations/01a2bfff-3195-703b-bfac-3e366a186903
+2026/12/29 04:11:52 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+ok   the button sends on a phone
+--- PASS: TestChatPageInBrowser (14.61s)
+=== RUN   TestChatPageInBrowser
+2026/12/29 04:11:54 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 168.63.129.16:53: no such host
+     > 187 GET /api/v1/pasu/chat/conversations
+     > 189 GET /api/v1/pasu/chat/conversations
+ok   the page opens with the box ready to type in
+ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+ok   Shift and Enter start a new line
+     > 1512 POST /api/v1/pasu/chat/conversations
+ok   Enter sends, and the box is empty at once
+     > 1525 POST /conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485/messages
+     > 1540 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     > 1561 PATCH pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     > 1561 GET sations/01a2bfff-6ade-7d39-ad99-5801a34fe485/task-candidates
+     > 1564 GET /api/v1/pasu/chat/conversations
+     > 1566 GET /api/v1/pasu/chat/conversations
+     < 1566 GET v1 7d24:complete 281d:pending
+     > 1567 GET su/chat/messages/01a2bfff-6af0-7172-a22a-844d0fce281d/stream
+     > 1601 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+ok   the reply shows as it is written
+     < 1616 GET v1 7d24:complete 281d:pending
+     < 1624 PATCH v2 7d24:complete 281d:pending
+2026/12/29 04:11:59 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+ok   the reply's table and list are drawn
+ok   the address keeps the open chat
+     > 3677 POST /conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485/messages
+     > 3696 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     > 3696 GET su/chat/messages/01a2bfff-7358-7e3d-bb20-38df914a90f4/stream
+2026/12/29 04:11:59 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 3725 GET /api/v1/pasu/chat/conversations
+     > 3725 GET /api/v1/pasu/chat/conversations
+     < 3725 GET v2 7d24:complete 281d:complete d5b6:complete 90f4:pending
+     > 3741 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+ok   the newest reply is in view
+ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+     < 3756 GET v2 7d24:complete 281d:complete d5b6:complete 90f4:complete
+     > 3892 POST /conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485/messages
+     > 3909 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     > 3909 GET su/chat/messages/01a2bfff-742e-7975-94cc-3fa036480a04/stream
+     > 3935 GET /api/v1/pasu/chat/conversations
+     > 3936 GET /api/v1/pasu/chat/conversations
+     < 3938 GET v2 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:pending
+     > 3942 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     < 3957 GET v2 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:pending
+     > 4023 POST su/chat/messages/01a2bfff-742e-7975-94cc-3fa036480a04/cancel
+2026/12/29 04:11:59 core: a chat reply from office-model failed after 0.1 s: context canceled
+     > 4037 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     < 4054 GET v2 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled
+ok   the next message is still in the box
+     > 4165 GET /api/v1/pasu/chat/conversations
+     > 4165 GET /api/v1/pasu/chat/conversations
+     > 4177 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     > 4201 GET sations/01a2bfff-6ade-7d39-ad99-5801a34fe485/task-candidates
+     < 4201 GET v2 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled
+ok   a reload comes back to the chat and its draft
+     > 5138 PATCH pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     > 5154 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     < 5154 PATCH v3 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled
+     > 5171 PATCH pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     < 5171 GET v3 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled
+     > 5189 GET /api/v1/pasu/chat/conversations
+     > 5189 GET /api/v1/pasu/chat/conversations
+     < 5191 PATCH v4 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled
+     > 5196 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     < 5211 GET v4 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled
+     > 5427 GET sations/01a2bfff-6ade-7d39-ad99-5801a34fe485/task-candidates
+ok   sharing, filing and task links open from the menu
+ok   New chat is empty and ready to type in
+     > 5771 GET /api/v1/pasu/chat/conversations
+     > 6040 GET /api/v1/pasu/chat/conversations
+     > 6040 GET /api/v1/pasu/chat/conversations
+ok   a search finds a chat by what was said in it
+     > 6125 DELETE pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     > 6137 GET /api/v1/pasu/chat/conversations
+     > 6138 GET /api/v1/pasu/chat/conversations
+     < 6138 DELETE vundefined 
+ok   a deleted chat leaves the list
+     > 6173 GET /api/v1/pasu/chat/conversations
+     > 6289 GET /api/v1/pasu/chat/conversations
+     > 6289 GET /api/v1/pasu/chat/conversations
+     > 6307 POST t/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485/restore
+     > 6320 GET /api/v1/pasu/chat/conversations
+     > 6321 GET /api/v1/pasu/chat/conversations
+     > 6326 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     > 6349 GET sations/01a2bfff-6ade-7d39-ad99-5801a34fe485/task-candidates
+     < 6349 GET v6 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled
+ok   Undo brings the chat back
+     > 7113 PATCH pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     < 7129 PATCH v7 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled
+ok   the slider follows the number
+     > 7266 POST /conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485/messages
+     > 7283 PATCH pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     > 7283 GET su/chat/messages/01a2bfff-815c-7e80-b115-3d47acd0d91b/stream
+     > 7308 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     < 7309 PATCH v8 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled cc4a:complete d91b:pending
+2026/12/29 04:12:02 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 7330 GET /api/v1/pasu/chat/conversations
+     > 7331 GET /api/v1/pasu/chat/conversations
+     < 7332 GET v8 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled cc4a:complete d91b:pending
+     > 7332 GET su/chat/messages/01a2bfff-815c-7e80-b115-3d47acd0d91b/stream
+     > 7342 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     < 7357 GET v8 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled cc4a:complete d91b:complete
+ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+     > 7473 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     > 7500 GET sations/01a2bfff-6ade-7d39-ad99-5801a34fe485/task-candidates
+     < 7500 GET v8 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled cc4a:complete d91b:complete
+ok   a file is held back from a model that may not read client files
+     > 7803 PATCH pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     < 7824 PATCH v9 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled cc4a:complete d91b:complete
+     > 8045 POST hat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485/files
+     > 8074 POST /conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485/messages
+     > 8097 PATCH pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     > 8098 GET su/chat/messages/01a2bfff-848a-7d3b-b840-0a58c3efb854/stream
+     > 8133 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     < 8134 PATCH v10 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled cc4a:complete d91b:complete 2374:complete b854:pending
+2026/12/29 04:12:03 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 8164 GET /api/v1/pasu/chat/conversations
+     > 8165 GET /api/v1/pasu/chat/conversations
+     < 8165 GET v10 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled cc4a:complete d91b:complete 2374:complete b854:pending
+     > 8176 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+ok   a file goes with a message
+     < 8196 GET v10 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled cc4a:complete d91b:complete 2374:complete b854:complete
+     seen 1798517522788 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-pending
+          1798517522833 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-complete
+          1798517522835 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-pending
+          1798517522853 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-complete
+          1798517522932 
+          1798517523001 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-complete
+          1798517523550 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-complete oldis-complete oldis-pending
+          1798517523603 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-complete 2374is-complete b854is-pending
+          1798517523674 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-complete 2374is-complete b854is-complete
+     now 1798517523892 start 1798517515506
+     press Edit and send again of 01a2bfff-848a-7873-94dc-3e3853e32374 at 469
+     > 8571 POST /conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485/messages
+     > 8592 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+     > 8621 GET /api/v1/pasu/chat/conversations
+     > 8621 GET /api/v1/pasu/chat/conversations
+     < 8625 GET v10 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled cc4a:complete d91b:complete 2374:complete! b854:complete! c68c:complete 0cbb:pending
+     > 8625 GET su/chat/messages/01a2bfff-867d-7432-ac6b-3cbdf6f70cbb/stream
+     > 8642 GET pasu/chat/conversations/01a2bfff-6ade-7d39-ad99-5801a34fe485
+2026/12/29 04:12:04 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+ok   an edited message is sent again
+     > 8675 GET su/chat/messages/01a2bfff-867d-7432-ac6b-3cbdf6f70cbb/stream
+     < 8676 GET v10 7d24:complete 281d:complete d5b6:complete 90f4:complete e5f7:complete 0a04:cancelled cc4a:complete d91b:complete 2374:complete! b854:complete! c68c:complete 0cbb:pending
+     seen 1798517523911 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-complete 2374is-editing b854is-complete
+          1798517524125 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-complete oldold c68cis-complete 0cbbis-pending
+          1798517524171 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-complete oldold c68cis-complete 0cbbis-complete
+          1798517524180 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-complete oldold c68cis-complete 0cbbis-pending
+          1798517524192 7d24is-complete 281dis-complete d5b6is-complete 90f4is-complete e5f7is-complete 0a04is-cancelled cc4ais-complete d91bis-complete oldold c68cis-complete 0cbbis-complete
+     now 1798517524392 start 1798517515506
+     press Ask for another answer of 01a2bfff-815c-7e80-b115-3d47acd0d91b at 469
+     > 8924 POST asu/chat/messages/01a2bfff-815c-7e80-b115-3d47acd0d91b/retry
 FAIL console error: Failed to load resource: the server responded with a status of 409 (Conflict)
-     409 POST /api/v1/pasu/chat/messages/01a2bffa-8ab0-7a85-8e4e-62a2016a9eda/retry  -> {"code":"conflict","message":"this model isn't allowed to read client files, and every file and matter counts as one; choose another model","status":409}
+     409 POST /api/v1/pasu/chat/messages/01a2bfff-815c-7e80-b115-3d47acd0d91b/retry  -> {"code":"conflict","message":"this model isn't allowed to read client files, and every file and matter counts as one; choose another model","status":409}
 
-     page: is-user is-complete:01a2bffa-74ff-7972-98a9-a8413829bdfe is-reply is-complete:01a2bffa-74ff-7809-81f8-dd02caf9544d is-user is-complete:01a2bffa-7d3f-7f5d-b80b-7bd8afe50e4f is-reply is-complete:01a2bffa-7d3f-7730-8e4e-9c101389916d is-user is-complete:01a2bffa-7e04-7411-9336-9e647dbf1d9d is-reply is-cancelled:01a2bffa-7e04-7685-bb61-52b99e650203 is-user is-complete:01a2bffa-8ab0-7de7-9895-0b6097bca923 is-reply is-complete:01a2bffa-8ab0-7a85-8e4e-62a2016a9eda is-user is-complete:01a2bffa-8f2a-7db7-bd61-79d2ec16a890 is-reply is-complete:01a2bffa-8f2a-7fce-8a5a-6ed3eba4fdba | this model isn't allowed to read client files, and every file and matter counts as one; choose another model
+     page: is-user is-complete:01a2bfff-6af0-7776-b7b8-1969e64d7d24 is-reply is-complete:01a2bfff-6af0-7172-a22a-844d0fce281d is-user is-complete:01a2bfff-7358-75aa-8006-f2772f77d5b6 is-reply is-complete:01a2bfff-7358-7e3d-bb20-38df914a90f4 is-user is-complete:01a2bfff-742e-7a00-8fd3-36ac1cffe5f7 is-reply is-cancelled:01a2bfff-742e-7975-94cc-3fa036480a04 is-user is-complete:01a2bfff-815c-78be-8825-803d3c84cc4a is-reply is-complete:01a2bfff-815c-7e80-b115-3d47acd0d91b is-user is-complete:01a2bfff-867d-7e97-a476-62f3e6a8c68c is-reply is-complete:01a2bfff-867d-7432-ac6b-3cbdf6f70cbb | this model isn't allowed to read client files, and every file and matter counts as one; choose another model
 FAIL TimeoutError: Waiting failed: 15000ms exceeded
     at new WaitTask (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/common/WaitTask.js:48:34)
     at IsolatedWorld.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Realm.js:25:26)
     at CdpFrame.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Frame.js:571:43)
     at CdpFrame.<anonymous> (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/util/decorators.js:109:27)
     at CdpPage.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Page.js:1434:37)
-    at file:///home/runner/work/togavsu/togavsu/internal/dashboard/compose/qc/chat-page.mjs:265:14
+    at file:///home/runner/work/togavsu/togavsu/internal/dashboard/compose/qc/chat-page.mjs:285:14
     qc_pg_test.go:771: chat page browser case failed: exit status 1
---- FAIL: TestChatPageInBrowser (25.77s)
+--- FAIL: TestChatPageInBrowser (26.45s)
 === RUN   TestChatPageInBrowser
-2026/12/29 04:06:55 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+2026/12/29 04:12:20 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 168.63.129.16:53: no such host
+     > 173 GET /api/v1/pasu/chat/conversations
+     > 177 GET /api/v1/pasu/chat/conversations
 ok   the page opens with the box ready to type in
 ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
 ok   Shift and Enter start a new line
+     > 1514 POST /api/v1/pasu/chat/conversations
 ok   Enter sends, and the box is empty at once
+     > 1527 POST /conversations/01a2bfff-d21d-705a-89af-23077b354752/messages
+     > 1539 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 1562 PATCH pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 1563 GET sations/01a2bfff-d21d-705a-89af-23077b354752/task-candidates
+     > 1566 GET /api/v1/pasu/chat/conversations
+     > 1566 GET /api/v1/pasu/chat/conversations
+     < 1566 GET v1 2283:complete 7efb:pending
+     > 1570 GET su/chat/messages/01a2bfff-d22d-73cd-b9a6-5e9955337efb/stream
+     > 1589 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 1610 PATCH v2 2283:complete 7efb:pending
+     < 1615 GET v2 2283:complete 7efb:pending
 ok   the reply shows as it is written
-2026/12/29 04:07:00 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+2026/12/29 04:12:25 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
 ok   the reply's table and list are drawn
 ok   the address keeps the open chat
-2026/12/29 04:07:00 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 3668 POST /conversations/01a2bfff-d21d-705a-89af-23077b354752/messages
+     > 3686 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 3686 GET su/chat/messages/01a2bfff-da8d-7f01-a3b8-ecffe5cc8ffa/stream
+     > 3719 GET /api/v1/pasu/chat/conversations
+     > 3719 GET /api/v1/pasu/chat/conversations
+     < 3720 GET v2 2283:complete 7efb:complete 0d09:complete 8ffa:pending
+2026/12/29 04:12:25 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 3736 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 3751 GET v2 2283:complete 7efb:complete 0d09:complete 8ffa:complete
 ok   the newest reply is in view
 ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
-2026/12/29 04:07:00 core: a chat reply from office-model failed after 0.1 s: context canceled
+     > 3911 POST /conversations/01a2bfff-d21d-705a-89af-23077b354752/messages
+     > 3928 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 3928 GET su/chat/messages/01a2bfff-db7f-7cba-bf2f-5c55340ada43/stream
+     > 3955 GET /api/v1/pasu/chat/conversations
+     > 3955 GET /api/v1/pasu/chat/conversations
+     < 3956 GET v2 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:pending
+     > 3962 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 3978 GET v2 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:pending
+     > 4026 POST su/chat/messages/01a2bfff-db7f-7cba-bf2f-5c55340ada43/cancel
+2026/12/29 04:12:25 core: a chat reply from office-model failed after 0.1 s: context canceled
+     > 4039 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 4053 GET v2 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled
 ok   the next message is still in the box
+     > 4166 GET /api/v1/pasu/chat/conversations
+     > 4166 GET /api/v1/pasu/chat/conversations
+     > 4175 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 4205 GET sations/01a2bfff-d21d-705a-89af-23077b354752/task-candidates
+     < 4206 GET v2 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled
 ok   a reload comes back to the chat and its draft
+     > 5107 PATCH pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 5122 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 5123 PATCH v3 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled
+     > 5135 PATCH pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 5136 GET v3 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled
+     > 5152 GET /api/v1/pasu/chat/conversations
+     > 5153 GET /api/v1/pasu/chat/conversations
+     < 5153 PATCH v4 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled
+     > 5159 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 5173 GET v4 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled
+     > 5397 GET sations/01a2bfff-d21d-705a-89af-23077b354752/task-candidates
 ok   sharing, filing and task links open from the menu
 ok   New chat is empty and ready to type in
+     > 5738 GET /api/v1/pasu/chat/conversations
+     > 6009 GET /api/v1/pasu/chat/conversations
+     > 6009 GET /api/v1/pasu/chat/conversations
 ok   a search finds a chat by what was said in it
+     > 6093 DELETE pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 6106 GET /api/v1/pasu/chat/conversations
+     > 6106 GET /api/v1/pasu/chat/conversations
+     < 6106 DELETE vundefined 
 ok   a deleted chat leaves the list
+     > 6141 GET /api/v1/pasu/chat/conversations
+     > 6258 GET /api/v1/pasu/chat/conversations
+     > 6258 GET /api/v1/pasu/chat/conversations
+     > 6277 POST t/conversations/01a2bfff-d21d-705a-89af-23077b354752/restore
+     > 6289 GET /api/v1/pasu/chat/conversations
+     > 6290 GET /api/v1/pasu/chat/conversations
+     > 6295 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 6318 GET sations/01a2bfff-d21d-705a-89af-23077b354752/task-candidates
+     < 6319 GET v6 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled
 ok   Undo brings the chat back
+     > 7081 PATCH pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 7097 PATCH v7 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled
 ok   the slider follows the number
-2026/12/29 04:07:03 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 7232 POST /conversations/01a2bfff-d21d-705a-89af-23077b354752/messages
+     > 7249 PATCH pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 7250 GET su/chat/messages/01a2bfff-e878-72ca-8753-48f2fec5fa36/stream
+     > 7274 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 7275 PATCH v8 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:pending
+2026/12/29 04:12:29 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+     > 7300 GET /api/v1/pasu/chat/conversations
+     > 7300 GET /api/v1/pasu/chat/conversations
+     > 7300 GET su/chat/messages/01a2bfff-e878-72ca-8753-48f2fec5fa36/stream
+     < 7300 GET v8 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:pending
+     > 7306 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 7326 GET v8 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete
 ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
+     > 7442 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 7467 GET sations/01a2bfff-d21d-705a-89af-23077b354752/task-candidates
+     < 7469 GET v8 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete
 ok   a file is held back from a model that may not read client files
-2026/12/29 04:07:04 core: a chat reply from client-model: first words after 0.0 s, all of it after 0.0 s
+     > 7772 PATCH pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 7796 PATCH v9 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete
+     > 8014 POST hat/conversations/01a2bfff-d21d-705a-89af-23077b354752/files
+     > 8043 POST /conversations/01a2bfff-d21d-705a-89af-23077b354752/messages
+     > 8066 PATCH pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 8066 GET su/chat/messages/01a2bfff-eba9-7b64-b304-291703cd9894/stream
+     > 8105 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 8105 PATCH v10 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete 9894:pending
+2026/12/29 04:12:30 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 8141 GET /api/v1/pasu/chat/conversations
+     > 8141 GET /api/v1/pasu/chat/conversations
+     < 8142 GET v10 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete 9894:pending
+     > 8150 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
 ok   a file goes with a message
-     press Edit and send again of 01a2bffa-f47d-7bce-8644-354fb311f467 at 469
-2026/12/29 04:07:05 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 8170 GET v10 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete 9894:complete
+     seen 1798517549184 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-pending
+          1798517549231 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete
+          1798517549234 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-pending
+          1798517549258 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete
+          1798517549330 
+          1798517549399 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete
+          1798517549949 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete oldis-complete oldis-pending
+          1798517550001 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete 0457is-complete 9894is-pending
+          1798517550084 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete 0457is-complete 9894is-complete
+     now 1798517550291 start 1798517541936
+     press Edit and send again of 01a2bfff-eba9-7780-901d-8bc87e620457 at 469
+     > 8624 POST /conversations/01a2bfff-d21d-705a-89af-23077b354752/messages
+     > 8645 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 8675 GET /api/v1/pasu/chat/conversations
+     > 8676 GET /api/v1/pasu/chat/conversations
+     < 8680 GET v10 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:pending
+     > 8680 GET su/chat/messages/01a2bfff-edef-78b9-b0b7-be19e734ce0b/stream
+     > 8685 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+2026/12/29 04:12:30 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     < 8731 GET v10 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:pending
 ok   an edited message is sent again
-     press Ask for another answer of 01a2bffa-f638-761a-a267-af8148d2f027 at 711
-2026/12/29 04:07:05 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
-     press How this was answered of 01a2bffa-f785-732c-a38d-5a7edf36d130 at 711
+     seen 1798517550310 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete 0457is-editing 9894is-complete
+          1798517550609 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete oldold 2aadis-complete ce0bis-pending
+          1798517550669 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete oldold 2aadis-complete ce0bis-complete
+     now 1798517550875 start 1798517541936
+     press Ask for another answer of 01a2bfff-edef-78b9-b0b7-be19e734ce0b at 711
+     > 8976 POST asu/chat/messages/01a2bfff-edef-78b9-b0b7-be19e734ce0b/retry
+     > 8992 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 9022 GET /api/v1/pasu/chat/conversations
+     > 9023 GET /api/v1/pasu/chat/conversations
+     < 9027 GET v10 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:complete! 4eb9:pending
+     > 9027 GET su/chat/messages/01a2bfff-ef4a-7bb6-985a-6506300f4eb9/stream
+     > 9046 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+2026/12/29 04:12:30 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 9080 GET su/chat/messages/01a2bfff-ef4a-7bb6-985a-6506300f4eb9/stream
+     < 9081 GET v10 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:complete! 4eb9:pending
+     seen 1798517550956 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete oldold 2aadis-complete oldold 4eb9is-pending
+          1798517551002 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete oldold 2aadis-complete oldold 4eb9is-complete
+          1798517551015 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete oldold 2aadis-complete oldold 4eb9is-pending
+          1798517551024 2283is-complete 7efbis-complete 0d09is-complete 8ffais-complete 52ebis-complete da43is-cancelled 830dis-complete fa36is-complete oldold 2aadis-complete oldold 4eb9is-complete
+     now 1798517551225 start 1798517541936
+     press How this was answered of 01a2bfff-e878-72ca-8753-48f2fec5fa36 at 469
 ok   another answer takes the place of the last, which can still be read
+     > 9443 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 9465 PATCH pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 9466 GET v10 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:complete! 4eb9:complete
+     > 9489 GET /api/v1/pasu/chat/conversations
+     > 9490 GET /api/v1/pasu/chat/conversations
+     < 9490 PATCH v11 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:complete! 4eb9:complete
+     > 9495 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 9508 POST /api/v1/pasu/chat/conversations
+     > 9516 PATCH pasu/chat/conversations/01a2bfff-f156-7b94-96be-08a62565132b
+     < 9522 GET v11 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:complete! 4eb9:complete
+     > 9524 POST /api/v1/pasu/chat/conversations
+     > 9531 PATCH pasu/chat/conversations/01a2bfff-f166-7635-8f90-10d042f2834e
+     > 9537 POST /api/v1/pasu/chat/conversations
+     > 9544 PATCH pasu/chat/conversations/01a2bfff-f173-723d-9a52-fe1b5fb05bef
+     > 9557 GET /api/v1/pasu/chat/conversations
+     > 9558 GET /api/v1/pasu/chat/conversations
+     > 9564 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 9577 PATCH v2 
+     < 9587 PATCH v2 
+     > 9594 GET /api/v1/pasu/chat/conversations
+     > 9594 GET /api/v1/pasu/chat/conversations
+     > 9594 GET /api/v1/pasu/chat/conversations
+     < 9594 GET v11 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:complete! 4eb9:complete
+     > 9607 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     < 9609 PATCH v2 
+     < 9628 GET v11 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:complete! 4eb9:complete
+     > 9781 GET pasu/chat/conversations/01a2bfff-f166-7635-8f90-10d042f2834e
+     > 9791 PATCH pasu/chat/conversations/01a2bfff-f166-7635-8f90-10d042f2834e
+     < 9791 GET v2 
+     > 9797 GET /api/v1/pasu/chat/conversations
+     > 9798 GET /api/v1/pasu/chat/conversations
+     > 9798 GET /api/v1/pasu/chat/conversations
+     < 9798 PATCH v3 
+     > 9810 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
 ok   chats are pinned, and kept in folders
+     < 9833 GET v11 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:complete! 4eb9:complete
+     > 10131 PATCH pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
 ok   a slash finds a saved prompt
 ok   a chat with folders and files fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
+     < 10181 PATCH v12 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:complete! 4eb9:complete
+     > 10379 GET /api/v1/pasu/chat/conversations
+     > 10379 GET /api/v1/pasu/chat/conversations
+     > 10379 GET /api/v1/pasu/chat/conversations
+     > 10399 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+2026/12/29 04:12:32 modules: check relink settlement: context canceled
+     > 10491 GET /api/v1/pasu/chat/conversations
+     > 10491 GET /api/v1/pasu/chat/conversations
+     > 10492 GET /api/v1/pasu/chat/conversations
 ok   a new chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":241,"top":447}
+     > 11457 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 11502 GET sations/01a2bfff-d21d-705a-89af-23077b354752/task-candidates
+     < 11505 GET v12 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:complete! 4eb9:complete
 ok   a chat on a phone fits the window: {"stretched":0,"wide":0,"bottom":21,"top":644}
 ok   every control is big enough for a finger: []
 ok   Enter starts a line on a phone
-2026/12/29 04:07:08 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+     > 12042 POST /conversations/01a2bfff-d21d-705a-89af-23077b354752/messages
+     > 12069 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+     > 12069 GET su/chat/messages/01a2bfff-fb41-76f1-93ca-6e513600b540/stream
+     > 12111 GET /api/v1/pasu/chat/conversations
+     > 12112 GET /api/v1/pasu/chat/conversations
+     > 12112 GET /api/v1/pasu/chat/conversations
+     < 12113 GET v12 2283:complete 7efb:complete 0d09:complete 8ffa:complete 52eb:complete da43:cancelled 830d:complete fa36:complete 0457:complete! 9894:complete! 2aad:complete ce0b:complete! 4eb9:complete 40b9:complete b540:pending
+     > 12131 GET pasu/chat/conversations/01a2bfff-d21d-705a-89af-23077b354752
+2026/12/29 04:12:34 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
 ok   the button sends on a phone
---- PASS: TestChatPageInBrowser (14.56s)
+--- PASS: TestChatPageInBrowser (14.66s)
 FAIL
-FAIL	github.com/CharitonMedia/togavsu/internal/dashboard/compose	102.839s
+FAIL	github.com/CharitonMedia/togavsu/internal/dashboard/compose	143.783s
 FAIL
