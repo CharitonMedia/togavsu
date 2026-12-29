@@ -103,7 +103,7 @@ func TestPGPasuBotOffers(t *testing.T) {
 	m := say(thread, "I can do three things."+block+`{"do":"add_task","title":"Call the clerk","due":"2027-01-15","details":"Ask for the time"}
 {"do":"change_task","task":"`+ref+`","state":"done"}
 {"do":"remember","text":"Letters are signed PLUM."}`+"\n```")
-	if asked := model.last(); !strings.Contains(asked, ref+" | Order the PEACH copies | 2027-01-05") || !strings.Contains(asked, "You can't do anything by yourself, but you can offer to.") {
+	if asked := model.last(); !strings.Contains(asked, ref+" | Order the PEACH copies | Tuesday, 2027-01-05") || !strings.Contains(asked, "You can't do anything by yourself, but you can offer to.") {
 		t.Fatalf("the bot wasn't told what it may offer: %s", asked)
 	}
 	got := offers(m)

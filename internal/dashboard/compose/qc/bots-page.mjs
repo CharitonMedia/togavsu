@@ -129,6 +129,21 @@ try {
   await shot("6-chat");
   await tidy("[data-pasu-chat]", "a chat with a bot");
 
+  // It offers a task. Nothing is on the board before the yes, and undo takes it back.
+  await page.type(box, "Put the call on my list.");
+  await page.keyboard.press("Enter");
+  await shows(".pasu-chat-offer.is-open", "Call the client about Tuesday");
+  check(!(await page.$eval("[data-chat-scroll]", (n) => n.innerText)).includes("add_task"), "what the model wrote for Togavsu isn't on the page");
+  await shot("h-offer");
+  await tidy("[data-pasu-chat]", "an offer");
+  await press(".pasu-chat-offer", "Yes, add it");
+  await shows(".pasu-chat-offer.is-done", "It is on your board.");
+  const tasks = () => page.evaluate(async () => (await (await fetch("/api/v1/pasu/tasks?scope=mine")).json()).data.filter((t) => t.title === "Call the client about Tuesday").map((t) => t.state + " " + t.due_on).join());
+  check((await tasks()) === "open 2027-01-15", "a yes puts the task on the board");
+  await press(".pasu-chat-offer", "Undo");
+  await shows(".pasu-chat-offer.is-undone", "Taken back.");
+  check((await tasks()) === "waived 2027-01-15", "undo takes the task back");
+
   // The other bots, and the chats without a bot, each keep their own.
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(bot("Scout"))]);
   await shows("[data-chat-greeting]", "What can Scout do for you?");

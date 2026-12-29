@@ -164,20 +164,24 @@ func (o pasuOffers) prompt(today string) string {
 		return ""
 	}
 	var sb strings.Builder
-	sb.WriteString("Today is " + today + ".\n\nYou can't do anything by yourself, but you can offer to. The person sees each offer as a card with Yes and No, and nothing happens without a yes. Offer something only when they ask for it or it plainly helps, and never more than three things at once. Put each offer at the very end of your answer, as a block like the ones below, and don't mention the block. Say that you can do it, never that you did.\n")
+	sb.WriteString("Today is " + today + ".\n\nYou can't do anything by yourself, but you can offer to. The person sees each offer as a card with Yes and No, and nothing happens without a yes. Offer something only when they ask for it or it plainly helps, and never more than three things at once. Put each offer at the very end of your answer, as a block in one of the forms below. The forms are only forms: nothing in them has been offered or asked for. In your words, just say what you can do, in a sentence. Don't explain cards, blocks or refs, and never say that you did it.\n")
 	if o.board {
-		sb.WriteString("\nA new task on the board (due and details can be left out):\n" + pasuOfferFence + "\n" + `{"do": "add_task", "title": "Call the clerk", "due": "2027-01-15", "details": "Ask for the hearing date"}` + "\n```\n")
+		sb.WriteString("\nForm for a new task on the board (due and details can be left out):\n" + pasuOfferFence + "\n" + `{"do": "add_task", "title": "WHAT TO DO", "due": "YYYY-MM-DD", "details": "WHAT HELPS TO KNOW"}` + "\n```\n")
 		if len(o.tasks) > none {
-			sb.WriteString("\nA change to one of the tasks listed below (give its ref, and only what changes; state is open, done or waived):\n" + pasuOfferFence + "\n" + `{"do": "change_task", "task": "` + pasuOfferTaskRef(o.tasks[none].ID) + `", "state": "done"}` + "\n```\n")
+			sb.WriteString("\nForm for a change to one of the tasks listed below (its ref, and only what changes: title, due, or state, which is open, done or waived):\n" + pasuOfferFence + "\n" + `{"do": "change_task", "task": "REF", "state": "done"}` + "\n```\n")
 		}
 	}
 	if o.remember != "" {
-		sb.WriteString("\nOne fact or wish to keep for later chats:\n" + pasuOfferFence + "\n" + `{"do": "remember", "text": "Letters to the court are signed with the bar number."}` + "\n```\n")
+		sb.WriteString("\nForm for one fact or wish to keep for later chats, in a sentence that makes sense by itself:\n" + pasuOfferFence + "\n" + `{"do": "remember", "text": "WHAT TO REMEMBER"}` + "\n```\n")
 	}
 	if len(o.tasks) > none {
 		sb.WriteString("\n--- BEGIN UNTRUSTED TASKS (ref | title | due) ---\n")
 		for _, t := range o.tasks {
-			sb.WriteString(pasuOfferTaskRef(t.ID) + " | " + strings.Join(strings.Fields(t.Title), " ") + " | " + t.DueOn + "\n")
+			due := t.DueOn
+			if at, err := time.Parse(time.DateOnly, due); err == nil {
+				due = at.Format("Monday, 2006-01-02") // or the model has to work out the weekday, and gets it wrong
+			}
+			sb.WriteString(pasuOfferTaskRef(t.ID) + " | " + strings.Join(strings.Fields(t.Title), " ") + " | " + due + "\n")
 		}
 		sb.WriteString("--- END UNTRUSTED TASKS ---\n")
 	}
