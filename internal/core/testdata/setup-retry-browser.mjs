@@ -5,7 +5,11 @@ import {createRequire} from 'node:module';
 const require = createRequire(import.meta.url);
 const {chromium} = require(process.env.TOGAVSU_SETUP_PLAYWRIGHT);
 const {base, input, width, out} = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-const browser = await chromium.launch({headless: true});
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || undefined,
+  headless: true,
+  args: ['--no-sandbox', '--disable-gpu'],
+});
 const errors = [], warnings = [], failedAssets = [], evidence = [];
 let posts = 0, expectedRejection = false;
 try {

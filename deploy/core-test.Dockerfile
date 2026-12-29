@@ -1,4 +1,4 @@
-# The core image plus the Go toolchain, Chrome and puppeteer-core, so the phase 4
+# The core image plus the Go toolchain, Chrome, puppeteer-core and playwright-core, so the phase 4
 # cases run against the image's own wordcraft-cli, browser editor build and pinned
 # Tesseract (scripts/ci/test-core-image-cases.sh). A CI image only: nothing ships it.
 #
@@ -37,6 +37,7 @@ RUN apt-get update \
 FROM ${CORE_IMAGE}
 USER root
 ARG PUPPETEER_CORE_VERSION=23.11.1
+ARG PLAYWRIGHT_CORE_VERSION=1.66.1
 COPY --from=go /opt/chrome-linux64 /opt/chrome-linux64
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs npm fonts-dejavu-core \
@@ -47,7 +48,8 @@ RUN apt-get update \
     && ln -s /opt/chrome-linux64/chrome /usr/bin/chromium \
     && if ldd /opt/chrome-linux64/chrome | grep -F "not found"; then exit 1; fi \
     && chromium --version \
-    && npm install --prefix /opt/e2e --no-audit --no-fund "puppeteer-core@$PUPPETEER_CORE_VERSION"
+    && npm install --prefix /opt/e2e --no-audit --no-fund "puppeteer-core@$PUPPETEER_CORE_VERSION" \
+       "playwright-core@$PLAYWRIGHT_CORE_VERSION"
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     GOTOOLCHAIN=local GOFLAGS=-buildvcs=false CGO_ENABLED=0 HOME=/tmp \
