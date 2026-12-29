@@ -118,6 +118,32 @@ func TestGeminiProgram(t *testing.T) {
 	if asked := u.all(); !strings.Contains(asked, "SYSTEM-MARK") || !strings.Contains(asked, "/goal QUESTION-MARK") || !strings.Contains(asked, "image/png") {
 		t.Error("the system text, the question or the picture did not reach the model")
 	}
+	// A conversation that was started ahead answers just the same, once.
+	if err := m.Warm(t.Context(), GeminiEndpoint, req.System); err != nil || len(m.ahead) != 1 {
+		t.Fatal(len(m.ahead), err)
+	}
+	if err := m.Warm(t.Context(), GeminiEndpoint, req.System); err != nil {
+		t.Fatal(err)
+	}
+	var said strings.Builder
+	req.Words = func(piece string) { said.WriteString(piece) }
+	start := time.Now()
+	got, err = m.Call(t.Context(), GeminiEndpoint, req)
+	warm := time.Since(start)
+	if err != nil || got.Text != "GEMINI-ANSWER" || said.String() != got.Text || len(m.ahead) != 0 {
+		t.Fatalf("%+v %q %v", got, said.String(), err)
+	}
+	start = time.Now()
+	if _, err := m.Call(t.Context(), GeminiEndpoint, req); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("started ahead", warm, "started for the question", time.Since(start))
+	if err := m.Warm(t.Context(), GeminiEndpoint, "another system text"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SignOut(t.Context(), GeminiEndpoint); err != nil || len(m.ahead) != 0 {
+		t.Fatal(len(m.ahead), err)
+	}
 	noTrace(t, m)
 }
 
@@ -177,11 +203,13 @@ func TestClaudeProgram(t *testing.T) {
 		seen <- open
 		return nil
 	}
+	var said strings.Builder
+	ask.Words = func(piece string) { said.WriteString(piece) }
 	got, err := m.Call(t.Context(), ClaudeEndpoint, ask)
 	if <-seen {
 		t.Error("the system text is on a command line")
 	}
-	if err != nil || got.Text != "CLAUDE-ANSWER" || got.InputTokens != 9 || got.OutputTokens != 4 {
+	if err != nil || got.Text != "CLAUDE-ANSWER" || said.String() != got.Text || got.InputTokens != 9 || got.OutputTokens != 4 {
 		t.Fatalf("%+v %v", got, err)
 	}
 	asked := u.all()
@@ -214,13 +242,24 @@ func TestOpenCodeProgram(t *testing.T) {
 	if err != nil || len(models) != 1 || models[0].ID != "local-model" {
 		t.Fatalf("%+v %v", models, err)
 	}
-	got, err := m.Call(t.Context(), openCodeEndpoint+"office", question("local-model"))
-	if err != nil || got.Text != "OPENCODE-ANSWER" || got.InputTokens != 11 || got.OutputTokens != 5 {
+	if err := m.Warm(t.Context(), openCodeEndpoint+"office", ""); err != nil {
+		t.Fatal(err)
+	}
+	ask := question("local-model")
+	var said strings.Builder
+	ask.Words = func(piece string) { said.WriteString(piece) }
+	warmth, limit := 0.3, 77
+	ask.Settings = Settings{Temperature: &warmth, MaxTokens: &limit}
+	got, err := m.Call(t.Context(), openCodeEndpoint+"office", ask)
+	if err != nil || got.Text != "OPENCODE-ANSWER" || said.String() != got.Text || got.InputTokens != 11 || got.OutputTokens != 5 {
 		t.Fatalf("%+v %v", got, err)
 	}
 	asked := u.all()
 	if !strings.Contains(asked, "SYSTEM-MARK") || !strings.Contains(asked, "/goal QUESTION-MARK") || !strings.Contains(asked, "image/png") {
 		t.Error("the system text, the question or the picture did not reach the model")
+	}
+	if !strings.Contains(asked, `{"role":"system","content":"SYSTEM-MARK"}`) || !strings.Contains(asked, `"temperature":0.3`) || !strings.Contains(asked, `"max_completion_tokens":77`) {
+		t.Error("the system text or a setting did not arrive as given:", asked)
 	}
 	if strings.Contains(asked, `"tools"`) {
 		t.Error("the model was offered tools")

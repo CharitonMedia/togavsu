@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -71,23 +72,33 @@ var refusals = []struct {
 	{false, []string{"prepay", "credit balance", "insufficient_quota"}, "The provider took the key, but its account is out of credit. Add credit there, then try again."},
 }
 
-// refused tells why a provider turned a request away, as far as its answer says.
-func refused(base string, status int, raw []byte) error {
+// refused tells why a provider turned a request away, as far as its answer says. A list of
+// models can only fail for the key, and a question can also fail for its model.
+func refused(base string, status int, raw []byte, list bool) error {
+	err := errors.Join(inference.ErrProvider, fmt.Errorf("HTTP %d", status))
 	said := strings.ToLower(string(raw))
 	for _, r := range refusals {
 		if (base == geminiBase || !r.google) && slices.ContainsFunc(r.says, func(s string) bool { return strings.Contains(said, s) }) {
-			return errors.Join(inference.ErrProvider, ErrKeyRefused, r.why)
+			return errors.Join(err, ErrKeyRefused, r.why)
 		}
 	}
-	switch status {
-	case http.StatusPaymentRequired:
-		return errors.Join(inference.ErrProvider, ErrKeyRefused, refusals[len(refusals)-one].why)
-	case http.StatusTooManyRequests:
-		return errors.Join(inference.ErrProvider, Refusal("The provider took the key, but its limit is used up for now. Try again later, or use a key from a paid plan."))
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusBadRequest: // Gemini answers 400 to a wrong key
-		return errors.Join(inference.ErrProvider, ErrKeyRefused)
+	switch {
+	case status == http.StatusPaymentRequired:
+		return errors.Join(err, ErrKeyRefused, refusals[len(refusals)-one].why)
+	case status == http.StatusTooManyRequests:
+		return errors.Join(err, Refusal("The provider took the key, but its limit is used up for now. Try again later, or use a key from a paid plan."))
+	case status == http.StatusUnauthorized, list && (status == http.StatusForbidden || status == http.StatusBadRequest): // Gemini answers 400 to a wrong key
+		return errors.Join(err, ErrKeyRefused)
+	case list:
+		return err
+	case status == http.StatusForbidden, status == http.StatusNotFound:
+		return errors.Join(err, Refusal("The provider took the key, but doesn't offer this model to its account."))
+	case status == http.StatusBadRequest:
+		return errors.Join(err, Refusal("The provider did not accept the request."))
+	case status >= http.StatusInternalServerError:
+		return errors.Join(err, Refusal("The provider has a problem of its own right now. Try again in a few minutes."))
 	}
-	return inference.ErrProvider
+	return err
 }
 
 // CheckKey asks for a model that does not exist. A provider that lists its models to
@@ -191,7 +202,8 @@ func (p PasuTransport) callHarness(ctx context.Context, d inference.Dispatch, au
 		got.Provider, got.Model = string(inference.Harness), d.Model
 		return got, facts, nil
 	}
-	ask := harness.Request{Model: d.Model, Effort: req.Effort, System: req.System, Sending: sending}
+	req = req.within(Controls(d.Connection, d.Model))
+	ask := harness.Request{Model: d.Model, Effort: req.Effort, System: req.System, Sending: sending, Settings: req.Settings, Words: req.Words}
 	if req.JSON {
 		ask.System += "\nAnswer with one JSON object and nothing else."
 	}
@@ -408,7 +420,9 @@ type pasuRoundTripper struct {
 	started    bool
 	written    atomic.Bool
 	capture    bool
+	words      func(string) // gets each piece of a streamed answer
 	reply      pasuWireReply
+	said       []byte // what the provider answered to a request that it turned away
 	intentOnce sync.Once
 	intentErr  error
 }
@@ -543,7 +557,21 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	p.status = resp.StatusCode
 	if p.capture {
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(domain.PasuInferenceReplyMaxBytes)+int64(one)))
+		var raw []byte
+		var readErr error
+		if streams(resp) {
+			say, rest := guarded(p.key, func(s string) {
+				if p.words != nil {
+					p.words(s)
+				}
+			})
+			raw, readErr = gather(resp.Body, say)
+			rest()
+			resp.Header.Set("Content-Type", "application/json")
+			resp.ContentLength = int64(len(raw))
+		} else {
+			raw, readErr = io.ReadAll(io.LimitReader(resp.Body, int64(domain.PasuInferenceReplyMaxBytes)+int64(one)))
+		}
 		_ = resp.Body.Close()
 		if readErr != nil || len(raw) > domain.PasuInferenceReplyMaxBytes {
 			return nil, inference.ErrProvider
@@ -554,12 +582,23 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 		if json.Unmarshal(raw, &reply) == nil {
 			p.reply = reply
 		}
+		if resp.StatusCode >= http.StatusMultipleChoices {
+			p.said = raw
+		}
 		resp.Body = io.NopCloser(bytes.NewReader(raw))
 	} else {
 		resp.Body = pasuBoundedBody{io.LimitReader(resp.Body, int64(domain.PasuInferenceReplyMaxBytes)+int64(one)), resp.Body}
 		transferred = true
 	}
 	return resp, nil
+}
+
+// SystemText is the system prompt as Call sends it.
+func SystemText(system string) string {
+	if system == "" || strings.HasSuffix(system, dataRule) {
+		return system
+	}
+	return system + "\n\n" + dataRule
 }
 
 // Call selects exactly one vetted named connection. It reuses the existing
@@ -570,9 +609,7 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	if req.Task == TaskTranscription && d.Operation != inference.Automation {
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, inference.ErrConfig
 	}
-	if req.System != "" && !strings.HasSuffix(req.System, dataRule) {
-		req.System += "\n\n" + dataRule
-	}
+	req.System = SystemText(req.System)
 	if d.Connection.Provider == inference.Harness {
 		return p.callHarness(ctx, d, authorize, intent, req)
 	}
@@ -590,12 +627,13 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	if err != nil {
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, err
 	}
-	wire := &pasuRoundTripper{plainHTTP: strings.HasPrefix(base, "http://"), transport: client.Transport.(*http.Transport), authorize: authorize, intent: intent, provider: provider, model: d.Model, expectKey: d.Connection.CredentialRef != "", rootCAs: p.RootCAs, capture: true}
+	wire := &pasuRoundTripper{plainHTTP: strings.HasPrefix(base, "http://"), transport: client.Transport.(*http.Transport), authorize: authorize, intent: intent, provider: provider, model: d.Model, expectKey: d.Connection.CredentialRef != "", rootCAs: p.RootCAs, capture: true, words: req.Words}
 	defer func() { facts = wire.facts() }()
 	client.Transport = wire
 	r := &Router{HTTP: client}
 	route := Route{Provider: provider, Model: d.Model}
 	req.noLogging = d.Class == inference.Protected
+	req = req.within(Controls(d.Connection, d.Model))
 	switch {
 	case len(req.Choices) > zero:
 		ans, err = r.decide(ctx, base, "", route, req)
@@ -619,8 +657,8 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 		case wire.started && !wire.written.Load() && wire.status == zero:
 			// An ambiguous partial write is not automatically replayed.
 			return Response{}, PasuAttemptFacts{}, inference.ErrProvider
-		case wire.status == http.StatusUnauthorized:
-			return Response{}, facts, errors.Join(inference.ErrProvider, ErrKeyRefused)
+		case wire.status >= http.StatusMultipleChoices:
+			return Response{}, facts, refused(base, wire.status, wire.said, false)
 		default:
 			return Response{}, facts, inference.ErrProvider
 		}
@@ -853,7 +891,7 @@ func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *p
 			if wire.key == "" && resp.StatusCode == http.StatusBadRequest {
 				return inference.Listing{}, inference.ErrProvider
 			}
-			return inference.Listing{}, refused(base, resp.StatusCode, raw)
+			return inference.Listing{}, refused(base, resp.StatusCode, raw, true)
 		}
 		for _, v := range *out.Data {
 			// Gemini lists "models/x" and takes "x".

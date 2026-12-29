@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -86,6 +87,7 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	class := inference.General
+	last, tuned := "", pasuChatRecord{}
 	if raw := r.URL.Query().Get("conversation_id"); raw != "" {
 		convID, err := domain.ParseID(raw)
 		if err != nil {
@@ -96,6 +98,10 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeErr(w, err)
 			return
+		}
+		last, tuned = rec.DraftConnectionID, rec
+		for _, m := range rec.Messages {
+			last = cmp.Or(m.ConnectionID, last)
 		}
 		class, err = a.pasuChatEffectiveClass(r.Context(), p, rec, int64(none))
 		if err != nil {
@@ -111,6 +117,15 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		class = inference.Protected
+	}
+	if cursor == "" {
+		if last == "" {
+			if registry, err := a.pickerRegistry(r.Context()); err == nil {
+				last = registry.Jobs[aiJobChat].ConnectionID
+			}
+		}
+		system, _ := pasuChatTuning(tuned)
+		a.warmPasuChat(r.Context(), last, system)
 	}
 	a.writePickerModels(w, r, p, pickerAsk{operation: inference.Chat, class: class, job: aiJobChat, cursor: cursor, size: size, allow: pasuChatCatalogAllow})
 }
@@ -725,8 +740,10 @@ func (a *App) pasuChatHistoryProtectedVisited(ctx context.Context, p domain.Prin
 func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID domain.ID, selected inference.Key, effort string, class inference.DataClass, assistantID domain.ID, text string, history []pasuChatMessageView, refs []pasuChatAttachmentRef) {
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	pasuChatRuns.Store(string(assistantID), cancel)
+	reply := newPasuChatReply(assistantID, time.Now())
 	go func() {
 		defer func() {
+			reply.settle(assistantID)
 			pasuChatRuns.Delete(string(assistantID))
 			cancel()
 		}()
@@ -734,10 +751,15 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		var attempts []inference.Attempt
 		var projectManifest *pasuProjectContextManifest
 		var projectBundle *pasuProjectContextBundle
+		system, settings := pasuChatTuning(pasuChatRecord{})
 		actor, err := a.pasuChatRunActor(runCtx, p, convID, class, refs)
 		if err == nil {
 			var projectPrompt string
-			if rec, _, loadErr := a.pasuChatLoadRecord(runCtx, actor, convID); loadErr == nil && rec.ProjectID != "" {
+			rec, _, loadErr := a.pasuChatLoadRecord(runCtx, actor, convID)
+			if loadErr == nil {
+				system, settings = pasuChatTuning(rec)
+			}
+			if loadErr == nil && rec.ProjectID != "" {
 				ctxBundle, bErr := a.pasuProjectBuildContext(runCtx, actor, rec.ProjectID, rec.ProjectSourceIDs)
 				if bErr != nil {
 					err = bErr
@@ -756,6 +778,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 			if err == nil && projectPrompt != "" {
 				prompt.Parts = append([]doctender.Part{{Text: projectPrompt}}, prompt.Parts...)
 			}
+			prompt.System, prompt.Settings, prompt.Words = system, settings, reply.add
 			if err == nil {
 				resp, attempts, err = a.callPasuInference(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
 					func(ctx context.Context, k inference.Key, c inference.DataClass) error {
@@ -790,8 +813,9 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		case err == nil:
 			state, body = "complete", resp.Text
 		case errors.Is(err, context.Canceled):
-			state = "cancelled"
+			state, body = "cancelled", reply.written()
 		}
+		a.notePasuChatReply(selected, reply, err)
 		provider, marker := "", ""
 		if len(attempts) > 0 {
 			receipt := attempts[len(attempts)-1].Receipt
@@ -812,10 +836,12 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 					if c.Messages[i].ID == assistantID {
 						if c.Messages[i].State == "cancelled" {
 							// Cancel already settled the state; attach the attempted
-							// provider and privacy marker without altering cancelled state.
-							if provider == "" && marker == "" {
+							// provider and privacy marker, and the words that had arrived,
+							// without altering cancelled state.
+							if provider == "" && marker == "" && body == "" {
 								return nil, errPasuChatSkip
 							}
+							c.Messages[i].Body = body
 							if c.Messages[i].Provider == "" {
 								c.Messages[i].Provider = provider
 							}
@@ -843,6 +869,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		if settle() != nil {
 			_ = settle()
 		}
+		a.warmPasuChat(context.WithoutCancel(runCtx), selected.ConnectionID, system) // for the next question
 	}()
 }
 
@@ -885,7 +912,7 @@ func (a *App) pasuChatPrompt(ctx context.Context, p domain.Principal, history []
 		}
 		parts = append(parts, doctender.Part{MediaType: dl.MediaType, Name: dl.Name, Data: data})
 	}
-	return doctender.Request{Task: "pasu_chat", System: pasuChatSystemPrompt, Parts: parts, Effort: effort}, nil
+	return doctender.Request{Task: "pasu_chat", Parts: parts, Effort: effort}, nil
 }
 
 func pasuChatSHA256(s string) string {

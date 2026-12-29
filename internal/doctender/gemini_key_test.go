@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
@@ -53,13 +54,15 @@ func standInFor(t *testing.T, host string, h http.HandlerFunc) PasuTransport {
 
 func TestGeminiKey(t *testing.T) {
 	status, body := 200, `{"data":[{"id":"models/gemini-4-pro"},{"id":"models/gemini-4-flash"}]}`
+	decision, answer := 200, `{"model":"gemini-decision-2","answers":{"category":{"type":"choice","choice":"correspondence","confidence":0.97}}}`
 	tr := standInFor(t, "generativelanguage.googleapis.com", func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/v1beta/openai/models" && r.Header.Get("Authorization") == "Bearer made-up-key":
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte(body))
 		case r.URL.Path == "/v1beta/decisions" && r.Header.Get("x-goog-api-key") == "made-up-key" && r.Header.Get("Authorization") == "":
-			_, _ = w.Write([]byte(`{"model":"gemini-decision-2","answers":{"category":{"type":"choice","choice":"correspondence","confidence":0.97}}}`))
+			w.WriteHeader(decision)
+			_, _ = w.Write([]byte(answer))
 		default:
 			t.Errorf("unexpected request to %s", r.URL)
 		}
@@ -84,6 +87,24 @@ func TestGeminiKey(t *testing.T) {
 	got, _, err := tr.Call(t.Context(), inference.Dispatch{Connection: c, Model: "gemini-decision-2", Operation: inference.Automation}, key, nil, twoFolders)
 	if err != nil || got.Text != `{"category":"correspondence","confidence":0.97}` {
 		t.Fatalf("%+v %v", got, err)
+	}
+
+	// A question that Google turns away says why too.
+	for _, no := range []struct {
+		status     int
+		body, want string
+	}{
+		{429, `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}`, "limit is used up"},
+		{403, `{"error":{"code":403,"status":"PERMISSION_DENIED"}}`, "doesn't offer this model"},
+		{400, `{"error":{"code":400,"message":"Your prepay credit balance is empty for 1234"}}`, "out of credit"},
+		{503, `{"error":{"code":503,"status":"UNAVAILABLE"}}`, "problem of its own"},
+	} {
+		decision, answer = no.status, no.body
+		_, _, err := tr.Call(t.Context(), inference.Dispatch{Connection: c, Model: "gemini-decision-2", Operation: inference.Automation}, key, nil, twoFolders)
+		var why Refusal
+		if !errors.Is(err, inference.ErrProvider) || !errors.As(err, &why) || !strings.Contains(string(why), no.want) || strings.Contains(err.Error(), "1234") || !strings.Contains(err.Error(), fmt.Sprint("HTTP ", no.status)) {
+			t.Errorf("%d: %v", no.status, err)
+		}
 	}
 
 	// A key that Google turns away says why, and never repeats what Google wrote.

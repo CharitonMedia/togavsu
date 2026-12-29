@@ -158,6 +158,9 @@ const (
 	PasuChatAutoTitleChars = 60
 	// PasuChatSearchMaxChars bounds what one search of the conversations may ask for.
 	PasuChatSearchMaxChars = 200
+	// PasuChatStreamBeat is how often a page that watches a reply hears that it is still
+	// being written, and has its access checked again.
+	PasuChatStreamBeat = 10 * time.Second
 )
 
 // Pasu assistant and worker runtime bounds and default budgets (PASU-07).
@@ -506,6 +509,8 @@ const (
 	// goes on for up to PickerRefreshLimit after that.
 	PickerRefreshWait  = 800 * time.Millisecond
 	PickerRefreshLimit = 2 * time.Minute
+	// PickerListAge is how long a list is shown without asking its connection again.
+	PickerListAge = time.Minute
 	// PasuInferenceTryLimit is how long a test question may take.
 	PasuInferenceTryLimit = time.Minute
 )

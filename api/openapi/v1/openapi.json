@@ -97056,6 +97056,23 @@
                             },
                             "description": "Named efforts the approved metadata advertises. An empty list means this model does not advertise an effort control."
                           },
+                          "controls": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "temperature",
+                                "top_p",
+                                "top_k",
+                                "max_tokens",
+                                "stop",
+                                "seed",
+                                "frequency_penalty",
+                                "presence_penalty"
+                              ]
+                            },
+                            "description": "The settings this connection takes for this model. An empty list means none."
+                          },
                           "connection_name": {
                             "type": "string",
                             "description": "The connection's name, for people."
@@ -97080,6 +97097,7 @@
                           "connection_revision",
                           "availability",
                           "efforts",
+                          "controls",
                           "connection_name",
                           "model_name",
                           "default",
@@ -98334,6 +98352,107 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/pasu/chat/messages/{message_id}/stream": {
+      "get": {
+        "operationId": "streamPasuChatMessage",
+        "summary": "Follow a reply as it is written",
+        "description": "Server-sent events, for whoever may read the conversation. \"delta\" events carry {\"text\"}: first everything written so far, then each new piece. One \"done\" event ends the stream with the settled message, whose body is the whole reply. A reply that has already settled answers at once. Access is checked again while a long reply is written.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter message_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "streamPasuChatMessage",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "text",
+              "media_type": "text/event-stream"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/pasu/chat/messages/{message_id}/cancel": {
@@ -100550,6 +100669,23 @@
                               "type": "string"
                             }
                           },
+                          "controls": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "temperature",
+                                "top_p",
+                                "top_k",
+                                "max_tokens",
+                                "stop",
+                                "seed",
+                                "frequency_penalty",
+                                "presence_penalty"
+                              ]
+                            },
+                            "description": "The settings this connection takes for this model. An empty list means none."
+                          },
                           "connection_name": {
                             "type": "string",
                             "description": "The connection's name, for people."
@@ -100574,6 +100710,7 @@
                           "connection_revision",
                           "availability",
                           "efforts",
+                          "controls",
                           "connection_name",
                           "model_name",
                           "default",

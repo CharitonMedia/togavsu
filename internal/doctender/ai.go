@@ -132,6 +132,11 @@ type Request struct {
 	Effort string
 	// MaxTokens caps completion output tokens when > 0.
 	MaxTokens int
+	// Settings are what else the person asked of the model. Only those that Controls names
+	// for it are sent.
+	Settings harness.Settings
+	// Words, when set, gets each piece of the answer as it arrives.
+	Words func(string)
 	// JSON asks for a JSON object answer.
 	JSON bool
 	// Compared marks a call whose answer is compared with the task's other model (the
@@ -666,6 +671,10 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 	if req.MaxTokens > zero {
 		body["max_tokens"] = req.MaxTokens
 	}
+	tune(body, req.Settings, false)
+	if req.Words != nil {
+		body["stream"], body["stream_options"] = true, map[string]any{"include_usage": true}
+	}
 	if req.noLogging && base == "https://openrouter.ai/api/v1" {
 		body["provider"] = map[string]any{"data_collection": "deny"}
 	}
@@ -957,6 +966,10 @@ func (r *Router) anthropic(ctx context.Context, base, key string, rt Route, req 
 	}
 	if req.Effort != "" && req.Effort != "auto" {
 		body["output_config"] = map[string]any{"effort": req.Effort}
+	}
+	tune(body, req.Settings, true)
+	if req.Words != nil {
+		body["stream"] = true
 	}
 	var out struct {
 		Content []struct {

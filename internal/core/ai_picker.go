@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -23,6 +24,9 @@ type pasuChatModelOption struct {
 	ConnectionRevision int64    `json:"connection_revision"`
 	Availability       string   `json:"availability"`
 	Efforts            []string `json:"efforts"`
+	// Controls names the settings that this connection takes for this model, such as
+	// "temperature". An empty list means none.
+	Controls []string `json:"controls"`
 	// ConnectionName and ModelName are what a person reads.
 	ConnectionName string `json:"connection_name"`
 	ModelName      string `json:"model_name"`
@@ -78,9 +82,9 @@ func (a *App) writePickerModels(w http.ResponseWriter, r *http.Request, p domain
 		writeErr(w, pasuInferenceErr(err))
 		return
 	}
-	providers := make(map[string]string, len(registry.Connections))
+	connections := make(map[string]inference.Connection, len(registry.Connections))
 	for _, c := range registry.Connections {
-		providers[c.ID] = string(c.Provider)
+		connections[c.ID] = c
 	}
 	does := func(job string, m pasuApprovedModel) bool {
 		return registry.Jobs[job].ConnectionID == m.ConnectionID && registry.Jobs[job].Model == m.Model
@@ -95,11 +99,12 @@ func (a *App) writePickerModels(w http.ResponseWriter, r *http.Request, p domain
 		}
 		out = append(out, pasuChatModelOption{
 			ConnectionID:       m.ConnectionID,
-			Provider:           providers[m.ConnectionID],
+			Provider:           string(connections[m.ConnectionID].Provider),
 			Model:              m.Model,
 			ConnectionRevision: int64(m.ConnectionRevision),
 			Availability:       string(m.Availability),
 			Efforts:            efforts,
+			Controls:           pasuChatControls(connections[m.ConnectionID], m.Model),
 			ConnectionName:     registry.Name(m.ConnectionID),
 			ModelName:          cmp.Or(m.Name, m.Model),
 			Default:            does(ask.job, m),
@@ -169,6 +174,10 @@ func (a *App) refreshPicker(ctx context.Context, p domain.Principal, approved []
 			keys[m.ConnectionID] = m.Key
 		}
 	}
+	saved := map[string]bool{} // the connections whose own list is known
+	for _, m := range approved {
+		saved[m.ConnectionID] = saved[m.ConnectionID] || m.Availability != inference.ModelUnknown
+	}
 	registry, err := a.pickerRegistry(ctx)
 	if err != nil {
 		return false, err
@@ -187,21 +196,28 @@ func (a *App) refreshPicker(ctx context.Context, p domain.Principal, approved []
 	}
 	asks := make([]func(context.Context), 0, len(keys))
 	for _, k := range keys {
+		if check, ok := a.pasuModelCatalog.LastCheck(k.ConnectionID, k.ConnectionRevision); ok && saved[k.ConnectionID] && a.now().Sub(check.CheckedAt) < domain.PickerListAge {
+			continue
+		}
 		asks = append(asks, func(ctx context.Context) {
 			if err := a.refreshPasuApprovedModelsForRoute(ctx, p, k, ask.class, ask.allow); err != nil {
 				a.noteConnection(k.ConnectionID, err)
 			}
 		})
 	}
-	return a.meanwhile(ctx, domain.PickerRefreshWait, asks), nil
+	wait := domain.PickerRefreshWait
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(keys)), func(id string) bool { return !saved[id] }) {
+		wait = time.Duration(none) // every connection has a list to show; a newer one follows
+	}
+	return a.meanwhile(ctx, wait, asks), nil
 }
 
 // meanwhile runs every ask at once and waits for them no longer than wait. It reports
 // whether any is still running; those carry on after the request, until Close.
 func (a *App) meanwhile(ctx context.Context, wait time.Duration, asks []func(context.Context)) bool {
 	a.bgMu.Lock()
-	defer a.bgMu.Unlock()
 	if a.bgClosed || len(asks) == 0 {
+		a.bgMu.Unlock()
 		return false
 	}
 	late, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), domain.PickerRefreshLimit)
@@ -217,6 +233,7 @@ func (a *App) meanwhile(ctx context.Context, wait time.Duration, asks []func(con
 		cancel()
 		close(done)
 	})
+	a.bgMu.Unlock() // started; others may start their own work while this waits
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
