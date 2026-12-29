@@ -26,7 +26,19 @@ In [Administrative > AI and inference](/admin?tab=ai), the Pasu settings control
 
 The three dots at the top of an open chat also let you share it with colleagues you name, file its transcript, or link it to a board task. A deleted chat goes to **Trash** at the bottom of the list, where **Restore** brings it back. Filed transcripts stay in your files either way.
 
-While a model is answering, the arrow turns into a stop button. Under each answer you can copy it or see which model and connection gave it.
+While a model is answering, the arrow turns into a stop button. Under each answer you can copy it, ask for another one, or see which model and connection gave it and how long it took.
+
+- **Other words:** press the pencil under your message, change it and send. The chat goes on from there.
+- **Another answer:** press the round arrow under a reply, and pick the same model or another.
+- What was there before stays under **Earlier version**. It stays in the filed transcript too, and no model is given it again.
+
+**The plus sign** by the box adds files and saved prompts. You can also drop files on the chat or paste a picture.
+
+- **Files** can be pictures, PDFs, Word files, spreadsheets and text, up to eight and 32 MB each. A model gets a document's words, so a scan has to go through [Doc Tender](/help/topics/doc-tender) first. Later questions in the chat are still about the same files.
+- In a matter's chat, new files are saved with the matter's files. In an office chat, only people who can read the chat can open them, so start a client's chat on their matter.
+- **Saved prompts** are messages you use often. Type **/** in an empty box to open them. An administrator can save prompts for everyone.
+
+**Pin** a chat or **move it to a folder** from the three dots beside it. A folder is made with its first chat and goes when it is empty. Pins and folders are yours alone, even on a shared chat.
 
 **Controls**, the sliders beside the three dots, sets how the model answers in this chat:
 
