@@ -46,7 +46,10 @@ type pasuChatRecord struct {
 	Title string `json:"title,omitempty"`
 	// TrashedAt is set while the conversation is in its owner's trash. It reads as absent
 	// everywhere but there; its filed transcripts stay where they were filed.
-	TrashedAt               int64                   `json:"trashed_at,omitempty"`
+	TrashedAt int64 `json:"trashed_at,omitempty"`
+	// Pinned and Folder are where the owner keeps it in their own list.
+	Pinned                  bool                    `json:"pinned,omitempty"`
+	Folder                  string                  `json:"folder,omitempty"`
 	OwnerID                 domain.ID               `json:"owner_id"`
 	MatterID                string                  `json:"matter_id,omitempty"`
 	ProjectID               domain.ID               `json:"project_id,omitempty"`
@@ -86,6 +89,11 @@ type pasuChatMessageRecord struct {
 	Attachments        []pasuChatAttachmentRef     `json:"attachments,omitempty"`
 	ProjectManifest    *pasuProjectContextManifest `json:"project_manifest,omitempty"`
 	DataClass          string                      `json:"data_class,omitempty"`
+	// ReplacedAt is set once the owner edited the message, or asked again, from here on. The
+	// words stay on record, and no model is given them again.
+	ReplacedAt         int64                       `json:"replaced_at,omitempty"`
+	InputTokens        int                         `json:"input_tokens,omitempty"`
+	OutputTokens       int                         `json:"output_tokens,omitempty"`
 	CreatedAt          int64                       `json:"created_at"`
 	UpdatedAt          int64                       `json:"updated_at"`
 }
@@ -118,6 +126,8 @@ type pasuChatIndexEntry struct {
 	ID                      domain.ID             `json:"id"`
 	Title                   string                `json:"title,omitempty"`
 	TrashedAt               int64                 `json:"trashed_at,omitempty"`
+	Pinned                  bool                  `json:"pinned,omitempty"`
+	Folder                  string                `json:"folder,omitempty"`
 	OwnerID                 domain.ID             `json:"owner_id"`
 	MatterID                string                `json:"matter_id,omitempty"`
 	Visibility              string                `json:"visibility"`
@@ -135,11 +145,13 @@ type pasuChatIndexEntry struct {
 
 func (rec pasuChatRecord) trashed() bool { return rec.TrashedAt > int64(none) }
 
+func (m pasuChatMessageRecord) replaced() bool { return m.ReplacedAt > int64(none) }
+
 func (e pasuChatIndexEntry) trashed() bool { return e.TrashedAt > int64(none) }
 
 func pasuChatIndexEntryOf(rec *pasuChatRecord) pasuChatIndexEntry {
 	return pasuChatIndexEntry{
-		ID: rec.ID, Title: rec.Title, TrashedAt: rec.TrashedAt, OwnerID: rec.OwnerID, MatterID: rec.MatterID, Visibility: rec.Visibility,
+		ID: rec.ID, Title: rec.Title, TrashedAt: rec.TrashedAt, Pinned: rec.Pinned, Folder: rec.Folder, OwnerID: rec.OwnerID, MatterID: rec.MatterID, Visibility: rec.Visibility,
 		Shares: rec.Shares, DraftText: rec.DraftText, DraftConnectionID: rec.DraftConnectionID,
 		DraftModel: rec.DraftModel, DraftEffort: rec.DraftEffort,
 		DraftConnectionRevision: rec.DraftConnectionRevision,

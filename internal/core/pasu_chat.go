@@ -46,6 +46,10 @@ func (a *App) pasuChatRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/pasu/chat/defaults", a.pasuChatDefaultsGet)
 	m.HandleFunc("PUT /api/v1/pasu/chat/defaults", a.pasuChatDefaultsPut)
 	m.HandleFunc("PUT /api/v1/pasu/chat/defaults/firm", a.pasuChatFirmDefaultsPut)
+	m.HandleFunc("GET /api/v1/pasu/chat/prompts", a.pasuChatPromptsGet)
+	m.HandleFunc("PUT /api/v1/pasu/chat/prompts", a.pasuChatPromptsPut)
+	m.HandleFunc("PUT /api/v1/pasu/chat/prompts/firm", a.pasuChatFirmPromptsPut)
+	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/files", a.pasuChatFileAdd)
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/messages", a.pasuChatMessageSend)
 	m.HandleFunc("GET /api/v1/pasu/chat/models", a.pasuChatModels)
 	m.HandleFunc("GET /api/v1/pasu/chat/oversight", a.pasuChatOversight)
@@ -212,6 +216,21 @@ type pasuChatAttachmentRef struct {
 	VersionID domain.ID `json:"version_id"`
 }
 
+// pasuChatAttachmentView is an attached file as the page shows it.
+type pasuChatAttachmentView struct {
+	pasuChatAttachmentRef
+	Name      string `json:"name,omitempty"`
+	MediaType string `json:"media_type,omitempty"`
+}
+
+func pasuChatAttachmentViewsOf(refs []pasuChatAttachmentRef) []pasuChatAttachmentView {
+	var out []pasuChatAttachmentView
+	for _, ref := range refs {
+		out = append(out, pasuChatAttachmentView{pasuChatAttachmentRef: ref})
+	}
+	return out
+}
+
 type pasuChatMessageView struct {
 	ID                 domain.ID                       `json:"id"`
 	Seq                int64                           `json:"seq"`
@@ -227,7 +246,10 @@ type pasuChatMessageView struct {
 	Marker             string                          `json:"marker,omitempty"`
 	ConnectionName     string                          `json:"connection_name,omitempty"`
 	ModelName          string                          `json:"model_name,omitempty"`
-	Attachments        []pasuChatAttachmentRef         `json:"attachments,omitempty"`
+	Attachments        []pasuChatAttachmentView        `json:"attachments,omitempty"`
+	Replaced           bool                            `json:"replaced,omitempty"`
+	InputTokens        int                             `json:"input_tokens,omitempty"`
+	OutputTokens       int                             `json:"output_tokens,omitempty"`
 	ProjectManifest    *pasuProjectContextManifestView `json:"project_manifest,omitempty"`
 	CreatedAt          string                          `json:"created_at"`
 	UpdatedAt          string                          `json:"updated_at"`
@@ -242,7 +264,8 @@ func pasuChatMessageViewOf(m pasuChatMessageRecord) pasuChatMessageView {
 	return pasuChatMessageView{
 		ID: m.ID, Seq: m.Seq, Role: m.Role, Body: m.Body, State: m.State, RetryOf: m.RetryOf,
 		ConnectionID: m.ConnectionID, ConnectionRevision: m.ConnectionRevision, Model: m.Model, Effort: m.Effort,
-		Provider: m.Provider, Marker: m.Marker, Attachments: m.Attachments, ProjectManifest: manifestView,
+		Provider: m.Provider, Marker: m.Marker, Attachments: pasuChatAttachmentViewsOf(m.Attachments), ProjectManifest: manifestView,
+		Replaced: m.replaced(), InputTokens: m.InputTokens, OutputTokens: m.OutputTokens,
 		CreatedAt: domain.FormatUTC(time.UnixMicro(m.CreatedAt)), UpdatedAt: domain.FormatUTC(time.UnixMicro(m.UpdatedAt)),
 	}
 }
@@ -306,6 +329,9 @@ type pasuChatConversationView struct {
 	CreatedAt  string             `json:"created_at"`
 	UpdatedAt  string             `json:"updated_at"`
 	Draft      *pasuChatDraftView `json:"draft,omitempty"`
+	// Pinned and Folder are the owner's own arrangement, for the owner alone.
+	Pinned bool   `json:"pinned,omitempty"`
+	Folder string `json:"folder,omitempty"`
 	// SystemPrompt and Settings are the chat's own, for its owner alone.
 	SystemPrompt string                `json:"system_prompt,omitempty"`
 	Settings     *harness.Settings     `json:"settings,omitempty"`
@@ -339,7 +365,12 @@ func (a *App) pasuChatVisibleMessages(ctx context.Context, p domain.Principal, r
 			continue
 		}
 		for _, ref := range refs {
-			if _, err := a.Files.Version(ctx, p, ref.FileID, ref.VersionID); err == nil {
+			f, err := a.Files.Get(ctx, p, ref.FileID)
+			if err != nil {
+				continue
+			}
+			if v, err := a.Files.Version(ctx, p, ref.FileID, ref.VersionID); err == nil {
+				ref.Name, ref.MediaType = f.Name, v.MediaType
 				messages[i].Attachments = append(messages[i].Attachments, ref)
 			}
 		}
@@ -360,6 +391,7 @@ func (a *App) pasuChatView(ctx context.Context, p domain.Principal, rec pasuChat
 	draft := a.pasuChatDraftViewOf(ctx, p, rec)
 	view.Draft = &draft
 	view.SystemPrompt, view.Settings = rec.SystemPrompt, &rec.Settings
+	view.Pinned, view.Folder = rec.Pinned, rec.Folder
 	shares := make([]pasuChatShareView, 0, len(rec.Shares))
 	for _, s := range rec.Shares {
 		shares = append(shares, pasuChatShareViewOf(s, rec.ID))
@@ -467,6 +499,11 @@ func (a *App) pasuChatConversationList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	trash := q.Get("trashed") == "true"
+	place, err := pasuChatPlaceOf(q)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	oversight := pasuChatIsAdmin(p)
 	rows, err := a.pasuChatRows()
 	if err != nil {
@@ -507,7 +544,7 @@ func (a *App) pasuChatConversationList(w http.ResponseWriter, r *http.Request) {
 		if trash != e.trashed() || trash && e.OwnerID != p.UserID {
 			continue
 		}
-		if matterFilter != "" && e.MatterID != matterFilter {
+		if matterFilter != "" && e.MatterID != matterFilter || !place.holds(e, p.UserID) {
 			continue
 		}
 		if e.MatterID != "" {
@@ -548,6 +585,7 @@ func (a *App) pasuChatConversationList(w http.ResponseWriter, r *http.Request) {
 			view.TrashedAt = domain.FormatUTC(time.UnixMicro(e.TrashedAt))
 		}
 		if e.OwnerID == p.UserID {
+			view.Pinned, view.Folder = e.Pinned, e.Folder
 			view.Draft = &pasuChatDraftView{
 				Text: e.DraftText, ConnectionID: e.DraftConnectionID, ConnectionRevision: e.DraftConnectionRevision,
 				Model: e.DraftModel, Effort: e.DraftEffort,
@@ -555,7 +593,7 @@ func (a *App) pasuChatConversationList(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, view)
 	}
-	pasuResult(w, map[string]any{"conversations": out, "page": map[string]any{"limit": size, "next_cursor": next, "next_before": nextBefore}}, nil)
+	pasuResult(w, map[string]any{"conversations": out, "folders": pasuChatFolders(entries, p.UserID), "page": map[string]any{"limit": size, "next_cursor": next, "next_before": nextBefore}}, nil)
 }
 
 func (a *App) pasuChatConversationCreate(w http.ResponseWriter, r *http.Request) {
@@ -665,6 +703,8 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 		DraftEffort        json.RawMessage  `json:"draft_effort"`
 		SystemPrompt       string           `json:"system_prompt"`
 		Settings           harness.Settings `json:"settings"`
+		Pinned             bool             `json:"pinned"`
+		Folder             string           `json:"folder"`
 	}
 	fields, err := decodePasu(r, &in, "title", "visibility", "draft_text", "draft_connection_id", "draft_connection_revision", "draft_model", "draft_effort")
 	if err != nil {
@@ -676,6 +716,10 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := checkPasuChatSettings(in.Settings); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if in.Folder, err = pasuChatFolderName(in.Folder); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -746,6 +790,12 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 		if _, given := fields["settings"]; given {
 			c.Settings = in.Settings
 		}
+		if _, given := fields["pinned"]; given {
+			c.Pinned = in.Pinned
+		}
+		if _, given := fields["folder"]; given {
+			c.Folder = in.Folder
+		}
 		c.Title = title
 		c.Visibility = visibility
 		c.DraftText = draftText
@@ -758,9 +808,9 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 			c.Shares = nil
 		}
 		c.Version++
-		// A new name is not new activity: the conversation keeps its place in the list.
+		// Tidying up is not new activity: the conversation keeps its place in the list.
 		for name := range fields {
-			if name != "version" && name != "title" && name != "system_prompt" && name != "settings" {
+			if !slices.Contains(pasuChatQuietFields, name) {
 				c.UpdatedAt = domain.UnixMicroUTC(a.now())
 			}
 		}
@@ -1264,6 +1314,9 @@ func pasuChatTranscript(c pasuChatRecord, messages []pasuChatMessageView) string
 	fmt.Fprintf(&sb, "- Started: %s\n", domain.FormatUTC(time.UnixMicro(c.CreatedAt)))
 	for _, m := range messages {
 		fmt.Fprintf(&sb, "\n## %s (%s)\n\n", pasuChatRoleLabel(m.Role), m.CreatedAt)
+		if m.Replaced {
+			sb.WriteString("_A later version took the place of this message._\n\n")
+		}
 		if m.State != "complete" {
 			fmt.Fprintf(&sb, "_This reply ended as %s._\n\n", m.State)
 		}
