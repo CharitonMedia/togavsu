@@ -2,7 +2,8 @@
    bot settings use the same forms. */
 .pasu-bots { display: grid; gap: 1rem; }
 .pasu-bots > p { margin: 0; }
-.pasu-bots [hidden], .bots-admin [hidden] { display: none; }
+/* Hidden stays hidden, whatever a row says about how its parts are drawn. */
+.pasu-bots [hidden], .bots-admin [hidden] { display: none !important; }
 .pasu-bots :is(h3, h4, h5) { margin: 0; font-family: var(--font-body); font-weight: 600; }
 .pasu-bots h3 { font-size: 1.1rem; }
 .pasu-bots h4 { font-size: 1rem; }
