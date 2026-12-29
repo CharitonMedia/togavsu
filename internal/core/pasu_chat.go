@@ -527,7 +527,10 @@ func (a *App) pasuChatConversationList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	entries = pasuChatWith(entries, p.UserID, q.Get("bot_id"))
+	if entries, err = a.pasuChatListed(r.Context(), p, entries, q.Get("bot_id")); err != nil {
+		writeErr(w, err)
+		return
+	}
 	var next any
 	var nextBefore any
 	var last pasuChatIndexEntry
