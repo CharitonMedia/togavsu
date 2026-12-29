@@ -95,6 +95,7 @@ func TestGeminiKey(t *testing.T) {
 		body, want string
 	}{
 		{429, `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}`, "limit is used up"},
+		{429, `{"error":{"code":429,"message":"Quota exceeded for metric: generate_content_free_tier_requests, limit: 0"}}`, "free plan"},
 		{403, `{"error":{"code":403,"status":"PERMISSION_DENIED"}}`, "doesn't offer this model"},
 		{400, `{"error":{"code":400,"message":"Your prepay credit balance is empty for 1234"}}`, "out of credit"},
 		{503, `{"error":{"code":503,"status":"UNAVAILABLE"}}`, "problem of its own"},
