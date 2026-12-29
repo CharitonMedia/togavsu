@@ -202,7 +202,8 @@ func (p PasuTransport) callHarness(ctx context.Context, d inference.Dispatch, au
 		got.Provider, got.Model = string(inference.Harness), d.Model
 		return got, facts, nil
 	}
-	ask := harness.Request{Model: d.Model, Effort: req.Effort, System: req.System, Sending: sending}
+	req = req.within(Controls(d.Connection, d.Model))
+	ask := harness.Request{Model: d.Model, Effort: req.Effort, System: req.System, Sending: sending, Settings: req.Settings, Words: req.Words}
 	if req.JSON {
 		ask.System += "\nAnswer with one JSON object and nothing else."
 	}
@@ -419,6 +420,7 @@ type pasuRoundTripper struct {
 	started    bool
 	written    atomic.Bool
 	capture    bool
+	words      func(string) // gets each piece of a streamed answer
 	reply      pasuWireReply
 	said       []byte // what the provider answered to a request that it turned away
 	intentOnce sync.Once
@@ -555,7 +557,21 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	p.status = resp.StatusCode
 	if p.capture {
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(domain.PasuInferenceReplyMaxBytes)+int64(one)))
+		var raw []byte
+		var readErr error
+		if streams(resp) {
+			say, rest := guarded(p.key, func(s string) {
+				if p.words != nil {
+					p.words(s)
+				}
+			})
+			raw, readErr = gather(resp.Body, say)
+			rest()
+			resp.Header.Set("Content-Type", "application/json")
+			resp.ContentLength = int64(len(raw))
+		} else {
+			raw, readErr = io.ReadAll(io.LimitReader(resp.Body, int64(domain.PasuInferenceReplyMaxBytes)+int64(one)))
+		}
 		_ = resp.Body.Close()
 		if readErr != nil || len(raw) > domain.PasuInferenceReplyMaxBytes {
 			return nil, inference.ErrProvider
@@ -577,6 +593,14 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+// SystemText is the system prompt as Call sends it.
+func SystemText(system string) string {
+	if system == "" || strings.HasSuffix(system, dataRule) {
+		return system
+	}
+	return system + "\n\n" + dataRule
+}
+
 // Call selects exactly one vetted named connection. It reuses the existing
 // provider wire formats without using Router.Call or its fallback behavior.
 func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize func(context.Context) (string, error), intent func(context.Context) error, req Request) (ans Response, facts PasuAttemptFacts, err error) {
@@ -585,9 +609,7 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	if req.Task == TaskTranscription && d.Operation != inference.Automation {
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, inference.ErrConfig
 	}
-	if req.System != "" && !strings.HasSuffix(req.System, dataRule) {
-		req.System += "\n\n" + dataRule
-	}
+	req.System = SystemText(req.System)
 	if d.Connection.Provider == inference.Harness {
 		return p.callHarness(ctx, d, authorize, intent, req)
 	}
@@ -605,12 +627,13 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	if err != nil {
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, err
 	}
-	wire := &pasuRoundTripper{plainHTTP: strings.HasPrefix(base, "http://"), transport: client.Transport.(*http.Transport), authorize: authorize, intent: intent, provider: provider, model: d.Model, expectKey: d.Connection.CredentialRef != "", rootCAs: p.RootCAs, capture: true}
+	wire := &pasuRoundTripper{plainHTTP: strings.HasPrefix(base, "http://"), transport: client.Transport.(*http.Transport), authorize: authorize, intent: intent, provider: provider, model: d.Model, expectKey: d.Connection.CredentialRef != "", rootCAs: p.RootCAs, capture: true, words: req.Words}
 	defer func() { facts = wire.facts() }()
 	client.Transport = wire
 	r := &Router{HTTP: client}
 	route := Route{Provider: provider, Model: d.Model}
 	req.noLogging = d.Class == inference.Protected
+	req = req.within(Controls(d.Connection, d.Model))
 	switch {
 	case len(req.Choices) > zero:
 		ans, err = r.decide(ctx, base, "", route, req)

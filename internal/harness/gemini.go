@@ -166,6 +166,7 @@ func (m *Manager) geminiSignIn(ctx context.Context, f *flow, info Info) error {
 }
 
 func (m *Manager) geminiSignOut(account string) error {
+	m.dropAhead()
 	m.gemini.Lock()
 	defer m.gemini.Unlock()
 	return os.RemoveAll(filepath.Join(m.Dir, account))
@@ -388,6 +389,8 @@ func geminiStep(raw json.RawMessage) (string, error) {
 
 var errTool = errors.New("the model tried to use a tool")
 
+func geminiSystem(system string) string { return strings.TrimSpace(geminiNoTools + "\n\n" + system) }
+
 func (m *Manager) geminiCall(ctx context.Context, account string, req Request) (Reply, error) {
 	// The first block is never the person's text: the program reads a leading "/word" there
 	// as one of its own commands.
@@ -402,7 +405,8 @@ func (m *Manager) geminiCall(ctx context.Context, account string, req Request) (
 			return Reply{}, ErrPart
 		}
 	}
-	c, session, done, err := m.geminiOpen(ctx, account, strings.TrimSpace(geminiNoTools+"\n\n"+req.System))
+	system := geminiSystem(req.System)
+	c, session, done, err := m.geminiTake(ctx, account, system)
 	if err != nil {
 		return Reply{}, err
 	}
@@ -435,6 +439,9 @@ func (m *Manager) geminiCall(ctx context.Context, account string, req Request) (
 		}
 		words, err := geminiStep(params)
 		text.WriteString(words)
+		if err == nil {
+			req.said(words)
+		}
 		return err
 	}
 	var result struct {

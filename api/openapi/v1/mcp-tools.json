@@ -26031,6 +26031,35 @@
       }
     },
     {
+      "name": "streamPasuChatMessage",
+      "method": "GET",
+      "path": "/api/v1/pasu/chat/messages/{message_id}/stream",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "text",
+          "media_type": "text/event-stream"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
       "name": "cancelPasuChatMessage",
       "method": "POST",
       "path": "/api/v1/pasu/chat/messages/{message_id}/cancel",

@@ -47,6 +47,7 @@ func (a *App) pasuChatRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/filing", a.pasuChatFiling)
 	m.HandleFunc("GET /api/v1/pasu/chat/conversations/{conversation_id}/task-candidates", a.pasuChatTaskCandidates)
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/task-links", a.pasuChatTaskLink)
+	m.HandleFunc("GET /api/v1/pasu/chat/messages/{message_id}/stream", a.pasuChatStream)
 	m.HandleFunc("POST /api/v1/pasu/chat/messages/{message_id}/cancel", a.pasuChatCancel)
 	m.HandleFunc("POST /api/v1/pasu/chat/messages/{message_id}/retry", a.pasuChatRetry)
 }
