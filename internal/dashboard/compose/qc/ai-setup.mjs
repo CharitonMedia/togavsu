@@ -83,6 +83,14 @@ try {
   const link = await page.waitForSelector(dialog + " a.button", { visible: true });
   check(await link.evaluate((a) => a.href) === plan.google, "Google's own sign-in page opens");
   await shot("2-sign-in");
+  // The way over to a key ends the sign-in, so its page doesn't come back over the key's.
+  await press(dialog, "Use an API key instead");
+  await shows(dialog + " h2", "Add an API key for Gemini");
+  await new Promise((done) => setTimeout(done, 2500));
+  await shows(dialog + " h2", "Add an API key for Gemini");
+  await press(dialog, "Cancel");
+  await press(card("gemini"), "Sign in");
+  await page.waitForSelector(dialog + " a.button", { visible: true });
   await press(dialog, "Continue");
   await shows(dialog + " .ai-error", "Paste the code first");
   await shows(dialog, "open it in a private window");
@@ -95,9 +103,14 @@ try {
 
   // The wrong account: the way to switch it is on the row, with no menu to open.
   const visible = await page.$$eval((await at("Gemini")) + " button", (all) => all.filter((b) => b.checkVisibility()).map((b) => b.textContent));
-  check(visible.join() === "Switch account,Remove", "Switch account and Remove are in plain view: " + visible);
+  check(visible.join() === "Switch account,Add an API key,Remove", "Switch account, Add an API key and Remove are in plain view: " + visible);
   check(row.text.includes("Account: wrong-person@example.com"), "the row says whose account it is");
   await shot("3-row", false);
+  await press(await at("Gemini"), "Add an API key");
+  await shows(dialog + " h2", "Add an API key for Gemini");
+  await shows(dialog, "beside your sign-in. Nothing you have now changes.");
+  await shot("3-add-key", false);
+  await press(dialog, "Cancel");
   await press(await at("Gemini"), "Switch account");
   await shows(dialog + " h2", "Switch the account for Gemini");
   await shows(dialog, "Connected now: wrong-person@example.com. It stays in use until the new one is in.");
@@ -317,7 +330,7 @@ try {
   await shot("9-phone");
   // Removing the connection that Everyday work uses names it, and nothing takes over.
   const small = await page.$$eval((await at("Gemini")) + " button", (all) => all.filter((b) => b.checkVisibility()).map((b) => [b.textContent, b.getBoundingClientRect().height >= 44]));
-  check(small.length === 2 && small.every((b) => b[1]), "both are in plain view on a phone, and big enough: " + JSON.stringify(small));
+  check(small.length === 3 && small.every((b) => b[1]), "all three are in plain view on a phone, and big enough: " + JSON.stringify(small));
   await press(await at("Gemini"), "Remove");
   await shows(dialog, "will wait until you choose another: Everyday work. So will every job that uses Everyday work's model.");
   await shot("9-phone-remove", false);

@@ -26,6 +26,10 @@ const (
 	openAIDecides = "gpt-6-luna"
 )
 
+// geminiDecides are the models of Google's decision service, which has no list of its own.
+// Any Gemini key can ask for them, and Try it shows whether its account covers one.
+var geminiDecides = map[string]string{"gemini-decision-2": "Gemini Decision 2", "gemini-decision-1": "Gemini Decision 1"}
+
 // DecidesAndWrites reports whether a model that decides can also do a job that needs words.
 func DecidesAndWrites(model string) bool { return model == openAIDecides }
 
@@ -40,6 +44,17 @@ func withDecisions(ctx context.Context, client *http.Client, base string, list i
 	if list.Decision == nil {
 		list.Decision = map[string]bool{}
 	}
+	if list.Names == nil {
+		list.Names = map[string]string{}
+	}
+	if base == geminiBase {
+		for id, name := range geminiDecides {
+			if !slices.Contains(list.IDs, id) {
+				list.IDs = append(list.IDs, id)
+			}
+			list.Names[id] = name
+		}
+	}
 	switch base {
 	case geminiBase, wire().OpenAIBaseURL:
 		for _, id := range list.IDs {
@@ -51,9 +66,6 @@ func withDecisions(ctx context.Context, client *http.Client, base string, list i
 		for _, m := range openRouterDecisions(ctx, client) {
 			if !slices.Contains(list.IDs, m.ID) {
 				list.IDs = append(list.IDs, m.ID)
-			}
-			if list.Names == nil {
-				list.Names = map[string]string{}
 			}
 			list.Names[m.ID], list.Decision[m.ID] = m.Name, true
 		}

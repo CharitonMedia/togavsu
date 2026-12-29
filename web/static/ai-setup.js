@@ -141,7 +141,8 @@
     menu.addEventListener("keydown", function (e) { if (e.key === "Escape") { menu.open = false; menu.firstChild.focus(); } });
     var actions = el("div", { "class": "ai-actions" }, c.replace.map(function (way, i) {
       return act(ways[way][0], ways[way][1], c.problem && i === 0 ? "primary" : "");
-    }).concat(c.card === "opencode" && c.signed_in ? act("Bring in local models", function () { importDialog(); }) : [], act("Remove", function () { removeDialog(c); }, "danger"), menu));
+    }).concat(c.card === "opencode" && c.signed_in ? act("Bring in local models", function () { importDialog(); }) : [],
+      c.signed_in && cardOf(c.card).key && !hasKey(c.card) ? act("Add an API key", function () { keyDialog(cardOf(c.card)); }) : [], act("Remove", function () { removeDialog(c); }, "danger"), menu));
     return el("li", { "data-connection": c.id }, [
       el("div", {}, [
         el("div", { "class": "ai-name", text: c.name }),
@@ -170,6 +171,9 @@
     });
     return el("label", { "class": "ai-files" }, [box, el("span", { text: c.name + " may read client files" })]);
   }
+
+  // hasKey reports whether a provider already has a connection by key, beside any sign-in.
+  function hasKey(id) { return setup.connections.some(function (x) { return x.card === id && !x.signed_in; }); }
 
   function cardOf(id) { return setup.cards.find(function (c) { return c.id === id; }) || setup.cards.find(function (c) { return c.id === "other"; }); }
 
@@ -207,11 +211,14 @@
     if (undo) { undo = false; renderJobs(); }
     restore(opener);
     opener = null;
-    if (flow) {
-      api("DELETE", "/sign-ins/" + encodeURIComponent(flow)).catch(function () {});
-      flow = null;
-    }
+    stopSignIn();
   });
+
+  function stopSignIn() {
+    if (!flow) return;
+    api("DELETE", "/sign-ins/" + encodeURIComponent(flow)).catch(function () {});
+    flow = null;
+  }
 
   function errorLine() {
     var line = el("p", { "class": "ai-error", role: "alert", hidden: true });
@@ -246,6 +253,7 @@
     var asksAddress = c.address && !existing;
     var go = el("button", { type: "submit", "class": "primary", text: existing ? "Save key" : "Connect" });
     var form = el("form", { novalidate: true }, [
+      !existing && setup.connections.some(function (x) { return x.card === c.id && x.signed_in; }) ? el("p", { text: "The key comes in as a connection of its own, beside your sign-in. Nothing you have now changes." }) : null,
       existing && existing.replace.indexOf("add_key") === -1 ? el("p", { text: "The new key takes the place of the saved one. The connection keeps its name and its jobs." }) : null,
       c.id === "gemini" ? el("p", { text: "For client files, use a key from a paid Gemini plan. Google uses what the free plan sends to improve its products." }) : null,
       c.key_page ? el("p", {}, [el("a", { href: c.key_page, target: "_blank", rel: "noopener noreferrer", text: "Get a key from " + c.name })]) : null,
@@ -263,7 +271,7 @@
         if (existing) { await load(); close(); } else await connected(name.value.trim() || c.name, out.connection_id);
       } finally { go.textContent = existing ? "Save key" : "Connect"; }
     }));
-    open(existing ? (existing.replace.indexOf("add_key") !== -1 ? "Add a key to " : "Replace the key for ") + existing.name : "Connect " + c.name, [form]);
+    open(existing ? (existing.replace.indexOf("add_key") !== -1 ? "Add a key to " : "Replace the key for ") + existing.name : c.sign_in ? "Add an API key for " + c.name : "Connect " + c.name, [form]);
   }
 
   function renameDialog(c) {
@@ -356,7 +364,7 @@
     flow = null;
     var line = errorLine();
     line.show(message || "The sign-in did not finish.");
-    open(signInTitle(c, was), [line.node, el("div", { "class": "ai-actions" }, [button("Start again", function () { signIn(c, was); }, true), button("Close", close)])]);
+    open(signInTitle(c, was), [line.node, el("div", { "class": "ai-actions" }, [button("Start again", function () { signIn(c, was); }, true), keyInstead(c), button("Close", close)].filter(Boolean))]);
   }
 
   function watch(c, f, shown, was) {
@@ -409,8 +417,13 @@
       was ? el("p", {}, [was.account ? "Connected now: " : "", was.account ? el("strong", { text: was.account }) : null, (was.account ? ". It" : "The account you have now") + " stays in use until the new one is in."]) : null,
       steps,
       el("p", { "class": "ai-sub", text: "Does that page open with the wrong account? Copy the link and open it in a private window, or sign out on that page first." }),
-      el("div", { "class": "ai-actions" }, [button("Cancel", close)])
+      el("div", { "class": "ai-actions" }, [keyInstead(c), button("Cancel", close)].filter(Boolean))
     ].filter(Boolean));
+  }
+
+  // keyInstead is the way from a sign-in to a key, for a provider that takes both.
+  function keyInstead(c) {
+    return c.key ? button("Use an API key instead", function () { stopSignIn(); keyDialog(c); }) : null;
   }
 
   // -------------------------------------------------------------------- jobs

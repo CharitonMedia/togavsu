@@ -155,6 +155,7 @@ Keys and sign-ins are stored encrypted or in Togavsu's private storage, and neve
 
 **Change or remove a connection.** Each connection has its buttons on its own row, and says whose account it is when the provider tells Togavsu:
 - **Switch account** signs in with another account. The one you have stays in use until the new one is in. The connection keeps its name and its jobs. If the provider's page opens with the wrong account, copy the link and open it in a private window.
+- **Add an API key**, on a connection you signed in to, adds a key for the same provider as a connection of its own. The sign-in stays as it is. Use it for models that a sign-in doesn't offer, such as Gemini Decision 2.
 - **Replace key** and **Replace file** do the same for an API key and for an OpenCode settings file.
 - **Remove** asks once, then deletes the saved sign-in or key. It names the jobs that used it. Those wait until you choose another model. They never move to another provider by themselves.
 - **More** refreshes its models or renames it.

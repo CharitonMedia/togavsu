@@ -14,6 +14,7 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,6 +50,45 @@ type Harness interface {
 
 // ErrKeyRefused means the provider turned the saved key away.
 var ErrKeyRefused = errors.New("the provider refused the key")
+
+// Refusal says in plain words why a provider turned a key away. The words are ours: a
+// provider's own text can hold the key or an account number.
+type Refusal string
+
+func (r Refusal) Error() string { return string(r) }
+
+// refusals are the reasons providers give, by what their answers say.
+var refusals = []struct {
+	google bool // only Google says it this way
+	says   []string
+	why    Refusal
+}{
+	{false, []string{"leaked"}, "The provider blocked this key because it was found somewhere public. Make a new key and use that one."},
+	{true, []string{"service_disabled", "has not been used in project"}, "The Gemini API is switched off for the project this key belongs to. Turn it on in Google Cloud, or make a key in Google AI Studio."},
+	{true, []string{"_blocked", "are blocked"}, "This key's own limits keep Togavsu out. In the key's settings, allow the Gemini API and take off any limit to certain websites or addresses."},
+	{true, []string{"denied access"}, "Google has restricted the project this key belongs to. Google AI Studio shows why. It may need a payment method."},
+	{false, []string{"location is not supported"}, "The provider doesn't offer this service where this server is."},
+	{false, []string{"prepay", "credit balance", "insufficient_quota"}, "The provider took the key, but its account is out of credit. Add credit there, then try again."},
+}
+
+// refused tells why a provider turned a request away, as far as its answer says.
+func refused(base string, status int, raw []byte) error {
+	said := strings.ToLower(string(raw))
+	for _, r := range refusals {
+		if (base == geminiBase || !r.google) && slices.ContainsFunc(r.says, func(s string) bool { return strings.Contains(said, s) }) {
+			return errors.Join(inference.ErrProvider, ErrKeyRefused, r.why)
+		}
+	}
+	switch status {
+	case http.StatusPaymentRequired:
+		return errors.Join(inference.ErrProvider, ErrKeyRefused, refusals[len(refusals)-one].why)
+	case http.StatusTooManyRequests:
+		return errors.Join(inference.ErrProvider, Refusal("The provider took the key, but its limit is used up for now. Try again later, or use a key from a paid plan."))
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusBadRequest: // Gemini answers 400 to a wrong key
+		return errors.Join(inference.ErrProvider, ErrKeyRefused)
+	}
+	return inference.ErrProvider
+}
 
 // CheckKey asks for a model that does not exist. A provider that lists its models to
 // everyone still checks the key first, so only a wrong key is refused here. Nothing is
@@ -810,11 +850,10 @@ func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *p
 			if caller.Err() != nil {
 				return inference.Listing{}, caller.Err()
 			}
-			// Gemini answers 400 to a wrong key where others answer 401.
-			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusBadRequest && wire.key != "" {
-				return inference.Listing{}, errors.Join(inference.ErrProvider, ErrKeyRefused)
+			if wire.key == "" && resp.StatusCode == http.StatusBadRequest {
+				return inference.Listing{}, inference.ErrProvider
 			}
-			return inference.Listing{}, inference.ErrProvider
+			return inference.Listing{}, refused(base, resp.StatusCode, raw)
 		}
 		for _, v := range *out.Data {
 			// Gemini lists "models/x" and takes "x".

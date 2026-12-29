@@ -206,9 +206,12 @@ func (v harnessVault) Save(ctx context.Context, mark string, value []byte) error
 // noteConnection remembers a problem that only the administrator can fix, and forgets it
 // when the connection answers again.
 func (a *App) noteConnection(id string, err error) {
+	var why doctender.Refusal
 	switch {
 	case err == nil:
 		a.aiProblems.Delete(id)
+	case errors.Is(err, doctender.ErrKeyRefused) && errors.As(err, &why):
+		a.aiProblems.Store(id, why.Error())
 	case errors.Is(err, harness.ErrSignedOut):
 		a.aiProblems.Store(id, "Signed out. Use Switch account to sign in again.")
 	case errors.Is(err, doctender.ErrKeyRefused):
@@ -363,7 +366,10 @@ func aiSetupErr(err error) error {
 	if text, ok := harness.Message(err); ok {
 		return domain.Conflict(text)
 	}
+	var why doctender.Refusal
 	switch {
+	case errors.As(err, &why):
+		return domain.Invalid("key", why.Error())
 	case errors.Is(err, doctender.ErrKeyRefused):
 		return domain.Invalid("key", "The provider refused that key. Check that you copied all of it.")
 	case errors.Is(err, inference.ErrProvider):
