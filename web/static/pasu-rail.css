@@ -1,0 +1,156 @@
+/* The bots at the left of every Pasu page, their faces, and the box that edits one. The list
+   is wide with names and last words, or slim with faces alone. On a phone it is a row of faces
+   under the tabs. */
+.pasu-frame { display: flex; align-items: flex-start; gap: 1.25rem; min-inline-size: 0; }
+.pasu-body { flex: 1; min-inline-size: 0; container: pasu-body / inline-size; }
+.pasu-rail {
+  --rail-soft: color-mix(in srgb, var(--text) 4%, var(--surface)); --rail-press: color-mix(in srgb, var(--text) 10%, var(--surface));
+  flex: none; inline-size: 5.25rem; container: pasu-rail / inline-size; box-sizing: border-box;
+  position: sticky; inset-block-start: calc(56px + .75rem); max-block-size: calc(100vh - 56px - 1.5rem); max-block-size: calc(100dvh - 56px - 1.5rem);
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding: .4rem; border: 1px solid var(--line); border-radius: .8rem; background: var(--rail-soft); color: var(--text); font-size: .9rem;
+}
+.pasu-rail[data-rail-width="wide"] { inline-size: 17.5rem; }
+@media (min-width: 80rem) { .pasu-rail:not([data-rail-width="slim"]) { inline-size: 17.5rem; } }
+.pasu-rail-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .1rem; }
+.pasu-rail-head h2 { font: 600 .95rem/1.4 var(--font-body); margin: 0; }
+.pasu-rail-tool { display: inline-flex; align-items: center; justify-content: center; min-inline-size: 2.1rem; min-block-size: 2.1rem; padding: .3rem; border: 0; border-radius: .6rem; background: transparent; color: var(--muted); }
+.pasu-rail-tool:hover { background: var(--rail-press); color: var(--text); }
+.pasu-rail-tool svg { inline-size: 1.15rem; block-size: 1.15rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pasu-rail-bots h3 { font: 600 .75rem/1.4 var(--font-body); color: var(--muted); margin: .7rem 0 .15rem; text-align: center; }
+.pasu-rail-bots ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .1rem; }
+.pasu-rail-bot { position: relative; display: grid; justify-items: center; gap: .1rem; padding: .4rem .2rem; border-radius: .7rem; text-decoration: none; }
+.pasu-rail-bot:hover { background: var(--rail-press); }
+.pasu-rail-bot[aria-current] { background: var(--rail-press); }
+.pasu-rail .bot-face { inline-size: 2.75rem; block-size: 2.75rem; }
+.bot-words { min-inline-size: 0; max-inline-size: 100%; text-align: center; }
+.bot-top { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .75rem; }
+.bot-top b { font-weight: 600; }
+.bot-top small, .bot-top time, .bot-line { display: none; }
+.bot-badge { position: absolute; inset-block-start: .15rem; inset-inline-end: .35rem; min-inline-size: 1.2rem; padding: 0 .3rem; border-radius: 1rem; background: var(--header); color: var(--header-text); font-size: .72rem; line-height: 1.2rem; font-weight: 700; text-align: center; }
+.bot-badge.is-asking { background: #ffe08a; color: #4a3800; inline-size: 1.2rem; overflow: hidden; text-indent: -20rem; white-space: nowrap; }
+.bot-badge.is-asking::before { content: "!"; position: absolute; inset: 0; text-indent: 0; }
+@media (min-width: 700.02px) {
+  @container pasu-rail (min-width: 12rem) {
+    .pasu-rail-head { justify-content: flex-start; padding-inline-start: .5rem; }
+    .pasu-rail-head h2 { flex: 1; }
+    .pasu-rail-bots h3 { text-align: start; padding-inline-start: .5rem; }
+    .pasu-rail-bot { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; justify-items: start; column-gap: .65rem; padding: .4rem .5rem; }
+    .bot-words { inline-size: 100%; text-align: start; }
+    .bot-top { display: flex; align-items: baseline; gap: .4rem; font-size: .9rem; }
+    .bot-top b { flex: none; max-inline-size: 70%; overflow: hidden; text-overflow: ellipsis; }
+    .bot-top small { display: inline; flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: .78rem; }
+    .bot-top time { display: inline; margin-inline-start: auto; color: var(--muted); font-size: .72rem; }
+    .bot-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .8rem; }
+    .bot-badge { position: static; }
+    .bot-badge.is-asking { inline-size: auto; text-indent: 0; padding-inline: .5rem; }
+    .bot-badge.is-asking::before { content: none; }
+  }
+}
+.is-working .bot-line { color: color-mix(in srgb, #2f8f55 80%, var(--text)); font-weight: 600; }
+.is-away .bot-face { opacity: .55; filter: grayscale(.6); }
+
+/* A face: a drawing in the bot's color with a look on top, or a picture. */
+.bot-face { display: block; flex: none; overflow: visible; }
+img.bot-face { border-radius: 28%; object-fit: cover; }
+[data-color="red"] { --bot: #d9694f; } [data-color="orange"] { --bot: #e39a3b; } [data-color="gold"] { --bot: #d8b13a; }
+[data-color="green"] { --bot: #6fa367; } [data-color="teal"] { --bot: #3f9c98; } [data-color="blue"] { --bot: #4f86c6; }
+[data-color="violet"] { --bot: #8a76c4; } [data-color="rose"] { --bot: #cf7096; } [data-color="slate"] { --bot: #7c8796; }
+/* Each drawing has its eyes in a place of its own, in the drawing's units. */
+[data-shape="inkwell"] .bot-look { translate: 0 12px; } [data-shape="envelope"] .bot-look { translate: 0 13px; }
+[data-shape="bell"] .bot-look { translate: 0 4px; } [data-shape="book"] .bot-look { translate: 6px 1px; }
+[data-shape="mug"] .bot-look { translate: -7px 10px; } [data-shape="seal"] .bot-look { translate: 0 -6px; }
+[data-shape="folder"] .bot-look { translate: 0 13px; } [data-shape="stamp"] .bot-look { translate: 0 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .bot-face[data-look="working"] { animation: bot-works 1.4s ease-in-out infinite; }
+  .bot-face[data-look="asking"] { animation: bot-asks 2.4s ease-in-out infinite; }
+}
+@keyframes bot-works { 50% { translate: 0 -3px; } }
+@keyframes bot-asks { 0%, 80%, 100% { rotate: 0deg; } 85% { rotate: -7deg; } 92% { rotate: 7deg; } }
+
+/* Beside the chat, which fills the window, the list reaches from the tabs to the bottom. */
+.area-pasu:has([data-pasu-chat]) > .pasu-frame { flex: 1; min-block-size: 0; gap: 0; align-items: stretch; }
+.area-pasu:has([data-pasu-chat]) .pasu-body { display: flex; flex-direction: column; min-block-size: 0; container-type: normal; }
+.area-pasu:has([data-pasu-chat]) .pasu-body > :is(.notice, .pasu-return) { margin: .5rem .75rem 0; flex: none; }
+.area-pasu:has([data-pasu-chat]) .pasu-rail { position: static; max-block-size: none; border-block: 0; border-inline-start: 0; border-radius: 0; }
+/* The plain chat has a list of its own, so the bots are slim until there is room for both. */
+@media (min-width: 80rem) and (max-width: 99.99rem) {
+  .area-pasu:has([data-pasu-chat]:not([data-chat-bot])) .pasu-rail:not([data-rail-width="wide"]) { inline-size: 5.25rem; }
+}
+.pasu-chat-bot { display: flex; align-items: center; gap: .65rem; min-inline-size: 0; }
+.pasu-chat-bot .bot-face { inline-size: 2.5rem; block-size: 2.5rem; }
+.pasu-chat-bot > span { min-inline-size: 0; display: grid; line-height: 1.25; }
+.pasu-chat-bot :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pasu-chat-bot b { font-weight: 600; }
+.pasu-chat-bot small { color: var(--muted); font-size: .8rem; }
+.pasu-chat[data-chat-bot] .pasu-chat-picker { margin-inline-start: auto; }
+.pasu-chat[data-chat-bot] .pasu-chat-head .pasu-picker-trigger { font-size: .9rem; font-weight: 400; }
+.pasu-chat[data-chat-bot] .pasu-chat-head .pasu-picker-popup { inset-inline: auto 0; }
+.pasu-chat[data-chat-bot] .pasu-chat-meta { margin-inline-start: 0; }
+.pasu-chat-back { display: none; }
+.pasu-chat-back .chat-i { rotate: 180deg; }
+.pasu-chat-message.has-face { position: relative; }
+.pasu-chat-message.has-face > header { align-items: center; }
+.pasu-chat-message .bot-face { inline-size: 2rem; block-size: 2rem; }
+@media (min-width: 48rem) {
+  .pasu-chat-message.has-face { padding-inline-start: 2.9rem; }
+  .pasu-chat-message.has-face > header > .bot-face { position: absolute; inset-inline-start: 0; inset-block-start: 0; }
+}
+
+/* The box that makes or edits a bot */
+.bot-dialog { inline-size: min(41rem, calc(100vw - 1.5rem)); max-block-size: calc(100dvh - 2rem); padding: 1.25rem 1.4rem; border: 1px solid var(--line); border-radius: 1.1rem; background: var(--surface); color: var(--text); box-shadow: 0 1rem 3rem rgb(0 0 0 / .3); }
+.bot-dialog::backdrop { background: rgb(0 0 0 / .45); }
+.bot-dialog [hidden] { display: none; }
+.bot-dialog form { display: grid; gap: .9rem; }
+.bot-dialog h2 { font: 600 1.2rem/1.3 var(--font-body); margin: 0; }
+.bot-dialog-note { margin: 0; color: var(--danger); }
+.bot-dialog-note:empty { display: none; }
+.bot-dialog p.muted { margin: 0; font-size: .85rem; }
+.bot-dialog label { display: grid; gap: .25rem; font-weight: 600; font-size: .9rem; min-inline-size: 0; }
+.bot-dialog :is(input:not([type="radio"], [type="checkbox"]), textarea, select) { inline-size: 100%; min-block-size: 2.5rem; font-weight: 400; font-size: 1rem; }
+.bot-dialog button { min-block-size: 2.5rem; }
+.bot-looks { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .75rem 1.1rem; align-items: center; }
+.bot-look-now .bot-face { inline-size: 6rem; block-size: 6rem; }
+.bot-dialog fieldset { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+.bot-shapes { display: grid; grid-template-columns: repeat(4, minmax(0, 4rem)); gap: .15rem; }
+.bot-shapes label { place-items: center; padding: .35rem; border-radius: .7rem; cursor: pointer; }
+.bot-shapes .bot-face { inline-size: 2.9rem; block-size: 2.9rem; }
+.bot-dialog fieldset input { position: absolute; opacity: 0; inline-size: 1px; block-size: 1px; }
+.bot-shapes label:hover { background: color-mix(in srgb, var(--text) 5%, var(--surface)); }
+.bot-shapes label:has(:checked) { background: color-mix(in srgb, var(--text) 11%, var(--surface)); }
+.bot-dialog label:has(input:focus-visible) { outline: 3px solid currentColor; outline-offset: 2px; }
+.bot-look-tools { display: grid; gap: .4rem; }
+.bot-colors { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .55rem; }
+.bot-colors label { border-radius: 50%; cursor: pointer; }
+.bot-colors span { display: block; inline-size: 1.9rem; block-size: 1.9rem; border-radius: 50%; background: var(--bot); border: 3px solid var(--surface); outline: 1px solid transparent; }
+.bot-colors :checked + span { outline: 2px solid var(--text); }
+.bot-dialog-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; }
+.bot-dialog .bot-dialog-check { display: flex; align-items: center; font-weight: 400; }
+.bot-dialog-foot { display: flex; flex-wrap: wrap; gap: .5rem; }
+.bot-dialog-foot > span { flex: 1; }
+.bot-dialog .bot-dialog-save { background: var(--text); color: var(--surface); border-color: var(--text); }
+
+/* Phones: faces in a row. Inside a chat they make room, and an arrow leads back to them. */
+@media (max-width: 700px) {
+  .pasu-frame { display: block; }
+  .pasu-rail, .pasu-rail[data-rail-width] { position: static; inline-size: auto; max-block-size: none; display: flex; gap: .25rem; align-items: center; margin-block-end: .9rem; padding: .3rem; overflow-x: auto; scrollbar-width: none; }
+  .pasu-rail-head { order: 2; }
+  .pasu-rail-head h2, .pasu-rail-head [data-rail-fold], .pasu-rail-bots h3 { display: none; }
+  .pasu-rail-bots, .pasu-rail-bots ul { display: flex; }
+  .pasu-rail-bot { inline-size: 4.4rem; }
+  .pasu-rail-tool { min-inline-size: 2.75rem; min-block-size: 2.75rem; }
+  .area-pasu:has([data-pasu-chat]) > .pasu-frame { display: flex; flex-direction: column; }
+  .area-pasu:has([data-pasu-chat]) .pasu-rail { flex: none; margin: 0; border-inline: 0; border-block-end: 1px solid var(--line); }
+  .area-pasu:has(:is([data-chat-bot], [data-chat-state="open"], [data-chat-state="sending"], [data-chat-keyboard])) .pasu-rail { display: none; }
+  .pasu-chat-back { display: inline-flex; }
+  .pasu-chat[data-chat-bot] .pasu-chat-head { position: relative; }
+  .pasu-chat[data-chat-bot] .pasu-chat-head .pasu-picker { position: static; }
+  .pasu-chat[data-chat-bot] .pasu-chat-head .pasu-picker-popup { inset-inline: .75rem; inline-size: auto; }
+  .pasu-chat-bot .bot-face { inline-size: 2.1rem; block-size: 2.1rem; }
+  .pasu-chat[data-chat-bot] .pasu-chat-head .pasu-picker-trigger-text { max-inline-size: 26vw; }
+  .bot-looks { grid-template-columns: auto minmax(0, 1fr); }
+  .bot-look-tools { grid-column: 1 / -1; display: flex; flex-wrap: wrap; }
+  .bot-shapes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .bot-shapes .bot-face { inline-size: 2.4rem; block-size: 2.4rem; }
+  .bot-dialog-pair { grid-template-columns: minmax(0, 1fr); }
+}

@@ -141,6 +141,12 @@
   var asking = null; // the reply that gets another answer from the model picked next
   var shownOld = {}; // the replaced messages on view, by the first one's id
   var narrow = "(max-width: 55rem)";
+  // The page can be about one bot. Then every chat on it is with that bot.
+  var bot = root.getAttribute("data-chat-bot") || "";
+  var botName = root.getAttribute("data-chat-bot-name") || "";
+  var botAway = root.getAttribute("data-chat-bot-away") || "";
+  var ofBot = bot || (root.getAttribute("data-chat-bots") !== null ? "none" : ""); // which chats the list holds
+  var seen = ""; // the last answer that the server knows was read
   var zone = document.documentElement.getAttribute("data-time-zone") || undefined; // the firm's
 
   function store(kind) {
@@ -376,12 +382,32 @@
     root.setAttribute("data-chat-state", state);
     if (matterButton) matterButton.disabled = state !== "new";
     if (menuBtn) menuBtn.hidden = state !== "open" || !isOwner;
-    if (readonlyEl) readonlyEl.hidden = state !== "open" || isOwner;
+    if (readonlyEl) {
+      var away = awayNow();
+      readonlyEl.hidden = !(state === "open" && (!isOwner || away) || state === "new" && away);
+      readonlyEl.textContent = away && (isOwner || !current) ? away + (current ? " You can still read this chat." : "") : "Shared with you. Only the person who started this chat can write in it.";
+    }
     if (controlsBtn) controlsBtn.hidden = !(state === "new" || state === "sending" || state === "open" && isOwner);
     if (controls && controlsBtn.hidden) showControls(false);
     closeMenu();
     openMatters(false);
   }
+
+  // awayNow says why the bot of this chat can't answer, or nothing.
+  function awayNow() { return current ? (current.bot && current.bot.away) || "" : botAway; }
+
+  // markSeen tells the server that the newest answer is on view, so the list of bots stops
+  // counting it.
+  function markSeen() {
+    if (!current || !current.bot_id || !isOwner || document.hidden) return;
+    var done = (current.messages || []).filter(function (m) { return m.role === "assistant" && m.state === "complete"; });
+    var last = done.length ? done[done.length - 1].id : "";
+    if (!last || last === seen) return;
+    seen = last;
+    api("POST", "/conversations/" + encodeURIComponent(current.id) + "/seen").then(refreshBots).catch(function () { seen = ""; });
+  }
+
+  function refreshBots() { if (window.PasuRail) window.PasuRail.refresh(); }
 
   function showMatter(name) {
     if (matterNameEl) matterNameEl.textContent = name || "Office";
@@ -490,6 +516,7 @@
     var params = [];
     if (current && current.id) params.push("conversation_id=" + encodeURIComponent(current.id));
     else if (!current && newMatterEl.value) params.push("matter_id=" + encodeURIComponent(newMatterEl.value));
+    if (!current && bot) params.push("bot_id=" + encodeURIComponent(bot));
     if (files && files.count()) params.push("files=true");
     var q = params.length ? "?" + params.join("&") : "";
     var out = await window.PasuPicker.pages(function (cursor) {
@@ -688,7 +715,14 @@
     if (m.state === "pending") li.setAttribute("aria-busy", "true"); // read out once it is whole
     var head = document.createElement("header");
     var who = document.createElement("strong");
-    who.textContent = mine ? "You" : m.model_name || m.model || "Assistant";
+    var by = !mine && current ? current.bot : null;
+    who.textContent = mine ? "You" : by ? by.name : bot ? botName : m.model_name || m.model || "Assistant";
+    if (!mine && window.PasuRail && (by || bot)) {
+      // The face at the top of the page stands in until the chat is made.
+      var drawn = by ? window.PasuRail.face(by.face, m.state === "pending" ? "working" : "idle") : root.querySelector("[data-chat-bot-head] .bot-face").cloneNode(true);
+      li.className += " has-face";
+      head.appendChild(drawn);
+    }
     var when = document.createElement("time");
     when.dateTime = m.created_at;
     when.textContent = fmtClock(m.created_at);
@@ -827,6 +861,7 @@
     followReply();
     schedulePoll();
     updateSendState();
+    markSeen();
     if (follow) toEnd();
     else showDown();
   }
@@ -1206,6 +1241,7 @@
     var at = new URL(window.location.href);
     if (id) at.searchParams.set("conversation", id);
     else at.searchParams.delete("conversation");
+    if (bot) at.searchParams.set("bot", bot);
     at.searchParams.set("view", "chat");
     window.history.replaceState(window.history.state, "", at);
   }
@@ -1228,12 +1264,13 @@
     newMatterEl.value = "";
     showMatter("");
     setText(kept("sessionStorage", newTextKey()) || typed);
-    composerEl.hidden = false;
+    composerEl.hidden = !!botAway;
     setState("new");
     if (controls) controls.show(tuning);
     notice("");
     showSide(false, true);
     updateSendState();
+    if (botAway) return;
     if (!matches("(pointer: coarse)")) textEl.focus();
     loadStart(nav);
   }
@@ -1242,7 +1279,8 @@
   async function loadStart(nav) {
     var matter = newMatterEl.value;
     try {
-      var draft = await api("GET", "/start" + (matter ? "?matter_id=" + encodeURIComponent(matter) : ""));
+      var about = (matter ? ["matter_id=" + encodeURIComponent(matter)] : []).concat(bot ? ["bot_id=" + encodeURIComponent(bot)] : []);
+      var draft = await api("GET", "/start" + (about.length ? "?" + about.join("&") : ""));
       if (nav !== navSequence || current || matter !== newMatterEl.value) return;
       if (pickedModel) return;
       await applyDraftSelection(draft, openSequence, "");
@@ -1628,7 +1666,7 @@
       setState("open");
       tuneWaits = {};
       if (controls) controls.show(view);
-      composerEl.hidden = !isOwner;
+      composerEl.hidden = !isOwner || !!awayNow();
       shareForm.hidden = !isOwner;
       filingForm.hidden = !isOwner;
       taskLinkEl.hidden = !isOwner;
@@ -1779,7 +1817,8 @@
     var seq = append ? listSequence : ++listSequence;
     var epoch = listEpoch;
     try {
-      var params = [];
+      var params = ofBot ? ["bot_id=" + encodeURIComponent(ofBot)] : [];
+      var also = params.length ? "&" + params[0] : "";
       var q = searchEl ? searchEl.value.trim() : "";
       if (q) params.push("q=" + encodeURIComponent(q));
       if (trashView) params.push("trashed=true");
@@ -1793,8 +1832,8 @@
       var wide = Object.keys(openFolders).filter(function (n) { return openFolders[n]; });
       var got = await Promise.all([
         api("GET", "/conversations" + (params.length ? "?" + params.join("&") : ""))
-      ].concat(!placed || append ? [] : [api("GET", "/conversations?place=pinned&limit=200")].concat(wide.map(function (n) {
-        return api("GET", "/conversations?limit=200&folder=" + encodeURIComponent(n));
+      ].concat(!placed || append ? [] : [api("GET", "/conversations?place=pinned&limit=200" + also)].concat(wide.map(function (n) {
+        return api("GET", "/conversations?limit=200&folder=" + encodeURIComponent(n) + also);
       }))));
       var out = got[0];
       // A refresh that started or finished after this request must win. Load
@@ -1951,6 +1990,7 @@
     if (held.length) body.attachments = await files.bind(held, threadID);
     var out = await api("POST", endpoint + "/messages", body);
     var still = function () { return current && current.id === threadID; };
+    refreshBots();
     if (!still()) { loadList(true, false); return; }
     sending = null;
     needsPick = false;
@@ -1990,12 +2030,14 @@
     var matter = newMatterEl.value;
     var begin = Object.assign({}, tuning);
     if (matter) begin.matter_id = matter;
+    if (bot) begin.bot_id = bot;
     var like = JSON.stringify(begin);
     if (!unsent || unsent.like !== like) unsent = {id: (await api("POST", "/conversations", begin)).id, like: like};
     var id = unsent.id;
     if (held.length) body.attachments = await files.bind(held, id);
     await api("POST", "/conversations/" + encodeURIComponent(id) + "/messages", body);
     unsent = null;
+    refreshBots();
     if (nav === navSequence) {
       sending = null;
       await openConversation(id, true);
@@ -2189,6 +2231,7 @@
   if (window.PasuChatControls && controlsBtn) {
     controls = window.PasuChatControls.create({
       root: root.querySelector("[data-chat-controls]"),
+      bot: bot ? {name: botName, prompt: root.getAttribute("data-chat-bot-prompt") || ""} : null,
       defaults: function () { return api("GET", "/defaults"); },
       models: async function () { return (await loadModels()).options; },
       selection: selection,
@@ -2588,10 +2631,13 @@
     } else {
       if (show) root.removeAttribute("data-chat-list-shut");
       else root.setAttribute("data-chat-list-shut", "");
-      keep("localStorage", "togavsu-chat-list", show ? "" : "shut");
+      if (bot) keep("localStorage", "togavsu-chat-bot-list", show ? "open" : "");
+      else keep("localStorage", "togavsu-chat-list", show ? "" : "shut");
     }
   }
-  if (kept("localStorage", "togavsu-chat-list") === "shut") root.setAttribute("data-chat-list-shut", "");
+  // Beside the bots, the chats with this one are shut until they are asked for.
+  if (bot) root.toggleAttribute("data-chat-list-shut", kept("localStorage", "togavsu-chat-bot-list") !== "open");
+  else if (kept("localStorage", "togavsu-chat-list") === "shut") root.setAttribute("data-chat-list-shut", "");
   [["[data-chat-side-open]", true], ["[data-chat-side-close]", false], ["[data-chat-shade]", false]].forEach(function (pair) {
     var b = root.querySelector(pair[0]);
     if (b) b.addEventListener("click", function () { showSide(pair[1]); });
@@ -2633,6 +2679,7 @@
   // Back on the page, what colleagues shared or another tab did shows without a refresh.
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden && Date.now() - listedAt > 15000) loadList(true, false);
+    markSeen();
   });
 
   if (controls && !matches("(max-width: 75rem)") && kept("localStorage", "togavsu-chat-controls") === "open") showControls(true);
@@ -2653,7 +2700,7 @@
     } catch (e) {
       me = null;
     }
-    if (greetingEl && me && me.name) greetingEl.textContent = "Hello, " + me.name.trim().split(/\s+/)[0];
+    if (greetingEl && !bot && me && me.name) greetingEl.textContent = "Hello, " + me.name.trim().split(/\s+/)[0];
     if (!wanted && nav === navSequence) {
       if (textEl.value) markDraftDirty();
       else setText(kept("sessionStorage", newTextKey()));

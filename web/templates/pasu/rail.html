@@ -1,0 +1,68 @@
+{{define "pasu-face"}}{{if .Face.Picture}}<img class="bot-face" src="{{.Face.Picture}}" alt="" data-look="{{.State}}">{{else}}<svg class="bot-face" data-shape="{{.Face.Shape}}" data-color="{{.Face.Color}}" data-look="{{.State}}" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="/ui/static/pasu-faces.svg#face-{{.Face.Shape}}"/><use class="bot-look" href="/ui/static/pasu-faces.svg#look-{{.State}}"/></svg>{{end}}{{end}}
+
+{{define "pasu-rail"}}
+<link rel="stylesheet" href="/ui/static/pasu-rail.css">
+<aside class="pasu-rail" id="pasu-rail" data-pasu-rail data-rail-query="{{.Query}}"{{with .Width}} data-rail-width="{{.}}"{{end}} aria-label="Bots">
+  <div class="pasu-rail-head">
+    <h2>Bots</h2>
+    <button type="button" class="pasu-rail-tool" data-bot-new aria-label="New bot" title="New bot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button type="button" class="pasu-rail-tool" data-rail-fold aria-label="Show or hide the names" title="Show or hide the names"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg></button>
+  </div>
+  <div class="pasu-rail-bots" data-rail-bots>{{template "pasu-rail-bots" .}}</div>
+</aside>
+{{template "pasu-bot-dialog" .}}
+<script defer src="/ui/static/pasu-rail.js"></script>
+{{end}}
+
+{{define "pasu-rail-bots"}}
+{{- if .Mine}}<h3>Mine</h3><ul role="list">{{range .Mine}}{{template "pasu-rail-bot" .}}{{end}}</ul>{{end}}
+{{- if .Firm}}<h3>Firm</h3><ul role="list">{{range .Firm}}{{template "pasu-rail-bot" .}}{{end}}</ul>{{end}}
+{{- end}}
+
+{{define "pasu-rail-bot"}}<li><a class="pasu-rail-bot is-{{.State}}" href="{{.URL}}" data-bot-id="{{.ID}}" title="{{.Name}}{{with .Role}}, {{.}}{{end}}"{{if .Current}} aria-current="page"{{end}}>
+  {{template "pasu-face" .}}
+  <span class="bot-words"><span class="bot-top"><b>{{.Name}}</b>{{with .Role}} <small>{{.}}</small>{{end}}{{with .At}} <time>{{.}}</time>{{end}}</span>{{with .Line}}<span class="bot-line">{{.}}</span>{{end}}</span>
+  {{if eq .State "asking"}}<span class="bot-badge is-asking">Needs you</span>{{else if .Unread}}<span class="bot-badge">{{.Unread}}<span class="visually-hidden"> new</span></span>{{end}}
+</a></li>{{end}}
+
+{{define "pasu-bot-dialog"}}
+<dialog class="bot-dialog" data-bot-dialog data-color="teal" aria-labelledby="bot-dialog-title">
+  <form data-bot-form>
+    <h2 id="bot-dialog-title" data-bot-dialog-title>New bot</h2>
+    <p class="bot-dialog-note" data-bot-note role="status"></p>
+    <div class="bot-looks">
+      <div class="bot-look-now" data-bot-look></div>
+      <fieldset class="bot-shapes"><legend class="visually-hidden">Face</legend>
+        {{range .Shapes}}<label title="{{.}}"><input type="radio" name="shape" value="{{.}}" aria-label="{{.}}"><svg class="bot-face" data-shape="{{.}}" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="/ui/static/pasu-faces.svg#face-{{.}}"/><use class="bot-look" href="/ui/static/pasu-faces.svg#look-idle"/></svg></label>{{end}}
+      </fieldset>
+      <div class="bot-look-tools">
+        <button type="button" data-bot-picture>Use a picture</button>
+        <button type="button" data-bot-picture-off hidden>Take the picture away</button>
+        <button type="button" data-bot-surprise>Surprise me</button>
+        <input type="file" accept="image/*" data-bot-picture-file hidden tabindex="-1" aria-label="A picture for the bot">
+      </div>
+      <fieldset class="bot-colors"><legend class="visually-hidden">Color</legend>
+        {{range .Colors}}<label title="{{.}}"><input type="radio" name="color" value="{{.}}" aria-label="{{.}}"><span data-color="{{.}}"></span></label>{{end}}
+      </fieldset>
+    </div>
+    <div class="bot-dialog-pair">
+      <label>Name <input name="name" maxlength="120" required autocomplete="off"></label>
+      <label>Job <input name="role" maxlength="120" placeholder="Drafts letters" autocomplete="off"></label>
+    </div>
+    <label><span data-bot-asks>What should it do, and how?</span> <textarea name="instructions" rows="5" maxlength="8000"></textarea></label>
+    {{if .FirmEditor}}
+    <label data-bot-kind>Who is it for?
+      <select name="kind"><option value="personal">Only me</option><option value="firm">Everyone in the firm</option></select></label>
+    <label class="bot-dialog-check" data-bot-published hidden><input type="checkbox" name="published"> Everyone in the firm can use it</label>
+    {{end}}
+    <p class="muted">Bots read and write here. They ask before they change anything of yours, and that can't be switched off.</p>
+    <div class="bot-dialog-foot">
+      <button type="button" data-bot-pause hidden>Pause</button>
+      <button type="button" data-bot-archive-it hidden>Archive</button>
+      <span></span>
+      <button type="button" data-bot-cancel>Cancel</button>
+      <button type="submit" class="bot-dialog-save">Save</button>
+    </div>
+  </form>
+</dialog>
+{{end}}

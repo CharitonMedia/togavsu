@@ -305,7 +305,8 @@ func (u *UI) principal(r *http.Request) (domain.Principal, error) {
 }
 
 func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
-	in := identity.Presented{Write: r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions}
+	in := identity.Presented{Write: r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions,
+		Passive: r.Method == http.MethodGet && r.URL.Path == pasuRailPath}
 	if c, err := r.Cookie(identity.SessionCookie("").Name); err == nil {
 		in.SessionToken = c.Value
 	}

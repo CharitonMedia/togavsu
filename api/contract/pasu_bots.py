@@ -17,6 +17,15 @@ _SELECTION = _obj({
     "blocked": {"type": "boolean"},
 }, ["blocked"])
 
+_SHAPE = {"type": "string", "enum": ["inkwell", "envelope", "bell", "book", "mug", "seal", "folder", "stamp"]}
+_COLOR = {"type": "string", "enum": ["teal", "orange", "rose", "blue", "violet", "green", "red", "gold", "slate"]}
+FACE = _obj({
+    "shape": _SHAPE, "color": _COLOR,
+    "picture": {"type": "string", "description": "Where the picture is read that takes the drawing's place. Left out while the drawing is the face."},
+}, ["shape", "color"])
+_FACE_IN = _obj({"shape": _SHAPE, "color": _COLOR})
+_PICTURE_IN = {"type": "string", "maxLength": 349528, "description": "A PNG or JPEG picture of at most 512 by 512 and 256 KB, in base64. It takes the place of the drawing. Empty takes the picture away."}
+
 _BOT = _obj({
     "id": _ID,
     "version": {"type": "integer", "minimum": 1},
@@ -27,6 +36,7 @@ _BOT = _obj({
     "role": {"type": "string", "maxLength": 120},
     "description": {"type": "string", "maxLength": 1000},
     "instructions": {"type": "string", "maxLength": 8000},
+    "face": FACE,
     "published": {"type": "boolean"},
     "enabled": {"type": "boolean"},
     "archived": {"type": "boolean"},
@@ -47,7 +57,7 @@ _BOT = _obj({
     "selection": _SELECTION,
     "created_at": _STAMP,
     "updated_at": _STAMP,
-}, ["id", "version", "kind", "is_default", "owner_id", "name", "published", "enabled", "archived", "allowed_tools", "allowed_scopes", "effective_tools", "effective_scopes", "effective_read_namespaces", "effective_write_namespaces", "background_grant", "max_tokens", "max_run_seconds", "created_at", "updated_at"])
+}, ["id", "version", "kind", "is_default", "owner_id", "name", "face", "published", "enabled", "archived", "allowed_tools", "allowed_scopes", "effective_tools", "effective_scopes", "effective_read_namespaces", "effective_write_namespaces", "background_grant", "max_tokens", "max_run_seconds", "created_at", "updated_at"])
 
 _MODEL = _obj({
     "connection_id": {"type": "string"},
@@ -217,6 +227,8 @@ def add_pasu_bots_routes(api) -> None:
                 "role": {"type": "string", "maxLength": 120},
                 "description": {"type": "string", "maxLength": 1000},
                 "instructions": {"type": "string", "maxLength": 8000},
+                "face": {**_FACE_IN, "description": "Left out, a drawing and a color are chosen."},
+                "picture": _PICTURE_IN,
                 "published": {"type": "boolean"},
                 "default_connection_id": {"type": "string"},
                 "default_connection_revision": {"type": "integer", "minimum": 1},
@@ -245,6 +257,8 @@ def add_pasu_bots_routes(api) -> None:
                 "role": _null({"type": "string", "maxLength": 120}),
                 "description": _null({"type": "string", "maxLength": 1000}),
                 "instructions": _null({"type": "string", "maxLength": 8000}),
+                "face": _FACE_IN,
+                "picture": _PICTURE_IN,
                 "published": _null({"type": "boolean"}),
                 "enabled": _null({"type": "boolean"}),
                 "archived": _null({"type": "boolean"}),
@@ -259,6 +273,11 @@ def add_pasu_bots_routes(api) -> None:
                 "max_run_seconds": _null({"type": "integer", "minimum": 5}),
             }, ["version"]),
             response_schema=_BOT, **write)
+
+    api.add("get", "/api/v1/pasu/bots/{bot_id}/picture", operation_id="getPasuBotPicture",
+            summary="Read the picture that is a bot's face",
+            description="A PNG or JPEG picture, for whoever can see the bot. A bot with a drawn face has none.",
+            response_schema={"type": "string", "format": "binary"}, content_type="image/png", **read)
 
     api.add("put", "/api/v1/pasu/bots/{bot_id}/selection", operation_id="setPasuBotSelection",
             summary="Save caller next-turn Model·Effort selection for a bot",

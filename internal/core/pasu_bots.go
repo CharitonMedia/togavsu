@@ -47,6 +47,7 @@ func (a *App) pasuBotRoutes(m *http.ServeMux) {
 	m.HandleFunc("PUT /api/v1/pasu/bots/icm", a.pasuBotICMPut)
 	m.HandleFunc("GET /api/v1/pasu/bots/{bot_id}", a.pasuBotGet)
 	m.HandleFunc("PATCH /api/v1/pasu/bots/{bot_id}", a.pasuBotUpdate)
+	m.HandleFunc("GET /api/v1/pasu/bots/{bot_id}/picture", a.pasuBotPicture)
 	m.HandleFunc("PUT /api/v1/pasu/bots/{bot_id}/selection", a.pasuBotSelectionPut)
 	m.HandleFunc("POST /api/v1/pasu/bots/{bot_id}/runs", a.pasuBotRunStart)
 }
@@ -96,6 +97,7 @@ type pasuBotView struct {
 	Role                      string                `json:"role,omitempty"`
 	Description               string                `json:"description,omitempty"`
 	Instructions              string                `json:"instructions,omitempty"`
+	Face                      pasuBotFaceView       `json:"face"`
 	Published                 bool                  `json:"published"`
 	Enabled                   bool                  `json:"enabled"`
 	Archived                  bool                  `json:"archived"`
@@ -137,6 +139,7 @@ func (a *App) pasuBotViewOf(ctx context.Context, p domain.Principal, rows *pasuB
 		Role:                      rec.Role,
 		Description:               rec.Description,
 		Instructions:              rec.Instructions,
+		Face:                      pasuBotFaceOf(rec.ID, rec.Face),
 		Published:                 rec.Published,
 		Enabled:                   rec.Enabled,
 		Archived:                  rec.Archived,
@@ -536,6 +539,7 @@ func (a *App) pasuBotCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
+		pasuBotFaceInput
 		Kind                      string   `json:"kind"`
 		Name                      string   `json:"name"`
 		Role                      string   `json:"role"`
@@ -553,6 +557,11 @@ func (a *App) pasuBotCreate(w http.ResponseWriter, r *http.Request) {
 		MaxRunSeconds             int      `json:"max_run_seconds"`
 	}
 	if _, err := decodePasu(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	picture, err := in.read(in.Picture != "")
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -676,7 +685,8 @@ func (a *App) pasuBotCreate(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:                 at,
 		UpdatedAt:                 at,
 	}
-	activeCount, err := rows.createBot(r.Context(), p.UserID, rec)
+	in.dress(id, &rec.Face, picture)
+	activeCount, err := rows.createBot(r.Context(), p.UserID, rec, picture)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -727,6 +737,7 @@ func (a *App) pasuBotUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
+		pasuBotFaceInput
 		Version                   int64           `json:"version"`
 		Name                      json.RawMessage `json:"name"`
 		Role                      json.RawMessage `json:"role"`
@@ -745,9 +756,16 @@ func (a *App) pasuBotUpdate(w http.ResponseWriter, r *http.Request) {
 		MaxTokens                 json.RawMessage `json:"max_tokens"`
 		MaxRunSeconds             json.RawMessage `json:"max_run_seconds"`
 	}
-	if _, err := decodePasu(r, &in, "name", "role", "description", "instructions", "published", "enabled", "archived",
+	fields, err := decodePasu(r, &in, "name", "role", "description", "instructions", "published", "enabled", "archived",
 		"default_connection_id", "default_connection_revision", "default_model", "default_effort",
-		"allowed_tools", "allowed_scopes", "background_grant", "max_tokens", "max_run_seconds"); err != nil {
+		"allowed_tools", "allowed_scopes", "background_grant", "max_tokens", "max_run_seconds")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	_, givenPicture := fields["picture"]
+	picture, err := in.read(givenPicture)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -763,7 +781,7 @@ func (a *App) pasuBotUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isAdmin := pasuChatIsAdmin(p)
-	updated, err := rows.mutateBot(r.Context(), p.UserID, id, func(rec *pasuBotRecord) error {
+	updated, err := rows.mutateBot(r.Context(), p.UserID, id, picture, func(rec *pasuBotRecord) error {
 		if !a.pasuBotVisible(p, *rec) {
 			return domain.NotFound("bot")
 		}
@@ -906,6 +924,7 @@ func (a *App) pasuBotUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 			rec.MaxRunSeconds = v
 		}
+		in.dress(id, &rec.Face, picture)
 		rec.Version++
 		rec.UpdatedAt = domain.UnixMicroUTC(a.now())
 		return nil

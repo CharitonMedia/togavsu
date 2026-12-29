@@ -39,7 +39,7 @@ const (
 	pasuFirmPanel = "firm-board"
 )
 
-var pasuPageTemplate = template.Must(template.ParseFS(web.Pasu, "templates/pasu/page.html"))
+var pasuPageTemplate = template.Must(template.ParseFS(web.Pasu, "templates/pasu/*.html"))
 
 func pasuPageDefinition() pagelayout.Page {
 	return pagelayout.Page{
@@ -81,6 +81,7 @@ func wirePasuPage(ui *UI) error {
 		return err
 	}
 	ui.dash.HandleFunc("GET "+pasuPath, ui.pasuPage)
+	ui.dash.HandleFunc("GET "+pasuRailPath, ui.pasuRailPage)
 	ui.dash.HandleFunc("POST "+pasuPath+"/actions/{action}", ui.pasuPageAction)
 	ui.App.PasuTasks.Notify = ui.pasuNotice
 	return nil
@@ -127,14 +128,14 @@ type pasuSelection struct {
 	UseFilters, Live                                          bool
 	Tab                                                       string
 	Member, Matter, Cursor, State, Priority, Lane, Assignment string
-	Task, Receipt, Card, Return                               string
+	Task, Receipt, Card, Return, Bot                          string
 }
 
 func readPasuSelection(v url.Values) pasuSelection {
 	return pasuSelection{UseFilters: v.Get("filters") == "1", Live: v.Get("live") == "1", Tab: v.Get("view"), Member: v.Get("member"), Matter: v.Get("matter_id"),
 		Cursor: v.Get("cursor"), State: v.Get("state"), Priority: v.Get("priority"),
 		Lane: v.Get("lane"), Assignment: v.Get("assignment"), Task: v.Get("focus_task"), Receipt: v.Get("focus_receipt"),
-		Card: v.Get("card"), Return: v.Get("return")}
+		Card: v.Get("card"), Return: v.Get("return"), Bot: v.Get("bot")}
 }
 
 func (s pasuSelection) path() string {
@@ -319,6 +320,7 @@ type pasuWorkspace struct {
 	ProposeDraft                                           pasuProposeDraft
 	CSRF, Back, Next, MemberName, MatterName, CreateKey    string
 	ReturnPath, OpenCard                                   string
+	Rail                                                   pasuRail
 	Inspecting, Admin, CanChange, Focused, InboxOnlyMember bool
 }
 
@@ -469,6 +471,7 @@ func (u *UI) writePasuWorkspace(w http.ResponseWriter, r *http.Request, p domain
 		}
 		v.Tabs = append(v.Tabs, pasuTabLink{tab.Title, link.path(), tab.ID == sel.Tab})
 	}
+	v.Rail = u.App.pasuRailFor(r, p, sw, sel)
 	var buf bytes.Buffer
 	if err := pasuPageTemplate.ExecuteTemplate(&buf, "workspace", v); err != nil {
 		pasuError(w, r, err)

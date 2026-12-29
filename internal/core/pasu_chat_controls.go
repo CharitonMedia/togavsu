@@ -133,6 +133,21 @@ func (a *App) pasuChatTuning(ctx context.Context, rec pasuChatRecord) (string, h
 	if err != nil {
 		return "", harness.Settings{}, err
 	}
+	if rec.BotID != "" {
+		// A bot is told who it is, in place of the person's default.
+		readCtx, bots, err := a.pasuBotReadRows(ctx)
+		if err != nil {
+			return "", harness.Settings{}, err
+		}
+		bot, found, err := bots.getBot(readCtx, rec.BotID)
+		if err != nil {
+			return "", harness.Settings{}, err
+		}
+		if !found {
+			return "", harness.Settings{}, domain.NotFound("bot")
+		}
+		return pasuChatFinishedPrompt(firm.SystemPrompt, "", pasuChatFinishedPrompt(pasuBotChatPrompt(bot), "", rec.SystemPrompt)), pasuChatSettingsOver(rec.Settings, person.Settings), nil
+	}
 	return pasuChatFinishedPrompt(firm.SystemPrompt, person.SystemPrompt, rec.SystemPrompt), pasuChatSettingsOver(rec.Settings, person.Settings), nil
 }
 

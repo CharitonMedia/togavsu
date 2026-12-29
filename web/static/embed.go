@@ -8,5 +8,5 @@ import "embed"
 
 // FS is served under /ui/static/.
 //
-//go:embed *.css *.js thirdparty
+//go:embed *.css *.js *.svg thirdparty
 var FS embed.FS
