@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -518,16 +519,35 @@ func TestRollbackFailureIsReported(t *testing.T) {
 	}
 }
 
-func TestNewer(t *testing.T) {
-	if !newer("1.2.0", "1.1.9") || newer("1.0.0", "1.0.0") || newer("1.0.0", "1.0.1") {
-		t.Fatal("semver compare")
-	}
-	if !newer("anything", "") {
-		t.Fatal("empty current should update")
-	}
-	// An install on 1.0.2 takes the next alpha line as an update, with or without the tag's v.
-	if !newer("1.1.0-alpha.1", "1.0.2") || !newer("v1.1.0-alpha.1", "1.0.2") || newer("1.1.0-alpha.1", "1.1.0-alpha.1") {
-		t.Fatal("1.1.0-alpha.1 should update 1.0.2")
+// The release index decides what every install takes overnight. A pre-release version once
+// counted as newer whenever it was different, so an index set back to an older release
+// would have replaced a later core with it.
+func TestNightlyUpdateNeverGoesBack(t *testing.T) {
+	for _, c := range []struct {
+		listed, serving string
+		update          bool
+	}{
+		{"1.1.0-alpha.2", "1.1.0-alpha.1", true},
+		{"v1.1.0-alpha.1", "1.0.2", true},
+		{"1.1.0-alpha.10", "1.1.0-alpha.9", true},
+		{"1.1.0-beta.1", "1.1.0-alpha.2", true},
+		{"1.1.0", "1.1.0-alpha.2", true},
+		{"1.1.0-alpha.1", "1.1.0-alpha.2", false},
+		{"1.1.0-alpha.2", "v1.1.0-alpha.2", false},
+		{"1.0.2", "1.1.0-alpha.2", false},
+		{"1.1.0-alpha.2", "1.1.0", false},
+		{"latest", "1.1.0-alpha.2", false},
+		// A source build never updates itself.
+		{"1.1.0-alpha.2", "dev", false},
+	} {
+		var order []string
+		rt := &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "old", Labels: map[string]string{"togavsu.version": c.serving}}}}
+		up := testUpdater(t, rt, &order)
+		up.Registry = staticRegistry{Release{Image: testReleaseImage, Version: c.listed}}
+		res, err := up.Apply(context.Background(), true)
+		if updated := res.Status != "up_to_date"; updated != c.update || (!c.update && (err != nil || !slices.Equal(order, []string{"list"}))) {
+			t.Errorf("index %q, serving %q: status %q, steps %v, err %v", c.listed, c.serving, res.Status, order, err)
+		}
 	}
 }
 
