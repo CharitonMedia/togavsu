@@ -63,12 +63,9 @@
     mark(null);
   });
   function move(card, state) {
-    var form = card.querySelector('form[action$="/move"]');
-    var field = document.createElement("input");
-    field.type = "hidden"; field.name = "new_state"; field.value = state;
-    form.appendChild(field);
-    form.requestSubmit();
-    field.remove();
+    // The same button as in the Move menu.
+    var button = card.querySelector('.pasu-move-to [data-state="' + state + '"]');
+    if (button) button.form.requestSubmit(button);
   }
 
   // ---------------------------------------------------------------- before and after a save
