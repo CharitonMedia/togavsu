@@ -377,6 +377,11 @@ func (a *App) pasuChatOfferDecide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("decision", "say yes, no or undo"))
 		return
 	}
+	if p.Source != domain.SourceUI {
+		// The yes is a person's. A program with the person's token may read the offer.
+		writeErr(w, domain.Forbidden("a person has to answer this in Togavsu"))
+		return
+	}
 	rows, err := a.pasuChatRows()
 	if err != nil {
 		writeErr(w, err)

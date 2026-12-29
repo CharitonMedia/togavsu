@@ -356,7 +356,7 @@ def add_pasu_chat_routes(api) -> None:
     api.spec["paths"]["/api/v1/pasu/chat/messages/{message_id}/retry"]["post"]["requestBody"]["required"] = False
     api.add("post", "/api/v1/pasu/chat/messages/{message_id}/offers/{offer_id}", operation_id="answerPasuChatOffer",
             summary="Answer what a bot offered to do",
-            description="Owner only. Yes does it as the caller, with the caller's own rights: it adds or changes a task, or adds a line to the notes that the caller's bots read. Undo takes it back after a yes, unless the task or note has changed since; a task that was added is waived, never deleted. Repeating an answer does nothing more.",
+            description="Owner only, and only in a signed-in session: an API token is refused, because a person has to answer. Yes does it as the caller, with the caller's own rights: it adds or changes a task, or adds a line to the notes that the caller's bots read. Undo takes it back after a yes, unless the task or note has changed since; a task that was added is waived, never deleted. Repeating an answer does nothing more.",
             body_schema=_obj({"decision": {"type": "string", "enum": ["yes", "no", "undo"]}}, ["decision"]),
             events=["pasu_task.created", "pasu_task.updated"], extra_access={"event_read_scopes": ["pasu_tasks:read"]},
             response_schema=_MESSAGE, **write)

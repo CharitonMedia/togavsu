@@ -116,6 +116,8 @@ func TestPGPasuBotOffers(t *testing.T) {
 
 	// Only the owner answers. A yes that is pressed twice adds one task.
 	d.admin.must(http.StatusNotFound, "POST", "/api/v1/pasu/chat/messages/"+str(t, m, "id")+"/offers/"+str(t, got[0], "id"), map[string]any{"decision": "yes"})
+	program := d.token(map[string]any{"name": "Offers", "scopes": []string{"pasu_chat:read", "pasu_chat:write", "pasu_bots:read", "pasu_bots:write", "pasu_tasks:read", "pasu_tasks:write"}})
+	answer(program, http.StatusForbidden, m, got[0], "yes")
 	answer(d.staff, http.StatusConflict, m, got[0], "undo")
 	added := offers(answer(d.staff, http.StatusOK, m, got[0], "yes").json)[0]
 	answer(d.staff, http.StatusOK, m, got[0], "yes")
