@@ -131,7 +131,7 @@ func (a *App) pasuOffersFor(ctx context.Context, p domain.Principal, rec pasuCha
 		// A chat with a client's file in it could put the client in notes that go everywhere.
 		out.remember = "user"
 	}
-	if a.PasuTasks == nil || !slices.Contains(pasuBotEffectiveTools(bot, pol), "task.read") || pasu.Require(ctx, a.Settings, pasu.Boards) != nil {
+	if a.PasuTasks == nil || !slices.Contains(pasuBotEffectiveTools(bot, pol), "task.read") || pasu.Require(ctx, a.Settings, pasu.KanbanInbox) != nil {
 		return out, nil
 	}
 	out.board = true
@@ -458,7 +458,7 @@ func (a *App) pasuChatOfferDecide(w http.ResponseWriter, r *http.Request) {
 
 // pasuOfferTask runs one change of a task once for each offer, however often it is asked for.
 func (a *App) pasuOfferTask(ctx context.Context, p domain.Principal, offer pasuChatOffer, step string, change func(context.Context) (pasutasks.Task, error)) (domain.ID, int64, error) {
-	if err := pasu.Require(ctx, a.Settings, pasu.Boards); err != nil {
+	if err := pasu.Require(ctx, a.Settings, pasu.KanbanInbox); err != nil {
 		return "", int64(none), err
 	}
 	type made struct {

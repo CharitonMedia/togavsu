@@ -71,7 +71,7 @@ func TestPGPasuBotOffers(t *testing.T) {
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
 	const bots, base, tasks = "/api/v1/pasu/bots", "/api/v1/pasu/chat/conversations", "/api/v1/pasu/tasks"
 	mine := func() []map[string]any {
-		return items(t, d.staff.must(http.StatusOK, "GET", tasks+"?mine=true", nil))
+		return items(t, d.staff.must(http.StatusOK, "GET", tasks+"?scope=mine", nil))
 	}
 	old := d.staff.must(http.StatusCreated, "POST", tasks, map[string]any{"title": "Order the PEACH copies", "assignee_id": d.staffID, "due_on": "2027-01-05"}).json
 	bot := str(t, d.staff.must(http.StatusCreated, "POST", bots, map[string]any{"name": "Quill"}).json["bot"].(map[string]any), "id")
