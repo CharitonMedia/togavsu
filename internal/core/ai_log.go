@@ -70,6 +70,6 @@ func aiCallPanel(r *http.Request, p domain.Principal, svc *modules.Service, reg 
 }
 
 // effectiveStagePanel lists the Doc Tender routes processing will use.
-func effectiveStagePanel(r *http.Request, _ domain.Principal, reg *settings.Registry) (any, error) {
-	return (&doctender.Router{Settings: reg}).EffectiveStages(r.Context())
+func (a *App) effectiveStagePanel(r *http.Request) (any, error) {
+	return (&doctender.Router{Settings: a.Settings, Connections: aiConnections{a}}).EffectiveStages(r.Context())
 }

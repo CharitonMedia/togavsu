@@ -397,7 +397,7 @@ func TestLongWAVIsSentInPiecesUnderTheLimit(t *testing.T) {
 	t.Cleanup(func() { wire = old })
 	limit := int64(len(wav)) / 3
 	wire = func() wireFacts { f := old(); f.TranscriptionRequestBytes = limit; return f }
-	a, err := wavChunks("hearing.wav", wav, time.Hour)
+	a, err := wavChunks("hearing.wav", wav, time.Hour, speechFactsFor(""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestLongWAVIsSentInPiecesUnderTheLimit(t *testing.T) {
 	}
 	// A recording that fits is sent whole.
 	wire = old
-	if a, err := wavChunks("short.wav", toneWAV(onFor(1)), time.Hour); err != nil || a.step != 0 {
+	if a, err := wavChunks("short.wav", toneWAV(onFor(1)), time.Hour, speechFactsFor("")); err != nil || a.step != 0 {
 		t.Fatalf("a short WAV was cut: %+v %v", a, err)
 	}
 }

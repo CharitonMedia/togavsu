@@ -303,16 +303,9 @@
     if (current && current.id) params.push("conversation_id=" + encodeURIComponent(current.id));
     else if (current && current.matter_id) params.push("matter_id=" + encodeURIComponent(current.matter_id));
     var q = params.length ? "?" + params.join("&") : "";
-    var cursor = "";
-    var models = [];
-    do {
-      var page = await api("GET", "/models" + q + (cursor ? (q ? "&" : "?") + "cursor=" + encodeURIComponent(cursor) : ""));
-      models = models.concat(page.models || []);
-      var next = (page.page && page.page.next_cursor) || "";
-      if (next && next === cursor) throw new Error("The model list did not advance.");
-      cursor = next;
-    } while (cursor);
-    return models;
+    return window.PasuPicker.pages(function (cursor) {
+      return api("GET", "/models" + q + (cursor ? (q ? "&" : "?") + "cursor=" + encodeURIComponent(cursor) : ""));
+    });
   }
 
   // ---------------------------------------------------------------- messages

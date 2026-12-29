@@ -152,6 +152,9 @@ const (
 	PasuChatContextMaxChars = 60000
 	// PasuChatHistoryMessages caps how many recent messages the prompt may span.
 	PasuChatHistoryMessages = 40
+	// PasuChatStreamBeat is how often a page that watches a reply hears that it is still
+	// being written, and has its access checked again.
+	PasuChatStreamBeat = 10 * time.Second
 )
 
 // Pasu assistant and worker runtime bounds and default budgets (PASU-07).
@@ -485,6 +488,7 @@ const (
 	HarnessListTries      = 10
 	HarnessListSteady     = 2
 	HarnessBeginTries     = 3
+	HarnessCharsPerToken  = 4
 	HarnessFirstAccount   = 1
 	HarnessListPause      = time.Second
 	HarnessLocalIdleConns = 8
@@ -495,4 +499,12 @@ const (
 	// HarnessCatalogAge is how long a signed-in account's model list is used before opening a
 	// picker asks for it again. Asking starts the account's own program.
 	HarnessCatalogAge = time.Hour
+	// PickerRefreshWait is how long an opening model picker waits for current lists; asking
+	// goes on for up to PickerRefreshLimit after that.
+	PickerRefreshWait  = 800 * time.Millisecond
+	PickerRefreshLimit = 2 * time.Minute
+	// PickerListAge is how long a list is shown without asking its connection again.
+	PickerListAge = time.Minute
+	// PasuInferenceTryLimit is how long a test question may take.
+	PasuInferenceTryLimit = time.Minute
 )

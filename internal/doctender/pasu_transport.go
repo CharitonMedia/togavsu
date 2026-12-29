@@ -2,17 +2,20 @@ package doctender
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +23,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/harness"
 	"github.com/CharitonMedia/togavsu/internal/netpolicy"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
@@ -33,6 +37,207 @@ type PasuTransport struct {
 	Dial    func(context.Context, string, string) (net.Conn, error)
 	// Nil uses the platform's normal certificate trust.
 	RootCAs *x509.CertPool
+	// Harness answers for accounts signed in on a provider's website.
+	Harness Harness
+}
+
+// Harness is what this package needs of harness.Manager.
+type Harness interface {
+	Models(ctx context.Context, endpoint string) ([]harness.Model, error)
+	Call(ctx context.Context, endpoint string, req harness.Request) (harness.Reply, error)
+	Transcribe(ctx context.Context, endpoint string, r harness.Recording) ([]byte, error)
+	Decide(ctx context.Context, endpoint string, q harness.Question) (harness.Decided, error)
+}
+
+// ErrKeyRefused means the provider turned the saved key away.
+var ErrKeyRefused = errors.New("the provider refused the key")
+
+// Refusal says in plain words why a provider turned a key away. The words are ours: a
+// provider's own text can hold the key or an account number.
+type Refusal string
+
+func (r Refusal) Error() string { return string(r) }
+
+// refusals are the reasons providers give, by what their answers say.
+var refusals = []struct {
+	google bool // only Google says it this way
+	says   []string
+	why    Refusal
+}{
+	{true, []string{"free_tier", "freetier"}, "Google counts this key as free plan. That plan doesn't cover this model, or its limit is used up, and Google may use what you send on it. Turn on billing for the key's project in Google AI Studio."},
+	{false, []string{"leaked"}, "The provider blocked this key because it was found somewhere public. Make a new key and use that one."},
+	{true, []string{"service_disabled", "has not been used in project"}, "The Gemini API is switched off for the project this key belongs to. Turn it on in Google Cloud, or make a key in Google AI Studio."},
+	{true, []string{"_blocked", "are blocked"}, "This key's own limits keep Togavsu out. In the key's settings, allow the Gemini API and take off any limit to certain websites or addresses."},
+	{true, []string{"denied access"}, "Google has restricted the project this key belongs to. Google AI Studio shows why. It may need a payment method."},
+	{false, []string{"location is not supported"}, "The provider doesn't offer this service where this server is."},
+	{false, []string{"prepay", "credit balance", "insufficient_quota"}, "The provider took the key, but its account is out of credit. Add credit there, then try again."},
+}
+
+// refused tells why a provider turned a request away, as far as its answer says. A list of
+// models can only fail for the key, and a question can also fail for its model.
+func refused(base string, status int, raw []byte, list bool) error {
+	err := errors.Join(inference.ErrProvider, fmt.Errorf("HTTP %d", status))
+	said := strings.ToLower(string(raw))
+	for _, r := range refusals {
+		if (base == geminiBase || !r.google) && slices.ContainsFunc(r.says, func(s string) bool { return strings.Contains(said, s) }) {
+			return errors.Join(err, ErrKeyRefused, r.why)
+		}
+	}
+	switch {
+	case status == http.StatusPaymentRequired:
+		return errors.Join(err, ErrKeyRefused, refusals[len(refusals)-one].why)
+	case status == http.StatusTooManyRequests:
+		return errors.Join(err, Refusal("The provider took the key, but its limit is used up for now. Try again later, or use a key from a paid plan."))
+	case status == http.StatusUnauthorized, list && (status == http.StatusForbidden || status == http.StatusBadRequest): // Gemini answers 400 to a wrong key
+		return errors.Join(err, ErrKeyRefused)
+	case list:
+		return err
+	case status == http.StatusForbidden, status == http.StatusNotFound:
+		return errors.Join(err, Refusal("The provider took the key, but doesn't offer this model to its account."))
+	case status == http.StatusBadRequest:
+		return errors.Join(err, Refusal("The provider did not accept the request."))
+	case status >= http.StatusInternalServerError:
+		return errors.Join(err, Refusal("The provider has a problem of its own right now. Try again in a few minutes."))
+	}
+	return err
+}
+
+// CheckKey asks for a model that does not exist. A provider that lists its models to
+// everyone still checks the key first, so only a wrong key is refused here. Nothing is
+// generated or billed.
+func (p PasuTransport) CheckKey(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) error {
+	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
+	defer cancel()
+	base, client, err := p.client(ctx, c, true)
+	if err != nil {
+		return err
+	}
+	provider, err := pasuProvider(c)
+	if err != nil {
+		return err
+	}
+	wire := &pasuRoundTripper{transport: client.Transport.(*http.Transport), authorize: authorize, provider: provider, expectKey: true, rootCAs: p.RootCAs}
+	client.Transport = wire
+	r := &Router{HTTP: client}
+	_ = r.postJSON(ctx, base+"/chat/completions", provider, "", map[string]any{"model": "togavsu-key-check", "max_tokens": 1, "messages": []map[string]any{{"role": "user", "content": "x"}}}, &struct{}{})
+	switch wire.status {
+	case zero:
+		return inference.ErrProvider
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return errors.Join(inference.ErrProvider, ErrKeyRefused)
+	}
+	return nil
+}
+
+// harnessContext leaves a sign-in program time to start, or to be downloaded the first time.
+func (p PasuTransport) harnessContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, max(p.Timeout, domain.HarnessMinCall))
+}
+
+// withinTokens cuts an answer that ran past the caller's limit, as an API does. A sign-in
+// program takes no limit of its own; the time limit is what stops it.
+func withinTokens(got harness.Reply, limit int) string {
+	if limit <= zero || got.OutputTokens > zero && got.OutputTokens <= limit {
+		return got.Text
+	}
+	if words := []rune(got.Text); len(words) > limit*domain.HarnessCharsPerToken {
+		return strings.TrimSpace(string(words[:limit*domain.HarnessCharsPerToken]))
+	}
+	return got.Text
+}
+
+// callHarness asks an account's own program. The program holds the sign-in, so no
+// credential passes through here; the same live checks and the same record of intent run
+// right before the question leaves.
+func (p PasuTransport) callHarness(ctx context.Context, d inference.Dispatch, authorize func(context.Context) (string, error), intent func(context.Context) error, req Request) (Response, PasuAttemptFacts, error) {
+	facts := PasuAttemptFacts{WireState: "not_sent"}
+	if demo.Enabled || p.Harness == nil || authorize == nil {
+		return Response{}, facts, inference.ErrDenied
+	}
+	wait := p
+	if req.Task == TaskTranscription {
+		wait.Timeout = max(p.Timeout, domain.SpeechMinCall)
+	}
+	ctx, cancel := wait.harnessContext(ctx)
+	defer cancel()
+	if _, err := authorize(ctx); err != nil {
+		return Response{}, facts, err
+	}
+	var stopped error
+	sending := func(ctx context.Context) error {
+		if intent != nil {
+			if stopped = intent(ctx); stopped != nil {
+				return stopped
+			}
+		}
+		if _, stopped = authorize(ctx); stopped != nil {
+			return stopped
+		}
+		facts.Sent, facts.WireState = true, "request_written"
+		return nil
+	}
+	if req.Task == TaskTranscription || len(req.Choices) > zero {
+		var got Response
+		var err error
+		if req.Task == TaskTranscription {
+			sound := recorded(req)
+			var raw []byte
+			if raw, err = p.Harness.Transcribe(ctx, d.Connection.EndpointID, harness.Recording{Model: d.Model, Sending: sending,
+				Audio: harness.Part{MediaType: sound.MediaType, Name: sound.Name, Data: sound.Data}}); err == nil {
+				got, err = readSpeech(raw)
+			}
+		} else {
+			var a harness.Decided
+			if a, err = p.Harness.Decide(ctx, d.Connection.EndpointID, harness.Question{Model: d.Model, Ask: req.System, Text: asked(req), Choices: req.Choices, Sending: sending}); err == nil {
+				got = Response{Text: jsonText(CategoryAnswer{Category: a.Key, Confidence: a.Confidence}), PromptTokens: a.InputTokens, CompletionTokens: a.OutputTokens}
+			}
+		}
+		switch {
+		case stopped != nil:
+			return Response{}, facts, stopped
+		case ctx.Err() != nil:
+			return Response{}, facts, ctx.Err()
+		case err != nil:
+			return Response{}, facts, errors.Join(inference.ErrProvider, err)
+		}
+		got.Provider, got.Model = string(inference.Harness), d.Model
+		return got, facts, nil
+	}
+	req = req.within(Controls(d.Connection, d.Model))
+	ask := harness.Request{Model: d.Model, Effort: req.Effort, System: req.System, Sending: sending, Settings: req.Settings, Words: req.Words}
+	if req.JSON {
+		ask.System += "\nAnswer with one JSON object and nothing else."
+	}
+	for _, part := range req.Parts {
+		ask.Parts = append(ask.Parts, harness.Part{Text: part.Text, MediaType: part.MediaType, Name: part.Name, Data: part.Data})
+	}
+	got, err := p.Harness.Call(ctx, d.Connection.EndpointID, ask)
+	switch {
+	case stopped != nil:
+		return Response{}, facts, stopped
+	case ctx.Err() != nil:
+		return Response{}, facts, ctx.Err()
+	case err != nil || strings.TrimSpace(got.Text) == "":
+		return Response{}, facts, errors.Join(inference.ErrProvider, err)
+	}
+	if req.JSON {
+		got.Text = unfence(got.Text)
+	}
+	got.Text = withinTokens(got, req.MaxTokens)
+	return Response{Text: got.Text, Provider: string(inference.Harness), Model: d.Model, PromptTokens: got.InputTokens, CompletionTokens: got.OutputTokens}, facts, nil
+}
+
+// unfence drops the code block that chat models like to put around JSON.
+func unfence(text string) string {
+	body := strings.TrimSpace(text)
+	if !strings.HasPrefix(body, "```") || !strings.HasSuffix(body, "```") {
+		return text
+	}
+	body = strings.TrimSuffix(body, "```")
+	if _, rest, ok := strings.Cut(body, "\n"); ok {
+		return strings.TrimSpace(rest)
+	}
+	return text
 }
 
 func pasuProvider(c inference.Connection) (string, error) {
@@ -216,7 +421,9 @@ type pasuRoundTripper struct {
 	started    bool
 	written    atomic.Bool
 	capture    bool
+	words      func(string) // gets each piece of a streamed answer
 	reply      pasuWireReply
+	said       []byte // what the provider answered to a request that it turned away
 	intentOnce sync.Once
 	intentErr  error
 }
@@ -330,6 +537,10 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	}}
 	req := r.Clone(httptrace.WithClientTrace(ctx, trace))
 	(&Router{}).auth(req, p.provider, key)
+	if strings.HasPrefix(req.URL.String(), geminiDecisions) {
+		req.Header.Set("x-goog-api-key", key) // Google's own address takes the key here
+		req.Header.Del("Authorization")
+	}
 	// The real transport receives exactly one already connected connection.
 	// It cannot open another socket or reuse a pooled connection.
 	var handed atomic.Bool
@@ -347,7 +558,21 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	p.status = resp.StatusCode
 	if p.capture {
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(domain.PasuInferenceReplyMaxBytes)+int64(one)))
+		var raw []byte
+		var readErr error
+		if streams(resp) {
+			say, rest := guarded(p.key, func(s string) {
+				if p.words != nil {
+					p.words(s)
+				}
+			})
+			raw, readErr = gather(resp.Body, say)
+			rest()
+			resp.Header.Set("Content-Type", "application/json")
+			resp.ContentLength = int64(len(raw))
+		} else {
+			raw, readErr = io.ReadAll(io.LimitReader(resp.Body, int64(domain.PasuInferenceReplyMaxBytes)+int64(one)))
+		}
 		_ = resp.Body.Close()
 		if readErr != nil || len(raw) > domain.PasuInferenceReplyMaxBytes {
 			return nil, inference.ErrProvider
@@ -358,6 +583,9 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 		if json.Unmarshal(raw, &reply) == nil {
 			p.reply = reply
 		}
+		if resp.StatusCode >= http.StatusMultipleChoices {
+			p.said = raw
+		}
 		resp.Body = io.NopCloser(bytes.NewReader(raw))
 	} else {
 		resp.Body = pasuBoundedBody{io.LimitReader(resp.Body, int64(domain.PasuInferenceReplyMaxBytes)+int64(one)), resp.Body}
@@ -366,35 +594,55 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+// SystemText is the system prompt as Call sends it.
+func SystemText(system string) string {
+	if system == "" || strings.HasSuffix(system, dataRule) {
+		return system
+	}
+	return system + "\n\n" + dataRule
+}
+
 // Call selects exactly one vetted named connection. It reuses the existing
 // provider wire formats without using Router.Call or its fallback behavior.
 func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize func(context.Context) (string, error), intent func(context.Context) error, req Request) (ans Response, facts PasuAttemptFacts, err error) {
-	// This one-shot adapter is text/vision chat only; speech/media exports
-	// must not silently route through a capability they did not approve.
-	if req.Task == TaskTranscription {
+	// Chats and bots are text and pictures only; speech goes to the connection that the
+	// administrator picked for it.
+	if req.Task == TaskTranscription && d.Operation != inference.Automation {
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, inference.ErrConfig
+	}
+	req.System = SystemText(req.System)
+	if d.Connection.Provider == inference.Harness {
+		return p.callHarness(ctx, d, authorize, intent, req)
 	}
 	provider, err := pasuProvider(d.Connection)
 	if err != nil {
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
+	limit := p.Timeout
+	if req.Task == TaskTranscription {
+		limit = max(limit, domain.SpeechMinCall)
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	base, client, err := p.client(ctx, d.Connection, d.Connection.CredentialRef != "")
 	if err != nil {
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, err
 	}
-	wire := &pasuRoundTripper{plainHTTP: strings.HasPrefix(base, "http://"), transport: client.Transport.(*http.Transport), authorize: authorize, intent: intent, provider: provider, model: d.Model, expectKey: d.Connection.CredentialRef != "", rootCAs: p.RootCAs, capture: true}
+	wire := &pasuRoundTripper{plainHTTP: strings.HasPrefix(base, "http://"), transport: client.Transport.(*http.Transport), authorize: authorize, intent: intent, provider: provider, model: d.Model, expectKey: d.Connection.CredentialRef != "", rootCAs: p.RootCAs, capture: true, words: req.Words}
 	defer func() { facts = wire.facts() }()
 	client.Transport = wire
 	r := &Router{HTTP: client}
 	route := Route{Provider: provider, Model: d.Model}
-	if req.System != "" {
-		req.System += "\n\n" + dataRule
-	}
-	if provider == ProviderAnthropic {
+	req.noLogging = d.Class == inference.Protected
+	req = req.within(Controls(d.Connection, d.Model))
+	switch {
+	case len(req.Choices) > zero:
+		ans, err = r.decide(ctx, base, "", route, req)
+	case req.Task == TaskTranscription:
+		ans, err = r.transcribe(ctx, base, "", route, req)
+	case provider == ProviderAnthropic:
 		ans, err = r.anthropic(ctx, base, "", route, req)
-	} else {
+	default:
 		ans, err = r.chat(ctx, base, "", route, req)
 	}
 	facts = wire.facts()
@@ -410,15 +658,20 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 		case wire.started && !wire.written.Load() && wire.status == zero:
 			// An ambiguous partial write is not automatically replayed.
 			return Response{}, PasuAttemptFacts{}, inference.ErrProvider
+		case wire.status >= http.StatusMultipleChoices:
+			return Response{}, facts, refused(base, wire.status, wire.said, false)
 		default:
 			return Response{}, facts, inference.ErrProvider
 		}
 	}
-	if facts.ModelReported && !facts.ModelMatched || pasuProviderError(wire.reply.Error) {
+	// An approval for one exact model needs that model back. One for the whole connection
+	// takes the provider's own name for it, such as a dated version.
+	if facts.ModelReported && !facts.ModelMatched && !d.Receipt.AnyModel || pasuProviderError(wire.reply.Error) {
 		return Response{}, facts, inference.ErrProvider
 	}
-	if strings.TrimSpace(ans.Text) == "" {
-		// A 2xx body with no answer can be a refusal or content filter.
+	if strings.TrimSpace(ans.Text) == "" && req.Task != TaskTranscription {
+		// A 2xx body with no answer can be a refusal or content filter. A recording can
+		// simply be silent.
 		return Response{}, facts, inference.ErrProvider
 	}
 	// A compatible endpoint must not turn a write-only connection secret
@@ -451,17 +704,20 @@ func (p PasuTransport) Discover(ctx context.Context, c inference.Connection, aut
 // DiscoverCatalog also reports whether absence from this response can be
 // treated as evidence that a model is unavailable.
 func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, bool, error) {
-	ids, _, complete, err := p.DiscoverCatalogMetadata(ctx, c, authorize)
-	return ids, complete, err
+	list, err := p.DiscoverCatalogMetadata(ctx, c, authorize)
+	return list.IDs, list.Complete, err
 }
 
 // DiscoverCatalogMetadata discovers model IDs alongside any provider-advertised
-// effort options per model ID. Only valid, explicitly advertised effort tokens
-// are retained; nothing is inferred or synthesized.
-func (p PasuTransport) DiscoverCatalogMetadata(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, map[string][]string, bool, error) {
+// effort options per model ID, and which models only transcribe. Only valid, explicitly
+// advertised effort tokens are retained; nothing is inferred or synthesized.
+func (p PasuTransport) DiscoverCatalogMetadata(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) (inference.Listing, error) {
+	if c.Provider == inference.Harness {
+		return p.discoverHarness(ctx, c, authorize)
+	}
 	provider, err := pasuProvider(c)
 	if err != nil {
-		return nil, nil, false, err
+		return inference.Listing{}, err
 	}
 	caller := ctx
 	ctx, cancel := context.WithTimeout(caller, p.Timeout)
@@ -470,24 +726,83 @@ func (p PasuTransport) DiscoverCatalogMetadata(ctx context.Context, c inference.
 	base, client, err := p.client(ctx, c, expectKey)
 	if err != nil {
 		if caller.Err() != nil {
-			return nil, nil, false, caller.Err()
+			return inference.Listing{}, caller.Err()
 		}
 		if ctx.Err() != nil {
-			return nil, nil, false, inference.ErrProvider
+			return inference.Listing{}, inference.ErrProvider
 		}
-		return nil, nil, false, err
+		return inference.Listing{}, err
 	}
 	wire := &pasuRoundTripper{plainHTTP: strings.HasPrefix(base, "http://"), transport: client.Transport.(*http.Transport), authorize: authorize, provider: provider, expectKey: expectKey, rootCAs: p.RootCAs}
 	client.Transport = wire
-	return discoverPasuPages(caller, ctx, client, wire, base, provider)
+	var list inference.Listing
+	list, err = discoverPasuPages(caller, ctx, client, wire, base, provider)
+	if err == nil && listsToEveryone[c.BaseURL] {
+		err = p.CheckKey(caller, c, authorize)
+	}
+	if err == nil {
+		list = withDecisions(ctx, client, base, withSpeech(ctx, client, base, list))
+	}
+	return list, err
+}
+
+// listsToEveryone are the providers whose model list says nothing about the key.
+var listsToEveryone = map[string]bool{"https://integrate.api.nvidia.com/v1": true, "https://opencode.ai/inference/openai/v1": true}
+
+func (p PasuTransport) discoverHarness(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) (inference.Listing, error) {
+	if demo.Enabled || p.Harness == nil || authorize == nil {
+		return inference.Listing{}, inference.ErrDenied
+	}
+	if _, err := authorize(ctx); err != nil {
+		return inference.Listing{}, err
+	}
+	wait, cancel := p.harnessContext(ctx)
+	defer cancel()
+	models, err := p.Harness.Models(wait, c.EndpointID)
+	if ctx.Err() != nil {
+		return inference.Listing{}, ctx.Err()
+	}
+	if err != nil {
+		return inference.Listing{}, errors.Join(inference.ErrProvider, err)
+	}
+	list := inference.Listing{IDs: []string{}, Efforts: map[string][]string{}, Names: map[string]string{}, Speech: map[string]bool{}, Decision: map[string]bool{}, Complete: true}
+	for _, m := range models {
+		if !inference.ValidModelID(m.ID) || m.ID == inference.AnyModel {
+			continue
+		}
+		list.IDs, list.Efforts[m.ID], list.Names[m.ID] = append(list.IDs, m.ID), m.Efforts, m.Name
+		if m.Speech {
+			list.Speech[m.ID] = true
+		}
+		if m.Decision {
+			list.Decision[m.ID] = true
+		}
+	}
+	return list, nil
+}
+
+// catalogAddress is where a provider lists its models. Most list them beside the calls.
+func catalogAddress(base string) string {
+	switch base {
+	case "https://openrouter.ai/api/v1":
+		return base + "/models/user" // only what this account may use, and only with a good key
+	case "https://opencode.ai/inference/openai/v1":
+		return "https://opencode.ai/inference/v1/models"
+	}
+	return base + "/models"
 }
 
 type pasuDiscoveredModel struct {
 	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	DisplayName      string   `json:"display_name"`
 	Efforts          []string `json:"efforts"`
 	SupportedEfforts []string `json:"supported_efforts"`
 	ReasoningEfforts []string `json:"reasoning_efforts"`
-	Capabilities     *struct {
+	// Type and Endpoints are how OpenCode and NVIDIA mark a decision model.
+	Type         string   `json:"type"`
+	Endpoints    []string `json:"supported_endpoints"`
+	Capabilities *struct {
 		Efforts          []string `json:"efforts"`
 		SupportedEfforts []string `json:"supported_efforts"`
 		ReasoningEfforts []string `json:"reasoning_efforts"`
@@ -536,30 +851,29 @@ func (m pasuDiscoveredModel) advertisedEfforts(secret string) ([]string, bool) {
 	return out, true
 }
 
-func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *pasuRoundTripper, base, provider string) ([]string, map[string][]string, bool, error) {
+func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *pasuRoundTripper, base, provider string) (inference.Listing, error) {
 	seen := map[string]bool{}
 	cursors := map[string]bool{}
-	ids := []string{}
-	efforts := map[string][]string{}
+	list := inference.Listing{IDs: []string{}, Efforts: map[string][]string{}, Names: map[string]string{}, Decision: map[string]bool{}}
 	cursor := ""
 	for range domain.PasuInferenceCatalogMaxPages {
-		path := base + "/models"
+		path := catalogAddress(base)
 		if cursor != "" {
 			path += "?after_id=" + url.QueryEscape(cursor)
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 		if err != nil {
-			return nil, nil, false, inference.ErrConfig
+			return inference.Listing{}, inference.ErrConfig
 		}
 		resp, err := client.Do(req)
 		if errors.Is(err, inference.ErrDenied) {
-			return nil, nil, false, inference.ErrDenied
+			return inference.Listing{}, inference.ErrDenied
 		}
 		if err != nil {
 			if caller.Err() != nil {
-				return nil, nil, false, caller.Err()
+				return inference.Listing{}, caller.Err()
 			}
-			return nil, nil, false, inference.ErrProvider
+			return inference.Listing{}, inference.ErrProvider
 		}
 		raw, err := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
@@ -573,42 +887,54 @@ func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *p
 		if resp.StatusCode != http.StatusOK || err != nil || len(raw) > domain.PasuInferenceReplyMaxBytes ||
 			json.Unmarshal(raw, &out) != nil || out.Data == nil || pasuProviderError(out.Error) {
 			if caller.Err() != nil {
-				return nil, nil, false, caller.Err()
+				return inference.Listing{}, caller.Err()
 			}
-			return nil, nil, false, inference.ErrProvider
+			if wire.key == "" && resp.StatusCode == http.StatusBadRequest {
+				return inference.Listing{}, inference.ErrProvider
+			}
+			return inference.Listing{}, refused(base, resp.StatusCode, raw, true)
 		}
 		for _, v := range *out.Data {
+			// Gemini lists "models/x" and takes "x".
+			v.ID = strings.TrimPrefix(v.ID, "models/")
 			if !inference.ValidModelID(v.ID) || wire.key != "" && strings.Contains(v.ID, wire.key) {
-				return nil, nil, false, inference.ErrProvider
+				return inference.Listing{}, inference.ErrProvider
 			}
 			if !seen[v.ID] {
 				seen[v.ID] = true
-				ids = append(ids, v.ID)
+				list.IDs = append(list.IDs, v.ID)
+				if v.decides() {
+					list.Decision[v.ID] = true
+				}
+				if name := cmp.Or(v.Name, v.DisplayName); wire.key == "" || !strings.Contains(name, wire.key) {
+					list.Names[v.ID] = name
+				}
 			}
 			modelEfforts, ok := v.advertisedEfforts(wire.key)
 			if !ok {
-				return nil, nil, false, inference.ErrProvider
+				return inference.Listing{}, inference.ErrProvider
 			}
-			efforts[v.ID] = modelEfforts
+			list.Efforts[v.ID] = modelEfforts
 		}
 		if provider == ProviderAnthropic && out.HasMore == nil {
-			return nil, nil, false, inference.ErrProvider
+			return inference.Listing{}, inference.ErrProvider
 		}
 		hasMore := out.HasMore != nil && *out.HasMore
 		if !hasMore && out.Next == "" {
-			return ids, efforts, true, nil
+			list.Complete = true
+			return list, nil
 		}
 		// Claude documents after_id/last_id. OpenAI's model list has
 		// no documented cursor. Never request provider-supplied URLs.
 		if provider != ProviderAnthropic || !hasMore {
-			return ids, efforts, false, nil
+			return list, nil
 		}
 		page := *out.Data
 		if len(page) == 0 || out.LastID != page[len(page)-one].ID || cursors[out.LastID] {
-			return nil, nil, false, inference.ErrProvider
+			return inference.Listing{}, inference.ErrProvider
 		}
 		cursor = out.LastID
 		cursors[cursor] = true
 	}
-	return ids, efforts, false, nil
+	return list, nil
 }

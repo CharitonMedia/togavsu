@@ -17,7 +17,23 @@ const catalogPrefix = "pasu.private.inference.catalog."
 // effort options for one exact approved (connection, revision, model) key.
 type CatalogModelMeta struct {
 	Availability ModelAvailability
+	Name         string
 	Efforts      []string
+	// Speech marks a model that turns recordings into text, and does nothing else.
+	Speech bool
+	// Decision marks a model that picks one of the choices it is given, and does nothing else.
+	Decision bool
+}
+
+// Listing is what a provider said about its models. Complete means that a model it left out
+// is not available.
+type Listing struct {
+	IDs      []string
+	Efforts  map[string][]string
+	Names    map[string]string
+	Speech   map[string]bool
+	Decision map[string]bool
+	Complete bool
 }
 
 // ValidEffort reports whether v is a safe provider-advertised reasoning effort
@@ -82,7 +98,23 @@ type savedCatalog struct {
 	Revision uint64
 	Models   map[string]bool
 	Efforts  map[string][]string `json:"Efforts,omitempty"`
+	Names    map[string]string   `json:"Names,omitempty"`
+	Speech   map[string]bool     `json:"Speech,omitempty"`
+	Decision map[string]bool     `json:"Decision,omitempty"`
 	Complete bool
+}
+
+// marked keeps only the models that have a mark.
+func marked(all map[string]bool, model string, on bool) map[string]bool {
+	if !on {
+		delete(all, model)
+		return all
+	}
+	if all == nil {
+		all = make(map[string]bool)
+	}
+	all[model] = true
+	return all
 }
 
 func readCatalog(ctx context.Context, rows settings.Store, id string) (savedCatalog, error) {
@@ -100,12 +132,13 @@ func readCatalog(ctx context.Context, rows settings.Store, id string) (savedCata
 // RememberCatalog records successful metadata independently of route approvals.
 // The caller is responsible for live authorization in the existing transaction.
 func (s *Store) RememberCatalog(ctx context.Context, actor domain.Principal, c Connection, ids []string, complete bool) (bool, error) {
-	return s.RememberCatalogMetadata(ctx, actor, c, ids, nil, complete)
+	return s.RememberCatalogMetadata(ctx, actor, c, Listing{IDs: ids, Complete: complete})
 }
 
 // RememberCatalogMetadata records successful model IDs and provider-advertised
 // effort options for c's exact revision independently of route approvals.
-func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Principal, c Connection, ids []string, efforts map[string][]string, complete bool) (bool, error) {
+func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Principal, c Connection, list Listing) (bool, error) {
+	ids, efforts, names, complete := list.IDs, list.Efforts, list.Names, list.Complete
 	if len(ids) > domain.PasuInferenceCatalogMaxModels {
 		return false, ErrProvider
 	}
@@ -121,6 +154,9 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 		} else {
 			past.Models = maps.Clone(past.Models)
 			past.Efforts = cloneEfforts(past.Efforts)
+			past.Names = maps.Clone(past.Names)
+			past.Speech = maps.Clone(past.Speech)
+			past.Decision = maps.Clone(past.Decision)
 		}
 		if past.Models == nil {
 			past.Models = make(map[string]bool, len(ids))
@@ -130,6 +166,19 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 				return ErrProvider
 			}
 			past.Models[model] = true
+			past.Speech = marked(past.Speech, model, list.Speech[model])
+			past.Decision = marked(past.Decision, model, list.Decision[model])
+			// A provider that sends no name keeps the one an OpenCode settings file gave.
+			name := names[model]
+			if (name == "" || name == model) && original.Revision == c.Revision {
+				name = original.Names[model]
+			}
+			if name != model && ValidName(name) {
+				if past.Names == nil {
+					past.Names = make(map[string]string)
+				}
+				past.Names[model] = name
+			}
 			if rawEfforts, has := efforts[model]; has {
 				cleaned, ok := cleanEfforts(rawEfforts)
 				if !ok {
@@ -149,7 +198,8 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 			return ErrProvider
 		}
 		if original.Revision == past.Revision && original.Complete == past.Complete &&
-			maps.Equal(original.Models, past.Models) && equalEfforts(original.Efforts, past.Efforts) {
+			maps.Equal(original.Models, past.Models) && equalEfforts(original.Efforts, past.Efforts) && maps.Equal(original.Names, past.Names) && maps.Equal(original.Speech, past.Speech) &&
+			maps.Equal(original.Decision, past.Decision) {
 			return nil
 		}
 		raw, err := json.Marshal(past)
@@ -228,17 +278,36 @@ func (s *Store) CatalogMetadata(ctx context.Context, keys []Key) (map[Key]Catalo
 			}
 			status := ModelUnknown
 			var efforts []string
+			name := ""
 			if c.Revision == key.ConnectionRevision {
 				if c.Models[key.Model] {
 					status = ModelAvailable
-					efforts = slices.Clone(c.Efforts[key.Model])
+					efforts, name = slices.Clone(c.Efforts[key.Model]), c.Names[key.Model]
 				} else if c.Complete {
 					status = ModelUnavailable
 				}
 			}
-			out[key] = CatalogModelMeta{Availability: status, Efforts: efforts}
+			out[key] = CatalogModelMeta{Availability: status, Name: name, Efforts: efforts}
 		}
 		return nil
 	})
 	return out, err
+}
+
+// Catalog lists the models last reported for a connection's current revision, by ID.
+func (s *Store) Catalog(ctx context.Context, c Connection) (map[string]CatalogModelMeta, error) {
+	var saved savedCatalog
+	err := s.rows.Transact(ctx, func(rows settings.Store) error {
+		var err error
+		saved, err = readCatalog(ctx, rows, c.ID)
+		return err
+	})
+	if err != nil || saved.Revision != c.Revision {
+		return nil, err
+	}
+	out := make(map[string]CatalogModelMeta, len(saved.Models))
+	for id := range saved.Models {
+		out[id] = CatalogModelMeta{Availability: ModelAvailable, Name: saved.Names[id], Efforts: saved.Efforts[id], Speech: saved.Speech[id], Decision: saved.Decision[id]}
+	}
+	return out, nil
 }

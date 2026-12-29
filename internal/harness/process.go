@@ -127,6 +127,33 @@ func (p *process) lines() *bufio.Scanner {
 	return s
 }
 
+// Events reads a stream of server-sent events and hands over the data of each one.
+func Events(r io.Reader, each func(data []byte) error) error {
+	lines := bufio.NewScanner(r)
+	lines.Buffer(make([]byte, 0, 64<<10), maxLineBytes)
+	var data []byte
+	for lines.Scan() {
+		line := lines.Bytes()
+		if piece, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+			data = append(append(data, bytes.TrimPrefix(piece, []byte(" "))...), '\n')
+			continue
+		}
+		if len(line) == 0 && len(data) > 0 {
+			if err := each(bytes.TrimSpace(data)); err != nil {
+				return err
+			}
+			data = data[:0]
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return err
+	}
+	if len(data) > 0 {
+		return each(bytes.TrimSpace(data))
+	}
+	return nil
+}
+
 // failure is what the server's log says about a program that failed. It never holds a
 // question or an answer: programs write those to their normal output only.
 func (p *process) failure() string {

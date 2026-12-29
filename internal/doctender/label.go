@@ -408,15 +408,12 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 		}
 		out := categoryOutcome{Agree: true}
 		note := ""
-		if a, err := s.askLaya(ctx, w.file.Name, c.Body); err != nil {
+		var lost errLog
+		if a, model, err := s.askDecision(ctx, w, cats, c.Body); errors.As(err, &lost) {
+			return unitWork{}, lost.error
+		} else if err != nil {
 			note = "category model not used: " + err.Error()
 		} else {
-			modelID := layaModel(a)
-			// Keep the existing zero-cost log for a returned category-model answer.
-			if err := s.logCall(ctx, TaskCategorizing, Response{Provider: "laya", Model: modelID}, Route{}, w.file.ID, w.job.MatterID); err != nil {
-				return unitWork{}, err
-			}
-			a.Category = strings.TrimSpace(a.Category)
 			_, active := byKey[a.Category]
 			switch {
 			case a.Confidence < float64(zero) || a.Confidence > float64(one):
@@ -424,14 +421,10 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 			case !active:
 				note = "category model returned an inactive category"
 			default:
-				out.Laya = &CategoryAnswer{Category: a.Category, Confidence: a.Confidence}
+				out.Laya = &a
 				min, err := s.threshold(ctx)
 				if err != nil {
 					return unitWork{}, err
-				}
-				model := "laya"
-				if modelID != "laya" {
-					model += "/" + modelID
 				}
 				if a.Confidence >= min {
 					out.Answer, out.How = *out.Laya, "laya"

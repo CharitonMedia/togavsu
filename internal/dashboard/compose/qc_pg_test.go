@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,6 +28,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 	service "github.com/CharitonMedia/togavsu/marketplace"
 )
 
@@ -68,23 +68,7 @@ func TestUIVisualQC(t *testing.T) {
 	if out == "" || mods == "" {
 		t.Skip("TOGAVSU_UI_QC_OUT and TOGAVSU_UI_QC_NODE_MODULES are not set")
 	}
-	// Named inference uses an isolated synthetic model catalog. Opening/saving a
-	// page may never call it; one explicit Check models action must do so.
-	var pasuChecks atomic.Int32
-	pasuModels := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pasuChecks.Add(1)
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" || r.ContentLength > 0 ||
-			r.Header.Get("Authorization") != "Bearer synthetic-pasu-browser-key" {
-			http.Error(w, "unexpected synthetic catalog request", http.StatusBadRequest)
-			return
-		}
-		_, _ = io.WriteString(w, `{"data":[{"id":"qc-local-model"}]}`)
-	}))
-	defer pasuModels.Close()
-	e := newEnvConfig(t, Options{}, func(c *core.Config) {
-		c.PasuTLSRoots = x509.NewCertPool()
-		c.PasuTLSRoots.AddCert(pasuModels.Certificate())
-	})
+	e := newEnv(t)
 	// Synthetic seed: three matters, a phone, invoices, a trust flag,
 	// deadlines, events, time, a timer, help content and saved layouts.
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/firm.short_name", map[string]any{"value": "Synthetic Firm"})
@@ -186,14 +170,7 @@ func TestUIVisualQC(t *testing.T) {
 		add(qcPage{Name: "settings-" + tab + "-phone-advanced", Role: "admin", Path: "/admin?tab=" + tab + "&advanced=1", Width: 390, Height: 844, Full: true})
 	}
 
-	add(qcPage{Name: "pasu-inference-desktop", Role: "admin", Path: "/admin?tab=ai", Action: "pasu-inference",
-		Query: pasuModels.URL + "/v1", Full: true,
-		Texts:  []string{"Named inference connections", "Disconnected browser-fixture."},
-		Absent: []string{"synthetic-pasu-browser-key"}})
-	add(qcPage{Name: "pasu-inference-phone", Role: "admin", Path: "/admin?tab=ai", Action: "pasu-inference-phone",
-		Width: 390, Height: 844, Full: true, Texts: []string{"Manage on desktop", "Named inference connections"}})
-	add(qcPage{Name: "pasu-inference-staff-refused", Role: "staff", Path: "/admin?tab=ai",
-		Expect: http.StatusForbidden, Absent: []string{"Named inference connections"}})
+	add(qcPage{Name: "ai-staff-refused", Role: "staff", Path: "/admin?tab=ai", Expect: http.StatusForbidden, Absent: []string{"AI connections"}})
 	// Desk-fix marketplace catalog: Modules tab at phone width with three listings.
 	seedMarketplaceListings(t, e)
 	add(qcPage{Name: "modules-marketplace-phone", Role: "admin", Path: "/admin?tab=modules", Width: 390, Height: 844, Full: true})
@@ -230,9 +207,6 @@ func TestUIVisualQC(t *testing.T) {
 	runQCPlan(t, e, pages, out, mods, map[string]*client{
 		"admin": e.admin, "attorney": e.atty, "staff": e.staff, "accountant": e.acct, "client": cl, "anonymous": nil,
 	})
-	if calls := pasuChecks.Load(); calls != 1 {
-		t.Fatalf("Pasu model catalog received %d requests; want only the explicit check", calls)
-	}
 	// The Backups tab's Work saved after a restore panel, over a fake supervisor
 	// (carryover_qc_pg_test.go): its own core, so the rest keeps no supervisor.
 	t.Run("carryover", func(t *testing.T) { runCarryQC(t, out, mods) })
@@ -616,4 +590,74 @@ func TestLayoutRepairVisualQC(t *testing.T) {
 		{Name: "plan-customize", Role: "staff", Path: draftPath,
 			Texts: []string{"Installment", "Schedule", "Send the plan"}, Absent: []string{"Every panel on this page is hidden"}},
 	}, out, mods, map[string]*client{"staff": e.staff})
+}
+
+// TestAISetupInBrowser runs qc/ai-setup.mjs in headless Chrome: an administrator signs in
+// to Gemini, uses a key, brings in OpenCode's local models and chooses which model does
+// what. Stand-ins play Google's program and the model servers. It runs only with
+// TOGAVSU_UI_QC_NODE_MODULES set (tests/ui/run.sh).
+func TestAISetupInBrowser(t *testing.T) {
+	mods := os.Getenv("TOGAVSU_UI_QC_NODE_MODULES")
+	if mods == "" {
+		t.Skip("TOGAVSU_UI_QC_NODE_MODULES is not set")
+	}
+	one, asked := testkit.ModelServer(t, "office-one")
+	two, _ := testkit.ModelServer(t, "office-two")
+	// This provider sells hundreds of models, Gemini ones too, and is slow to list them.
+	var many strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&many, `,{"id":"catalog/model-%d"}`, i)
+	}
+	keyed := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer synthetic-browser-key" {
+			http.Error(w, `{"error":{"message":"bad key"}}`, http.StatusUnauthorized)
+			return
+		}
+		time.Sleep(2 * time.Second)
+		if strings.HasSuffix(r.URL.Path, "/decisions") {
+			_, _ = io.WriteString(w, `{"answers":{"category":{"type":"choice","choice":"correspondence","confidence":0.97}}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"hosted-large"},{"id":"google/gemini-resold"},{"id":"whisper-large"},{"id":"other-decision-1","type":"decision"},{"id":"google/gemini-decision-2","name":"Gemini Decision 2","type":"decision"}`+many.String()+`]}`)
+	}))
+	defer keyed.Close()
+	sorter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"office-sorter","status":"ok"}`)
+	}))
+	defer sorter.Close()
+	e := newEnvConfig(t, Options{}, func(c *core.Config) {
+		c.PasuTLSRoots = x509.NewCertPool()
+		c.PasuTLSRoots.AddCert(keyed.Certificate())
+		c.HarnessPrograms = map[string]string{"antigravity": testkit.HarnessProgram(t, testkit.GeminiProgram)}
+	})
+	target, _ := url.Parse(e.srv.URL)
+	var cookies []map[string]string
+	for _, ck := range e.admin.http.Jar.Cookies(target) {
+		if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+			cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+		}
+	}
+	settings := fmt.Sprintf(`{
+  // Comments and trailing commas are allowed in this file.
+  "provider": {
+    "office-one": {"npm": "@ai-sdk/openai-compatible", "name": "Office One", "options": {"baseURL": %q}, "models": {"office-one": {"name": "Office model one"}}},
+    "office-two": {"npm": "@ai-sdk/openai-compatible", "name": "Office Two", "options": {"baseURL": %q}, "models": {"office-two": {}}},
+  },
+}`, one+"/v1", two+"/v1")
+	raw, _ := json.Marshal(map[string]any{"base": e.srv.URL, "cookies": cookies, "google": testkit.GoogleSignInPage, "opencode": settings,
+		"address": keyed.URL + "/v1", "key": "synthetic-browser-key", "sorter": sorter.URL})
+	planFile := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(planFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("node", "qc/ai-setup.mjs", planFile, os.Getenv("TOGAVSU_UI_QC_OUT"))
+	cmd.Env = append(os.Environ(), "QC_NODE_MODULES="+mods)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("AI setup browser case failed: %v", err)
+	}
+	if strings.Contains(asked(), "client") {
+		t.Fatal("setting up sent something to a model server")
+	}
 }

@@ -1,11 +1,11 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -57,18 +57,8 @@ func pasuChatCatalogAllow(_ context.Context, k inference.Key, class inference.Da
 	return nil
 }
 
-type pasuChatModelOption struct {
-	ConnectionID       string   `json:"connection_id"`
-	Provider           string   `json:"provider"`
-	Model              string   `json:"model"`
-	ConnectionRevision int64    `json:"connection_revision"`
-	Availability       string   `json:"availability"`
-	Efforts            []string `json:"efforts"`
-}
-
 // pasuChatModels is the picker projection: the current approved catalog for
-// this actor and classification, with provider labels only. Opening the picker
-// reads this endpoint — no provider call, no polling, no send-time health
+// this actor and classification, with provider labels only: no send-time health
 // check, and no base URL, account ID or credential anywhere.
 func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 	p, err := a.principal(r)
@@ -80,7 +70,7 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	size, err := a.pasuLimit(r)
+	size, err := a.pickerLimit(r)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -97,6 +87,7 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	class := inference.General
+	last, tuned := "", pasuChatRecord{}
 	if raw := r.URL.Query().Get("conversation_id"); raw != "" {
 		convID, err := domain.ParseID(raw)
 		if err != nil {
@@ -107,6 +98,10 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeErr(w, err)
 			return
+		}
+		last, tuned = rec.DraftConnectionID, rec
+		for _, m := range rec.Messages {
+			last = cmp.Or(m.ConnectionID, last)
 		}
 		class, err = a.pasuChatEffectiveClass(r.Context(), p, rec, int64(none))
 		if err != nil {
@@ -123,85 +118,16 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		}
 		class = inference.Protected
 	}
-	approved, err := a.pasuApprovedModels(r.Context(), p, inference.Chat, class, pasuChatCatalogAllow)
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	// Picker-open refresh (#362): one authorized metadata refresh per distinct
-	// approved connection, so the projection below reflects current provider
-	// metadata instead of only the stored inventory. A provider that does not
-	// answer keeps the stored inventory (ErrProvider is tolerated and the
-	// projection still serves); any other failure propagates. The refresh
-	// coalesces in-flight calls per connection, so concurrent opens do not
-	// stampede the provider.
 	if cursor == "" {
-		refreshed := make(map[string]bool, len(approved))
-		for _, m := range approved {
-			if refreshed[m.ConnectionID] {
-				continue
-			}
-			refreshed[m.ConnectionID] = true
-			if err := a.refreshPasuApprovedModelsForRoute(r.Context(), p, m.Key, class, pasuChatCatalogAllow); err != nil && !errors.Is(err, inference.ErrProvider) {
-				writeErr(w, pasuInferenceErr(err))
-				return
+		if last == "" {
+			if registry, err := a.pickerRegistry(r.Context()); err == nil {
+				last = registry.Jobs[aiJobChat].ConnectionID
 			}
 		}
-		// Recompute the projection after the refreshes so the picker shows the
-		// metadata they just wrote.
-		approved, err = a.pasuApprovedModels(r.Context(), p, inference.Chat, class, pasuChatCatalogAllow)
-		if err != nil {
-			writeErr(w, pasuInferenceErr(err))
-			return
-		}
+		system, _ := pasuChatTuning(tuned)
+		a.warmPasuChat(r.Context(), last, system)
 	}
-	store, err := a.inferenceStore()
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	registry, err := store.Current(r.Context())
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	providers := make(map[string]string, len(registry.Connections))
-	for _, c := range registry.Connections {
-		providers[c.ID] = string(c.Provider)
-	}
-	out := make([]pasuChatModelOption, 0, len(approved))
-	for _, m := range approved {
-		efforts := slices.Clone(m.Efforts)
-		if efforts == nil {
-			efforts = []string{}
-		}
-		out = append(out, pasuChatModelOption{
-			ConnectionID:       m.ConnectionID,
-			Provider:           providers[m.ConnectionID],
-			Model:              m.Model,
-			ConnectionRevision: int64(m.ConnectionRevision),
-			Availability:       string(m.Availability),
-			Efforts:            efforts,
-		})
-	}
-	cursorFor := func(m pasuChatModelOption) string {
-		raw, _ := json.Marshal([]any{m.ConnectionID, m.ConnectionRevision, m.Model})
-		return base64.RawURLEncoding.EncodeToString(raw)
-	}
-	slices.SortFunc(out, func(a, b pasuChatModelOption) int {
-		return strings.Compare(cursorFor(a), cursorFor(b))
-	})
-	if cursor != "" {
-		for len(out) > 0 && cursorFor(out[0]) <= cursor {
-			out = out[oneTask:]
-		}
-	}
-	var next any
-	if len(out) > size {
-		out = out[:size]
-		next = cursorFor(out[len(out)-1])
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": out, "page": map[string]any{"limit": size, "next_cursor": next}})
+	a.writePickerModels(w, r, p, pickerAsk{operation: inference.Chat, class: class, job: aiJobChat, cursor: cursor, size: size, allow: pasuChatCatalogAllow})
 }
 
 type pasuChatSendInput struct {
@@ -583,9 +509,13 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Conflict("only a failed or cancelled reply can be retried"))
 		return
 	}
-	// A retry re-runs the recorded selection exactly. A stale revision is a
-	// conflict, never a silent re-route.
+	// A retry re-runs the recorded selection exactly: the same model on the same
+	// connection. Only a new key for that connection moves its revision on. Anything
+	// else that changed is a conflict, never a silent re-route.
 	in := pasuChatSendInput{ConnectionID: msg.ConnectionID, ConnectionRevision: msg.ConnectionRevision, Model: msg.Model, Effort: msg.Effort}
+	if in.ConnectionID != "" {
+		in.ConnectionRevision = a.aiSelection(r.Context(), aiJobChat, pasuBotPickerSelection{ConnectionID: in.ConnectionID, ConnectionRevision: in.ConnectionRevision, Model: in.Model}).ConnectionRevision
+	}
 	if in.ConnectionID == "" || in.Model == "" || in.ConnectionRevision <= int64(none) {
 		writeErr(w, domain.Conflict("the recorded reply has no usable route; send a new message"))
 		return
@@ -810,8 +740,10 @@ func (a *App) pasuChatHistoryProtectedVisited(ctx context.Context, p domain.Prin
 func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID domain.ID, selected inference.Key, effort string, class inference.DataClass, assistantID domain.ID, text string, history []pasuChatMessageView, refs []pasuChatAttachmentRef) {
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	pasuChatRuns.Store(string(assistantID), cancel)
+	reply := newPasuChatReply(assistantID, time.Now())
 	go func() {
 		defer func() {
+			reply.settle(assistantID)
 			pasuChatRuns.Delete(string(assistantID))
 			cancel()
 		}()
@@ -819,10 +751,15 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		var attempts []inference.Attempt
 		var projectManifest *pasuProjectContextManifest
 		var projectBundle *pasuProjectContextBundle
+		system, settings := pasuChatTuning(pasuChatRecord{})
 		actor, err := a.pasuChatRunActor(runCtx, p, convID, class, refs)
 		if err == nil {
 			var projectPrompt string
-			if rec, _, loadErr := a.pasuChatLoadRecord(runCtx, actor, convID); loadErr == nil && rec.ProjectID != "" {
+			rec, _, loadErr := a.pasuChatLoadRecord(runCtx, actor, convID)
+			if loadErr == nil {
+				system, settings = pasuChatTuning(rec)
+			}
+			if loadErr == nil && rec.ProjectID != "" {
 				ctxBundle, bErr := a.pasuProjectBuildContext(runCtx, actor, rec.ProjectID, rec.ProjectSourceIDs)
 				if bErr != nil {
 					err = bErr
@@ -841,6 +778,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 			if err == nil && projectPrompt != "" {
 				prompt.Parts = append([]doctender.Part{{Text: projectPrompt}}, prompt.Parts...)
 			}
+			prompt.System, prompt.Settings, prompt.Words = system, settings, reply.add
 			if err == nil {
 				resp, attempts, err = a.callPasuInference(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
 					func(ctx context.Context, k inference.Key, c inference.DataClass) error {
@@ -875,8 +813,9 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		case err == nil:
 			state, body = "complete", resp.Text
 		case errors.Is(err, context.Canceled):
-			state = "cancelled"
+			state, body = "cancelled", reply.written()
 		}
+		a.notePasuChatReply(selected, reply, err)
 		provider, marker := "", ""
 		if len(attempts) > 0 {
 			receipt := attempts[len(attempts)-1].Receipt
@@ -897,10 +836,12 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 					if c.Messages[i].ID == assistantID {
 						if c.Messages[i].State == "cancelled" {
 							// Cancel already settled the state; attach the attempted
-							// provider and privacy marker without altering cancelled state.
-							if provider == "" && marker == "" {
+							// provider and privacy marker, and the words that had arrived,
+							// without altering cancelled state.
+							if provider == "" && marker == "" && body == "" {
 								return nil, errPasuChatSkip
 							}
+							c.Messages[i].Body = body
 							if c.Messages[i].Provider == "" {
 								c.Messages[i].Provider = provider
 							}
@@ -928,6 +869,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		if settle() != nil {
 			_ = settle()
 		}
+		a.warmPasuChat(context.WithoutCancel(runCtx), selected.ConnectionID, system) // for the next question
 	}()
 }
 
@@ -970,7 +912,7 @@ func (a *App) pasuChatPrompt(ctx context.Context, p domain.Principal, history []
 		}
 		parts = append(parts, doctender.Part{MediaType: dl.MediaType, Name: dl.Name, Data: data})
 	}
-	return doctender.Request{Task: "pasu_chat", System: pasuChatSystemPrompt, Parts: parts, Effort: effort}, nil
+	return doctender.Request{Task: "pasu_chat", Parts: parts, Effort: effort}, nil
 }
 
 func pasuChatSHA256(s string) string {

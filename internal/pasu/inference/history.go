@@ -3,6 +3,7 @@ package inference
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -68,7 +69,11 @@ func (r Registry) deltaFrom(other Registry) map[string]any {
 			changedApprovals = append(changedApprovals, safe)
 		}
 	}
-	return map[string]any{"revision": r.Revision, "connections": changedConnections, "routes": changedApprovals}
+	out := map[string]any{"revision": r.Revision, "connections": changedConnections, "routes": changedApprovals}
+	if !maps.Equal(r.Jobs, other.Jobs) {
+		out["jobs"] = r.Jobs
+	}
+	return out
 }
 
 func logPolicyChange(ctx context.Context, logger settings.ChangeLogger, change settings.Change, old, next Registry) error {

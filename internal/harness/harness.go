@@ -156,6 +156,18 @@ type Request struct {
 	Parts  []Part
 	// Sending runs right before the request leaves. An error stops it.
 	Sending func(context.Context) error
+	// Settings are what the model is asked to work with. See Controls.
+	Settings Settings
+	// Words, when set, gets each piece of the answer as the program hands it over. The
+	// reply still holds the whole answer.
+	Words func(string)
+}
+
+// said passes on a piece of a running answer.
+func (r Request) said(piece string) {
+	if r.Words != nil && piece != "" {
+		r.Words(piece)
+	}
 }
 
 // Reply is the model's answer.
@@ -200,10 +212,15 @@ type Manager struct {
 	servers    map[string]*server // OpenCode, one for each account mark
 	hears      map[string]bool    // the Grok accounts, by mark, that may transcribe
 	// gemini guards the saved Google token while a run copies or renews it.
-	gemini  sync.RWMutex
-	runDir  string
-	runLock *os.File
-	closed  bool
+	gemini sync.RWMutex
+	// aheadMu guards the Gemini conversations that were started ahead of their question.
+	aheadMu    sync.Mutex
+	ahead      map[string]*opened
+	starting   map[string]bool
+	aheadRound int
+	runDir     string
+	runLock    *os.File
+	closed     bool
 }
 
 func (m *Manager) now() time.Time {
@@ -249,6 +266,7 @@ func (m *Manager) Close() {
 	for _, f := range flows {
 		f.end(Cancelled, "The server stopped. Start again.")
 	}
+	m.dropAhead()
 	m.mu.Lock()
 	servers := slices.Collect(maps.Values(m.servers))
 	m.mu.Unlock()

@@ -36,9 +36,12 @@ type StageChoice struct {
 // EffectiveStages lists every Doc Tender stage model and check model from the current
 // AI tab settings. Call records use these same routes.
 func (r *Router) EffectiveStages(ctx context.Context) ([]StageChoice, error) {
-	tasks := []string{TaskOCR, TaskPhoto, TaskGrouping, TaskTranscription, TaskLabeling, TaskCategorizing}
+	tasks := Tasks()
 	out := make([]StageChoice, zero, len(tasks)*two)
 	layaProvider, layaModel, layaOn := r.layaCategorizing(ctx)
+	if a, on, err := r.decision(ctx); err == nil && on {
+		layaProvider, layaModel, layaOn = a.Provider, a.Model, true
+	}
 	for _, task := range tasks {
 		for _, check := range []bool{false, true} {
 			choice := StageChoice{Task: task, Check: check}
@@ -67,10 +70,26 @@ func (r *Router) EffectiveStages(ctx context.Context) ([]StageChoice, error) {
 // EffectiveStages resolves stage models from Doc Tender's settings, using the same
 // router rules as processing.
 func (s *Service) EffectiveStages(ctx context.Context) ([]StageChoice, error) {
-	return (&Router{Settings: s.d.Settings, HTTP: s.d.Laya}).EffectiveStages(ctx)
+	r := &Router{Settings: s.d.Settings, HTTP: s.d.Laya}
+	if live, ok := s.d.Models.(*Router); ok {
+		r.Connections = live.Connections
+	}
+	return r.EffectiveStages(ctx)
 }
 
 func (r *Router) choiceSource(ctx context.Context, task string, check, layaOn bool) (string, string) {
+	if task == TaskCategorizing && !check && layaOn {
+		if _, on, err := r.decision(ctx); err == nil && on {
+			return ChoiceOverride, "ai.jobs." + JobDecision
+		}
+	}
+	if jobs, on, err := r.jobs(ctx); on && err == nil && !(task == TaskCategorizing && !check && layaOn) {
+		job := jobFor(jobs, task, check)
+		if job == task {
+			return ChoiceOverride, "ai.jobs." + job
+		}
+		return ChoiceInherited, "ai.jobs." + job
+	}
 	ov, err := r.overrides(ctx)
 	if err != nil {
 		return ChoiceInherited, ""
@@ -110,6 +129,17 @@ func checkSetting(task string) string {
 		return "ai.speech_to_text_model"
 	}
 	return "ai.secondary_strong_model"
+}
+
+// DecisionModel reports whether the category model answers now, and the name it gives.
+func (r *Router) DecisionModel(ctx context.Context) (string, bool) {
+	base, err := r.get(ctx, "doctender.laya_url")
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if err != nil || base == "" || !settings.InternalAddress(base) {
+		return "", false
+	}
+	model := r.peekLayaModel(ctx, base)
+	return model, model != ""
 }
 
 // layaCategorizing reports the category model processing asks first when

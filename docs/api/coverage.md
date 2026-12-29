@@ -604,6 +604,19 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | ai | `GET` | `/api/v1/ai/connections` | `getPasuAiRegistry` | required:getPasuAiRegistry | admin | ai:admin |
 | ai | `PUT` | `/api/v1/ai/connections` | `putPasuAiConnections` | required:putPasuAiConnections | admin | ai:admin |
 | ai | `POST` | `/api/v1/ai/connections/check` | `checkPasuAiConnection` | required:checkPasuAiConnection | admin | ai:admin |
+| ai | `GET` | `/api/v1/ai/setup` | `getAiSetup` | required:getAiSetup | admin | ai:admin |
+| ai | `PUT` | `/api/v1/ai/setup/jobs` | `chooseAiModels` | required:chooseAiModels | admin | ai:admin |
+| ai | `PUT` | `/api/v1/ai/setup/decision` | `chooseDecisionModel` | required:chooseDecisionModel | admin | ai:admin |
+| ai | `POST` | `/api/v1/ai/setup/decision/try` | `tryDecisionModel` | required:tryDecisionModel | admin | ai:admin |
+| ai | `POST` | `/api/v1/ai/setup/keys` | `addAiKey` | required:addAiKey | admin | ai:admin |
+| ai | `POST` | `/api/v1/ai/setup/opencode` | `importOpenCodeSettings` | required:importOpenCodeSettings | admin | ai:admin |
+| ai | `POST` | `/api/v1/ai/setup/sign-ins` | `startAiSignIn` | required:startAiSignIn | admin | ai:admin |
+| ai | `GET` | `/api/v1/ai/setup/sign-ins/{sign_in_id}` | `getAiSignIn` | required:getAiSignIn | admin | ai:admin |
+| ai | `DELETE` | `/api/v1/ai/setup/sign-ins/{sign_in_id}` | `cancelAiSignIn` | required:cancelAiSignIn | admin | ai:admin |
+| ai | `POST` | `/api/v1/ai/setup/sign-ins/{sign_in_id}/code` | `sendAiSignInCode` | required:sendAiSignInCode | admin | ai:admin |
+| ai | `PATCH` | `/api/v1/ai/setup/connections/{connection_id}` | `updateAiConnection` | required:updateAiConnection | admin | ai:admin |
+| ai | `DELETE` | `/api/v1/ai/setup/connections/{connection_id}` | `disconnectAi` | required:disconnectAi | admin | ai:admin |
+| ai | `POST` | `/api/v1/ai/setup/connections/{connection_id}/refresh` | `refreshAiConnection` | required:refreshAiConnection | admin | ai:admin |
 | pasu-chat | `GET` | `/api/v1/pasu/chat/conversations` | `listPasuChatConversations` | required:listPasuChatConversations | admin, attorney, staff | pasu_chat:read |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/conversations` | `createPasuChatConversation` | required:createPasuChatConversation | admin, attorney, staff | pasu_chat:write |
 | pasu-chat | `GET` | `/api/v1/pasu/chat/conversations/{conversation_id}` | `getPasuChatConversation` | required:getPasuChatConversation | admin, attorney, staff | pasu_chat:read |
@@ -616,6 +629,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/filing` | `filePasuChatTranscript` | required:filePasuChatTranscript | admin, attorney, staff | pasu_chat:write, pasu_chat:read, files:write |
 | pasu-chat | `GET` | `/api/v1/pasu/chat/conversations/{conversation_id}/task-candidates` | `searchPasuChatTaskCandidates` | required:searchPasuChatTaskCandidates | admin, attorney, staff | pasu_chat:read, pasu_tasks:read |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/task-links` | `linkPasuChatTask` | required:linkPasuChatTask | admin, attorney, staff | pasu_chat:write, pasu_tasks:read |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/messages/{message_id}/stream` | `streamPasuChatMessage` | required:streamPasuChatMessage | admin, attorney, staff | pasu_chat:read |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/messages/{message_id}/cancel` | `cancelPasuChatMessage` | required:cancelPasuChatMessage | admin, attorney, staff | pasu_chat:write |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/messages/{message_id}/retry` | `retryPasuChatMessage` | required:retryPasuChatMessage | admin, attorney, staff | pasu_chat:write |
 | pasu-bots | `GET` | `/api/v1/pasu/bots` | `listPasuBots` | required:listPasuBots | admin, attorney, staff | pasu_bots:read |
@@ -654,4 +668,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 648.
+Operations: 662.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"runtime"
 	"slices"
@@ -82,6 +81,8 @@ type pasuBotSelectionView struct {
 	ConnectionRevision int64  `json:"connection_revision,omitempty"`
 	Model              string `json:"model,omitempty"`
 	Effort             string `json:"effort,omitempty"`
+	ConnectionName     string `json:"connection_name,omitempty"`
+	ModelName          string `json:"model_name,omitempty"`
 	Blocked            bool   `json:"blocked"`
 }
 
@@ -176,6 +177,7 @@ func (a *App) pasuBotViewOf(ctx context.Context, p domain.Principal, rows *pasuB
 		} else if found {
 			sel = saved
 		}
+		sel = a.aiSelection(ctx, aiJobAssistant, sel)
 		class := inference.General
 		if pol, pErr := rows.getPolicy(ctx); pErr != nil {
 			selectionErr = true
@@ -191,6 +193,7 @@ func (a *App) pasuBotViewOf(ctx context.Context, p domain.Principal, rows *pasuB
 			Effort:             sel.Effort,
 			Blocked:            selectionErr || a.pasuBotSelectionBlocked(ctx, p, class, sel),
 		}
+		sv.ConnectionName, sv.ModelName = a.aiNames(ctx, sel.ConnectionID, sel.Model)
 		v.Selection = &sv
 	}
 	return v
@@ -978,7 +981,10 @@ func (a *App) pasuBotSelectionPut(w http.ResponseWriter, r *http.Request) {
 	} else {
 		blocked = a.pasuBotSelectionBlocked(r.Context(), p, class, sel)
 	}
+	connection, model := a.aiNames(r.Context(), sel.ConnectionID, sel.Model)
 	pasuResult(w, pasuBotSelectionView{
+		ConnectionName:     connection,
+		ModelName:          model,
 		ConnectionID:       sel.ConnectionID,
 		ConnectionRevision: sel.ConnectionRevision,
 		Model:              sel.Model,
@@ -999,7 +1005,7 @@ func (a *App) pasuBotModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	size, err := a.pasuLimit(r)
+	size, err := a.pickerLimit(r)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1059,76 +1065,7 @@ func (a *App) pasuBotModels(w http.ResponseWriter, r *http.Request) {
 		}
 		class = effClass
 	}
-	approved, err := a.pasuApprovedModels(r.Context(), p, inference.BotStage, class, pasuBotCatalogAllow)
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	if cursor == "" {
-		refreshed := make(map[string]bool, len(approved))
-		for _, m := range approved {
-			if refreshed[m.ConnectionID] {
-				continue
-			}
-			refreshed[m.ConnectionID] = true
-			if err := a.refreshPasuApprovedModelsForRoute(r.Context(), p, m.Key, class, pasuBotCatalogAllow); err != nil && !errors.Is(err, inference.ErrProvider) {
-				writeErr(w, pasuInferenceErr(err))
-				return
-			}
-		}
-		approved, err = a.pasuApprovedModels(r.Context(), p, inference.BotStage, class, pasuBotCatalogAllow)
-		if err != nil {
-			writeErr(w, pasuInferenceErr(err))
-			return
-		}
-	}
-	store, err := a.inferenceStore()
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	registry, err := store.Current(r.Context())
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	providers := make(map[string]string, len(registry.Connections))
-	for _, c := range registry.Connections {
-		providers[c.ID] = string(c.Provider)
-	}
-	out := make([]pasuChatModelOption, 0, len(approved))
-	for _, m := range approved {
-		efforts := slices.Clone(m.Efforts)
-		if efforts == nil {
-			efforts = []string{}
-		}
-		out = append(out, pasuChatModelOption{
-			ConnectionID:       m.ConnectionID,
-			Provider:           providers[m.ConnectionID],
-			Model:              m.Model,
-			ConnectionRevision: int64(m.ConnectionRevision),
-			Availability:       string(m.Availability),
-			Efforts:            efforts,
-		})
-	}
-	cursorFor := func(m pasuChatModelOption) string {
-		raw, _ := json.Marshal([]any{m.ConnectionID, m.ConnectionRevision, m.Model})
-		return base64.RawURLEncoding.EncodeToString(raw)
-	}
-	slices.SortFunc(out, func(a, b pasuChatModelOption) int {
-		return strings.Compare(cursorFor(a), cursorFor(b))
-	})
-	if cursor != "" {
-		for len(out) > 0 && cursorFor(out[0]) <= cursor {
-			out = out[oneTask:]
-		}
-	}
-	var next any
-	if len(out) > size {
-		out = out[:size]
-		next = cursorFor(out[len(out)-1])
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": out, "page": map[string]any{"limit": size, "next_cursor": next}})
+	a.writePickerModels(w, r, p, pickerAsk{operation: inference.BotStage, class: class, job: aiJobAssistant, cursor: cursor, size: size, allow: pasuBotCatalogAllow})
 }
 
 func (a *App) pasuBotRuntimeGet(w http.ResponseWriter, r *http.Request) {

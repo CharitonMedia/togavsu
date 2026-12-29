@@ -217,6 +217,7 @@ type documentsConfig struct {
 	WordcraftCLI      string
 	EditorDist        string
 	ProviderURLs      map[string]string
+	Connections       doctender.Connections
 	Worker            string
 }
 
@@ -301,7 +302,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 		return err
 	}
 	d.Editor = ed
-	router := &doctender.Router{Settings: reg, BaseURLs: cfg.ProviderURLs}
+	router := &doctender.Router{Settings: reg, BaseURLs: cfg.ProviderURLs, Connections: cfg.Connections}
 	court, err := openCourtCalendar(pool, reg, cal, fsvc, svc, d.mail, router, now)
 	if err != nil {
 		return err

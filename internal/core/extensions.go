@@ -108,6 +108,7 @@ func (x *extensions) openModules(a *App, cfg Config, ui *UI, now func() time.Tim
 	if err != nil {
 		return err
 	}
+	svc.AIConnections = aiConnections{a}
 	svc.AIBaseURLs = cfg.ProviderURLs
 	x.Modules = svc
 	ui.Dashboard.SetModuleQuickCreates(svc.QuickCreates)

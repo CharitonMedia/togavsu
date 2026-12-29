@@ -30,8 +30,10 @@ type pasuBotRuntime struct {
 	dispatchMu     sync.Mutex
 	closed         bool
 	active         map[domain.ID]context.CancelFunc
-	wg             sync.WaitGroup
-	memBytes       func() uint64 // optional test hook for deterministic memory pressure tests
+	// review is the slot of the one learning review under way. It gives way to people's work.
+	review   domain.ID
+	wg       sync.WaitGroup
+	memBytes func() uint64 // optional test hook for deterministic memory pressure tests
 }
 
 func newPasuBotRuntime() *pasuBotRuntime {
@@ -487,6 +489,8 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 		} else {
 			connID, connRev, model, effort = bot.DefaultConnectionID, bot.DefaultConnectionRevision, bot.DefaultModel, bot.DefaultEffort
 		}
+		pick := a.aiSelection(r.Context(), aiJobAssistant, pasuBotPickerSelection{ConnectionID: connID, ConnectionRevision: connRev, Model: model, Effort: effort})
+		connID, connRev, model, effort = pick.ConnectionID, pick.ConnectionRevision, pick.Model, pick.Effort
 	}
 	// Effective grants/budgets captured at admission (re-intersected with live
 	// policy and bot grants on execution and resume).
@@ -1057,6 +1061,9 @@ func (a *App) pasuBotRunRecover(w http.ResponseWriter, r *http.Request, resume b
 		class = inference.Protected
 	}
 	connID, connRev, model, effort := rec.ConnectionID, rec.ConnectionRevision, rec.Model, rec.Effort
+	if connID != "" {
+		connRev = a.aiSelection(r.Context(), aiJobAssistant, pasuBotPickerSelection{ConnectionID: connID, ConnectionRevision: connRev, Model: model}).ConnectionRevision
+	}
 	if in.ConnectionID != "" || in.Model != "" {
 		if in.ConnectionID == "" || in.Model == "" || in.ConnectionRevision <= int64(none) {
 			writeErr(w, domain.Invalid("model", "supply exact connection_id, connection_revision, and model for an approved model switch"))
@@ -1249,6 +1256,13 @@ func pasuBotEffectiveRunSeconds(runMax, botMax, polMax int) int {
 // maxSeconds so synchronous callers (shared-project assistant runs/resumes and
 // specialist stages) obey the same resource ceilings as queued bot workers.
 func (a *App) acquirePasuBotSlot(ctx context.Context, pol pasuBotPolicy, connID string, maxSeconds int) (context.Context, func(), error) {
+	return a.takePasuBotSlot(ctx, pol, connID, maxSeconds, false)
+}
+
+// takePasuBotSlot takes one of the firm's slots for model work. A learning review only uses a
+// slot that nobody needs: when all are taken, someone's own work stops it and has its place,
+// and the review tries again later.
+func (a *App) takePasuBotSlot(ctx context.Context, pol pasuBotPolicy, connID string, maxSeconds int, review bool) (context.Context, func(), error) {
 	maxJobs, err := a.pasuBotCheckResourceBudgets(ctx, pol, connID)
 	if err != nil {
 		return nil, nil, err
@@ -1274,12 +1288,19 @@ func (a *App) acquirePasuBotSlot(ctx context.Context, pol pasuBotPolicy, connID 
 		cancel()
 		return nil, nil, domain.Conflict("bot runtime is shutting down")
 	}
+	if stop, reviewing := a.pasuBots.active[a.pasuBots.review]; reviewing && !review && len(a.pasuBots.active) == maxJobs {
+		stop()
+		delete(a.pasuBots.active, a.pasuBots.review)
+	}
 	if len(a.pasuBots.active) >= maxJobs {
 		a.pasuBots.mu.Unlock()
 		cancel()
 		return nil, nil, domain.Conflict("bot concurrency budget reached; retry after an active run finishes")
 	}
 	a.pasuBots.active[slotID] = cancel
+	if review {
+		a.pasuBots.review = slotID
+	}
 	a.pasuBots.wg.Add(oneTask)
 	a.pasuBots.mu.Unlock()
 

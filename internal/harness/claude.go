@@ -224,6 +224,9 @@ func (m *Manager) claudeCall(ctx context.Context, account string, req Request) (
 		return Reply{}, err
 	}
 	args := []string{"--model", req.Model}
+	if req.Words != nil {
+		args = append(args, "--include-partial-messages")
+	}
 	if req.Effort != "" && req.Effort != "auto" {
 		args = append(args, "--effort", req.Effort)
 	}
@@ -252,8 +255,20 @@ func (m *Manager) claudeCall(ctx context.Context, account string, req Request) (
 				Read   int `json:"cache_read_input_tokens"`
 				Output int `json:"output_tokens"`
 			} `json:"usage"`
+			Event struct {
+				Delta struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"delta"`
+			} `json:"event"`
 		}
-		if json.Unmarshal(lines.Bytes(), &msg) != nil || msg.Type != "result" {
+		if json.Unmarshal(lines.Bytes(), &msg) != nil {
+			continue
+		}
+		if msg.Type == "stream_event" && msg.Event.Delta.Type == "text_delta" {
+			req.said(msg.Event.Delta.Text)
+		}
+		if msg.Type != "result" {
 			continue
 		}
 		if msg.IsError {

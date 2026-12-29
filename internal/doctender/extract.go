@@ -159,11 +159,13 @@ func (s *Service) plan(ctx context.Context, w *work) ([]unitSpec, *precheck, err
 		}
 		return []unitSpec{s.photoUnit(w)}, nil, nil
 	case typeAudio:
-		audio, pre, err := s.recordingAudio(ctx, w)
+		audio, pre, err := s.recordingAudio(ctx, w, false)
 		if pre != nil || err != nil {
 			return nil, pre, err
 		}
-		return []unitSpec{s.transcriptUnit(w, audio)}, nil, nil
+		return []unitSpec{s.transcriptUnit(w, audio, func(ctx context.Context) (audioChunks, *precheck, error) {
+			return s.recordingAudio(ctx, w, true)
+		})}, nil, nil
 	case typeVideo:
 		return s.videoUnits(ctx, w)
 	}
@@ -1015,7 +1017,7 @@ func wholeAudio(name, media string, data []byte, length time.Duration) audioChun
 
 // wavChunks cuts a WAV held in memory into pieces of at most window, each small enough
 // for one request. A WAV that fits one request is sent whole.
-func wavChunks(name string, wav []byte, window time.Duration) (audioChunks, error) {
+func wavChunks(name string, wav []byte, window time.Duration, takes speechFacts) (audioChunks, error) {
 	var f wavFormat
 	var pcm []byte
 	err := riffChunks(wav, "WAVE", func(id string, body []byte) error {
@@ -1032,7 +1034,7 @@ func wavChunks(name string, wav []byte, window time.Duration) (audioChunks, erro
 	}
 	rate := float64(f.ByteRate)
 	length := time.Duration(float64(len(pcm)) / rate * float64(secondUnit))
-	limit := wire().TranscriptionRequestBytes
+	limit := takes.limit
 	if int64(len(wav)) <= limit {
 		return wholeAudio(name, "audio/wav", wav, length), nil
 	}
@@ -1052,26 +1054,36 @@ func wavChunks(name string, wav []byte, window time.Duration) (audioChunks, erro
 // recordingAudio is how an audio file goes to transcription: a WAV cut in memory, any
 // other recording that fits one request as it is, and a longer one in pieces that
 // ffmpeg cuts from the file one at a time.
-func (s *Service) recordingAudio(ctx context.Context, w *work) (audioChunks, *precheck, error) {
-	window, err := s.duration(ctx, "doctender.audio_check_window")
+func (s *Service) recordingAudio(ctx context.Context, w *work, check bool) (audioChunks, *precheck, error) {
+	takes := s.speechFacts(ctx, check)
+	window, err := s.speechWindow(ctx, takes)
 	if err != nil {
 		return audioChunks{}, nil, err
 	}
-	if audio, err := wavChunks(w.file.Name, w.data, window); err == nil {
+	if audio, err := wavChunks(w.file.Name, w.data, window, takes); err == nil {
 		return audio, nil, nil
 	}
-	if int64(len(w.data)) <= wire().TranscriptionRequestBytes {
+	if takes.reads(w.file.Name, len(w.data)) {
 		return wholeAudio(w.file.Name, w.version.MediaType, w.data, zeroDuration), nil, nil
 	}
 	if s.d.Media == nil {
-		return audioChunks{}, &precheck{"unsupported_format", "the recording is larger than one transcription request takes, and this core has no ffmpeg to cut it into pieces"}, nil
+		return audioChunks{}, &precheck{"unsupported_format", "the recording is larger than one transcription request takes, or of another kind, and this core has no ffmpeg to convert it"}, nil
 	}
-	return s.ffmpegAudio(ctx, w, window, strings.TrimSuffix(w.file.Name, path.Ext(w.file.Name))+".wav")
+	return s.ffmpegAudio(ctx, w, window, takes, strings.TrimSuffix(w.file.Name, path.Ext(w.file.Name))+".wav")
+}
+
+// speechWindow is the longest piece of a recording for one request. A provider that takes a
+// whole recording gets it whole.
+func (s *Service) speechWindow(ctx context.Context, takes speechFacts) (time.Duration, error) {
+	if takes.whole {
+		return time.Duration(math.MaxInt64), nil
+	}
+	return s.duration(ctx, "doctender.audio_check_window")
 }
 
 // ffmpegAudio reads the file's length and sound track with ffmpeg and cuts the sound
 // one piece per request, each when it is sent.
-func (s *Service) ffmpegAudio(ctx context.Context, w *work, window time.Duration, name string) (audioChunks, *precheck, error) {
+func (s *Service) ffmpegAudio(ctx context.Context, w *work, window time.Duration, takes speechFacts, name string) (audioChunks, *precheck, error) {
 	p, err := w.mediaPath()
 	if err != nil {
 		return audioChunks{}, nil, err
@@ -1089,7 +1101,7 @@ func (s *Service) ffmpegAudio(ctx context.Context, w *work, window time.Duration
 	}
 	// ffmpeg writes mono 16-bit PCM at the speech rate, plus a header of its own.
 	rate := float64(wire().SpeechSampleRate * two)
-	room := wire().TranscriptionRequestBytes - int64(len(wavBytes(wavFormat{}, nil)))
+	room := takes.limit - int64(len(wavBytes(wavFormat{}, nil)))
 	step := min(window, time.Duration(float64(room)/rate*float64(secondUnit)))
 	return audioChunks{name: name, media: "audio/wav", length: length, step: step, read: func(ctx context.Context, from time.Duration) ([]byte, error) {
 		p, err := w.mediaPath()
@@ -1140,6 +1152,7 @@ func (h heard) model() string {
 // recording's clock.
 func (s *Service) transcribe(ctx context.Context, w *work, audio audioChunks, check, compared bool) (heard, error) {
 	var h heard
+	part := zero
 	for from := zeroDuration; ; from += audio.step {
 		data, err := audio.read(ctx, from)
 		if err != nil {
@@ -1151,7 +1164,12 @@ func (s *Service) transcribe(ctx context.Context, w *work, audio audioChunks, ch
 			return h, err
 		}
 		h.models = append(h.models, resp.Provider+"/"+resp.Model)
+		part++
 		for _, sg := range resp.Segments {
+			if sg.Speaker != "" && (from > zeroDuration || audio.step > zeroDuration && audio.step < audio.length) {
+				// The provider names the voices of each piece afresh.
+				sg.Speaker = fmt.Sprintf("%s (part %d)", sg.Speaker, part)
+			}
 			sg.Start += from.Seconds()
 			sg.End += from.Seconds()
 			h.segments = append(h.segments, sg)
@@ -1167,7 +1185,8 @@ func (s *Service) transcribe(ctx context.Context, w *work, audio audioChunks, ch
 // doctender.audio_max_gap. There is no second transcription to compare against. On the
 // final attempt the second transcription model hears it, where one is set, and
 // otherwise the model hears it once more.
-func (s *Service) transcriptUnit(w *work, audio audioChunks) unitSpec {
+// again prepares the recording for that second model, which can take it in another form.
+func (s *Service) transcriptUnit(w *work, audio audioChunks, again func(context.Context) (audioChunks, *precheck, error)) unitSpec {
 	return unitSpec{Name: "transcript", Tasks: []string{TaskTranscription}, Run: func(ctx context.Context, fallback bool) (unitWork, error) {
 		maxGap, err := s.duration(ctx, "doctender.audio_max_gap")
 		if err != nil {
@@ -1182,6 +1201,15 @@ func (s *Service) transcriptUnit(w *work, audio audioChunks) unitSpec {
 		if audio.none {
 			t := transcript{Duration: length.Seconds(), Note: "The recording has no audio track."}
 			return unitWork{Text: jsonText(t), Method: "speech_to_text", CheckMethod: "no_audio_track", CheckResult: "no audio track", Passed: true}, nil
+		}
+		if fallback {
+			second, pre, err := again(ctx)
+			if err != nil {
+				return unitWork{Method: "speech_to_text"}, err
+			}
+			if pre == nil {
+				audio = second
+			}
 		}
 		heard, err := s.transcribe(ctx, w, audio, fallback, false)
 		if fallback && errors.Is(err, ErrNoCheckModel) {
@@ -1247,12 +1275,8 @@ func (s *Service) videoUnits(ctx context.Context, w *work) ([]unitSpec, *prechec
 	if err != nil {
 		return nil, nil, err
 	}
-	window, err := s.duration(ctx, "doctender.audio_check_window")
-	if err != nil {
-		return nil, nil, err
-	}
 	wavName := strings.TrimSuffix(w.file.Name, path.Ext(w.file.Name)) + ".wav"
-	var audio audioChunks
+	var sound func(ctx context.Context, check bool) (audioChunks, *precheck, error)
 	var total time.Duration
 	var frames func(ctx context.Context, from, to time.Duration, each func(Frame) error) error
 	var avi *aviVideo
@@ -1262,11 +1286,20 @@ func (s *Service) videoUnits(ctx context.Context, w *work) ([]unitSpec, *prechec
 	switch {
 	case avi != nil:
 		total = avi.total
-		audio = audioChunks{none: true, length: total}
-		if avi.audio != nil {
-			if audio, err = wavChunks(wavName, avi.audio, window); err != nil {
-				return nil, &precheck{"damaged", "the video's sound track does not open: " + err.Error()}, nil
+		sound = func(ctx context.Context, check bool) (audioChunks, *precheck, error) {
+			if avi.audio == nil {
+				return audioChunks{none: true, length: total}, nil, nil
 			}
+			takes := s.speechFacts(ctx, check)
+			window, err := s.speechWindow(ctx, takes)
+			if err != nil {
+				return audioChunks{}, nil, err
+			}
+			audio, err := wavChunks(wavName, avi.audio, window, takes)
+			if err != nil {
+				return audioChunks{}, &precheck{"damaged", "the video's sound track does not open: " + err.Error()}, nil
+			}
+			return audio, nil, nil
 		}
 		frames = func(_ context.Context, from, to time.Duration, each func(Frame) error) error {
 			return avi.frames(from, to, interval, each)
@@ -1274,11 +1307,14 @@ func (s *Service) videoUnits(ctx context.Context, w *work) ([]unitSpec, *prechec
 	case s.d.Media == nil:
 		return nil, &precheck{"unsupported_format", "this core has no video reader for " + w.file.Name}, nil
 	default:
-		var pre *precheck
-		if audio, pre, err = s.ffmpegAudio(ctx, w, window, wavName); pre != nil || err != nil {
-			return nil, pre, err
+		sound = func(ctx context.Context, check bool) (audioChunks, *precheck, error) {
+			takes := s.speechFacts(ctx, check)
+			window, err := s.speechWindow(ctx, takes)
+			if err != nil {
+				return audioChunks{}, nil, err
+			}
+			return s.ffmpegAudio(ctx, w, window, takes, wavName)
 		}
-		total = audio.length
 		frames = func(ctx context.Context, from, to time.Duration, each func(Frame) error) error {
 			p, err := w.mediaPath()
 			if err != nil {
@@ -1287,7 +1323,14 @@ func (s *Service) videoUnits(ctx context.Context, w *work) ([]unitSpec, *prechec
 			return s.d.Media.Frames(ctx, p, from, to-from, interval, each)
 		}
 	}
-	specs := []unitSpec{s.transcriptUnit(w, audio)}
+	audio, pre, err := sound(ctx, false)
+	if pre != nil || err != nil {
+		return nil, pre, err
+	}
+	if avi == nil {
+		total = audio.length
+	}
+	specs := []unitSpec{s.transcriptUnit(w, audio, func(ctx context.Context) (audioChunks, *precheck, error) { return sound(ctx, true) })}
 	if zoomRecording(w.file) {
 		return specs, nil, nil
 	}

@@ -12,6 +12,8 @@ _SELECTION = _obj({
     "connection_revision": {"type": "integer", "minimum": 1},
     "model": {"type": "string"},
     "effort": _EFFORT,
+    "connection_name": {"type": "string"},
+    "model_name": {"type": "string"},
     "blocked": {"type": "boolean"},
 }, ["blocked"])
 
@@ -54,7 +56,16 @@ _MODEL = _obj({
     "connection_revision": {"type": "integer", "minimum": 1},
     "availability": _AVAILABILITY,
     "efforts": {"type": "array", "items": {"type": "string"}},
-}, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts"])
+    "controls": {"type": "array", "items": {"type": "string", "enum": ["temperature", "top_p", "top_k", "max_tokens", "stop", "seed", "frequency_penalty", "presence_penalty"]}, "description": "The settings this connection takes for this model. An empty list means none."},
+    "connection_name": {"type": "string", "description": "The connection's name, for people."},
+    "model_name": {"type": "string", "description": "The model's name, for people."},
+    "default": {"type": "boolean", "description": "The model that the administrator chose for this work."},
+    "assigned": {"type": "boolean", "description": "The model does one of the firm's jobs."},
+}, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts", "controls", "connection_name", "model_name", "default", "assigned"])
+_MISSING = _obj({
+    "connection_name": {"type": "string"},
+    "reason": {"type": "string", "enum": ["no_models", "not_for_this", "no_client_files"], "description": "no_models: the provider has listed none yet. not_for_this: an administrator hasn't opened the connection for this work. no_client_files: it may not read client files, and this work can hold them."},
+}, ["connection_name", "reason"])
 
 _POLICY = _obj({
     "version": {"type": "integer", "minimum": 1},
@@ -264,9 +275,9 @@ def add_pasu_bots_routes(api) -> None:
             summary="List approved BotStage Model·Effort picker options",
             description="Reuses PASU-06's refresh-on-open catalog projection for the bot_stage operation without polling, send-time health checks, or key exposure.",
             response_schema=_obj({
-                "models": {"type": "array", "items": _MODEL},
+                "models": {"type": "array", "items": _MODEL}, "missing": {"type": "array", "items": _MISSING, "description": "Connected providers that offer no model here, and why."}, "refreshing": {"type": "boolean", "description": "Some providers are still being asked for their current models. Read the first page again shortly."}, "manage": {"type": "string", "description": "Where an administrator manages connections; empty for everyone else."},
                 "page": _obj({"limit": {"type": "integer", "minimum": 1, "maximum": 200}, "next_cursor": _null({"type": "string"})}, ["limit", "next_cursor"]),
-            }, ["models", "page"]),
+            }, ["models", "missing", "refreshing", "manage", "page"]),
             query=["limit"], extra_parameters=[{
                 "in": "query", "name": "cursor", "required": False, "schema": {"type": "string"},
                 "description": "Opaque cursor returned by the previous page.",

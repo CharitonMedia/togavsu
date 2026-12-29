@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/harness"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
 
@@ -332,13 +333,13 @@ func TestPasuDiscoveryReadsDocumentedAnthropicCursor(t *testing.T) {
 	defer server.Close()
 	wire := &pasuRoundTripper{}
 	ctx := t.Context()
-	ids, _, complete, err := discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderAnthropic)
-	if err != nil || !complete || strings.Join(ids, ",") != "first,second" || requests.Load() != 2 {
-		t.Fatalf("expected complete two-page inventory: %v %v %v", ids, complete, err)
+	got, err := discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderAnthropic)
+	if err != nil || !got.Complete || strings.Join(got.IDs, ",") != "first,second" || requests.Load() != 2 {
+		t.Fatalf("expected complete two-page inventory: %v %v %v", got.IDs, got.Complete, err)
 	}
-	ids, _, complete, err = discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderCompatible)
-	if err != nil || complete || strings.Join(ids, ",") != "first" || requests.Load() != 3 {
-		t.Fatalf("unknown provider pagination should stay partial: %v %v %v", ids, complete, err)
+	got, err = discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderCompatible)
+	if err != nil || got.Complete || strings.Join(got.IDs, ",") != "first" || requests.Load() != 3 {
+		t.Fatalf("unknown provider pagination should stay partial: %v %v %v", got.IDs, got.Complete, err)
 	}
 }
 
@@ -404,7 +405,8 @@ func TestPasuTransportEffortMetadataAndDispatch(t *testing.T) {
 	c := inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}
 	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
 	auth := func(context.Context) (string, error) { return "", nil }
-	ids, efforts, complete, err := tr.DiscoverCatalogMetadata(t.Context(), c, auth)
+	list, err := tr.DiscoverCatalogMetadata(t.Context(), c, auth)
+	ids, efforts, complete := list.IDs, list.Efforts, list.Complete
 	if err != nil || !complete || len(ids) != 3 {
 		t.Fatalf("DiscoverCatalogMetadata = %v, %v, %v, %v", ids, efforts, complete, err)
 	}
@@ -792,6 +794,44 @@ func TestLocalHTTPPolicyAndTransport(t *testing.T) {
 		}
 		if _, err := router.localRouter(scoped, ProviderLocal, "http://example.org/v1"); err == nil {
 			t.Fatal("public HTTP")
+		}
+	}
+}
+
+// A silent recording is an answer; a refused key is told apart from a provider that is down.
+func TestPasuTransportSilenceAndRefusedKey(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer synthetic-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"text":"","duration":600,"segments":[]}`))
+	}))
+	defer server.Close()
+	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
+	to := inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1", CredentialRef: "fixture"}, Model: "speech", Operation: inference.Automation}
+	ask := func(key string, req Request) error {
+		_, _, err := tr.Call(t.Context(), to, func(context.Context) (string, error) { return key, nil }, nil, req)
+		return err
+	}
+	if err := ask("synthetic-key", Request{Task: TaskTranscription, Parts: []Part{{Name: "a.wav", MediaType: "audio/wav", Data: []byte("RIFF")}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask("old-key", Request{Parts: []Part{{Text: "synthetic"}}}); !errors.Is(err, ErrKeyRefused) || !errors.Is(err, inference.ErrProvider) {
+		t.Fatal(err)
+	}
+}
+
+func TestAccountAnswerKeepsToTheTokenLimit(t *testing.T) {
+	long := strings.Repeat("word ", 100)
+	for _, tc := range []struct {
+		name          string
+		tokens, limit int
+		cut           bool
+	}{{"no limit", 0, 0, false}, {"within", 40, 50, false}, {"over", 125, 50, true}, {"tokens unknown", 0, 50, true}, {"mostly thinking", 900, 200, false}} {
+		got := withinTokens(harness.Reply{Text: long, OutputTokens: tc.tokens}, tc.limit)
+		if cut := got != long; cut != tc.cut || cut && len(got) > tc.limit*4 {
+			t.Errorf("%s: %d characters", tc.name, len(got))
 		}
 	}
 }
