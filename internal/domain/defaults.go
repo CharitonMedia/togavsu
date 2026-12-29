@@ -489,6 +489,10 @@ const (
 	HarnessFirstAccount   = 1
 	HarnessListPause      = time.Second
 	HarnessLocalIdleConns = 8
+	HarnessFreeTries      = 25               // looks before a list of only free models counts as the account's own
+	HarnessTokenMargin    = 20 * time.Minute // how long a token has to last for a recording to go with it
+	SpeechMinCall         = 30 * time.Minute // how long one recording may take to send and transcribe
+	SpeechReplyMaxBytes   = 64 << 20
 	// HarnessCatalogAge is how long a signed-in account's model list is used before opening a
 	// picker asks for it again. Asking starts the account's own program.
 	HarnessCatalogAge = time.Hour

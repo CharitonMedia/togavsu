@@ -134,6 +134,8 @@ type Model struct {
 	ID      string
 	Name    string
 	Efforts []string
+	// Speech marks a model that turns recordings into text, and does nothing else.
+	Speech bool
 }
 
 // Part is text, or a file when Data is set.
@@ -194,6 +196,7 @@ type Manager struct {
 	// whoseAsked holds the endpoints that AskWhose has handled.
 	whoseAsked map[string]bool
 	servers    map[string]*server // OpenCode, one for each account mark
+	hears      map[string]bool    // the Grok accounts, by mark, that may transcribe
 	// gemini guards the saved Google token while a run copies or renews it.
 	gemini  sync.RWMutex
 	runDir  string
@@ -275,7 +278,11 @@ func (m *Manager) Models(ctx context.Context, endpoint string) ([]Model, error) 
 		return m.geminiModels(ctx, geminiAccounts+mark)
 	}
 	if id, ok := strings.CutPrefix(own, openCodeEndpoint); ok && id != "" {
-		return m.openCodeModels(ctx, mark, id)
+		models, err := m.openCodeModels(ctx, mark, id)
+		if err == nil && id == grokProvider {
+			models = m.addSpeech(ctx, mark, models)
+		}
+		return models, err
 	}
 	return nil, ErrSignedOut
 }
