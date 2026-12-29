@@ -1,351 +1,692 @@
 # Administrative
 
-Admins open this page from System > Administrative, or at /admin. A list on the left groups the tabs under Firm, Practice, Documents, Look and screens, and System. On a phone, the list sits above the page.
+Admins open this page from System > Administrative, or at /admin. A list on the left groups the tabs under Firm, Practice, Documents, Look and screens, and System. On a phone, the list sits above the page. The topics below follow the tabs. Nobody but an admin can open them.
 
-Each setting shows its name, its value, and a short line on what it does. Money settings take dollars and show a $ sign. Percent and day settings show % or days beside the box. Where a setting needs more explanation, click **Advanced** under it.
+## Administrative page {#admin}
+<!-- template: admin/admin.html | path: /admin | where: System > Administrative | roles: admin | keywords: settings, tabs, reset to default, panels, customize, page setups, admin panel, firm settings, configuration, preferences, change a setting, undo a setting, can't see administrative | summary: Where admins change the firm's settings, users, AI, modules, backups, and updates. -->
+Only admins see **Administrative** in the sidebar, under System. Pick a tab from the list on the left. The tabs are grouped:
+- Firm: Firm profile, Users and roles, and Security.
+- Practice: Practice, Calendar, Trust, Time and billing, and Payments.
+- Documents: Files and storage, Document editor, and Doc Tender.
+- Look and screens: Home screen, Appearance, Lists and search, and Help.
+- System: Notifications and mail, AI and inference, Modules and marketplace, Updates, Backups and logs, Agents and API, Migration import, and System.
 
-1. Change as many settings on a tab as you like.
-2. Click **Save changes** at the bottom of the tab. Only the settings you changed are saved.
+### Change a setting
+Each setting on an Administrative tab shows its name, its value, and a short line on what it does. For more on one setting, click **Advanced** under it. Raw values, such as patterns and JSON, sit under **Advanced** at the bottom of the tab.
 
-If a value isn't allowed, nothing on the tab is saved. The page keeps what you typed and shows the reason next to that setting. Once a setting differs from its default, it shows the default and a **Reset to default** button, which restores that one setting at once. A change takes effect on the next request, with no restart. The audit log records it with the old and new value; secrets such as API keys and passwords are left out.
+1. Open [Administrative](/admin) and pick the tab.
+2. Change as many settings on it as you like.
+3. Click **Save changes** at the bottom. Only the settings you changed are saved.
+
+A change works on the next request, with no restart. The audit log on the System tab records it with the old and new value. Passwords, API keys, and other secrets are left out.
+
+### Put a setting back to its default
+A setting that differs from its default is marked **changed** and shows the default beside a **Reset to default** button. Click the button to restore that one setting at once. You don't need **Save changes**.
+
+### If a setting won't save
+If one value on an Administrative tab isn't allowed, nothing on that tab is saved. The page keeps what you typed and shows the reason next to the setting. Fix it and click **Save changes** again.
+
+If someone else changed the same setting after you opened the page, Togavsu refuses yours and shows the value it holds now. Check it, then save again. A password or key box is always empty; leave it empty to keep the one that's saved.
+
+### Move or hide panels on an Administrative tab
+Eleven tabs hold panels: Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Updates, Backups and logs, Agents and API, Migration import, and System. Click **Customize** and use the buttons on each panel to move or hide it. Each click saves right away. Only you see your arrangement, and one set of setups covers every tab. Settings on a tab never move. Setups work as on the [Matter screen](/help/topics/practice-matter).
 
 ## Firm profile {#admin-firm_profile}
-<!-- tab: firm_profile | path: /admin?tab=firm_profile | where: Administrative > Firm profile | keywords: firm name, short name, logo, time zone, matter number format -->
-Enter the firm name as it should print on documents and invoices, and a shorter one for the sidebar. Address, phone, email, website, and the logo's file id go here too. Every time in Togavsu shows in the time zone you pick. Matter numbers follow YYYY-NNNN by default, as in 2026-0042.
+<!-- tab: firm_profile | path: /admin?tab=firm_profile | where: Administrative > Firm profile | roles: admin | keywords: firm name, short name, logo, time zone, matter number format, letterhead, address, phone number, file number, office hours zone, wrong time | summary: Set the firm's name, contact details, logo, time zone, and matter number format. -->
+Enter **Firm name** as it should print on documents and invoices; it can't be blank. **Short name** shows in the sidebar. The mailing address, phone, email, and website go here too. The phone needs a plus sign and the country code, such as +15735550100. **Firm logo** takes the file id of an uploaded image, which is the last part of that file's page address.
+
+### Set the firm's time zone
+Set **Time zone** on [Administrative > Firm profile](/admin?tab=firm_profile), such as America/Chicago. Dates, times, and logs use it, and so do the update window, the nightly backup, and the daily Doc Tender email. If times look wrong for one person only, check the time zone in that person's own [My settings](/me/settings).
+
+### Change how matter numbers look
+**Matter number format** on [Administrative > Firm profile](/admin?tab=firm_profile) sets how new matters are numbered. The default, YYYY-NNNN, gives 2026-0042. The format must hold both YYYY and NNNN. NNNN starts again at 0001 each year.
 
 ## Users and roles {#admin-users_roles}
-<!-- tab: users_roles | path: /admin?tab=users_roles | where: Administrative > Users and roles | keywords: add user, deactivate, roles, hourly rate -->
-The table lists every user with phone and roles. The Seats box counts active admin, attorney, staff, and accountant users. Client-portal users aren't seats.
+<!-- tab: users_roles | path: /admin?tab=users_roles | where: Administrative > Users and roles | roles: admin | keywords: add user, deactivate, roles, hourly rate, new employee, new hire, invite, staff account, permissions, seats, license, delete a user, remove a person | summary: See every user, add a new one, and count the firm's seats. -->
+The **Users** table on this Administrative tab lists every user with their email, phone, roles, and whether they're active. **Seats** counts active admin, attorney, staff, and accountant users. Client-portal users aren't seats.
 
-To add someone, fill in **Add a user** with a name, an email, their roles, and a starting password of at least 12 characters, then click **Add user**. The other fields can wait. A new user sets up two-factor at first sign-in only when the Security tab requires it for one of their roles. Click **Edit** on a row to change a user.
+### Add a user
+1. Open [Administrative > Users and roles](/admin?tab=users_roles) and go to **Add a user**.
+2. Enter a name and an email, tick at least one role, and type a starting password of at least 12 characters.
+3. Fill in the rest if you have it: phone, default hourly rate, and bar number and state for an attorney.
+4. Click **Add user**.
+
+Togavsu doesn't email the new person. Give them the address, their email, and the starting password yourself, and ask them to change it on [My profile](/me/profile). They set up two-factor at first sign-in only when the Security tab requires it for one of their roles.
+
+### What each role is for
+A user can hold more than one role, ticked on [Administrative > Users and roles](/admin?tab=users_roles) or on the user's own page. **admin** opens Administrative and changes settings, users, modules, and backups. **attorney**, **staff**, and **accountant** are firm roles, and each sees the screens and records its work needs. **client** is for a client-portal user, linked to their contact. A screen that's missing from someone's sidebar is most often one that their role can't open.
+
+### If a user can't be added
+The page says why. The usual causes are an email that another user has, a password under 12 characters, no role ticked, a bar number on someone who isn't an attorney, or a linked contact on someone who isn't a client user. A bar state is two letters, such as MO.
 
 ## Edit a user {#admin-user}
-<!-- template: admin/admin_user.html | path: /admin/users/{user_id} | where: Administrative > Users and roles > Edit | keywords: roles, hourly rate, bar number, bar state, linked contact, deactivate, reactivate -->
-Change the user's name, email, phone, roles, and default hourly rate here, plus the bar number and state for an attorney or the linked contact for a client user. Click **Save**. Every changed field goes in the audit log with its old and new value.
+<!-- template: admin/admin_user.html | path: /admin/users/{user_id} | where: Administrative > Users and roles > Edit | roles: admin | keywords: roles, hourly rate, bar number, bar state, linked contact, deactivate, reactivate, change role, delete a user, fire, left the firm, terminate, turn off account, reset someone's password, change email | summary: Change a user's details and roles, or turn their account off or on. -->
+Open [Administrative > Users and roles](/admin?tab=users_roles) and click **Edit** on a row. You can change the name, email, phone, roles, and default hourly rate, plus the bar number and state for an attorney or the linked contact for a client user. Click **Save**. The audit log keeps each changed field with its old and new value.
 
-**Deactivate** ends the user's sessions and stops their API tokens and connected devices. They can't sign in after that, and their records and audit history stay. You can't deactivate yourself or the firm's last active admin. **Reactivate** turns a deactivated user back on. They sign in with their old password; old sessions, API tokens, and connected devices stay off.
+You can move or hide this page's two panels with **Customize**. One set of setups covers the page for every user.
 
-You can move or hide the Account and Deactivate panels with **Customize**, as on the [Administrative page](/help/topics/admin). One set of setups covers this page for every user you edit.
+### Deactivate a user who has left
+A user can't be deleted, only turned off.
+
+1. Open [Administrative > Users and roles](/admin?tab=users_roles) and click **Edit** on the person.
+2. In the **Deactivate** panel, click the button with their name.
+
+Their sessions end at once, and their API tokens and connected devices stop working. They can't sign in after that. Their records and audit history stay. Matters and tasks aren't handed to anyone else, so reassign those yourself.
+
+### Turn a deactivated user back on
+On the user's page, reached from [Administrative > Users and roles](/admin?tab=users_roles), click the **Reactivate** button with their name. They sign in with their old password and two-factor. Old sessions, API tokens, and connected devices stay off.
+
+### If you can't deactivate a user or change their role
+You can't deactivate yourself; ask another admin. The firm needs at least one active admin, so the last one can't be deactivated or lose the admin role. Give someone else the admin role first.
+
+### Reset another person's password
+An admin can't see or set another user's password on the user page. The person clicks **Forgot your password?** on the sign-in page and follows the email. That needs working system mail, set on [Administrative > Notifications and mail](/admin?tab=notifications_mail). See [Sign in](/help/topics/sign-in).
 
 ## Security {#admin-security}
-<!-- tab: security | path: /admin?tab=security | where: Administrative > Security | keywords: two-factor, idle, lockout, rate limit -->
-By default, two-factor sign-in is optional. Require it for any role, admin included, and everyone holding that role has to use it. The other defaults:
-- Idle sign-out: 12 hours.
-- Failed sign-ins before lockout: 5.
-- Lockout length: 15 minutes.
-- API rate limit: 600 requests a minute per token.
+<!-- tab: security | path: /admin?tab=security | where: Administrative > Security | roles: admin | keywords: two-factor, idle, lockout, rate limit, 2fa, mfa, authenticator, locked out, signed out too soon, timeout, password rules, client access, closed matter access | summary: Require two-factor, and set sign-out, lockout, and client access after closing. -->
+This tab sets how people sign in and how long they stay signed in. The line at the top says which roles need two-factor now. Passwords always need at least 12 characters and can't be a repeated character, a common guess, or the account's email.
 
-**Sign in without a password** lets anyone who knows an account's email sign in with no password. Leave it off, the default, unless the install is a test or a demo.
+### Require two-factor sign-in
+Two-factor starts out optional for everyone. On [Administrative > Security](/admin?tab=security), turn on **Require two-factor for admins**, or the setting for attorneys, staff, accountants, or clients, and click **Save changes**. Someone with several roles needs it if any of their roles does. They set it up with an authenticator app at their next sign-in.
+
+### Change sign-out and lockout times
+These are on [Administrative > Security](/admin?tab=security):
+- **Idle sign-out time**: 12 hours by default. Users can pick a shorter time for themselves.
+- **Failed sign-ins before lockout**: 5 by default.
+- **Lockout length**: 15 minutes by default. No button unlocks an account early. It unlocks by itself.
+
+### Keep a client's access after a matter closes
+**Client access after closing** on [Administrative > Security](/admin?tab=security) is how many days a client can still see a closed matter with its shared files and invoices. The default is 14. Reopening the matter gives them access again.
+
+### Sign in without a password
+**Sign in without a password** on [Administrative > Security](/admin?tab=security) lets anyone who knows an account's email sign in with no password. Leave it off, the default, unless the install is a test or a demo.
 
 ## Practice {#admin-practice}
-<!-- tab: practice | path: /admin?tab=practice | where: Administrative > Practice | keywords: practice areas, stages, case number patterns, conflict score -->
-Under **Case number formats**, type one real case number per line for each format your courts use. Togavsu learns the format from the example. The default example is a Missouri docket number, 23AR-CV00825. If you need a custom pattern, it's under Advanced.
+<!-- tab: practice | path: /admin?tab=practice | where: Administrative > Practice | roles: admin | keywords: practice areas, stages, case number patterns, conflict score, docket number format, party roles, markers, tags, conflict check settings | summary: Set case number formats, conflict check limits, party roles, and matter markers. -->
+Under **Case number formats**, type one real case number per line for each format your courts use. Togavsu learns the format from the example. The default example is a Missouri docket number, 23AR-CV00825. If you need a custom pattern, it's under **Advanced** at the bottom of the tab.
 
-Conflict checks show matches that score 60 out of 100 or higher. A check takes up to 20 extra names of up to 200 characters each. All three numbers are defaults you can change here. This tab also holds the party roles and matter markers offered on a matter. Practice areas are set through the API (`/api/v1/practice-areas`).
+### Change what a conflict check shows
+On [Administrative > Practice](/admin?tab=practice), **Lowest conflict score shown** is 60 out of 100 by default. Raise it to see fewer weak matches, or lower it to see more. A check takes up to 20 extra names of up to 200 characters each; both limits are on this tab too.
+
+### Change party roles, markers, or practice areas
+**Party roles** and **Matter markers** on [Administrative > Practice](/admin?tab=practice) hold the choices offered on a matter, one per line. Practice areas have no screen here. They're set through the API (`/api/v1/practice-areas`).
 
 ## Time and billing {#admin-time_billing}
-<!-- tab: time_billing | path: /admin?tab=time_billing | where: Administrative > Time and billing | keywords: time increment, rates, payment terms, grace period, late interest, markup, activity types, expense types -->
-The values below are the defaults.
-- Time increment: 6 minutes. You can pick 1, 6, 10, or 15.
-- Timers per person: 3 running or paused at once. You can set 1 to 20.
-- Default hourly rate: $0. A time entry uses it only when neither the matter nor the user has a rate.
-- Mark up expenses: off. Turn it on to add a markup percent to expenses. Turning it off later doesn't change expenses already recorded with a markup; they still bill with it.
-- Expense markup: 0 percent. A new expense gets this markup while Mark up expenses is on, unless its expense type has its own.
-- Show expense markup on invoices: off. Turn it on to show a marked-up expense's cost and markup percent on its invoice line.
-- Invoice number format and the starting invoice number.
-- Payment terms: 30 days.
-- Grace period before late interest: 15 days.
-- Late interest: off. Turn it on and set the yearly percent.
-- The default message on invoices.
+<!-- tab: time_billing | path: /admin?tab=time_billing | where: Administrative > Time and billing | roles: admin | keywords: time increment, rates, payment terms, grace period, late interest, markup, activity types, expense types, rounding, six minutes, tenth of an hour, due date, invoice number, late fee, default message | summary: Set the time increment, rates, invoice numbers, payment terms, late interest, and expense markup. -->
+This tab holds the firm's defaults for time entries, expenses, and invoices. The settings that change how work is billed:
+- **Time increment**: 6 minutes. You can pick 1, 6, 10, or 15. A stopped timer rounds up to the next increment.
+- **Timers per person**: 3 running or paused at once. You can set 1 to 20.
+- **Default hourly rate**: $0. A time entry uses it only when neither the matter nor the user has a rate.
+- **Default invoice message**: the words new invoices start with.
 
-**Activity, expense, and fee types** at the top of this tab opens the lists that time entries, expenses, and invoice fee lines pick from. A new install starts with Call, Meeting, Research, Drafting, Court appearance, and Travel for time, and Filing fee, Copies, Postage, Mileage, and Service of process for expenses. Keep them, rename them, or add your own.
+### Set payment terms and late interest
+On [Administrative > Time and billing](/admin?tab=time_billing), **Payment terms** is the days until an invoice is due, 30 by default. **Grace period** is the days after the due date before interest starts, 15 by default. **Charge late interest** is off. Turn it on and set **Late interest rate**, a yearly percent. It's simple interest. Togavsu doesn't add it by itself: people who can approve invoices click **Apply late interest** on an overdue invoice.
+
+### Set invoice numbers
+On [Administrative > Time and billing](/admin?tab=time_billing), **Invoice number format** sets how numbers look. INV-YYYY-NNNN gives INV-2026-0042. **Starting invoice number** is where new invoices count from. Invoices you bring in from an old system must have lower numbers, so set it before you use [Migration import](/help/topics/admin-migration).
+
+### Mark up expenses
+On [Administrative > Time and billing](/admin?tab=time_billing), turn on **Mark up expenses** and set **Expense markup** to a percent. New expenses get it unless their expense type has its own. **Show expense markup on invoices** puts the cost and percent on the invoice line; it's off by default. Turning markup off later doesn't change expenses already recorded with one.
+
+### Change activity, expense, and fee types
+Click **Activity, expense, and fee types** at the top of [Administrative > Time and billing](/admin?tab=time_billing) to open the lists that time entries, expenses, and invoice fee lines pick from. A new install starts with Call, Meeting, Research, Drafting, Court appearance, and Travel for time, and Filing fee, Copies, Postage, Mileage, and Service of process for expenses. Keep them, rename them, or add your own.
+
+## Payments {#admin-payments}
+<!-- tab: payments | path: /admin?tab=payments | where: Administrative > Payments | roles: admin | keywords: LawPay, processor, card, refund, consultation, trust deposit, credit card setup, online payments, webhook, merchant account, consult fee, autopay, payment plan, e-check, ACH | summary: Connect LawPay or a payment module, and set consultation fees, deposit limits, plans, and autopay. -->
+Only admins open this tab. Pick the **Payment processor** first: **LawPay (built in)**, or a payment module you've installed, turned on, and approved to take payments. The choice applies to new payments. With a module picked, built-in LawPay stops charging. Each payment still starts in Togavsu, which authorizes that module for that one payment.
+
+### Connect LawPay
+1. Open [Administrative > Payments](/admin?tab=payments).
+2. Enter **LawPay secret key**, **Hosted fields public key**, **LawPay operating account**, and **LawPay trust account**. They're stored encrypted and never shown again.
+3. In **Togavsu trust account**, enter the id of the trust account that records deposits.
+4. Make up a long random **Webhook token** and enter it. Togavsu never makes one for you.
+5. Click **Save changes**.
+6. Copy the full webhook URL now shown on this tab and paste it into LawPay. The URL carries the token, and this tab is the only place it's shown.
+
+Payments can't start until both keys are set, and trust deposits are refused until a Togavsu trust account is set.
+
+### If LawPay's webhook is refused
+Togavsu refuses every LawPay webhook until a **Webhook token** is saved on [Administrative > Payments](/admin?tab=payments), and any whose token is missing or wrong. After you change the token, copy the new URL into LawPay. One larger than 1 MB is refused too. A webhook only updates a payment that's still pending, or has Togavsu check a payment plan. It never writes to the trust ledger.
+
+### Set limits on client trust deposits
+Clients make trust deposits in the portal through a LawPay card window. On [Administrative > Payments](/admin?tab=payments), **Minimum deposit** is $1 and **Maximum deposit** is $50,000 by default. **Pay session length** is 30 minutes; after that the client starts over. The card number and security code go in LawPay's own secure fields. A successful charge records the trust deposit and the payment together, with any replenishment it covers.
+
+### If a card is charged but the payment can't be recorded
+The client sees the transaction number and is told to contact the firm. One email goes to every admin and the lead attorney, plus any **Extra missed-charge recipients** set on [Administrative > Payments](/admin?tab=payments). It names the client, the matter if there is one, the amount, the trust or operating account, the transaction id, and the time. Nothing retries it, and there's no recovery queue, so follow up from that email.
+
+### Set consultation fees for intake
+On [Administrative > Payments](/admin?tab=payments), **Charge a consultation fee at intake** starts on. **Consultation fee** starts at $175 and **Emergency consultation fee** at $500. Use whole dollars, at least $1. To stop collecting fees, turn the first setting off; a blank or zero fee is refused. Every intake channel reads these settings. Staff charge a fee on [Take consultation payment](/billing/take-payment), and it goes into the operating account. An approved fee that can't be recorded sends the missed-charge email.
+
+### How a conflict No-Go refunds a consultation
+Staff handle other LawPay refunds in the LawPay console. The one refund Togavsu starts on its own comes with a conflict No-Go. Attorneys, staff, and admins can record a No-Go; clients and accountants never see the reasons. The client needs an email address, and system mail has to be set up. Then Togavsu:
+1. Looks at the matter's latest completed payment. If it's a standard or emergency consultation paid by card through LawPay into operating, it's refunded in full and recorded as reversed. Any other payment isn't refunded, and the audit record says why.
+2. Emails the client the conflict notice.
+3. Clears the matter's intake answers (date of birth, opposing party, situation summary, and intake flags), locks the client's portal account, sets the matter to Conflict No-Go, and seals a conflict audit record that can't be deleted.
+
+Contacts, matter parties, and custom fields stay.
+
+### If a conflict No-Go doesn't finish
+Togavsu doesn't retry a No-Go on its own. Staff see the error and the refund result on the decision.
+- If the email fails, Togavsu stops before it clears intake answers or locks the portal.
+- If that last step fails, all of it rolls back. The refund and any email already sent stand.
+- If LawPay refunds but the reversal can't be recorded, the missed-charge email names it as a No-Go refund with its id.
+- Recording the No-Go again reuses the earlier refund. It never refunds twice.
+- "Refund outcome unknown" means an earlier try started a refund and its result was lost. Check the LawPay console yourself; Togavsu starts no new refund.
+
+### Set up payment plans
+The **Payment plans and autopay** group on [Administrative > Payments](/admin?tab=payments) holds these:
+- **Plans can pay operating** lets a plan pay invoices through operating. It's off, so every plan is a trust deposit.
+- **Staff can enroll by phone** lets staff take a client's authorization on a call. It's on.
+- **Plan authorization text** is what the client agrees to. Each plan keeps the words its client saw.
+- **Plan check interval** is how often Togavsu asks LawPay which installments it charged, 60 minutes by default.
+- **Who hears about failed installments** picks the lead attorney, the admins, or both. The client always gets an email.
+
+Changing the processor moves only new plans. Each plan stays with the module it was saved with, and if that module is off, the plan can't be changed or cancelled until it's back. See [Payment plans](/help/topics/billing-plans).
+
+### Set up invoice autopay
+Autopay settings are in the **Payment plans and autopay** group on [Administrative > Payments](/admin?tab=payments):
+- **Offer invoice autopay** shows the autopay box on the client pay page. It's on. Turning it off stops scheduling newly sent invoices; charges already scheduled still run until someone turns that autopay off.
+- **Default autopay limit** is the per-invoice limit the box fills in, $5,000 by default. The client can change it.
+- **Autopay authorization text** is what the client agrees to. Changing it leaves existing autopay as it was.
+- **Apply autopay to the invoice** is off, so a paid charge stays a trust deposit until staff apply it. Turn it on to have Togavsu apply each charge to its invoice.
+
+Autopay needs built-in LawPay or a payment module that supports plans and autopay. See [Invoice autopay](/help/topics/billing-autopay).
+
+### Read the LawPay public key from a module or agent
+The hosted fields public key is available through `GET /api/v1/payments/hosted-fields`, with the `payments:read` scope, and in Togavsu's card window for approved modules. The LawPay secret key never leaves. A client, or a module acting for a client, can make that client's payments the way the portal does and nothing more.
 
 ## Trust {#admin-trust}
-<!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | keywords: trust accounts, flag recipients, evergreen, reconciliation day -->
-Trust flag emails always go to the admins and the matter's lead attorney. Add other addresses here. Set the default evergreen minimum for new matters; leave it blank for none. The reconciliation reminder goes out on the 5th of each month by default, and you can pick any day from 1 to 28. It goes to each account whose reconciliation for last month isn't signed, and stops once it is.
+<!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | roles: admin | keywords: trust accounts, flag recipients, evergreen, reconciliation day, iolta, retainer minimum, low balance alert, three-way reconciliation, bank matching | summary: Set trust flag emails, the evergreen minimum, and how reconciliations are matched and signed. -->
+Trust flag emails always go to the admins and the matter's lead attorney. **Extra trust flag recipients** adds other addresses; they see the amounts too. **Default evergreen minimum** is the lowest trust balance for any matter that doesn't set its own. Leave it blank for none. A payment out of trust that drops a matter below it opens a replenishment request and tells the lead attorney.
 
-Add and edit the trust accounts themselves on Money > Trust > Bank statements.
+Add and edit the trust accounts themselves on Money > Trust > Bank statements, not here.
+
+### Set the reconciliation reminder
+**Reconciliation reminder day** on [Administrative > Trust](/admin?tab=trust) is the 5th by default; you can pick 1 to 28. On or after that day, each account whose reconciliation for last month isn't signed gets one reminder. A reconciliation that's saved but not signed doesn't stop it.
+
+### Choose who signs reconciliations
+These settings are on [Administrative > Trust](/admin?tab=trust):
+- **Who can sign reconciliations** lists roles: attorney, staff, and admin by default. Type them with commas and no spaces. Only an admin can reopen a signed one.
+- **Allow signing when it doesn't balance** is on, and asks for a written explanation that prints on the report. Turn it off to refuse sign-off until the bank, the ledger, and the client balances agree.
+- **Days apart for automatic matches** is how far apart a bank line and a ledger entry can be and still match, 5 days by default.
 
 ## Calendar {#admin-calendar}
-<!-- tab: calendar | path: /admin?tab=calendar | where: Administrative > Calendar | keywords: reminder offsets, ical, available dates -->
-By default, reminders go out 7 days and 1 day before a deadline and 1 day before an event. A user who sets their own event reminder days in My settings gets theirs instead. A user who sets their own deadline days there gets them on new deadlines they're responsible for. Turn the read-only iCal feeds on or off here. Available dates looks 3 months ahead by default; change the range here, along with that page's default title and purpose.
+<!-- tab: calendar | path: /admin?tab=calendar | where: Administrative > Calendar | roles: admin | keywords: reminder offsets, ical, available dates, reminders, google calendar, outlook calendar, microsoft 365, calendar sync, deadline reminder days, stop sync | summary: Set default reminders, iCal feeds, available dates, and how outside calendars sync. -->
+By default, reminders go out 7 days and 1 day before a deadline and 1 day before an event. Change **Deadline reminders** and **Event reminder** here. A user who sets their own days in My settings gets theirs instead; a user's own deadline days apply to new deadlines they're responsible for.
+
+**iCal feeds** lets users make read-only feeds of the calendar. Turn it off and existing feed links stop working. **Available dates range** is 3 months by default, and that page's default title and purpose are here too.
+
+### Set how outside calendars sync
+The Connected calendars group on [Administrative > Calendar](/admin?tab=calendar) covers Google and Microsoft calendars. Accounts, keys, and each person's calendar are set on [Connected calendars](/calendar/connected). The settings that matter most:
+- **What outside calendars show**: `title_and_matter` by default. `busy_only` sends the time only, and `full` adds the notes. Those services sit outside the firm, and notes often hold work product.
+- **Pause sending to outside calendars** holds changes in Togavsu until you turn it off, then sends them in order.
+- **Kinds put back when deleted outside**: court dates and deadlines. Togavsu puts them back if someone deletes them in the outside calendar.
+- **Check outside calendars every**: 5 minutes.
 
 ## Files and storage {#admin-files_storage}
-<!-- tab: files_storage | path: /admin?tab=files_storage | where: Administrative > Files and storage | keywords: storage backend, encryption, largest upload, default folders, drop folder -->
-A new install starts with these:
-- Default storage: local disk.
-- Encryption: on for local disk and network paths. S3-compatible storage and Dropbox are always encrypted.
-- Backups copy every backend unless you narrow it.
-- Largest upload: 2 GB, sent in 8 MB pieces.
-- New matters get these folders: Correspondence, Pleadings, Discovery, Evidence, Client documents, Billing, and Notes.
-- A file in the drop folder has to sit unchanged for 30 seconds before it's taken in.
-- A file share link, which a texting module asks for to send a picture or PDF, works for 60 minutes and opens the file once. **File share link life** changes the minutes.
+<!-- tab: files_storage | path: /admin?tab=files_storage | where: Administrative > Files and storage | roles: admin | keywords: storage backend, encryption, largest upload, default folders, drop folder, file too big, upload limit, s3, dropbox, nas, network drive, folders for new matters | summary: Set where files are stored, the upload limit, and the folders a new matter starts with. -->
+A new install keeps files on the local disk, encrypted. Encryption can be turned off for a local disk or a network path. S3-compatible storage and Dropbox are always encrypted. Click **Storage backends** at the top of this tab to see each backend, test it, or move files between backends.
 
-Click **Storage backends** to see each backend, test it, or move files between backends.
+### Change the largest upload or the folders for new matters
+On [Administrative > Files and storage](/admin?tab=files_storage), **Largest upload** is 2 GB by default. A bigger file is refused until you raise it. **Default matter folders** lists the folders a new matter gets: Correspondence, Pleadings, Discovery, Evidence, Client documents, Billing, and Notes. Changing the list doesn't change matters you already have.
+
+### Set the drop folder wait and share link life
+On [Administrative > Files and storage](/admin?tab=files_storage), **Drop folder wait** is how long a file in the drop folder has to sit unchanged before Togavsu takes it in, 30 seconds by default. **File share link life** is how long a file share link works, 60 minutes by default. A texting module asks for these links to send a picture or PDF, and each opens the file once.
+
+### Choose which storage goes in backups
+Backups copy every backend unless you narrow **Storage included in backups**, which is under **Advanced** at the bottom of [Administrative > Files and storage](/admin?tab=files_storage). A backend with backups turned off in its own settings is skipped either way.
 
 ## Document editor {#admin-document_editor}
-<!-- tab: document_editor | path: /admin?tab=document_editor | where: Administrative > Document editor | keywords: lawcraft commit, edit lock timeout, runs, pdf previews -->
-The LawCraft version in this build shows here, read only. A file left open in a closed tab stays locked for up to 5 minutes by default. Two editor runs can go at once by default, each capped at 60 seconds and 1 GB of memory. Unless you turn previews off, every saved version gets a PDF preview.
+<!-- tab: document_editor | path: /admin?tab=document_editor | where: Administrative > Document editor | roles: admin | keywords: lawcraft commit, edit lock timeout, runs, pdf previews, file is locked, word documents, docx editor, someone else is editing | summary: Set edit locks, editor limits, and PDF previews. -->
+**LawCraft version** shows the editor in this build, read only. **Edit lock timeout** is how long a file left open in a closed tab stays locked, 5 minutes by default. After that, someone else can edit it.
+
+**PDF previews** is on, so every new version of a file the editor can open gets a PDF preview. **Editor runs at once** is 2 by default, each capped at 60 seconds and 1 GB of memory by the other two settings.
 
 ## Doc Tender {#admin-doc_tender}
-<!-- tab: doc_tender | path: /admin?tab=doc_tender | where: Administrative > Doc Tender | keywords: naming pattern, categories, confidence, category model, quiet time, daily email, needs attention -->
-Doc Tender is on by default. The defaults on this tab:
-- Category model confidence: 0.955. Below it, the categorizing model on the AI tab picks the category.
-- Category model address: empty on a new install. Choose **Categorizing model** on the AI tab. Enter a compatible internal decision service address only if your firm uses one.
-- Court email domains: none. Email from a domain on this list is filed as a court notice without asking a model. Add your courts' domains, separated by commas, such as courts.mo.gov for Missouri state courts.
-- Photos wait 10 quiet minutes before they're grouped.
-- Retries: a failed step runs again after 1 minute and after 10 minutes, then one last time on the fallback model an hour later.
-- The daily email of files that need attention goes to the admins at 7:00 a.m., only on days when something is open.
-- Once an AI provider has been down for 1 hour, its waiting files go to review.
+<!-- tab: doc_tender | path: /admin?tab=doc_tender | where: Administrative > Doc Tender | roles: admin | keywords: naming pattern, categories, confidence, category model, quiet time, daily email, needs attention, turn off document processing, court email, file naming, retries, auto naming | summary: Turn Doc Tender on or off, and set its schedule, court emails, and daily notice. -->
+This Administrative tab controls Doc Tender, which reads, names, and sorts files. Click **Doc Tender rules and folders** at the top to open the [Doc Tender settings page](/admin/doc-tender) with the naming pattern, categories, document types, and training file. Which AI models it uses is set on [Administrative > AI and inference](/admin?tab=ai). See [Doc Tender](/help/topics/doc-tender) for how it works.
 
-Click **Doc Tender rules and folders** at the top of this tab to open the [Doc Tender settings page](/admin/doc-tender), where you edit the naming pattern and the categories and download the training file. A pattern with a status token is refused. Doc Tender's models are on the AI tab. See [Doc Tender](/help/topics/doc-tender) for how it reads and names files and how to clear the review queue.
+### Turn Doc Tender on or off
+**Doc Tender on** is the first setting on [Administrative > Doc Tender](/admin?tab=doc_tender), and it starts on. While it's off, files are stored and listed but nothing reads them. Turn it back on and the waiting files run.
+
+### File court emails without asking a model
+Add your courts' email domains to **Court email domains** on [Administrative > Doc Tender](/admin?tab=doc_tender), separated by commas, such as courts.mo.gov for Missouri state courts. Email from those domains is filed as a court notice with no AI call. The list starts empty.
+
+### Change the daily email of files that need attention
+On [Administrative > Doc Tender](/admin?tab=doc_tender), **Daily notice time** is 7:00 a.m. firm time, and **Review queue recipients** is the admins. Enter admins, email addresses, or both. No email goes out on a day when nothing is open.
+
+### Change waits, retries, and the decision model's confidence
+On [Administrative > Doc Tender](/admin?tab=doc_tender):
+- **Photo grouping wait**: photos wait until a matter has had no new ones for 10 minutes.
+- **Retry schedule**: a failed step runs again after 1 minute and after 10 minutes, then one last time an hour later with the second model.
+- **Provider outage threshold**: once an AI provider has been down for 1 hour, its waiting files go to review.
+- **Category model confidence**: 0.955. Below it, the model for sorting documents picks the category. It's the same number as **How sure** on the AI tab.
+- **Category model address**: only for a decision service of your own. It's empty on a new install.
 
 ## Home screen {#admin-home_screen}
-<!-- tab: home_screen | path: /admin?tab=home_screen | where: Administrative > Home screen | keywords: role default layout, saved layouts per user -->
-Each role has a default layout. Users start from it and can always reset to it. Under a role, pick a widget and click **Add**, or click **Remove** beside one; widgets sit in the order listed. Each user can save up to 10 layouts of their own by default. To set how another page first looks for a role, open that page, click **Customize**, and use **Use as the starting layout for**.
+<!-- tab: home_screen | path: /admin?tab=home_screen | where: Administrative > Home screen | roles: admin | keywords: role default layout, saved layouts per user, dashboard, widgets, default home page, starting layout, homepage for staff | summary: Choose the widgets each role starts with on Home. -->
+Each role has a default Home layout. Users start from it and can reset to it at any time. A change here doesn't move widgets for someone who has already arranged their own Home until they reset. **Saved layouts per user** is how many named layouts each person can keep on each page, 10 by default.
+
+### Change a role's starting widgets
+1. Open [Administrative > Home screen](/admin?tab=home_screen).
+2. Click a role under **Role default layouts** to open it.
+3. Pick a widget and click **Add**, or click **Remove** beside one. Each click saves right away. Widgets sit in the order listed.
+
+### Set how another page first looks for a role
+Open that page, click **Customize**, arrange its panels, pick the role under **Use as the starting layout for**, and click **Set starting layout**. Only admins see that choice. People with that role who haven't arranged the page now see it your way.
 
 ## Lists and search {#admin-lists_search}
-<!-- tab: lists_search | path: /admin?tab=lists_search | where: Administrative > Lists and search | keywords: search start, delay, hits per scope, feed window, page size -->
-Every number here is a default.
-- Search starts at 2 characters, 180 ms after typing stops.
-- In All, search shows 5 hits per scope, and 8 in a single scope.
-- File-search excerpts run 120 characters.
-- The Activities Feed covers 30 days and shows 100 entries to a page, and notes list 25 to a page.
+<!-- tab: lists_search | path: /admin?tab=lists_search | where: Administrative > Lists and search | roles: admin | keywords: search start, delay, hits per scope, feed window, page size, more results, rows per page, activity feed days, search shows too few | summary: Set how search behaves and how much lists and the Activities feed show. -->
+These settings change how much Togavsu shows, not what anyone may see:
+- **Search start**: 2 characters. **Search delay**: 180 ms after typing stops.
+- **Results per scope on all**: 5 of each kind of record. **Results in one scope**: 8.
+- **File excerpt length**: 120 characters around a match in a file.
+- **Activities feed window**: 30 days back. **Activities feed page size**: 100.
+- **Notes page size**: 25.
 
 ## Notifications and mail {#admin-notifications_mail}
-<!-- tab: notifications_mail | path: /admin?tab=notifications_mail | where: Administrative > Notifications and mail | keywords: smtp, system mail, starttls, implicit tls, port 465, mail encryption, problem report recipients, default channels -->
-Enter the SMTP server for system mail: host, port, username, password, and From address. **Mail encryption** sets how Togavsu encrypts the connection:
+<!-- tab: notifications_mail | path: /admin?tab=notifications_mail | where: Administrative > Notifications and mail | roles: admin | keywords: smtp, system mail, starttls, implicit tls, port 465, mail encryption, problem report recipients, default channels, email not sending, emails not going out, mail server, password reset mail, email setup | summary: Set the mail server Togavsu sends from, and which notices go out by default. -->
+System mail is what Togavsu sends by itself: password resets, reminders, trust flags, and payment notices. The line at the top of this tab says whether password reset mail can be sent and how the last one went.
+
+### Set up system mail
+1. Open [Administrative > Notifications and mail](/admin?tab=notifications_mail).
+2. Enter **Mail server**, **Mail server port**, **Mail username**, **Mail password**, and **System mail from address**.
+3. Leave **Mail encryption** on **auto** unless your mail provider says otherwise.
+4. Click **Save changes**.
+
+Once an email module is installed, enabled, and approved to send system mail, **Send through email module** sends it that way instead.
+
+### Choose the mail encryption
+**Mail encryption** on [Administrative > Notifications and mail](/admin?tab=notifications_mail) has three choices:
 - **auto**, the default: port 465 uses implicit TLS, and any other port uses STARTTLS.
-- **implicit_tls**: TLS from the first byte, on any port. If the server doesn't answer in TLS or its certificate isn't trusted, mail waits in the queue with an error. It never falls back to plain text.
-- **starttls**: a plain connection that switches to TLS with STARTTLS, even on port 465.
+- **implicit_tls**: TLS from the first byte, on any port. It never falls back to plain text.
+- **starttls**: a plain connection that switches to TLS, even on port 465.
 
-An install that sent mail on port 465 before this setting came in is set to **starttls** on upgrade, so its mail keeps going out as it did.
+**Require STARTTLS** is on, and applies only to STARTTLS connections. With it on, mail to a server that doesn't offer STARTTLS waits instead of going out unencrypted. Togavsu sends a username and password only over an encrypted connection.
 
-The settings page can't save **Mail encryption** blank. If a direct database edit leaves it blank, Togavsu doesn't read that as auto: system mail waits in the queue and a No-Go refund doesn't start, each with an error naming mail.smtp_security, until you pick a value here. The page shows that blank as **Not set, pick one**, and saving other settings on this tab leaves it blank; picking a mode or **Reset to default** fixes it. With no value saved at all, it uses auto.
+### If system mail isn't going out
+Check these on [Administrative > Notifications and mail](/admin?tab=notifications_mail):
+- The mail server and from address are filled in. The line at the top of the tab says if they aren't.
+- The port and **Mail encryption** match what your provider asks for.
+- The server offers STARTTLS, or **Require STARTTLS** is off.
+- The username and password are right.
 
-**Require STARTTLS** is on by default and applies only when the connection uses STARTTLS. With it on, mail to a server that doesn't offer STARTTLS waits in the queue with an error instead of going out. Implicit TLS is always encrypted, so the checkbox doesn't apply there. Togavsu sends the username and password only over an encrypted connection, so a server with no encryption works only as a relay with no username, and only with the checkbox off.
+Mail that can't go out waits in the queue with an error and is tried again. A send still running after 60 seconds is cut off and tried again later. If **Mail encryption** shows **Not set, pick one**, mail waits and a conflict No-Go refund doesn't start until you pick a mode.
 
-A send still running after 60 seconds, the default, is cut off and tried again later. Once the email module is installed, you can send system mail through it.
-
-This tab also sets the firm's default channels for each kind of notification. Trust-flag email always stays on. Problem reports go to the admins unless you name other recipients.
+### Choose which notices everyone gets by default
+**Default notifications** on [Administrative > Notifications and mail](/admin?tab=notifications_mail) sets email and in-app for each kind of notice, for users who haven't picked their own in My settings. Trust flag email always stays on. Pasu tasks show in the app only. **Problem report recipients** is the admins unless you name others.
 
 ## Appearance {#admin-appearance}
-<!-- tab: appearance | path: /admin?tab=appearance | where: Administrative > Appearance | keywords: colors, presets, fonts, text size, dark mode, staff portal label -->
-Pick a preset (Navy and gold, Charcoal and copper, Forest and cream, or Maximum contrast) or set your own staff portal colors for the sidebar, header, page, and accents. This tab also sets the fonts, the text size, the client portal header color, and the labels for both portals. The staff portal label sits under the firm's short name and reads Staff portal by default. The firm's default mode follows each user's device unless you pick light or dark. Click **Save appearance**. Changes show on the next page load.
+<!-- tab: appearance | path: /admin?tab=appearance | where: Administrative > Appearance | roles: admin | keywords: colors, presets, fonts, text size, dark mode, staff portal label, theme, branding, font too small, logo color, client portal color | summary: Set the firm's colors, fonts, text size, and light or dark mode. -->
+Pick a **Preset** (Navy and gold, Charcoal and copper, Forest and cream, or Maximum contrast), or pick **Custom colors** and set the sidebar, header, page, and accents yourself. The client portal header has its own color. This tab also sets the heading font, body font, and text size. Click **Save appearance**. Changes show on the next page load, for everyone.
+
+**Firm default mode** follows each user's device unless you pick light or dark. A user can choose their own mode and text size in My settings.
+
+### Change the words under the firm's name
+**Staff portal label** on [Administrative > Appearance](/admin?tab=appearance) sits under the firm's short name in the sidebar and reads Staff portal by default. **Client portal label** names the client portal. Both are in the settings under the colors; click **Save changes** for them.
 
 ## AI and inference {#admin-ai}
-<!-- tab: ai | template: admin/ai_setup.html | path: /admin?tab=ai | where: Administrative > AI and inference | keywords: api keys, provider, model, sign in, gemini, claude, chatgpt, grok, opencode, openrouter, nvidia, local model, fallback, timeout -->
-Connect a provider once. Then choose which of its models does each job.
+<!-- tab: ai | template: admin/ai_setup.html | path: /admin?tab=ai | where: Administrative > AI and inference | roles: admin | keywords: api keys, gemini, claude, chatgpt, openai, anthropic, grok, opencode, openrouter, nvidia, copilot, local model, sign in, fallback, timeout, change the ai model, client files, ai privacy, ai cost, llm | summary: Connect AI providers, and choose which model does each job. -->
+Only admins open this tab. Connect a provider once, under **AI connections**. Then choose which of its models does each job, under **Which model does what**. Below those, **Other AI settings** holds the wait, the model prices, and the Pasu switches, and the **AI call log** lists every call. Until a provider is connected and **Everyday work** has a model, Doc Tender stores files and waits.
 
-**Connect.** Under **Add a connection**, pick a provider and use one of these:
-- **Sign in** opens the provider's own sign-in page: Gemini, Claude, ChatGPT, Grok, OpenCode, OpenRouter, and GitHub Copilot. The first sign-in downloads the provider's own program, which can take a minute or two.
-- **Use a key** takes an API key from Gemini, Claude, OpenAI, Grok, OpenCode, OpenRouter, NVIDIA, or any OpenAI-compatible service. Togavsu tests the key before it saves it.
-- **Bring in my setup**, on the OpenCode card, reads your OpenCode settings file and connects every model server in it, local ones too. A sign-in to OpenCode brings only the models that OpenCode sells. A server that is off comes in too, says so on its row, and works once it is on.
-- **Your own server** takes the address of a model server on your network.
+### Connect Gemini, Claude, ChatGPT, or Grok by signing in
+Gemini, Claude, ChatGPT, Grok, OpenCode, OpenRouter, and GitHub Copilot can use an account you already have.
+1. Open [Administrative > AI and inference](/admin?tab=ai) and click **Add a connection**.
+2. On the provider's card, click **Sign in**. The first time, Togavsu may download the provider's own program, which can take a minute or two.
+3. Click the button that opens the provider's sign-in page, and sign in there.
+4. If the window shows a code, enter it on the provider's page. If the provider's last page shows a code instead, paste it back into the window and click **Continue**.
+5. Choose whether the connection may read client files, then click **Done**.
 
-Keys and sign-ins are stored encrypted or in Togavsu's private storage, and never shown. Modules never see them. After a restore onto a new computer, sign in to Gemini and Claude again.
+A sign-in left open for 15 minutes ends; click **Start again**. If the provider's page opens with the wrong account, copy the link and open it in a private window.
 
-**Client files.** Each connection has one checkbox that decides whether it may read client files. Your own servers may from the start. A job that reads client files asks you first when its connection may not.
+### Connect a provider with an API key
+Gemini, Claude, ChatGPT (an OpenAI key), Grok (an xAI key), OpenCode, OpenRouter, and NVIDIA take a key.
+1. Open [Administrative > AI and inference](/admin?tab=ai) and click **Add a connection**.
+2. On the provider's card, click **Use a key**. The window has a link to the page where that provider makes keys.
+3. Paste the key and click **Connect**. Togavsu tests the key before it saves it.
 
-**Which model does what.** Pick a model for **Everyday work**, and it does every job that has no model of its own. A second opinion checks its reading, and a backup takes over when it doesn't answer. AI Chat, assistants, and recordings have their own choice. Any connection can do any job, except that recordings need a model that transcribes. **More jobs** holds the rest, with a second listen for recordings and a second opinion for one job alone.
+For any other OpenAI-compatible service, use the card **Another provider** and give its https address with the key. If you signed in to a provider first, **Add an API key** on that connection's row adds the key beside it as a connection of its own. Use it for models a sign-in doesn't offer.
 
-**Recordings.** Grok is the first choice: it hears a whole recording at once and tells the speakers apart, with times. If xAI doesn't let your Grok sign-in transcribe, press **Add an xAI key** in that row. OpenRouter, OpenAI, and your own speech server work too. The row lists the connections that can't take recordings, and why.
+### Connect a model server on your own network
+On [Administrative > AI and inference](/admin?tab=ai), open **Add a connection** and click **Add** on the card **Your own server**. Enter the address, such as `http://192.168.1.20:8000/v1`, and a key if the server asks for one, then click **Connect**. The server has to speak the OpenAI format and be on when you add it. Your own servers may read client files from the start.
 
-**Decision model.** A decision model picks a document's folder before any language model is asked, and says how sure it is. Pick one from your connections, such as Gemini Decision 2, which comes with an OpenCode account, an OpenRouter key, or a Gemini key. For client files, use a Gemini key from a paid plan: Google uses what the free plan sends to improve its products. **Try it** sends a made-up letter. **How sure** sets when its pick counts; below that, the model for sorting documents decides. **Use my own service** takes a model inside your install instead. [Train a decision model](/help/topics/doc-tender-category-model) has the steps.
+### Bring in local models from OpenCode
+1. On [Administrative > AI and inference](/admin?tab=ai), open **Add a connection** and click **Bring in my setup** on the OpenCode card.
+2. Choose OpenCode's settings file, `opencode.jsonc` or `opencode.json`, from the `.config/opencode` folder of the computer that runs it. Or paste what's in it.
+3. Click **Bring it in**. Every model server in the file comes in, local ones too. The window says which were added and why any wasn't.
 
-**Change or remove a connection.** Each connection has its buttons on its own row, and says whose account it is when the provider tells Togavsu:
-- **Switch account** signs in with another account. The one you have stays in use until the new one is in. The connection keeps its name and its jobs. If the provider's page opens with the wrong account, copy the link and open it in a private window.
-- **Add an API key**, on a connection you signed in to, adds a key for the same provider as a connection of its own. The sign-in stays as it is. Use it for models that a sign-in doesn't offer, such as Gemini Decision 2.
-- **Replace key** and **Replace file** do the same for an API key and for an OpenCode settings file.
-- **Remove** asks once, then deletes the saved sign-in or key. It names the jobs that used it. Those wait until you choose another model. They never move to another provider by themselves.
-- **More** refreshes its models or renames it.
+Signing in to OpenCode brings only the models OpenCode sells. A server that's off comes in too and works once it's on. A server whose address is localhost can't come in: put that computer's network address in the file first. A key written as a variable, not in the file itself, has to be added by hand.
 
-To use two accounts of one provider, press **Add another account** under **Add a connection**.
+### Let a connection read client files, or stop it
+Each connection on [Administrative > AI and inference](/admin?tab=ai) has one checkbox that ends in "may read client files". Your own servers start with it ticked, and every other connection starts without. Doc Tender's jobs, recordings, and work for modules all read client files, so choosing a model for one of them asks you first: click **Allow and use it**, or **Cancel**.
 
-**Other AI settings** holds the older provider settings. They choose models only until Everyday work has one. The wait before the backup takes over (30 seconds by default) and the model prices always apply. A model with no price is unpriced. A listed price of zero is free. Unpriced work is not shown as zero spend. The **AI call log** at the bottom filters by task and provider.
+You can't untick the box while the connection does a job that reads client files. Choose another model for that job first. For client files with Gemini, use a key from a paid plan. Google uses what the free plan sends to improve its products.
+
+### Choose which model does each job
+On [Administrative > AI and inference](/admin?tab=ai), go to **Which model does what** and pick a model beside a job. The choice saves right away. If the model has thinking levels, an **Effort** list shows beside it.
+- **Everyday work** reads and files documents, and does every job below that has no model of its own. Choose it first.
+- **Second opinion** takes a document step's last try, when the everyday model's answers couldn't be used. A different model catches more.
+- **Backup** takes over when a call to the everyday model fails.
+- **AI Chat** is the model a new chat starts with. Each person can pick another.
+- **Assistants and workers** is the model a new assistant starts with.
+- **Recordings** and **Decision model** need models made for those jobs.
+
+**More jobs** holds one row each for reading scans, describing photos, grouping photos, naming documents, sorting documents, a second listen for recordings, and modules. It also holds **Second opinions, job by job**, to pick one for a single job.
+
+### Set up transcription for recordings
+**Recordings** on [Administrative > AI and inference](/admin?tab=ai) needs a model that transcribes with times. It uses nothing else, so audio and video wait until you pick one. Grok is listed first: it hears a whole recording at once and tells the speakers apart. If xAI doesn't let your Grok sign-in transcribe, click **Add an xAI key** in that row. OpenRouter, an OpenAI key, and your own speech server work too. Gemini, Claude, and ChatGPT sign-ins, and NVIDIA, can't take recordings. **Connections that can't take recordings** in the same row says why for each of yours.
+
+The backup model never transcribes. **Recordings, second listen**, under **More jobs**, hears a recording again when the first transcript has a gap.
+
+### Use a decision model such as Gemini Decision 2
+A decision model picks a document's category before any language model is asked, and says how sure it is. In the **Decision model** row on [Administrative > AI and inference](/admin?tab=ai), pick one from your connections. Gemini Decision 2 comes with an OpenCode account, an OpenRouter key, or a Gemini key from a paid plan; a Gemini sign-in doesn't have it.
+- **Try it** sends a made-up letter, so you see whether the account covers the model.
+- **How sure** is how sure it must be, 0.955 by default. Below that, the model for sorting documents decides.
+- **Use my own service** takes a decision service inside your install instead. Only one of the two decides.
+- **Clear** turns it off.
+
+[Train a decision model](/help/topics/doc-tender-category-model) covers making your own.
+
+### Switch an account, replace a key, or rename a connection
+Each connection has a row on [Administrative > AI and inference](/admin?tab=ai) that says whose account it is, when the provider tells Togavsu, and which jobs it does.
+- **Switch account** signs in with another account. The one you have stays in use until the new one is in, and the connection keeps its name and jobs.
+- **Replace key** and **Replace file** do the same for an API key and an OpenCode settings file.
+- **More** holds **Refresh models**, for a model that's missing from the list, and **Rename**.
+
+To use two accounts of one provider side by side, click **Add another account** or **Add another key** under **Add a connection**.
+
+### Remove an AI connection
+On [Administrative > AI and inference](/admin?tab=ai), click **Remove** on the connection's row, then **Remove** again. Togavsu deletes the saved sign-in or key here. Your account with the provider stays as it is.
+
+The window names the jobs that used it. Those say **Waits for a model** and do nothing until you choose another. Work never moves to another provider by itself. A job that can follow another one shows a button to use that one's model instead.
+
+### If a provider won't connect or a connection stops working
+The reason shows in the window or in red on the connection's row on [Administrative > AI and inference](/admin?tab=ai).
+- **Signed out**: click **Switch account** and sign in again. After a restore onto a new computer, Gemini and Claude need this.
+- The provider refused the key: copy all of it again, or click **Replace key**.
+- The limit is used up, or the account is out of credit: fix it with the provider, or use a key from a paid plan.
+- Google counts the key as free plan: turn on billing for the key's project in Google AI Studio.
+- The server is off or can't be reached: turn it on. It works again as soon as it answers.
+- The sign-in program couldn't be downloaded: check the Togavsu server's internet connection.
+- **No longer offers this model**: pick another model for that job.
+
+### What happens when a model doesn't answer
+If a call fails, or runs past **AI wait before fallback** (30 seconds by default, under **Other AI settings** on [Administrative > AI and inference](/admin?tab=ai)), the **Backup** model takes that call. A provider you signed in to gets at least 3 minutes. The log marks the call **Used the secondary provider**.
+
+If a whole connection is down or signed out, Doc Tender doesn't use the backup. Files wait, show **Waiting for the AI provider**, and are tried again. After 1 hour they go to the review queue. The same happens when only the connection behind **Second opinion** is down. Fix the connection or pick another model, and the files go on.
+
+### Turn off AI Chat, assistants, or the Kanban board
+Open **Other AI settings** on [Administrative > AI and inference](/admin?tab=ai) and find the Pasu group. **AI Chat**, **AI Assistants & Workers**, and **Kanban & Inbox** are each on by default. Pick **Off** and click **Save changes**. Turning one off keeps its chats, bots, history, and boards. Turning on assistants doesn't start any work.
+
+### Older AI settings and model prices
+**Other AI settings** on [Administrative > AI and inference](/admin?tab=ai) still holds the older provider keys and models, such as **Primary AI provider**. They choose models only until **Everyday work** has one. **AI wait before fallback** and **Model prices** always apply. Enter prices under **Advanced**, per million tokens in and out. A model with no price shows as unpriced, not as zero. A price of zero shows as free. **Effective Doc Tender models** lists the model each step uses now.
+
+### See what AI calls were made and what they cost
+The **AI call log** at the bottom of [Administrative > AI and inference](/admin?tab=ai) lists each call with its task, provider, model, tokens, cost, whether the backup was used, and who asked. Filter it by task. The provider filter covers only calls made through the older settings, so use **All providers** to see calls by your connections. Cost by day, matter, and file type is on the [Doc Tender settings page](/admin/doc-tender).
+
+### Where keys and sign-ins are kept
+AI keys and sign-ins from [Administrative > AI and inference](/admin?tab=ai) are stored encrypted or in Togavsu's private storage, and never shown again. Modules can ask for AI work but never see a key. Togavsu runs a provider's sign-in program without tools: it answers one request and can't read files or run commands.
 
 ## Help {#admin-help}
-<!-- tab: help | path: /admin?tab=help | where: Administrative > Help | keywords: help sections, help items, video, image -->
-Your firm's own help shows under the guides on Help & Training. Add a section first, with a title and a sort order. Then add items to it; each item gets its own title and sort order. An item can be plain text, or an uploaded image entered by its file id. A video can be an uploaded file too, entered the same way, and it plays right on the help page. Paste an https link instead and the video opens in a new tab.
+<!-- tab: help | path: /admin?tab=help | where: Administrative > Help | roles: admin | keywords: help sections, help items, video, image, firm help, internal procedures, office manual, how-to for staff, training video | summary: Add your firm's own help pages, images, and videos. -->
+Your firm's own help shows under the guides on [Help & Training](/help), where every firm user can read it. Clients can't.
+
+### Add a firm help section or item
+1. Open [Administrative > Help](/admin?tab=help). Under **Add a section**, enter a title and a sort order, then click **Add section**.
+2. Under **Add an item**, pick the section, enter a title, and pick a kind: **Text**, **Video**, or **Image**.
+3. For text, type it in the box. For an image or an uploaded video, enter its file id. For a video on the web, paste its https link in the text box.
+4. Click **Add item**.
+
+An uploaded video plays right on the help page. A linked one opens in a new tab. Someone who can't open the file sees a line saying it isn't available to them.
+
+### Change or remove firm help
+On [Administrative > Help](/admin?tab=help), click **Remove** beside an item. **Remove section** deletes the section and every item in it, with no second question. There's no edit button; remove an item and add it again.
 
 ## Modules and marketplace {#admin-modules}
-<!-- tab: modules | path: /admin?tab=modules | where: Administrative > Modules and marketplace | keywords: install, enable, disable, signing keys, marketplace -->
-Search the marketplace and click **Install**, or upload a signed package under **Install from a file**. Approve or decline each permission the module asks for, then click **Save decisions**. Declining a required permission cancels the install. Each installed module lists its settings. **Disable** switches a module off and leaves it installed until you click **Enable**. To update, pick a marketplace version or a signed file and click **Update**.
+<!-- tab: modules | path: /admin?tab=modules | where: Administrative > Modules and marketplace | roles: admin | keywords: install, enable, disable, signing keys, marketplace, add-on, plugin, app, extension, integration, zoom, phone, email module, uninstall, permissions, not linked | summary: Install, update, link, switch off, and remove modules. -->
+Modules add features such as email, phone, or intake. This tab lists the **Marketplace**, any alerts, and **Installed modules**, each with its settings. Below them are links between modules, replaced domains, the banner order, and signing keys. To install one your firm built, see [Install a private module](/help/topics/admin-module-private).
 
-To remove a module, pick **Keep data** or **Delete data** under **Remove**, type the module id, and click **Remove**. Kept data stays locked in place in case you reinstall. Before **Delete data** erases anything, Togavsu takes a fresh backup. A module that has taken over time and billing, trust, or calendar can't be removed until you switch that domain back to Core.
+### Install a module
+1. Open [Administrative > Modules and marketplace](/admin?tab=modules), search the marketplace, and click **Install**. Or choose a signed package under **Install from a file** and click **Install**.
+2. On the module's card, choose **Approve** or **Decline** for each permission. Declining a required one cancels the install.
+3. Click **Save decisions**. The module starts.
+4. Fill in the module's own settings on its card and click **Save settings**.
 
-Togavsu checks for marketplace alerts daily by default; hourly and weekly are the other choices. It asks about every module installed from the marketplace and every module signed by Chariton Media's key, and skips [private modules](/help/topics/admin-module-private). An alert never switches a module off. You decide what to do about it.
+### If a module won't install or start
+- The marketplace isn't reachable: check **Marketplace address** further down [Administrative > Modules and marketplace](/admin?tab=modules). You can still install from a file.
+- It failed its signature check: the package isn't signed by a trusted key. See **Trusted signing keys** on the same tab.
+- It's already installed: use **Update** on its card.
+- The card shows an error in red: click **Retry start**. For a module your firm built, check the private registry settings.
+- The card says **Pending approval**: finish its permissions and click **Save decisions**.
 
-Under **Replaced domains**, a module can take over time and billing, trust, or calendar from the core. Pick the module beside the domain and click **Switch**; pick Core to hand it back.
+### Update a module
+On the module's card on [Administrative > Modules and marketplace](/admin?tab=modules), type a marketplace version or choose a signed file under **Update**, then click **Update**. A listing with a newer version also has its own update button. If the update fails, the running version stays. New permissions wait for your approval.
 
-**Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or uses a loopback address such as localhost or 127.0.0.1, keys the marketplace publishes are trusted without being listed. In a Docker install, localhost is the core's own container, not the computer it runs on. The marketplace address is on this tab. So is the order of module banners on staff pages.
+### Turn a module off or remove it
+On its card on [Administrative > Modules and marketplace](/admin?tab=modules), **Disable** switches a module off and keeps its data until you click **Enable**.
 
-Some modules work only when they are linked to another one, such as Phone with Phone Zoom. The links are on this tab, grouped by the module that needs the service. Click **Link** when a pair can be linked; otherwise the row says what to do first. Click **Unlink** to stop one module from using the other. A module's card says **Not linked** when a service it uses has no link. Togavsu never links modules by itself, because a link lets one module send data to another.
+To remove it:
+1. Under **Remove**, pick **Keep data** or **Delete data**.
+2. Type the module id shown next to its name.
+3. Click **Remove**.
+
+Kept data stays locked in place in case you reinstall. Before **Delete data** erases anything, Togavsu takes a fresh backup; if that fails, nothing is deleted. A module that has taken over time and billing, trust, or calendar can't be disabled or removed until you switch that domain back to Core.
+
+### Link two modules
+Some modules work only when they're linked to another one, such as Phone with Phone Zoom. A module's card says **Not linked** when a service it uses has no link. Under **Module service contracts** on [Administrative > Modules and marketplace](/admin?tab=modules), click **Link** when a pair can be linked; otherwise the row says what to do first. Click **Unlink** to stop it. Togavsu never links modules by itself, because a link lets one module send data to another.
+
+### Let a module take over billing, trust, or the calendar
+Under **Replaced domains** on [Administrative > Modules and marketplace](/admin?tab=modules), pick the module beside the domain and click **Switch**. Pick **Core** and click **Switch** to hand it back. Only an enabled module that offers the whole domain can be picked.
+
+### Marketplace alerts and reporting a module
+Togavsu checks installed modules for alerts daily by default; **Module check frequency** on [Administrative > Modules and marketplace](/admin?tab=modules) also offers hourly and weekly. New alerts go to the admins. An alert never switches a module off; you decide what to do. The check skips [private modules](/help/topics/admin-module-private). To report a marketplace module, type a reason on its card and click **Report this module**.
+
+### Trust a signing key
+**Trusted signing keys** on [Administrative > Modules and marketplace](/admin?tab=modules) starts with Chariton Media's key. You can remove and restore it, and add other Ed25519 public keys by name. Keys the marketplace publishes are trusted without being listed when its address starts with https, or is a loopback address such as localhost. In a Docker install, localhost is the core's own container, not the computer it runs on.
+
+### Change the order of module banners
+Some modules show a banner above staff pages. Under **Staff banner order** on [Administrative > Modules and marketplace](/admin?tab=modules), type the module ids in order and click **Save banner order**. Leave it empty to keep install order.
 
 ## Install a private module {#admin-module-private}
-<!-- where: Administrative > Modules and marketplace | keywords: private module, own module, custom module, build a module, sign a module, signing key, private registry, install from a file -->
-A private module is one your firm builds and signs for itself. It needs no marketplace account, no fee, and no approval from Chariton Media.
+<!-- where: Administrative > Modules and marketplace | roles: admin | keywords: private module, own module, custom module, build a module, sign a module, signing key, private registry, install from a file, developer, ghcr, docker image, sideload | summary: Build, sign, and install a module your own firm makes. -->
+A private module is one your firm builds and signs for itself. It needs no marketplace account, no fee, and no approval from Chariton Media. A module can reach only the data and internet addresses you approve. Even so, install only modules from people you trust.
 
-The commands below run on the computer where you build the module. They need Go 1.27 or later. To get the `togavsu-module` tool, run `go install github.com/CharitonMedia/togavsu/cmd/togavsu-module@main`. Go puts it in the `bin` folder that `go env GOPATH` names; add that folder to your PATH.
+Togavsu doesn't send a private module's id to the marketplace, so it gets no marketplace alerts. That includes someone else's module you install from a file under a key you added. Install it from the marketplace instead to keep the alerts.
 
-1. Build the module. Follow the [module kit guide](https://github.com/CharitonMedia/togavsu/blob/main/docs/modules/MODULE-KIT.md), or start from a copy of the [Matter Clock sample](https://github.com/CharitonMedia/togavsu/tree/main/examples/matter-clock).
-2. Make a signing key with `openssl rand -base64 32 > signing.key`. Keep that file off the Togavsu server and out of the module's repository, and keep a safe copy. Anyone who has it can sign modules your Togavsu trusts.
-3. Push the module's program, a container image, to a registry your server can reach. Put the image's address and its `sha256:` digest in `package/togavsu-module.yaml`. If the registry is private, fill in **Private registry address**, **Private registry username**, and **Private registry password or token** on the Modules and marketplace tab. The address must match the one the image's address starts with; for Docker Hub, enter `docker.io`. Togavsu holds one registry's login and sends it only to that registry.
-4. Sign the package with `togavsu-module package -installable -dir package -key signing.key -out my-module.signed.json`.
-5. Print the public key with `togavsu-module key -key signing.key`. Paste all of what it prints under **Trusted signing keys**, give it a name, and click **Add key**.
-6. Under **Install from a file**, choose `my-module.signed.json` and click **Install**. Then approve the permissions the module asks for and click **Save decisions**.
-7. To update the module, raise `version` in `package/togavsu-module.yaml`, sign it with the same key, choose the new file under **Update** on the module's card, and click **Update**.
+### Build and sign a private module
+Do this on the computer where you build the module. You need Go 1.27 or later.
+1. Run `go install github.com/CharitonMedia/togavsu/cmd/togavsu-module@main`. Go puts the tool in the `bin` folder that `go env GOPATH` names; add that folder to your PATH.
+2. Build the module. Follow the [module kit guide](https://github.com/CharitonMedia/togavsu/blob/main/docs/modules/MODULE-KIT.md), or start from the [Matter Clock sample](https://github.com/CharitonMedia/togavsu/tree/main/examples/matter-clock).
+3. Make a signing key with `openssl rand -base64 32 > signing.key`. Keep it off the Togavsu server and out of the module's repository, and keep a safe copy. Anyone who has it can sign modules your Togavsu trusts.
+4. Push the module's program, a container image, to a registry your server can reach. Put its address and `sha256:` digest in `package/togavsu-module.yaml`.
+5. Sign the package with `togavsu-module package -installable -dir package -key signing.key -out my-module.signed.json`.
+6. Print the public key with `togavsu-module key -key signing.key`.
 
-If the module's card says Togavsu couldn't download the program, check that the three registry settings are right and that the login can read the image. Then click **Reconnect** on the card.
+### Install or update a private module
+1. Open [Administrative > Modules and marketplace](/admin?tab=modules). Under **Trusted signing keys**, give the public key a name, paste all of it, and click **Add key**.
+2. Under **Install from a file**, choose `my-module.signed.json` and click **Install**.
+3. Approve the permissions and click **Save decisions**.
 
-Togavsu doesn't send a private module's id to the marketplace, so a private module gets no marketplace alerts. That includes someone else's module you install from a file under a key you added here. Install it from the marketplace instead to keep the alerts.
+To update it, raise `version` in `package/togavsu-module.yaml`, sign it with the same key, choose the new file under **Update** on the module's card, and click **Update**.
 
-A module can reach only the data and internet addresses you approve. Even so, install only modules from people you trust.
+### If a private module's program won't download
+Fill in **Private registry address**, **Private registry username**, and **Private registry password or token** on [Administrative > Modules and marketplace](/admin?tab=modules). The address must match the one the image's address starts with; for Docker Hub, enter `docker.io`. Check that the login can read the image, then click **Reconnect** or **Retry start** on the module's card. Togavsu holds one registry's login and sends it only to that registry.
 
 ## Reconnect a module {#admin-module-reconnect}
-<!-- where: Administrative > Modules and marketplace | keywords: module paused, paused after a backup, reconnect, can't save, restart module -->
-While a backup runs, Togavsu asks each module that keeps files to pause its saving, and asks it to start again when the backup ends. If a module doesn't answer that second ask, its card under **Installed modules** shows **Paused after a backup** in red, and the module can't save anything. Togavsu keeps asking it, every 30 seconds at most, and emails the admins after five tries.
+<!-- where: Administrative > Modules and marketplace | roles: admin | keywords: module paused, paused after a backup, reconnect, can't save, restart module, module not working, module stuck, read only module | summary: Get a module saving again after a backup or a restore left it paused. -->
+While a backup runs, Togavsu asks each module that keeps files to pause its saving, and asks it to start again when the backup ends. If a module doesn't answer that second ask, its card under **Installed modules** shows **Paused after a backup** in red, and the module can't save anything. Togavsu keeps asking it, and emails the admins after five tries.
 
-To reconnect it:
-
-1. Open **Administrative > Modules and marketplace**.
-2. Find the enabled module under **Installed modules** and click **Reconnect**.
-3. The module starts using its saved configuration and can save again.
-4. Reload the page within a minute. The red line goes away once Togavsu reaches the module.
+### Reconnect a paused module
+1. Open [Administrative > Modules and marketplace](/admin?tab=modules).
+2. Find the module under **Installed modules** and click **Reconnect**. It starts with its saved configuration and can save again.
+3. Reload the page within a minute. The red line goes away once Togavsu reaches the module.
 
 If the line comes back after the next backup, the email to the admins names the reason the module gave. Send that to the module's author.
 
-A module that doesn't answer the first ask within 3 minutes gets no red line. The backup copies its files as they are, the admins get one email, and the next backup asks it again. That copy still restores, but uninstalling the module with its data deleted never relies on it, so take a new backup first.
+### If a module's pause warnings keep coming
+If the pause warnings keep coming and you can take the module out of service, click **Disable** under **Installed modules** on [Administrative > Modules and marketplace](/admin?tab=modules), then click **Enable** after the stop succeeds. **Disable** keeps the module's data and waits for its writes to finish. If Togavsu can't confirm that they finished, it leaves the module enabled. Try **Reconnect** and share the warning with the module's author.
 
-If the pause warnings keep coming and you can take the module out of service, click **Disable** under **Installed modules**, then click **Enable** after the stop succeeds. **Disable** keeps the module's data and waits for its writes to finish. If Togavsu can't confirm that the module has finished writing, it leaves the module enabled. Try **Reconnect** and share the warning with the module's author if it continues.
+A module that doesn't answer the first ask within 3 minutes gets no red line. The backup copies its files as they are, and the admins get one email. That copy still restores, but Togavsu won't rely on it to delete the module's data.
 
-After a restore, a module that was disabled and enabled since the backup was taken has new logins, and the restored records name its old ones. The restore email says so for each such module. Use Reconnect after checking the restored files and version.
+### Reconnect a module after a restore
+After a restore, a module that was disabled and enabled since the backup was taken has new logins, and the restored records name its old ones. The restore email says so for each such module. Check the restored files and version, then click **Reconnect** on its card on [Administrative > Modules and marketplace](/admin?tab=modules).
 
 ## Updates {#admin-updates}
-<!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | keywords: update window, pause, update now, history -->
-A release install updates its core each night between 2 and 4 a.m. by default, in the firm's time zone from the Firm tab; a source build never updates itself. If the Firm tab has no time zone, the times are UTC. **Update window start** and **Update window end** move the window, and **Pause automatic updates** stops nightly updates. Togavsu reads these before each scheduled update, so a change needs no restart.
+<!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | roles: admin | keywords: update window, pause, update now, history, upgrade, new version, install latest release, version, patch, update failed, roll back, downgrade | summary: See, start, schedule, or pause Togavsu's own updates. -->
+A release install updates its core each night between 2 and 4 a.m. by default, in the firm's time zone from the Firm profile tab, or in UTC if that's blank. A source build never updates itself. Before an update runs, Togavsu checks its signature against the Togavsu release key and backs up the database. An update that isn't signed with that key is refused.
 
-Before an update runs, Togavsu checks its signature against the Togavsu release key and backs up the database. An update that isn't signed with that key is refused. If the signature check, a migration, or the health check fails, the update stops and the old version keeps running. A failed migration isn't undone for you. Restore the pre-update backup yourself; see [Backups and logs](/help/topics/admin-backups).
+### Update Togavsu now
+Click **Update now** on [Administrative > Updates](/admin?tab=updates). It installs the newest signed release right away, even outside the window or while updates are paused. Togavsu backs up first and is down for a minute or two while the new version starts, so tell staff. If you already have the newest release, nothing changes. Reload the page to see the result.
 
-**Update now** installs the newest signed release right away, even outside the window or while updates are paused. Togavsu backs up the database first and is down for a minute or two while the new version starts. **Update history** lists every attempt with the version it came from, the one it went to, and why a failed one stopped. Tokens with the `updates:admin` scope do the same through `POST /api/v1/updates` and `GET /api/v1/updates`.
+### Change or pause the nightly update
+On [Administrative > Updates](/admin?tab=updates), **Update window start** and **Update window end** move the window, and **Pause automatic updates** stops nightly updates until you turn it off. Click **Save changes**. An update that started inside the window finishes even if it runs past the end.
+
+### If an update fails
+**Update history** on [Administrative > Updates](/admin?tab=updates) lists every attempt with the version it came from, the one it went to, and why it stopped. The old version keeps running, and the admins get an email that says what happened to the database:
+- If the new version never started, Togavsu undoes the update's database changes by itself. If it can't, it restores the backup from just before the update. Work saved after that backup is then on the Backups and logs tab, ready to [bring back](/help/topics/admin-backups).
+- If the new version started and then failed, Togavsu leaves the database changes in place, because someone may have saved work in them. The email names the backup to restore if you decide to go back.
+
+An older supervisor doesn't undo anything by itself. The email is the word on what was done.
+
+### Start or read updates from the API
+Tokens with the `updates:admin` scope start an update through `POST /api/v1/updates` and read the history through `GET /api/v1/updates`. People do the same on [Administrative > Updates](/admin?tab=updates).
 
 ## Backups and logs {#admin-backups}
-<!-- tab: backups | path: /admin?tab=backups | where: Administrative > Backups and logs | keywords: nightly backup, retention, destinations, restore, log retention, carry-over, bring back -->
-A backup runs every night at 1:00 a.m. by default, in the firm's time zone from the Firm tab, and before every update. It holds the database, every module's tables included, and the files from every storage backend with backups on. It also holds each module's data folder, and a restore puts those back along with the database. On the 1st of each month by default, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days by default. **Nightly backup time**, **Test restore day**, and **Local backup retention** change those, and Togavsu reads them before each run, so a change needs no restart. **Log retention** removes old files from the supervisor's log folder, 400 days by default. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs there in a dated file, so they last as long as this setting says. If the save fails or takes more than 10 seconds, no file is kept and the removal goes ahead. Logs of containers still running stay in Docker, under the server's own logging settings.
+<!-- tab: backups | path: /admin?tab=backups | where: Administrative > Backups and logs | roles: admin | keywords: nightly backup, retention, destinations, restore, log retention, carry-over, bring back, recover lost data, disaster recovery, move to a new server, passphrase, nas, offsite, undo a restore, download backup, lost work | summary: Make, copy, download, and restore backups, and bring back work saved after a restore. -->
+A backup runs every night at 1:00 a.m. by default, in the firm's time zone from the Firm profile tab, and before every update. It holds the database, every module's data, and the files from every storage backend with backups on. Backups on this server are kept 30 days by default. Keep at least one destination off this computer; a dead disk takes every local backup with it.
 
-The backup passphrase you set at first run is stored here, encrypted. A restore needs it. Each backup also carries the field encryption key, sealed with the backup passphrase. Togavsu uses that key to encrypt saved secrets such as the mail server password, AI keys, storage logins, module secrets, two-factor secrets, and client identifiers, so a restore on another computer opens them. Anyone holding a backup and its passphrase can read them. A backup made before Togavsu carried the key still restores, but the restore notice lists the secrets to enter again, and users it lists under two-factor set it up again.
+### Make or download a backup
+On [Administrative > Backups and logs](/admin?tab=backups), click **Back up now** and wait; it can take a few minutes for a big firm. Each row under **Backups** says how it was made, its size, and whether every copy was made. Click **Download** to get that backup as one file locked with the backup passphrase. Every download goes in the audit log.
 
-**Back up now** makes a backup while you wait. Each row in **Backups** has a **Download** link for that backup as one file locked with the backup passphrase, and every download goes in the audit log.
+### Change when backups run and how long they're kept
+These are on [Administrative > Backups and logs](/admin?tab=backups), and a change needs no restart:
+- **Nightly backup time**: 1:00 a.m.
+- **Local backup retention**: 30 days. Copies at a destination follow that destination's own number.
+- **Test restore day**: the 1st. Once a month Togavsu opens the newest backup in a temporary database and compares record counts. It doesn't touch live data.
+- **Log retention**: 400 days for the supervisor's log folder, which also keeps the logs of containers an update replaced. Logs of running containers stay in Docker, under the server's own settings.
 
-**Backup destinations** lists the places that get a copy of every automatic backup: a folder on the server, a network folder mounted on it, S3 storage, or an SFTP server. Each keeps copies for its own number of days. Togavsu tests a new destination as soon as you add it, and **Test** checks one again later.
+### Send copies of backups somewhere else
+Every automatic backup is copied to each place under **Backup destinations** on [Administrative > Backups and logs](/admin?tab=backups).
+1. Under **Add a destination**, pick a kind: **Network folder**, **Folder on this server**, **S3 storage**, or **SFTP server**.
+2. Give it a name and how many days to keep copies.
+3. Fill in the boxes for that kind and leave the rest blank. A folder path is one the server can reach, such as a network share mounted on it.
+4. Click **Add destination**. Togavsu tests it right away. **Test** checks it again later.
 
-**Restore a backup** replaces everything in Togavsu with a backup on this server or a downloaded backup file. It asks for the backup passphrase and a ticked box, and how long to warn everyone signed in: they see a countdown and your reason so they can save their work. **Restore warning** sets the minutes filled in, 10 unless you change it. Togavsu makes a safety backup of the current state first. Tokens with the `backups:admin` scope do all of this through `/api/v1/backups`, `/api/v1/backup-destinations`, `/api/v1/backup-uploads` and `/api/v1/restores`.
+If a copy fails, the backup's row says **Not every copy was made** and why.
 
-After a core-only update, an older supervisor can still restore immediately. Set the warning to 0 for a new emergency restore. Update the supervisor before scheduling a countdown or using an API idempotency key. If a restore loses its connection, check its outcome before trying again.
+### The backup passphrase
+You set the backup passphrase at first run. A restore needs it, on this server or a new one, so keep it somewhere outside Togavsu. **Backup passphrase** on [Administrative > Backups and logs](/admin?tab=backups) is stored encrypted and never shown. Each backup also carries, sealed with the passphrase, the key that opens saved secrets such as mail passwords, AI keys, storage logins, and two-factor secrets. Anyone holding a backup and its passphrase can read everything in it.
 
-**Work saved after a restore** lists the records staff saved after the backup a restore, or an update undo, went back to. Togavsu collects them while the restore runs and groups them by matter, such as "2 time entries, 1 trust sign-off". **Bring back** puts one record back and **Bring back all** puts back every record that's ready. Togavsu stops for a moment while records go in, so tell staff first. **Leave out** marks a record you don't want; it stays on the list and you can bring it back later. A record that changed again after the restore needs **Bring back anyway**. A record this version has no place for waits until an update can hold it. Some records need others brought back with them, such as a file and its new version; Togavsu names them, the record's button brings them back together, and **Bring back all** skips a record until what it needs comes too. A saved password or key that was sealed with an older key than the one in use now can't come back; enter it again in Settings. A restore puts back every matter, so the list shows the work on every matter, and you can bring it back or leave it out. The list stays until you delete it. **Delete this list** removes it, and the safety backup from before the restore still holds that work until local retention removes it. Tokens do the same through `/api/v1/carryovers`.
+### Restore a backup
+A restore replaces everything in Togavsu with the backup.
+1. Open [Administrative > Backups and logs](/admin?tab=backups) and go to **Restore a backup**.
+2. Pick a backup on this server, or choose a downloaded `.tgbk` file, not both.
+3. Enter the backup passphrase.
+4. Set the minutes to warn people. Everyone signed in sees a countdown and staff see your reason. It starts at 10; use 0 only in an emergency.
+5. Tick the box and click **Restore**.
 
-Keep at least one destination off this computer.
+Togavsu makes a safety backup of the current state first, then shows a maintenance screen until it's done. **Call off the restore** stops one that's still counting down. **Past restores** shows how each went and any secrets to enter again, which happens with backups made before Togavsu carried its key. Work saved after the backup is kept in a list; see "Bring back work saved after a restore."
+
+### Bring back work saved after a restore
+**Work saved after a restore** on [Administrative > Backups and logs](/admin?tab=backups) lists records staff saved after the backup that a restore, or an undone update, went back to. They're grouped by matter.
+- **Bring back** puts one record back, with any others it needs. **Bring back all** puts back every record that's ready.
+- **Leave out** marks one you don't want. **Undo leave out** reverses that.
+- **Bring back anyway** is for a record that changed again after the restore. It writes over the newer change.
+- **Waiting for an update** means this version has no place for the record yet.
+
+Togavsu stops for a moment while records go in and everyone is cut off briefly, so tell staff first. A saved password sealed with an older key can't come back; enter it again. The list stays until you click **Delete this list**. After that, the safety backup still holds the work until it's old enough to be removed.
+
+### If backups or restores don't work
+[Administrative > Backups and logs](/admin?tab=backups) needs Togavsu's supervisor. If the page says the supervisor didn't answer, try again in a minute, then check on the server that the supervisor container is running. If a restore loses its connection, check **Past restores** before you try again, because it may have gone through. After a core-only update, an older supervisor can restore only at once: set the warning to 0, or update the supervisor first.
+
+### Run backups from the API
+Tokens with the `backups:admin` scope do everything on [Administrative > Backups and logs](/admin?tab=backups) through `/api/v1/backups`, `/api/v1/backup-destinations`, `/api/v1/backup-uploads`, `/api/v1/restores`, and `/api/v1/carryovers`.
 
 ## Agents and API {#admin-agents_api}
-<!-- tab: agents_api | path: /admin?tab=agents_api | where: Administrative > Agents and API | keywords: api tokens, scopes, webhooks, llms.txt -->
-Each token in the list shows the user it acts as and its scopes. Revoked tokens are marked. To issue one:
-1. Give it a name.
-2. Pick the user it acts as.
-3. Tick its scopes.
+<!-- tab: agents_api | path: /admin?tab=agents_api | where: Administrative > Agents and API | roles: admin | keywords: api tokens, scopes, webhooks, llms.txt, api key, access token, mcp, integration, zapier, connect an agent, automation, bearer token, scope denied | summary: Issue and revoke API tokens, and set limits for agents and webhooks. -->
+Programs and AI agents reach Togavsu with an API token. The **API tokens** table shows each token's name, the user it acts as, its scopes, and whether it's active or revoked. A module gets its own token when it's installed.
+
+### Issue an API token
+1. Open [Administrative > Agents and API](/admin?tab=agents_api) and go to **Issue a token**.
+2. Give it a name and pick the user it acts as.
+3. Tick only the scopes the work needs.
 4. Click **Issue token**.
+5. Copy the token now. It shows once, at the top of the page, and Togavsu can't show it again.
 
-The token shows once, on the page right after you issue it. A token works inside that user's role, with only its scopes, and its scopes can't reach past your role or the user's. **Revoke** stops a token on its next request. Module tokens are issued when a module is installed.
+A token works inside its user's role, with only its scopes. A scope that goes past your role or the user's is refused, and so is a token for a deactivated user.
 
-Webhook deliveries get 8 tries over 24 hours by default. For llms.txt, choose whether to show the firm name and add a firm paragraph if you want one. Keep client and matter details out of it.
+### Revoke an API token
+Click **Revoke** beside the token on [Administrative > Agents and API](/admin?tab=agents_api). It stops on its next request and can't be turned back on; issue a new one if you need it. Deactivating a user stops that user's tokens too.
+
+### Webhook tries and llms.txt
+On [Administrative > Agents and API](/admin?tab=agents_api), **Webhook attempts** is 8 tries, spread over the 24 hours in **Webhook retry window**. `/llms.txt` tells AI agents what this Togavsu is. **Show firm name on llms.txt** is on, and you can add a paragraph about the firm. Keep client and matter details out of it, because anyone can read it.
 
 ## Migration import {#admin-migration}
-<!-- tab: migration | path: /admin?tab=migration | where: Administrative > Migration import | keywords: opening invoices, balance forward, CSV import, external_ref -->
-Use this to bring open balances over from your old system. Enter one client's open balance as a sent invoice with a Balance forward line, or upload a CSV. The first upload shows every row in a preview and writes nothing. To write it, tick **Commit after preview** and upload the same file again. The whole file goes in at once or not at all.
+<!-- tab: migration | path: /admin?tab=migration | where: Administrative > Migration import | roles: admin | keywords: opening invoices, balance forward, CSV import, external_ref, switch from clio, switch from mycase, import old balances, outstanding balance, starting balance, data import, move from another system | summary: Bring open client balances over from your old system. -->
+Use this tab to bring open invoice balances over from your old system. Each comes in as a sent invoice with one Balance forward line, and keeps its old number, outside the normal sequence. It doesn't import matters, contacts, time, or files.
 
-Imported invoices keep their old numbers, outside the normal invoice sequence. Set **Starting invoice number** on the Time and billing tab before you import; an imported number at or above it is refused. While that setting is 0, the cutoff is the lowest normal invoice number already in Togavsu. With no normal invoices yet, every import is refused until you set it.
+### Before you import opening balances
+Set **Starting invoice number** on [Administrative > Time and billing](/admin?tab=time_billing) first. An imported number at or above it is refused. While it's 0, the cutoff is the lowest normal invoice number already in Togavsu. With no normal invoices yet, every import is refused until you set it. The matter has to be in Togavsu already, with a client on it.
+
+### Enter one opening invoice
+1. Open [Administrative > Migration import](/admin?tab=migration) and go to **Opening invoices**.
+2. Pick the matter, and enter the old invoice number, the invoice date, and the amount due.
+3. Add the rest if you have it: due date, amount already paid, a message, the old invoice's file, and a reference from your old system.
+4. Click **Import opening invoice**.
+
+If you attach the old invoice's file, the client sees it in the portal. A contact email has to belong to a client on the matter.
+
+### Import opening balances from a CSV file
+1. On [Administrative > Migration import](/admin?tab=migration), go to **CSV upload**. The panel lists the column names.
+2. Choose the file and click **Upload CSV**. The **Preview** shows every row as OK or with the reason it's refused. Nothing is written yet.
+3. Fix refused rows and upload again until every row is OK.
+4. Tick **Commit after preview**, choose the same file, and click **Upload CSV**.
+
+The whole file goes in at once or not at all. A row whose `external_ref` was imported before is skipped, so the same file doesn't import twice.
 
 ## System {#admin-system}
-<!-- tab: system | path: /admin?tab=system | where: Administrative > System | keywords: seat count, audit log, problem reports -->
-The audit log is here, with the active seat count. Problem reports users send with **Report a problem** land here too.
+<!-- tab: system | path: /admin?tab=system | where: Administrative > System | roles: admin | keywords: seat count, audit log, problem reports, who changed this, history, activity log, track changes, bug report, who deleted, compliance | summary: Read the audit log, problem reports, and the seat count. -->
+This tab holds the active seat count, the problem reports users sent with **Report a problem**, and the audit log. Each problem report shows when it was sent, the page, and the message. It's also emailed to the recipients set on the Notifications and mail tab.
 
-The audit log lists every change, newest first, a page at a time. Click **Older** or **Newer** to move through it. Filter by person or module, record type, record id, or dates, then click **Filter**. Dates are days in the firm's time zone, and the **To** day is included. The filters stay in the address, so you can bookmark a view. The log hides modules' API calls unless you tick **Show module calls**. Agents and scripts read the same log at `/api/v1/audit-log`.
+### Find out who changed something
+The **Audit log** on [Administrative > System](/admin?tab=system) lists every change, newest first, with who made it, the record, the field, and its old and new value.
+1. Pick a **Person or module**, or enter a **Record type**, a **Record id**, or dates. The id is the last part of a record's page address.
+2. Click **Filter**. Click **Older** or **Newer** to move through the pages.
+
+Dates are days in the firm's time zone, and the **To** day is included. Modules' API calls are hidden unless you tick **Show module calls**. The filters stay in the address, so you can bookmark a view. Agents and scripts read it at `/api/v1/audit-log`.
 
 # Help and Training
 
 ## Help & Training {#help-center}
-<!-- template: dashboard/help.html | path: /help | where: System > Help & Training, or Header > Help | keywords: guide, pdf, getting started, firm help -->
-Open the user guide as a web page in a new tab, or as a PDF. Each role has its own getting-started tutorial here, and you can search the guide. Your firm's own help sections and items show below the guides. **Customize** moves or hides the panels on this page; see the [Matter screen](/help/topics/practice-matter) topic for setups.
+<!-- template: dashboard/help.html | path: /help | where: System > Help & Training, or Header > Help | roles: admin, attorney, staff, accountant | keywords: guide, pdf, getting started, firm help, manual, instructions, tutorial, how do i, documentation, learn togavsu, search help | summary: Open the user guide, the getting-started tutorials, and your firm's own help. -->
+Open this page from System > Help & Training. **User guide** opens the guide in a new tab, and **User guide (PDF)** gives the same guide to print. **User guide for AI agents (OKF)** is the same guide with your modules' pages, as a zip for an AI program outside Togavsu. Each role has its own getting-started tutorial. Type a screen name or words on the screen in the search box to find a topic. Your firm's own help shows below the guides, then help from modules, then every topic in the guide. Clients can't open this page.
+
+You can also ask Pasu. Type your question in [AI Chat](/help/topics/pasu-chat), and it answers from this guide.
+
+**Customize** moves or hides the panels; see the [Matter screen](/help/topics/practice-matter) topic for setups. An admin adds the firm's own help on [Administrative > Help](/admin?tab=help).
 
 ## Guide topic {#help-topic}
-<!-- template: dashboard/help_topic.html | path: /help/topics/{topic_id} | where: Any screen > ? icon | keywords: topic, help page -->
-One topic of this guide, opened from a screen's **?** icon. It explains the screen and where to find it, with links to **Open this screen** and to the same topic **In the full guide**. **Customize** moves or hides the topic and its links.
-
-## Administrative page {#admin}
-<!-- template: admin/admin.html | path: /admin | where: System > Administrative | keywords: settings, tabs, reset to default, panels, customize, page setups -->
-Pick a tab across the top. Each tab's topic above says what it holds.
-
-Nine tabs hold panels: Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Agents and API, Migration import, and System. Click **Customize** and use the buttons on each panel to move it or hide it; each click saves right away. The setup controls sit above the panels and work as on the [Matter screen](/help/topics/practice-matter). One set of setups covers the whole Administrative page, and only you see yours. Settings on a tab never move.
+<!-- template: dashboard/help_topic.html | path: /help/topics/{topic_id} | where: Any screen > ? icon | roles: admin, attorney, staff, accountant | keywords: topic, help page, question mark, explain this screen, what is this page | summary: Read the guide's page about the screen you're on. -->
+Click the **?** icon on any screen to open the guide's topic for it. The topic explains the screen and says where to find it. **Open this screen** goes to the screen, and **In the full guide** shows the same topic in the whole guide. **Back to Help & Training** goes to the list of topics. **Customize** moves or hides the topic and its links.
 
 ## Sign in {#sign-in}
-<!-- path: /login, /setup, /logout | where: Before sign-in | keywords: password, two-factor, first-run setup -->
-Enter your email and password. If two-factor is on for you, enter the six-digit code next. Two-factor is optional unless an admin requires it for one of your roles.
+<!-- path: /login, /setup, /logout | where: Before sign-in | roles: admin, attorney, staff, accountant | keywords: password, two-factor, first-run setup, forgot password, can't log in, login, log out, locked out, account is locked, reset password, recovery code, lost phone, authenticator, new phone, 2fa code | summary: Sign in, reset a forgotten password, use two-factor, or set up a new install. -->
+Enter your email and password and click **Sign in**. If two-factor is on for you, enter the six-digit code from your authenticator app next. Two-factor is optional unless an admin requires it for one of your roles. To sign out, open the menu with your name or initials at the top right and click **Sign out**.
 
-A new install opens first-run setup at /setup, which asks for a setup code. Run `docker compose exec core /usr/local/bin/core setup-link` to print the setup link with the code already filled in. The code also shows in `docker compose logs core`. For a fresh code, run `docker compose exec core /usr/local/bin/core setup-code`. The code changes each time the core starts while setup is open, and after five wrong guesses.
+### Reset a forgotten password
+1. On the sign-in page, click **Forgot your password?**
+2. Enter your email and click **Send reset instructions**.
+3. Copy the reset token from the email, click **I have a reset token**, and choose a new password of at least 12 characters.
 
-## Payments {#admin-payments}
-<!-- tab: payments | path: /admin?tab=payments | where: Administrative > Payments | keywords: LawPay, processor, card, refund, consultation, trust deposit -->
+The page says the same thing whether or not the email has an account. If no mail comes, ask an admin: system mail may not be set up. The token works once and only for a short time, 15 minutes by default. Setting a new password signs you out everywhere else.
 
-Open **Administrative > Payments** and pick the processor: **LawPay (built in)**, or a payment processor module you've installed and enabled with its payment permissions approved. The choice applies to new payments. With a module picked, built-in LawPay stops charging. Each payment starts in Togavsu, which authorizes that module for that one payment. Invoice autopay is offered with a module only while that module supports plans and autopay and its setup is complete; otherwise the pay page shows no autopay box.
+### If your account is locked
+After 5 failed sign-ins, the sign-in page says the account is locked. It unlocks by itself after 15 minutes. An admin can change both numbers on [Administrative > Security](/admin?tab=security), but can't unlock one account. If your account was deactivated, sign-in says the email or password is wrong; ask an admin.
 
-### Connect LawPay
-1. Enter the LawPay secret key, the Hosted Fields public key, and the LawPay operating and trust accounts. They're stored sealed and always show redacted.
-2. Pick the Togavsu trust account that receives deposits.
-3. Enter your webhook token. Togavsu never makes one for you. Until a token is set, every webhook is refused.
-4. Copy the full webhook URL shown on this tab and paste it into LawPay. The URL carries the token, and this tab is the only place it's shown.
+### If you lost your phone or authenticator app
+At the code step of sign-in, tick **This is a recovery code** and enter one of the recovery codes you saved when you turned two-factor on. Each works once. Then set up two-factor again on [My profile](/me/profile). No admin screen turns two-factor off for another person, so keep those codes somewhere safe.
 
-The token stays sealed; settings, the audit log, and API reads all show it redacted. Togavsu refuses a webhook with a missing or wrong token, and one larger than 1 MB. It logs every delivery it accepts and uses it only to update a LawPay payment that's still pending. A webhook never writes to the trust ledger.
+### Set up a new install
+A new install opens first-run setup at /setup, which asks for a setup code. Run `docker compose exec core /usr/local/bin/core setup-link` on the install computer to print the setup link with the code filled in. The code also shows in `docker compose logs core`. For a fresh code, run `docker compose exec core /usr/local/bin/core setup-code`. The code changes each time the core starts while setup is open, and after five wrong guesses.
 
-### Client trust deposits run $1 to $50,000 by default
-Clients make trust deposits in the portal through a LawPay Hosted Fields dialog. A pay session lasts 30 minutes by default. The card number and security code go in LawPay's secure fields; name, email, billing address, ZIP, and expiry go in plain fields. A successful charge records the trust deposit and the payment together, with any replenishment it covers.
-
-If a card is charged but the deposit can't be recorded, the client sees the transaction number and is told to contact the firm. One email goes out through system mail. It goes to every admin and the lead attorney, plus any extra missed-charge addresses on this tab. It names the client, the matter if there is one, the amount, the trust or operating account, the transaction id, and the time. Separate extra addresses with commas or semicolons; spaces work too. Nothing retries it, and there's no recovery queue.
-
-### Set consultation fees for intake
-Use [Take consultation payment](/billing/take-payment); the fee goes into the operating account. You can arrange that screen with **Customize**. Charge a consultation fee at intake starts on. Standard fees start at $175 and emergency fees at $500. Change either amount or turn charging off here. Use whole dollars, at least $1. Every intake channel reads these settings. Blank and zero fees are refused and saved values stay in place. Turn charging off to stop collecting consultation fees. An approved fee that can't be recorded sends the same missed-charge email. Intake conversion and phone booking belong to their modules.
-
-### A conflict No-Go refunds a card-paid consultation
-Staff handle refunds in the LawPay console. The one refund Togavsu starts on its own comes with a conflict No-Go.
-
-Attorneys, staff and admins record a No-Go and read the conflict reasons. Clients and accountants never see them. Before it starts, the client needs an email address on the matter and system mail has to be set up. Then Togavsu:
-1. Looks at the matter's most recent completed payment. If it's a standard or emergency consultation paid by card through LawPay into operating, Togavsu marks that a refund has started and refunds it in full. The payment is recorded as reversed right away, with the reason "Conflict No-Go refund" and the LawPay refund id. Any other payment isn't refunded, and the audit record says why.
-2. Emails the client the conflict notice.
-3. In one step, clears the matter's intake answers (date of birth, opposing party, situation summary, and intake flags) and locks the client's portal account. The same step sets the matter to the Conflict No-Go status and writes a sealed conflict audit record.
-
-The No-Go leaves contacts, matter parties, and custom fields alone, and the admin stage list can't change the Conflict No-Go status. If the client has no portal account, the audit record says "not locked."
-
-Togavsu doesn't retry a No-Go on its own. When something goes wrong:
-- If the email fails, Togavsu stops before step 3.
-- If step 3 fails, every step-3 change rolls back. The refund and the reversed payment stand, as does any email already sent. Staff see the error and the refund result on the decision.
-- If LawPay refunds but the reversal can't be recorded, staff see the refund id. A log entry and the missed-charge email name it as a No-Go refund.
-- Recording the No-Go again reuses the earlier refund and its record. It never refunds twice. If an earlier try left the refund-started mark with no reversal, it records "refund outcome unknown: check the LawPay console" and starts no refund.
-
-The conflict audit seal is separate from the trust ledger seal. Once sealed, a conflict audit record can only gain new login attempts, and no conflict audit record can be deleted.
-
-### Payment plans
-The Payment plans and autopay group on this tab holds the plan settings:
-- **Plans can pay operating** lets a plan pay invoices through operating. It's off by default, so every plan is a trust deposit.
-- **Staff can enroll by phone** lets staff take a client's authorization on a call. It's on by default.
-- **Plan authorization text** is what the client agrees to. Each plan keeps a copy of the words the client saw.
-- **Plan check interval** is how often Togavsu asks LawPay which installments it charged. The default is 60 minutes.
-- **Who hears about failed installments** picks the lead attorney, the admins, or both. The client always gets an email. The same people hear when a client's card change can't be confirmed.
-
-With a payment module as the **Payment processor**, plans show only if the module supports plans and you approved its contract and payment permissions. Changing the **Payment processor** moves only new plans: each plan stays with the module it was saved with. If you turn that module off or remove it, its plans say the module can't be reached, and they can't be changed or cancelled here until the module is back. A trust plan on a module deposits to the **Togavsu trust account**.
-
-See [Payment plans](/help/topics/billing-plans) for the flow.
-
-### Modules and agents read the LawPay public key from the API
-The Hosted Fields public key is available through `GET /api/v1/payments/hosted-fields`, with `payments:read`, and in the core's card window for approved modules. The window checks the module and its staff context or public step. The other pay pages don't carry the key. The LawPay secret key stays sealed. A client, or a module acting for a client, can make that client's payments the way the portal does and nothing more. While a token acts for a client, payment or trust write access still won't let it record any other payment or trust entry.
-
-### Payment plans and autopay
-**Offer invoice autopay** shows the autopay box on the client pay page. It's on by default. Turning it off stops scheduling newly sent invoices; charges already scheduled still run until the client or staff turn that autopay off. **Default autopay limit** is the per-invoice limit the box fills in, $5,000 by default. **Autopay authorization text** is what the client agrees to; {firm_name} becomes your firm's name, and changing it leaves existing autopay as it was. **Apply autopay to the invoice** is off by default, so a paid autopay charge stays a trust deposit until staff apply it. Turn it on to have Togavsu apply each charge to its invoice, with the autopay named in the audit log. Autopay needs built-in LawPay or a payment module that supports plans and autopay. See [Invoice autopay](/help/topics/billing-autopay).
+Then name the firm, pick its time zone, and create the first admin. Write down the backup passphrase you choose here. No backup can be restored without it.

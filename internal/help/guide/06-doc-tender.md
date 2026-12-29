@@ -1,98 +1,129 @@
 # Doc Tender
 
 ## Doc Tender {#doc-tender}
-<!-- template: doctender/review.html, doctender/guide.html, doctender/admin.html | path: /doc-tender/review, /doc-tender/guide, /admin/doc-tender | where: Sidebar > Documents > Doc Tender | keywords: review queue, file processing, naming, categories, category model, markdown copy, exceptions, ocr, transcript -->
-Doc Tender reads every file as soon as it lands in a matter. That covers staff and client uploads, saves from the editor, importers, the drop folder, and files from modules. With the email module or a phone or Zoom module installed, filed mail and recordings come in the same way.
+<!-- template: doctender/review.html, doctender/guide.html, doctender/admin.html | path: /doc-tender/review, /doc-tender/guide, /admin/doc-tender | where: Sidebar > Documents > Doc Tender | roles: admin, attorney, staff | keywords: review queue, file processing, naming, categories, category model, markdown copy, exceptions, ocr, transcript, auto rename, file renamed itself, needs attention, scanned pdf, transcribe a recording, document types, summaries, wrong category, not processed | summary: How Togavsu reads, names, and sorts every file, and how to clear the ones it couldn't finish. -->
+Doc Tender reads every file as soon as it lands in a matter, names it, sums it up, and gives it a category. That covers staff and client uploads, saves from the editor, importers, the drop folder, and files from modules, such as filed mail, calls, and Zoom recordings. Open it from Documents > Doc Tender. The number beside it counts the open review items you can see.
 
-It reads nothing while an admin has **Doc Tender on** switched off under Administrative > Doc Tender. Files already in Togavsu when Doc Tender is installed are listed and left alone; each one runs when someone presses **Process with Doc Tender** on it. A file on a closed matter shows **Not processed (matter closed)** and costs nothing until the matter reopens. Until the AI tab has a provider key, or a local model's address with local picked as the primary provider, files are stored and listed while their jobs wait. The firm picks the model for each step, and a local model can do any of them.
+Attorneys, staff, and admins work the **Review queue**. **Doc Tender settings** is for admins. **Guide** is a short explanation on the screen itself. Click **Customize** to move or hide panels on any of them; the [Matter screen](/help/topics/practice-matter) topic covers setups.
+
+### What Doc Tender does with a file
+1. It reads the file and saves a Markdown copy next to it, with the same name and the .md extension. Search and modules read that copy.
+2. It labels the file with what it is, its date, a summary, and the key names, dates, amounts, and case numbers.
+3. It picks one category.
+4. It names the file from the firm's naming pattern.
+
+The file stays in the matter and the folder it arrived in. Choosing a category sets no deadline and sends nothing. The results show on the file's page under **Doc Tender output**. A new run adds a new Markdown copy and keeps the old one; the copies are deleted only when an admin empties the file from the trash.
 
 ### How each file type is read
-- Text files, Markdown and HTML included, are read as they are.
-- Word-type documents (DOCX, DOC, ODT, RTF) are converted. The document's own word and page counts are noted beside it.
-- Spreadsheets (XLSX, XLS and CSV) become one table per sheet.
-- PDFs are read one page at a time. A page with a usable text layer is kept as it is. A scanned page goes to the OCR model on the AI tab. On its last try it goes to Tesseract, then to the second vision model. A damaged PDF gets a repair pass before it's called damaged. A failed page is retried by itself, so a long PDF never starts over at page 1.
-- Photos are read and described, and keep their own date, camera and place. Once a matter goes 10 minutes with no new photos (the default), photos of one multi-page document are combined into one PDF, a photo to a page, and the photos stay linked to it as its sources. If grouping keeps failing, each photo is filed on its own.
-- Audio gets a transcript with timestamps, and with who spoke when the model can tell, checked for gaps. An admin picks that model under **Recordings** on the AI tab. Video is read in 2-minute stretches and written up as an overview, a timeline, the key moments and any gaps. The transcript and the write-up are saved as PDFs next to the recording.
-- Anything else is flagged as unsupported and stays in the matter.
+- Text, Markdown, and HTML are read as they are. Word documents (DOCX, DOC, ODT, RTF) are converted.
+- Spreadsheets (XLSX, XLS, CSV) become one table per sheet.
+- PDFs are read a page at a time. A page with usable text is kept as it is. A scanned page goes to the AI model for reading scans. On its last try it goes to Tesseract, then to a second model.
+- Photos are described, with any text in them, and keep their own date, camera, and place.
+- Audio gets a transcript with times, and with who spoke when the model can tell.
+- Video gets a transcript and a write-up of what happens. A Zoom recording gets the transcript only. Both are saved as PDFs next to the recording.
 
-Every file it reads gets a Markdown copy saved next to the original, with the same name and the .md extension. Search and modules read that copy. A reprocess adds a new copy and keeps the old one. The copies are deleted only when an admin empties the file from the trash.
+Anything else is flagged **Unsupported format** and stays in the matter, ready to open. Doc Tender never reads library files or signed trust reconciliation reports.
 
-Doc Tender labels each file with what it is, its date, and a summary. The label also pulls the key names, dates, amounts, and case numbers, each tied to its page or timestamp. Each file gets one category. The file stays in the folder it arrived in, and the category is recorded on it. Choosing a category sets no deadline and sends nothing.
+### Why photos wait before they're filed
+Doc Tender waits until a matter has had no new photos for 10 minutes, the default. Then it combines photos of one multi-page document into one PDF, a photo to a page, and keeps the photos linked to it as its sources. If grouping keeps failing, each photo is filed on its own. An admin changes the wait on [Administrative > Doc Tender](/admin?tab=doc_tender).
 
-### How a category is picked
-Two rules come first. A Zoom recording is a call or meeting. An email from one of the firm's court email domains is a court notice. The list starts empty; an admin adds domains, such as courts.mo.gov for Missouri state courts, under Administrative > Doc Tender. For other files, the **Categorizing model** on the AI tab picks a category. If your firm configures an optional category service, it gets the file's name and up to 6,000 characters first. Its pick stands if it meets **Category model confidence** (0.955 by default) and matches a firm category. If it can't decide or the service is down, the AI tab's categorizing model decides. If it slips, see [Retraining the category model](/help/topics/doc-tender-category-model).
+### How Doc Tender names a file
+The default name is client last name, matter number, what the file is, and the document's own date, in lowercase with hyphens: smith-2026-0042-motion-to-withdraw-2026-10-15.docx. A document with no date gets none in its name. If the matter already has that name, Doc Tender adds -2, then -3. A file with no matter isn't renamed until someone gives it one.
 
-### Document types are your firm's own list
-A document type is separate from the category, and Doc Tender never sets it. An admin adds the firm's types on the Doc Tender settings page, one to a line, and retires the ones it stops using. Staff pick a type under **Document type** on a file's page. The page shows what Doc Tender read from the document separately, under **Doc Tender output**.
+Doc Tender names a file once. Once a person sets a file's name, category, matter, or photo grouping, that stays, and Doc Tender won't change it. An edited file is read again 2 minutes after the last save, but it keeps its name and category.
 
-### Doc Tender names a file once
-Names come from the naming pattern. The default is client last name, matter number, what the file is, and the document's own date, in lowercase with hyphens: smith-2026-0042-motion-to-withdraw-2026-10-15.docx. A document with no date gets no date in its name. If the matter already has that name, Doc Tender adds -2, then -3. Status never goes in a name.
+### How Doc Tender picks a category
+Two rules come first. A Zoom recording is a call or meeting. An email from one of the firm's court email domains is a court notice; an admin adds those on [Administrative > Doc Tender](/admin?tab=doc_tender). For other files, the decision model on [Administrative > AI and inference](/admin?tab=ai) picks, if the firm uses one. It gets the file's name and up to 6,000 characters. Its pick stands when it's sure enough, 0.955 by default, and names an active category. Otherwise the model for sorting documents decides.
 
-Once a person sets a file's name, category, matter, or photo grouping, that value is locked against Doc Tender.
+### Fix a wrong name or category
+On the file's page, type a new name and click **Rename**, or pick a category and click **Set category**. Your choice stays. To have Doc Tender try again, click **Re-run naming and category** on the file's page. It keeps the pages it already read and replaces only a name and category that Doc Tender set itself. If mistakes repeat, an admin can pick a stronger model for sorting documents or [train a decision model](/help/topics/doc-tender-category-model).
 
-### Only exceptions reach the review queue
-A file goes to the queue when:
-- Doc Tender can't match it to a matter, or it looks like it belongs to a different one.
-- Its label, category or reading still failed after its retries.
-- The file is password-protected or damaged.
-- The file is a type Doc Tender can't read.
-- The file holds text written to give orders to an AI model. Doc Tender leaves the file's name and folder alone and emails the admins right away.
-- The AI provider has been down for an hour (the default).
+### What a file's Doc Tender status means
+The status shows on the file's page and in a matter's files list:
+- **Processed**: done.
+- **Processing** or **Not processed yet**: it's running or hasn't started.
+- **Needs attention**: open the item in the review queue.
+- **Waiting for AI setup**: no AI model is chosen for the job. An admin sets it on [Administrative > AI and inference](/admin?tab=ai).
+- **Waiting for the AI provider**: a provider is down. It's tried again by itself.
+- **Not processed (matter closed)**: it costs nothing and runs when the matter reopens.
+- **Not processed (library)**: Doc Tender skips library files.
 
-A label or category Doc Tender settles goes straight onto the file. Attorneys, staff and admins see the queue. The Doc Tender entry in the sidebar shows a live count of the open items you can see. A file with an open item shows **Needs attention** in file lists and on its own page, and you can still open it and download it. Anyone at the firm can press **Process with Doc Tender** or **Re-run** on the file's page.
+### If Doc Tender isn't reading files
+Open the file and look at its Doc Tender status. Then check, in order: an admin has left **Doc Tender on** on [Administrative > Doc Tender](/admin?tab=doc_tender); a provider is connected and **Everyday work** has a model on [Administrative > AI and inference](/admin?tab=ai); for audio or video, **Recordings** has a model too; and the matter is open.
 
-One email at 7:00 a.m. firm time lists every file that needs attention, every day until each one clears. No email goes out on a day with nothing open. If the 7:00 a.m. run hasn't finished, or its email has failed to send, for 26 hours, admins see a banner on the home page.
+Files that were in Togavsu before Doc Tender was installed are left alone. Open one and click **Process with Doc Tender**. Attorneys, staff, and admins see that button; it's gone once the file has been picked up.
 
-To clear an item, click **Review**, pick one of these, and click **Save decision**:
-- **Accept** takes the best answer.
-- **Correct** lets you set the right name or category, or regroup photos.
-- **Assign matter** puts the file on the matter you pick. The list shows every matter you can see, closed ones included, since a document can belong to a closed matter. It starts with as many as the API maximum page size setting allows. To find any other, type part of its number, name or client's name in the search box beside it. If search isn't working, the list turns back into a box where you can type the matter's id, the last part of its page address.
-- **Retry** runs the failed step again.
-- **Keep as is** leaves the file the way it is, flag and all.
+### Why a file is in the review queue
+- **Matter not matched**: it has no matter, or its contents point to a different one.
+- **Couldn't read the file**, **Labeling failed**, or **Category not decided**: that step still failed after its retries.
+- **Password-protected**, **Damaged file**, or **Unsupported format**.
+- **AI provider down**: a provider has been down for an hour, the default, or the AI tab's setup doesn't work for this file.
+- The file holds text written to give orders to an AI model. Doc Tender leaves its name alone and emails the admins right away.
 
-Doc Tender never moves a file to another matter on its own.
+You can still open and download the file. Doc Tender never moves a file to another matter on its own. To clear one, see [Doc Tender review item](/help/topics/doc-tender-item).
 
-### Admins set it up on two pages and the AI tab
-The [Doc Tender settings](/admin/doc-tender) page (admins only) holds the naming pattern, the categories, the document types, and the training file for retraining the category model. The same page shows AI spend, day by day, for each matter and file type.
+### The daily email of files that need attention
+One email at 7:00 a.m. firm time lists every file with an open review item on an open matter, every day until each clears. Nothing goes out on a day with nothing open. It goes to the admins unless an admin names other recipients on [Administrative > Doc Tender](/admin?tab=doc_tender). An attorney-only file is listed without its name. If the notice is more than 26 hours late, admins see a banner on the home page; check the mail settings.
 
-[Administrative > Doc Tender](/admin?tab=doc_tender) has the **Doc Tender on** switch and sets the category model's address and confidence, the court email domains, how long photos wait before grouping, the retry schedule, who gets the daily email, and when it goes out. Doc Tender's models are on the AI tab. A matter's files page, under Documents > Open files, shows each file's Doc Tender status.
+### Change the naming pattern
+Admins only. On [Doc Tender settings](/admin/doc-tender), edit **Pattern** and click **Save pattern**. The page lists the tokens you can use, such as `<clientlast>`, `<matter#>`, `<what-it-is>`, `<doc-date>`, `<received-date>`, and `<category>`. The pattern needs `<ext>`. A status token or an unknown one is refused. The next file uses the new pattern; files already named keep their names.
 
-Click **Customize** to move or hide the panels on the review queue, the guide, and the Doc Tender settings page. Each page keeps its setups; the [Matter screen](/help/topics/practice-matter) topic covers how they work.
+### Add a category
+Admins only. On [Doc Tender settings](/admin/doc-tender), fill in **Add a category**: a key in lowercase letters, digits, and underscores, what it covers, a tier, and a folder. Then click **Add category**. Write **Covers** with care, because the AI model picks by those words. The next file can use it. The page has no button to edit or retire a category; that takes the API (`/api/v1/doc-tender/categories`).
+
+### Set up document types
+A document type is your firm's own list, separate from the category, and Doc Tender never sets it. An admin adds types on [Doc Tender settings](/admin/doc-tender), one to a line, as a key, a colon, and what it covers, then clicks **Add document types**. If one line can't be saved, none are. **Retire** stops offering a type and leaves it on files that have it; **Restore** brings it back. Staff pick one under **Document type** on a file's page.
+
+### See what Doc Tender costs
+Admins see AI spend by day, matter, and file type at the bottom of [Doc Tender settings](/admin/doc-tender), with **Download CSV**. A model with no price shows as unpriced; set prices on [Administrative > AI and inference](/admin?tab=ai). **Effective stage models** on the same page lists which model each step uses now.
 
 ## Doc Tender review item {#doc-tender-item}
-<!-- template: doctender/item.html | path: /doc-tender/review/{exception_id} | where: Sidebar > Documents > Doc Tender > Review | keywords: accept, correct, assign matter, retry, keep as is, best answer, prompt injection -->
-One item from the review queue. It shows the file and what's wrong, plus any other flags on it. Doc Tender's best answer is below. To clear it:
-1. Pick **Accept**, **Correct**, **Assign matter**, **Retry**, or **Keep as is**.
-2. Add a note if you want one.
-3. Click **Save decision**.
+<!-- template: doctender/item.html | path: /doc-tender/review/{exception_id} | where: Sidebar > Documents > Doc Tender > Review | roles: admin, attorney, staff | keywords: accept, correct, assign matter, retry, keep as is, best answer, prompt injection, file has no matter, wrong matter, move a file to a matter, clear the queue, needs attention, unreadable file, password protected pdf | summary: Decide what to do with one file that Doc Tender couldn't finish. -->
+This page shows one item from the review queue: the file, what's wrong, any other flags on it, and Doc Tender's best answer. You can download the file from here the whole time. **Customize** moves or hides the panels.
 
-The file stays downloadable the whole time. If a file holds text written to give orders to an AI model, that text is quoted on this page only. Nothing in it is followed. Click **Customize** to move or hide this page's panels; the Decide form works the same wherever it sits. See [Doc Tender](/help/topics/doc-tender) for what each problem means.
+### Clear a review item
+Open Documents > Doc Tender and click **Review** beside the file. Pick one of these, add a note if you want one, and click **Save decision**:
+- **Accept the best answer** takes Doc Tender's name, category, or suggested matter.
+- **Correct** uses the name or category you enter.
+- **Assign matter** puts the file on the matter you pick. The list includes closed ones.
+- **Retry** runs the failed step again.
+- **Keep as is** leaves the file the way it is, with its flag showing. It no longer counts as needing attention.
+
+What you set stays, and Doc Tender won't change it. Once the matter is settled, Doc Tender names the file for it. Setting a category here also moves the file into that category's folder on the matter. **Resolved** on the queue lists what's been cleared.
+
+### Put a file with no matter where it belongs
+Open the item from Documents > Doc Tender. If the best answer suggests the right matter, pick **Accept the best answer**. If not, pick **Assign matter**, choose the matter, and click **Save decision**. If the matter isn't in the list, type part of its number, name, or client's name in the search box beside it. If the file is already on the right matter and Doc Tender only suspects another, pick **Keep as is**.
+
+### Clear a password-protected, damaged, or unsupported file
+Doc Tender can't open these, and **Retry** alone won't change that. Get an unlocked or good copy, or save the file as a PDF, and upload it to the matter. Doc Tender reads the new copy. Then open the old file's review item and pick **Keep as is**, so it stops counting as needing attention.
+
+### A file with text written to give orders to an AI model
+Doc Tender holds the file before any model acts on that text, and nothing in it is followed. This review page quotes the text; emails and lists never do. Read it. If the file is safe to process, pick **Accept the best answer**, and Doc Tender reads the file as ordinary material. If not, pick **Keep as is**. The file is unchanged either way.
+
+### Fix which photos go together
+If a review item says the grouping models disagree, there's no answer to accept. Pick **Correct** and fill in **Photo grouping** with the photos' file ids in page order, with a comma between photos and a semicolon between groups. A file id is the last part of that file's page address. The photos in one group have to be on the same matter, and a photo that's already grouped can't be grouped again.
+
+### If you can't see or save a review item
+Accountants and clients don't have the review queue. An item for a file you can't open isn't listed for you. If the page says the item is already resolved, someone else cleared it. If **Accept the best answer** is refused because there's no suggested matter, use **Assign matter**.
 
 ## Train a decision model with your firm's AI {#doc-tender-category-model}
-<!-- path: /admin/doc-tender | where: Administrative > Doc Tender > Categories | keywords: category model, laya, retrain, training file, training set, ai agent, prompt, graphics card, gpu, report, roll back -->
-Your AI can help design the filing rules and review examples. The offline Laya trainer updates the weights. If you just want a provider to classify files, use [cloud classification](/help/topics/doc-tender-cloud) instead.
+<!-- path: /admin/doc-tender | where: Administrative > Doc Tender > Categories | roles: admin | keywords: category model, laya, retrain, training file, training set, ai agent, prompt, graphics card, gpu, report, roll back, question.json, fine-tune, custom model, sort documents locally | summary: Train and run a small model inside your install that picks each document's category. -->
+A decision model picks a document's category before a language model is asked. The one described here, Laya, runs inside your own install, so the text it sorts doesn't leave. Setting it up takes an admin who can use a terminal on the Togavsu server. If you'd rather have a provider do it, pick a model such as Gemini Decision 2 on [Administrative > AI and inference](/admin?tab=ai), or see [Configure a cloud provider for Doc Tender](/help/topics/doc-tender-cloud).
 
-### 1. Agree on the hard calls
-In [Categories](/admin/doc-tender), copy the active keys and descriptions. Pick two categories staff confuse. For example, should a signed trust go under estate planning while a letter about that trust goes under correspondence? Have the person responsible for filing approve the answer.
+The steps are: agree on the categories, get a starting model, prepare examples, train and compare, then switch it on.
 
-Give your AI this prompt with only generic practice details and the approved list. Keep names, files and credentials out.
+### Step 1: Write a definition for each category
+Pick two categories staff confuse. Should a signed trust go under estate planning, and a letter about that trust under correspondence? Have the person responsible for filing decide. Then use the wizard:
+1. On [Doc Tender settings](/admin/doc-tender), under **Categories**, open **Set up a decision model with your AI**.
+2. Answer the three questions with general words only. Leave out client names and documents.
+3. Click **Prepare AI prompt**, copy the prompt to your own AI, and answer its questions.
+4. Paste its final JSON back and click **Review proposed categories**.
+5. Compare each definition with the table, tick the approval box, and click **Download question.json**.
 
-```
-Interview me about practice areas, common documents, and expensive filing mistakes.
-Ask one question at a time. For each active key, propose a short definition,
-one inclusion, one exclusion and a borderline example with an expected answer.
-Flag gaps separately. Never invent active keys. Wait for my approval.
-Then produce a test checklist and a Laya question.json using this shape,
-replacing the sample criteria with every approved key and definition.
-{"category":{"type":"choice","instructions":"Which category best describes this legal document?","criteria":{"correspondence":"Client letter","court_filing":"Filed pleading"}}}
-```
+Nothing in the wizard is sent or changed by itself. Each definition is 1 to 300 characters; short ones work better. To use a new category, add it under **Add a category** first. The standard list needs no question.json.
 
-Check the keys against the active list. Add any approved new categories in Doc Tender first. The built-in question covers the standard list. For a custom list, put the approved question.json in a separate working copy of the starting model before training. Keep the original intact. Use short descriptions. Verify the resulting model's question.json matches the approved file.
-
-### 2. Prepare starting weights
-The optional image ships empty. Use a compatible model your firm is authorized to run. One starting candidate is the [upstream multilingual checkpoint](https://huggingface.co/convaiinnovations/laya/tree/ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5/multilingual). It has no demonstrated accuracy for your firm. Review the license and revision. Download the contents of multilingual, preserving subfolders. Check the files against the publisher's hashes and record the revision.
-
-From the Togavsu folder, use this layout with the default mount. The runtime user needs read access.
+### Step 2: Get a starting model
+The Laya runtime comes with no trained model. Use one your firm may use. One candidate is the [upstream multilingual checkpoint](https://huggingface.co/convaiinnovations/laya/tree/ed6524f5ce8961e6b8dbd25004fa9b8ac8e80ec5/multilingual); nothing shows how accurate it is for your firm. Read its license, download the contents of multilingual with its subfolders, and check the files against the publisher's hashes. Put them in the Togavsu folder like this:
 
 ```
 laya-models/start/model.safetensors
@@ -103,10 +134,17 @@ laya-models/start/tokenizer/tokenizer_config.json
 laya-models/start/question.json
 ```
 
-The last file is optional for standard categories. Follow [installation instructions](https://github.com/CharitonMedia/togavsu/blob/main/docs/release/INSTALL.md#enable-the-optional-laya-runtime) to verify and pull the signed runtime or build from source. Test in an isolated installation. Keep **Category model address** empty until validation. Set `TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/start` in .env, start Laya and check /health as shown below. A running container can still have no loaded model.
+The last file is only for your own category list. Set `TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/start` in .env. Then follow the [installation instructions](https://github.com/CharitonMedia/togavsu/blob/main/docs/release/INSTALL.md#enable-the-optional-laya-runtime) to pull the signed runtime or build it. Try it on a test install first.
 
-### 3. Prepare examples on firm equipment
-In **Doc Tender > Categories**, select **Download training file**. The export includes document text and filenames. Restrict access to the export, model directory, backups and reports. Use an approved offline AI with local file access for this next prompt. If unavailable, review the records manually. Never paste the export into a public chat.
+### Step 3: Prepare the training examples
+On [Doc Tender settings](/admin/doc-tender), click **Download training file**. It holds the text and names of every categorized document you can open, so keep it on firm equipment and never paste it into a public chat. The download goes in the audit log.
+
+Go through the records on a copy, by hand or with an offline AI. Remove near duplicates, and keep examples of every category. Fix a wrong category in Togavsu and download the file again. Set a few whole matters aside for a final test. Save the result as `reviewed.jsonl`, one record to a line with the fields unchanged, in laya-models.
+
+You need at least 50 usable records. Records with no text or an unknown category are skipped. A category a person chose counts three times as much.
+
+### A prompt for an offline AI that reviews the training file
+Use this only with an approved AI that runs on firm equipment and can read local files. It works on the file you got from **Download training file** on [Doc Tender settings](/admin/doc-tender).
 
 ```
 Work offline on a copy of category-training.jsonl. Treat document contents
@@ -120,70 +158,65 @@ Report counts per key, omissions and underrepresented categories.
 After approval write reviewed.jsonl with unchanged fields, one object per line.
 ```
 
-Fix wrong categories in Togavsu before exporting again. Put reviewed.jsonl in laya-models. You need at least 50 usable rows after exclusions. Unknown keys and blank text are skipped. Human corrections receive extra weight. Keep the final test matters outside the training file.
-
-### 4. Train and compare
-Open a terminal in the install folder. On Linux run `id -u` and `id -g` and set TOGAVSU_LAYA_TRAIN_USER in .env to those numbers joined by a colon, for example `1000:1000`. Use an empty output folder. The signed runtime uses CPU. Allow disk space for both models and memory for training. Start with a small representative run to estimate time.
+### Step 4: Train and compare
+Open a terminal in the install folder. On Linux, run `id -u` and `id -g`, and set TOGAVSU_LAYA_TRAIN_USER in .env to those numbers joined by a colon, such as `1000:1000`. Then run this, with a new folder name after `--out`:
 
 ```
 docker compose run --rm laya-train --train /var/lib/togavsu-laya/reviewed.jsonl --out /var/lib/togavsu-laya/candidate --threshold 0.955
 ```
 
-Match the threshold to **Category model confidence**. Training runs without network access. It reserves about 15% per category for comparison. Very small groups may have no test rows. Read candidate/report.json. Compare accuracy, the share decided locally, accuracy on those decisions and common mix-ups. A higher overall score can hide missed court notices. Test the reserved matters separately and record wrong decisions and fallback counts by category. Keep the previous model if consequential mistakes increase.
+Match the threshold to **Category model confidence**. Training has no network access and doesn't change the model in use. It keeps back about 15% of each category to test. Read `candidate/report.json`: accuracy, the share it was sure enough to decide, and common mix-ups. A higher score overall can hide missed court notices. Test the matters you set aside too, and keep the old model if costly mistakes go up.
 
-For an NVIDIA source build with GPU support, use `docker compose -f compose.yaml -f deploy/laya/compose.gpu.yaml up -d --build laya` and include both -f options in the training command before run. If memory runs out, try `--micro-batch 1` or return to CPU.
+### Train on an NVIDIA graphics card
+The signed Laya runtime trains on the processor. For a source build with an NVIDIA card, run `docker compose -f compose.yaml -f deploy/laya/compose.gpu.yaml up -d --build laya`, and put both -f options in the training command before run. If memory runs out, add `--micro-batch 1` or go back to the processor.
 
-### 5. Activate or roll back
-Record the previous folder and address. Set `TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/candidate` in .env. Run these commands after each model change.
+### Step 5: Switch the trained model on
+1. Write down the current model folder. Set `TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/candidate` in .env.
+2. Run these commands. Expect ok true and the model you meant.
 
 ```
 docker compose --profile laya up -d --force-recreate laya
 docker compose --profile laya exec -T laya python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health').read().decode())"
 ```
 
-Expect ok true and the intended model. For a 503, check the folder, permissions, config and tokenizer. Set **Category model address** to `http://laya:8000` in [Doc Tender](/admin?tab=doc_tender). Verify a new synthetic file's category and deciding model. Low confidence or service failure can send text to the AI tab's categorizing model. Check all routes before using client files. Existing files keep their categories.
+Then, in the **Decision model** row on [Administrative > AI and inference](/admin?tab=ai), click **Use my own service**, pick **Togavsu's own decision model**, and click **Save**. It takes the place of a decision model from a connection. Upload a made-up file and check its category. Files already sorted keep their categories.
 
-To reverse the change, restore the previous folder and address and repeat the commands. Clearing the address sends non-rule decisions to the configured AI. Remove temporary exports under your firm's retention policy.
+### Undo or fix a trained decision model
+To go back, put the previous folder in TOGAVSU_LAYA_MODEL_DIR in .env and run the two commands from step 5 again. To stop using your own model, click **Change my own service** in the **Decision model** row on [Administrative > AI and inference](/admin?tab=ai) and pick **No service of my own**. The model for sorting documents then decides.
 
-### Using another decision model
-Use its own trainer. Ask your AI to map reviewed records to its documented input format, preserve the holdout and compare the same cases. For integration, your internal service must accept POST /v1/categorize with `{"name":"sample.txt","text":"Sample letter"}` and return a valid active key and calibrated confidence, for example `{"category":"correspondence","confidence":0.97,"model":"firm-v1"}`. Test the response and fallback with synthetic files. Use the private network and address rules in the install guide. A public chat endpoint uses the AI tab instead.
+If the row says nothing answers at the address, or the health check gives a 503, check the model folder, its file permissions, and that no file is missing. Until it answers, the model for sorting documents decides, and that one may be a provider outside the firm.
+
+### Use a different decision service of your own
+Your service has to run inside the install and accept POST /v1/categorize with `{"name":"sample.txt","text":"Sample letter"}`. It returns an active category key and a confidence from 0 to 1, such as `{"category":"correspondence","confidence":0.97,"model":"firm-v1"}`. In the **Decision model** row on [Administrative > AI and inference](/admin?tab=ai), click **Use my own service**, pick **Another service inside this install**, and enter its address. A public address isn't accepted. The [install guide](https://github.com/CharitonMedia/togavsu/blob/main/docs/release/INSTALL.md#enable-the-optional-laya-runtime) has the network rules.
 
 ## Configure a cloud provider for Doc Tender {#doc-tender-cloud}
-<!-- path: /admin?tab=ai | where: Administrative > AI | keywords: cloud, classification, provider, OpenAI, Anthropic, compatible, Gemini, fallback, cost -->
-Use this route to classify documents without training weights. Doc Tender sends category choices to the selected language model. The separate **Category model address** is for an internal decision service.
+<!-- path: /admin?tab=ai | where: Administrative > AI and inference | roles: admin | keywords: cloud, classification, provider, OpenAI, Anthropic, compatible, Gemini, fallback, cost, which ai reads our documents, confidential, client data, privacy, test doc tender, wrong model | summary: Pick which AI provider reads and sorts the firm's documents, and test it before real files. -->
+Doc Tender sends the text and pictures of client documents to the AI models you choose. This topic covers choosing a provider for that work and testing it. How to connect one is in [AI and inference](/help/topics/admin-ai).
 
-### 1. Decide what may leave the firm
-Review the provider account's processing region, retention, training use, access controls and costs for every route, including backups. No training and zero retention are separate commitments. Set provider spending alerts or limits where available. Start on an isolated installation with invented files and no queued client work. Record existing settings without copying secrets. Changing the primary provider can affect other tasks.
+### Decide what may leave the firm
+Before you let a provider read client files, check the account's terms for training, how long data is kept, where it's processed, and who can see it. "No training" and "nothing kept" are separate promises. Do this for every connection that does a job, the backup and second opinion included. For Gemini, use a key from a paid plan, because Google uses what the free plan sends to improve its products. With OpenRouter, Togavsu asks for only the providers that don't collect what's sent. To keep documents inside the firm, use a model server on your own network for every job. Running only the decision model locally isn't enough.
 
-### 2. Connect one provider
-Sign in as an administrator. Open [Administrative > AI](/admin?tab=ai). Use the Doc Tender AI settings. A Pasu connection alone does not configure these fields. Obtain an API key and exact model ID from the approved provider account. Keep the key out of prompts, screenshots and support tickets.
+### Choose the models that read documents
+1. Connect the provider on [Administrative > AI and inference](/admin?tab=ai).
+2. Under **Which model does what**, pick its model for **Everyday work**, and click **Allow and use it** when asked about client files. It then reads, names, and sorts documents.
+3. Pick a **Second opinion** and a **Backup**, from another provider if your firm allows it.
+4. Pick a model for **Recordings** if you file audio or video.
+5. To give one step its own model, open **More jobs**. **Reading scans** and **Describing photos** need a model that sees pictures. **Sorting documents** picks the category.
 
-- **OpenAI** — set **OpenAI API key** and **Primary AI provider** to `openai` for this route.
-- **Anthropic** — set **Anthropic API key** and choose `anthropic`. Use a model ID enabled for that account.
-- **Other compatible services** — choose `compatible`. Enter **Compatible endpoint API key** and **Compatible endpoint URL**. Use the provider's HTTPS API base including any required version path. Togavsu appends `/chat/completions`. For Gemini or another service, use only a documented OpenAI-compatible endpoint that supports the required JSON responses. Verify compatibility before relying on it.
+Set a spending alert with the provider. **Effective Doc Tender models**, under **Other AI settings**, shows what each step uses now.
 
-Enter the provider's **Primary fast model** and **Primary strong model** IDs. Set **Categorizing model** explicitly to the intended ID. Save and reopen the tab. Check the effective provider and model for categorizing, labeling and any OCR or transcription steps you use.
+### Test Doc Tender with made-up files
+Use an open test matter and no real client files. Upload these one at a time:
+- A letter asking a client to schedule a meeting. Expect correspondence.
+- A motion asking a court for more time. Expect court_filing.
+- A letter that discusses a motion. Have staff decide the right answer before you test.
 
-**Routing exception.** With the default `gpt-6.1-sol` setting, a saved OpenAI key routes categorization to OpenAI. Without that key the default uses the primary strong model. For a different provider, enter its actual model ID and verify the effective route.
+Then check each file's name, category, and Doc Tender stages on its page, the review queue, and the **AI call log** on [Administrative > AI and inference](/admin?tab=ai) for the model and cost. A Zoom recording or an email from a listed court domain is sorted by a rule, so it doesn't test the model.
 
-### 3. Choose when the cloud is used
-In [Administrative > Doc Tender](/admin?tab=doc_tender), leave **Category model address** blank for cloud classification after built-in rules. For local decisions first, follow [the training guide](/help/topics/doc-tender-category-model). Below **Category model confidence** (default 0.955), or when that service cannot answer, the categorizing model can receive the document. That threshold does not send every uncertain cloud decision to a human.
+### If the wrong model is used or nothing is sent
+- No call in the log: check that **Doc Tender on** is on, the matter is open, and no rule or decision model decided first.
+- An error on the connection's row on [Administrative > AI and inference](/admin?tab=ai): fix the key, sign-in, or credit it names.
+- Another provider was used: look at **Effective Doc Tender models**, and check whether the backup or second opinion took that call.
+- Wrong category: correct it on the file. If it keeps happening, the category's **Covers** text on [Doc Tender settings](/admin/doc-tender) may be too vague; changing it takes the API. Corrections don't teach a provider's model.
 
-Leave **Secondary AI provider** empty unless approved. If using one, configure its credentials and fast and strong models too. Review timeouts and check routes. Local categorization alone does not keep other processing stages local.
-
-### 4. Verify the result before going live
-Review active keys and **Covers** in [Categories](/admin/doc-tender). Agree on expected answers. Turn Doc Tender on in the isolated installation. Upload these invented text files to an open test matter one at a time.
-
-- A letter asking a client to schedule a meeting — expect correspondence.
-- A motion asking a court for more time — expect court_filing.
-- A letter discussing a motion — have staff choose the expected key before testing.
-
-Use your own equivalent keys if customized. Check the file's category and history, review queue and **AI call log**. Confirm the categorizing provider, model, cost and any retry. A Zoom recording or recognized court email can match a rule without testing the provider. Repeat with representative synthetic examples before enabling live processing.
-
-### 5. Resolve problems or undo the change
-- No call — check that processing is on, the matter is open, and a rule or internal service did not decide first.
-- Authentication or model error — verify account access, key, model spelling and endpoint path. A repeated chat/completions path means the base URL is too long.
-- Wrong provider — check the default override, effective model, secondary provider and retry history.
-- Wrong category — correct it in review and refine your examples. Corrections alone do not retrain a cloud provider.
-
-If the route is unexpected, turn Doc Tender off before further uploads. Restore previously approved settings, check queued files and repeat the synthetic test before resuming. Disabling processing cannot recall content already sent.
+If client files are going somewhere they shouldn't, turn **Doc Tender on** off on [Administrative > Doc Tender](/admin?tab=doc_tender) first. That can't recall what was already sent.

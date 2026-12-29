@@ -14,6 +14,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
@@ -1532,6 +1533,13 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 				if icmContext != "" {
 					parts = append(parts, doctender.Part{Text: icmContext})
 				}
+				var guide help.Briefing
+				if run.RequestedAction == "" { // what a run saves is its own work, not a help answer
+					guide = a.pasuHelpDesk(runCtx, actor, run.Input, "", "")
+				}
+				if guide.Prompt != "" {
+					parts = append(parts, doctender.Part{Text: guide.Prompt})
+				}
 				parts = append(parts, doctender.Part{Text: run.Input})
 				maxTokens := run.MaxTokens
 				if bot.MaxTokens > none && (maxTokens <= none || bot.MaxTokens < maxTokens) {
@@ -1587,6 +1595,7 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 						return nil
 					})
 				callCancel()
+				resp.Text = guide.Clean(resp.Text)
 			}
 		}
 	}

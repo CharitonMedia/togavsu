@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // The guide has one source: the Markdown files embedded here. The core renders it to
@@ -33,6 +35,12 @@ type Topic struct {
 	Where     string   `json:"where"`
 	Keywords  []string `json:"keywords"`
 	Markdown  string   `json:"-"`
+	// Summary is the topic in one sentence.
+	Summary string `json:"-"`
+	// Roles are the staff roles that can open the screen.
+	Roles []string `json:"-"`
+	// Settings are an admin tab's settings, from the settings registry (settings.go).
+	Settings []Setting `json:"-"`
 	// Module is the owning module for a module page; empty for core topics.
 	Module string `json:"module,omitempty"`
 }
@@ -67,8 +75,15 @@ var (
 	metaLine  = regexp.MustCompile(`^<!--\s*(?P<meta>.*?)\s*-->\s*$`)
 )
 
-// LoadGuide parses the embedded guide.
-func LoadGuide() (*Guide, error) { return ParseGuide(guideFS, "guide") }
+// LoadGuide parses the embedded guide and adds each admin tab's settings to its topic.
+func LoadGuide() (*Guide, error) {
+	g, err := ParseGuide(guideFS, "guide")
+	if err != nil {
+		return nil, err
+	}
+	g.addSettings(settings.Definitions())
+	return g, nil
+}
 
 // ParseGuide parses every .md file in dir of fsys, in file name order.
 func ParseGuide(fsys fs.FS, dir string) (*Guide, error) {
@@ -190,6 +205,10 @@ func applyMeta(t *Topic, meta string) {
 			t.Where = v
 		case "keywords":
 			t.Keywords = splitList(v)
+		case "roles":
+			t.Roles = splitList(v)
+		case "summary":
+			t.Summary = v
 		}
 	}
 }

@@ -472,8 +472,11 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | help-guide | `GET` | `/api/v1/help/topics` | `listHelpTopics` | required:listHelpTopics | admin, attorney, staff, accountant | help:read |
 | help-guide | `GET` | `/api/v1/help/guide` | `getHelpGuide` | required:getHelpGuide | admin, attorney, staff, accountant, client | help:read |
 | help-guide | `GET` | `/api/v1/help/guide.pdf` | `getHelpGuidePdf` | required:getHelpGuidePdf | admin, attorney, staff, accountant, client | help:read |
+| help-guide | `GET` | `/api/v1/help/guide.okf.zip` | `getHelpGuideOkf` | required:getHelpGuideOkf | admin, attorney, staff, accountant, client | help:read |
+| help-guide | `GET` | `/api/v1/help/answers` | `findHelpAnswers` | required:findHelpAnswers | admin, attorney, staff, accountant | help:read |
 | help-guide | `GET` | `/help/guide` | `getHelpGuideAlias` | alias:getHelpGuide | admin, attorney, staff, accountant, client | help:read |
 | help-guide | `GET` | `/help/guide.pdf` | `getHelpGuidePdfAlias` | alias:getHelpGuidePdf | admin, attorney, staff, accountant, client | help:read |
+| help-guide | `GET` | `/help/guide.okf.zip` | `getHelpGuideOkfAlias` | alias:getHelpGuideOkf | admin, attorney, staff, accountant, client | help:read |
 | module-help | `GET` | `/api/v1/help/modules/{module_id}/pages` | `listModuleHelpPages` | required:listModuleHelpPages | admin, attorney, staff, accountant | help:read |
 | module-help | `POST` | `/api/v1/help/modules/{module_id}/pages` | `createModuleHelpPage` | required:createModuleHelpPage | public | help:write |
 | module-help | `PUT` | `/api/v1/help/modules/{module_id}/pages` | `replaceModuleHelpPages` | required:replaceModuleHelpPages | public | help:write |
@@ -678,4 +681,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 672.
+Operations: 675.

@@ -17,6 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/harness"
+	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
@@ -794,6 +795,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		var projectBundle *pasuProjectContextBundle
 		var system string
 		var settings harness.Settings
+		var guide help.Briefing
 		actor, err := a.pasuChatRunActor(runCtx, p, convID, class, refs)
 		if err == nil {
 			var projectPrompt string
@@ -820,6 +822,11 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 			}
 			if err == nil && projectPrompt != "" {
 				prompt.Parts = append([]doctender.Part{{Text: projectPrompt}}, prompt.Parts...)
+			}
+			if err == nil {
+				if guide = a.pasuHelpDesk(runCtx, actor, text, pasuLastQuestion(history), ""); guide.Prompt != "" {
+					prompt.Parts = append([]doctender.Part{{Text: guide.Prompt}}, prompt.Parts...)
+				}
 			}
 			prompt.System, prompt.Settings, prompt.Words = system, settings, reply.add
 			if err == nil {
@@ -854,7 +861,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		state, body := "failed", ""
 		switch {
 		case err == nil:
-			state, body = "complete", resp.Text
+			state, body = "complete", guide.Clean(resp.Text)
 		case errors.Is(err, context.Canceled):
 			state, body = "cancelled", reply.written()
 		}

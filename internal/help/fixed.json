@@ -1,5 +1,9 @@
 {
  "_comment": "Input-safety bounds of the help records and the guide search weights. Fixed, not firm settings.",
  "title_max": 200, "item_body_max": 20000, "page_markdown_max": 100000, "llms_paragraph_max": 1000,
- "weight_title": 10, "weight_keyword": 5, "weight_body": 1, "weight_phrase": 20
+ "weight_title": 10, "weight_keyword": 5, "weight_body": 1, "weight_phrase": 20,
+ "ask_heading": 4, "ask_title": 2, "ask_keyword": 1.5, "ask_body": 1, "ask_k1": 1.4, "ask_b": 0.6,
+ "ask_before": 0.5, "ask_screen": 1.1, "ask_screen_base": 0.5, "ask_this_screen": 12, "ask_floor": 0.45,
+ "ask_passages": 4, "ask_chars": 4500, "ask_few_words": 3, "ask_follow_up": 14, "ask_short": 25, "ask_sure": 0.6, "ask_unknown": 2,
+ "stem_min": 3, "typo_min": 5
 }

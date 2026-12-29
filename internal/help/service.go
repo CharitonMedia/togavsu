@@ -111,6 +111,9 @@ type Service struct {
 	d   Deps
 	mu  sync.Mutex
 	pdf []byte
+	// asked is the help desk's index and the sum of the module pages it was made from.
+	asked    *index
+	askedSum uint64
 }
 
 // New checks dependencies; a nil Guide loads the embedded one.

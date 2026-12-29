@@ -42,9 +42,11 @@ const cases = [
   // A reply that is still arriving can end inside a block of code.
   ["```\nhalf", "<div class=pasu-md-code><div class=pasu-md-code-bar><span>Text</span><button>Copy</button></div><pre><code>half</code></pre></div>"],
   ["[Rule 74](https://a.example/x_(y)) and https://b.example/z.", "<p><a href=https://a.example/x_(y)>Rule 74</a> and <a href=https://b.example/z>https://b.example/z</a>.</p>"],
-  // Nothing in a reply is read as HTML, and only web and mail addresses open.
+  // Nothing in a reply is read as HTML, and only web and mail addresses and this site's pages open.
   ["<script>x</script><img src=x onerror=y>", "<p>&lt;script>x&lt;/script>&lt;img src=x onerror=y></p>"],
   ["[a](javascript:alert(1)) [b](data:text/html,x) [c](//d.example)", "<p>[a](javascript:alert(1)) [b](data:text/html,x) [c](//d.example)</p>"],
+  // Togavsu's own pages open too, as in a help answer, but never an address that does something.
+  ["[Invoices](/billing/invoices) [AI](/admin?tab=ai) [a](/api/v1/me) [b](/logout) [c](/\\\\d.example)", "<p><a href=/billing/invoices>Invoices</a> <a href=/admin?tab=ai>AI</a> [a](/api/v1/me) [b](/logout) [c](/\\d.example)</p>"],
   // A picture isn't fetched: it is a link that a person can choose to open.
   ["![A chart](https://e.example/c.png)", "<p><a href=https://e.example/c.png>A chart</a></p>"],
 ];

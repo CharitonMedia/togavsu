@@ -3826,6 +3826,21 @@ SCHEMAS = _register(
             ["id", "title", "screen", "path"],
             "A core guide topic opened from a screen's ? icon.",
         ),
+        "HelpPassage": _obj(
+            {
+                "topic_id": {"type": "string"},
+                "title": {"type": "string"},
+                "heading": {"type": "string", "description": "The section's own heading. Empty for a topic's opening words."},
+                "text": {"type": "string", "description": "The section in Markdown."},
+                "path": {"type": "string", "description": "The topic in Help."},
+                "screen": {"type": "string", "description": "The screen it is about, or empty."},
+                "where": {"type": "string"},
+                "roles": {"type": "array", "items": {"type": "string"}, "description": "Staff roles that can open the screen. Empty when the page doesn't say."},
+                "module": {"type": "string", "description": "The module whose page it is, or empty for the core guide."},
+            },
+            ["topic_id", "title", "heading", "text", "path", "screen", "where", "roles", "module"],
+            "A section of the guide that can be read alone.",
+        ),
         "AuditEntry": _obj(
             {
                 "id": _uuid(),

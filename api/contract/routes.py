@@ -5153,6 +5153,32 @@ def _shell(api: Contract) -> None:
     )
     api.add(
         "get",
+        "/api/v1/help/guide.okf.zip",
+        operation_id="getHelpGuideOkf",
+        summary="User guide as an OKF bundle",
+        description="The same guide and the pages of the enabled modules as an Open Knowledge Format 0.3 bundle: a zip of Markdown files with YAML front matter, for an agent to read. A client gets not_found.",
+        tag="Help",
+        features=["help-guide"],
+        roles=FIRM + ["client"],
+        scopes=["help:read"],
+        response_content={"application/zip": {"schema": {"type": "string", "contentMediaType": "application/zip"}}},
+        extra_access=dict(MODULE_GUIDE),
+    )
+    api.add(
+        "get",
+        "/api/v1/help/answers",
+        operation_id="findHelpAnswers",
+        summary="Find the guide sections that answer a question",
+        description="Up to four sections of the guide and of the enabled modules' pages, best first, for a question in plain words (q). screen is the path of the screen the person is on. An empty list means the guide has no answer.",
+        tag="Help",
+        features=["help-guide"],
+        roles=FIRM,
+        scopes=["help:read"],
+        query=["q", "screen"],
+        response_schema={"type": "object", "additionalProperties": False, "required": ["data"], "properties": {"data": {"type": "array", "items": {"$ref": "#/components/schemas/HelpPassage"}}}},
+    )
+    api.add(
+        "get",
         "/help/guide",
         operation_id="getHelpGuideAlias",
         summary="User guide browser path",
@@ -5179,6 +5205,21 @@ def _shell(api: Contract) -> None:
         response_content={"application/pdf": {"schema": {"type": "string", "contentMediaType": "application/pdf"}}},
         mcp="alias",
         canonical="getHelpGuidePdf",
+        extra_access=dict(MODULE_GUIDE),
+    )
+    api.add(
+        "get",
+        "/help/guide.okf.zip",
+        operation_id="getHelpGuideOkfAlias",
+        summary="User guide OKF bundle browser path",
+        description="Browser path for getHelpGuideOkf, with the same rules.",
+        tag="Help",
+        features=["help-guide"],
+        roles=FIRM + ["client"],
+        scopes=["help:read"],
+        response_content={"application/zip": {"schema": {"type": "string", "contentMediaType": "application/zip"}}},
+        mcp="alias",
+        canonical="getHelpGuideOkf",
         extra_access=dict(MODULE_GUIDE),
     )
     api.add(
