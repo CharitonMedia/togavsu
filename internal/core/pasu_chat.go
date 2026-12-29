@@ -93,7 +93,7 @@ func (a *App) pasuChatLoadRecord(ctx context.Context, p domain.Principal, id dom
 		return pasuChatRecord{}, 0, err
 	}
 	rec, kind, err := a.pasuChatLoadRecordFrom(ctx, rows, p, id)
-	if err == nil && rec.TrashedAt != 0 {
+	if err == nil && rec.trashed() {
 		return pasuChatRecord{}, 0, domain.NotFound("conversation")
 	}
 	return rec, kind, err
@@ -310,16 +310,17 @@ type pasuChatConversationView struct {
 func (a *App) pasuChatVisibleMessages(ctx context.Context, p domain.Principal, records []pasuChatMessageRecord) []pasuChatMessageView {
 	messages := pasuChatMessageViewsOf(records)
 	type route struct{ connection, model string }
-	names := map[route][2]string{}
+	type label struct{ connection, model string }
+	names := map[route]label{}
 	for i := range messages {
 		m := &messages[i]
 		at := route{m.ConnectionID, m.Model}
 		name, known := names[at]
 		if !known {
-			name[0], name[1] = a.aiNames(ctx, m.ConnectionID, m.Model)
+			name.connection, name.model = a.aiNames(ctx, m.ConnectionID, m.Model)
 			names[at] = name
 		}
-		m.ConnectionName, m.ModelName = name[0], name[1]
+		m.ConnectionName, m.ModelName = name.connection, name.model
 		if records[i].ProjectManifest != nil {
 			filtered := a.pasuProjectAuthorizeManifest(ctx, p, nil, *records[i].ProjectManifest)
 			messages[i].ProjectManifest = &filtered
@@ -494,7 +495,7 @@ func (a *App) pasuChatConversationList(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		// The trash is its owner's alone.
-		if trash != (e.TrashedAt != 0) || trash && e.OwnerID != p.UserID {
+		if trash != e.trashed() || trash && e.OwnerID != p.UserID {
 			continue
 		}
 		if matterFilter != "" && e.MatterID != matterFilter {
@@ -723,8 +724,10 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Version++
 		// A new name is not new activity: the conversation keeps its place in the list.
-		if _, named := fields["title"]; !named || len(fields) > 2 {
-			c.UpdatedAt = domain.UnixMicroUTC(a.now())
+		for name := range fields {
+			if name != "version" && name != "title" {
+				c.UpdatedAt = domain.UnixMicroUTC(a.now())
+			}
 		}
 		return nil, nil
 	})
@@ -953,7 +956,7 @@ func (a *App) pasuChatOversight(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]pasuChatOversightView, 0, len(entries))
 	for _, e := range entries {
-		if e.Visibility != "shared" || e.TrashedAt != 0 {
+		if e.Visibility != "shared" || e.trashed() {
 			continue
 		}
 		if matterFilter != "" && e.MatterID != matterFilter {

@@ -123,7 +123,7 @@ func (a *App) pasuChatSetTrashed(w http.ResponseWriter, r *http.Request, trash b
 		return
 	}
 	if kind != pasuChatOwner {
-		if rec.TrashedAt != 0 {
+		if rec.trashed() {
 			writeErr(w, domain.NotFound("conversation"))
 			return
 		}
@@ -136,12 +136,12 @@ func (a *App) pasuChatSetTrashed(w http.ResponseWriter, r *http.Request, trash b
 		if c.OwnerID != p.UserID {
 			return nil, domain.Forbidden("only the conversation owner can delete it")
 		}
-		if trash == (c.TrashedAt != 0) {
+		if trash == c.trashed() {
 			return nil, errPasuChatSkip
 		}
 		at := domain.UnixMicroUTC(a.now())
 		if !trash {
-			c.TrashedAt = 0
+			c.TrashedAt = int64(none)
 			c.Version++
 			return nil, nil
 		}

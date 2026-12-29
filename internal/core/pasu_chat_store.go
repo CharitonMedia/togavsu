@@ -130,6 +130,10 @@ type pasuChatIndexEntry struct {
 	Messages                int                   `json:"messages"`
 }
 
+func (rec pasuChatRecord) trashed() bool { return rec.TrashedAt > int64(none) }
+
+func (e pasuChatIndexEntry) trashed() bool { return e.TrashedAt > int64(none) }
+
 func pasuChatIndexEntryOf(rec *pasuChatRecord) pasuChatIndexEntry {
 	return pasuChatIndexEntry{
 		ID: rec.ID, Title: rec.Title, TrashedAt: rec.TrashedAt, OwnerID: rec.OwnerID, MatterID: rec.MatterID, Visibility: rec.Visibility,
@@ -272,7 +276,7 @@ func (s *pasuChatStore) mutate(ctx context.Context, actor domain.ID, id domain.I
 	fn func(rec *pasuChatRecord) ([]domain.ID, error),
 ) (*pasuChatRecord, error) {
 	return s.mutateAny(ctx, actor, id, func(rec *pasuChatRecord) ([]domain.ID, error) {
-		if rec.TrashedAt != 0 {
+		if rec.trashed() {
 			return nil, domain.NotFound("conversation")
 		}
 		return fn(rec)
