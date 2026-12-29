@@ -215,12 +215,28 @@ try {
 
   // Other words for an earlier message, and another answer to the same one.
   const last = async (label) => {
-    // The buttons may be drawn again while the pointer is on its way, when an answer has just ended.
+    // When an answer has just ended, its buttons are drawn again and the page scrolls down to it. A
+    // press before that is over can land on an earlier answer, so this waits until the button
+    // stands still and is what the pointer would hit.
     for (let turn = 1; ; turn++) {
       try {
         const all = await page.$$(`.pasu-chat-message [aria-label="${label}"]`);
-        await all[all.length - 1].hover();
-        await all[all.length - 1].click();
+        const button = all[all.length - 1];
+        await button.hover();
+        const ready = await button.evaluate((b) => new Promise((ok) => {
+          let was = NaN, still = 0, frames = 0;
+          const look = () => {
+            const at = b.getBoundingClientRect();
+            const hit = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2);
+            still = at.top === was && b.contains(hit) ? still + 1 : 0;
+            was = at.top;
+            if (!b.isConnected || still === 10 || ++frames === 300) ok(still === 10);
+            else requestAnimationFrame(look);
+          };
+          look();
+        }));
+        if (!ready) throw new Error("the button was detached or never stood still");
+        await button.click();
         return;
       } catch (err) {
         if (turn === 3 || !/detached/.test(String(err))) throw err;
