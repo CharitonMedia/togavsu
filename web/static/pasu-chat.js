@@ -2116,6 +2116,7 @@
     empty: "Choose a model",
     onChange: function (sel) {
       needsPick = false;
+      filesHeld = false;
       var reason = sel ? sel.blocked_reason : "";
       showBlocked(reason ? reason + " Your draft text is kept." : "");
       if (!current) pickedModel = true;
@@ -2129,7 +2130,9 @@
     onClose: function () { setTimeout(function () { asking = null; }, 0); },
     onRefresh: function (sel) {
       var reason = sel ? sel.blocked_reason : "";
-      if (reason) {
+      if (reason && filesHeld) {
+        // The reason on view, the file, says more than that the list has no such model.
+      } else if (reason) {
         showBlocked(reason + " Your draft text is kept.");
       } else if (!needsPick) {
         showBlocked("");
@@ -2359,12 +2362,14 @@
     var has = files.count() > 0;
     if (has === hadFiles) return;
     hadFiles = has;
+    var sel = selection();
     if (!has) {
-      if (filesHeld) showBlocked("");
+      if (!filesHeld) return;
       filesHeld = false;
+      if (sel && sel.blocked) picker.setSavedSelection(Object.assign({}, sel, {blocked: false}), null); // the list was read for a file
+      showBlocked("");
       return;
     }
-    var sel = selection();
     if (!sel || blocked) return;
     try {
       var out = await loadModels();
