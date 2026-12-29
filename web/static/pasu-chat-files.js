@@ -39,7 +39,7 @@ window.PasuChatFiles = (function () {
 
     function draw() {
       root.hidden = !items.length;
-      noteEl.textContent = opts.matter() ? "New files are saved with the matter's files when you send." : "Only people who can read this chat can open these. For a client's file, start a chat on their matter.";
+      noteEl.textContent = opts.matter() ? "New files are saved with the matter's files when you send." : "Every file counts as a client file, so only models cleared for those can read it. Only people who can read this chat can open it.";
       listEl.replaceChildren();
       items.forEach(function (item) {
         var li = document.createElement("li");
