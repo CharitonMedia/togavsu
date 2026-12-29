@@ -1,38 +1,61 @@
-/* Pasu assistant and worker workspace (PASU-07). Responsive desktop/phone layout. */
-.pasu-bots { display: grid; gap: .75rem; }
-.pasu-bots-notice,
-.pasu-bots-blocked { margin: 0; padding: .5rem .75rem; border: 1px solid currentColor; border-radius: .4rem; overflow-wrap: anywhere; }
-.pasu-bots-runtime { margin: 0; font-size: .9em; overflow-wrap: anywhere; }
-.pasu-bots-columns { display: grid; gap: 1rem; grid-template-columns: minmax(15rem, 22rem) minmax(0, 1fr); align-items: start; }
-@media (max-width: 52rem) { .pasu-bots-columns { grid-template-columns: minmax(0, 1fr); } }
-.pasu-bots-pane { display: grid; gap: .6rem; min-width: 0; }
-.pasu-bots-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.pasu-bots-list,
-.pasu-bots-runs,
-.pasu-bots-icm-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .45rem; }
-.pasu-bots-list button {
-  inline-size: 100%; min-block-size: 2.75rem; padding: .45rem .65rem;
-  text-align: start; border: 1px solid currentColor; border-radius: .4rem;
-  background: transparent; color: inherit; cursor: pointer; overflow-wrap: anywhere;
+/* The Bots page: a job for a bot, the list of jobs, and what a bot knows and may do. The admin's
+   bot settings use the same forms. */
+.pasu-bots { display: grid; gap: 1rem; }
+.pasu-bots > p { margin: 0; }
+.pasu-bots [hidden], .bots-admin [hidden] { display: none; }
+.pasu-bots :is(h3, h4, h5) { margin: 0; font-family: var(--font-body); font-weight: 600; }
+.pasu-bots h3 { font-size: 1.1rem; }
+.pasu-bots h4 { font-size: 1rem; }
+.pasu-bots h5 { font-size: .95rem; }
+.bots-notice { padding: .55rem .8rem; border-radius: .6rem; background: color-mix(in srgb, var(--text) 7%, var(--surface)); overflow-wrap: anywhere; }
+.bots-blocked { margin: 0; color: var(--danger); overflow-wrap: anywhere; }
+
+.bots-job { display: grid; gap: .7rem; padding: .8rem; border: 1px solid var(--line); border-radius: .9rem; background: var(--surface); }
+.bots-job:focus-within { border-color: color-mix(in srgb, var(--text) 45%, var(--line)); }
+.bots-job textarea { inline-size: 100%; border: 0; background: transparent; color: inherit; font: inherit; resize: vertical; min-block-size: 4.5rem; padding: .25rem; }
+.bots-job textarea:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: .4rem; }
+.bots-job-row { display: flex; flex-wrap: wrap; gap: .7rem; align-items: end; }
+.bots-job-row > :is(label, .bots-job-model) { display: grid; gap: .2rem; font-size: .85rem; color: var(--muted); min-inline-size: 0; }
+.bots-job-row :is(select, input) { min-block-size: 2.6rem; max-inline-size: 16rem; font-size: 1rem; color: var(--text); }
+.bots-job-row > p { margin: 0; flex-basis: 100%; font-size: .85rem; }
+.bots-start { min-block-size: 2.6rem; padding-inline: 1.3rem; margin-inline-start: auto; background: var(--text); color: var(--surface); border: 1px solid var(--text); border-radius: 1.4rem; font-weight: 600; }
+.bots-start:disabled { opacity: .45; }
+.bots-check { display: flex; align-items: center; gap: .45rem; }
+
+.bots-jobs { display: grid; gap: .6rem; }
+.bots-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
+.bots-head label { display: flex; align-items: center; gap: .5rem; color: var(--muted); }
+.bots-list, .bots-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.bots-job-card, .bots-note { display: grid; gap: .5rem; padding: .75rem .9rem; border: 1px solid var(--line); border-radius: .8rem; background: var(--surface); overflow-wrap: anywhere; min-inline-size: 0; }
+.bots-job-card > p, .bots-note > p { margin: 0; }
+.bots-job-card.is-awaiting_approval { border-color: #c58b1d; box-shadow: inset 4px 0 0 #c58b1d; }
+.bots-job-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
+.bots-job-head .bot-face { inline-size: 2rem; block-size: 2rem; }
+.bots-job-head time { margin-inline-start: auto; font-size: .85rem; }
+.bots-state { padding: .1rem .55rem; border-radius: 1rem; font-size: .8rem; background: color-mix(in srgb, var(--text) 8%, var(--surface)); }
+.is-awaiting_approval .bots-state { background: #ffe08a; color: #4a3800; font-weight: 600; }
+.is-running .bots-state { background: #d6efdf; color: #14532d; }
+.bots-asked { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
+.bots-why { color: var(--danger); }
+.bots-acts { display: flex; flex-wrap: wrap; gap: .5rem; }
+.pasu-bots button { min-block-size: 2.4rem; }
+.bots-yes { background: var(--text); color: var(--surface); border-color: var(--text); }
+.pasu-bots summary { cursor: pointer; min-block-size: 1.75rem; }
+.bots-job-card summary { color: var(--muted); font-size: .9rem; }
+.bots-job-card .pasu-md { max-block-size: 32rem; overflow: auto; }
+
+.bots-steps, .bots-about, .bots-archived { border-block-start: 1px solid var(--line); padding-block-start: .8rem; }
+.pasu-bots > details > summary { font-weight: 600; font-size: 1.05rem; }
+.bots-about > section { display: grid; gap: .6rem; margin-block-start: 1rem; }
+.bots-about > section > p { margin: 0; }
+.bots-note-form { display: grid; gap: .5rem; }
+.bots-note-form label, .bots-about label { display: grid; gap: .2rem; justify-items: start; }
+.bots-note-form :is(input, textarea) { inline-size: 100%; }
+.bots-learned { display: grid; gap: .6rem; }
+
+@media (max-width: 700px) {
+  .bots-job-row > :is(label, .bots-job-model) { flex: 1 1 8rem; }
+  .bots-job-row :is(select, input) { inline-size: 100%; max-inline-size: none; }
+  .bots-start { inline-size: 100%; }
+  .pasu-bots :is(button, select) { min-block-size: 2.75rem; }
 }
-.pasu-bots-list button[aria-current="true"] { outline: 2px solid currentColor; font-weight: 700; }
-.pasu-bot-header {
-  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
-  gap: .6rem; padding-block-end: .5rem; border-block-end: 1px solid currentColor;
-}
-.pasu-bot-header-id { min-width: 0; }
-.pasu-bot-header-id h3,
-.pasu-bot-header-id p { margin: 0; overflow-wrap: anywhere; }
-.pasu-bot-header-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; max-inline-size: 100%; }
-.pasu-bots-form,
-.pasu-bots-run-form { display: grid; gap: .5rem; }
-.pasu-bots-form label,
-.pasu-bots-run-form label { display: grid; gap: .2rem; }
-.pasu-bots-run-card {
-  border: 1px solid currentColor; border-radius: .4rem; padding: .6rem .75rem;
-  display: grid; gap: .35rem; overflow-wrap: anywhere;
-}
-.pasu-bots-run-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
-.pasu-bots-notice[hidden],
-.pasu-bots-blocked[hidden],
-.pasu-bots-detail[hidden] { display: none; }

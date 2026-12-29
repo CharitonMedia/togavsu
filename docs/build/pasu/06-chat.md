@@ -31,5 +31,14 @@ Personal layout changes do not alter chat scope or filing permissions. Check aut
 
 **Comparison references** — [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/a227aaf37b518e173c0a81a146ed89b6ae01c901/src/components/ModelPicker.tsx#L465-L492) · [T3 Code](https://github.com/pingdotgg/t3code/blob/adc4877315ccc6fa61d583e9e1b9775843a85ef9/apps/web/src/components/chat/ProviderModelPicker.tsx#L145-L161)
 
+### Chats with a bot
+A conversation can carry a `bot_id`. It is stored, shared, filed and searched like any other (`internal/core/pasu_chat_bots.go`); the bot decides what the model is told and which model is offered first.
+
+- **Told:** the firm's prompt, then `pasuBotChatRules`, the bot's instructions, and the person's own prompt. The ICM notes and skills that the person may read through that bot come first in the message, in their untrusted frame. A chat gives a bot no tools.
+- **Model:** the chat's own pick, then what the person picked for the bot, the bot's default, the `assistant` job, and the `chat` job. The operation is still `inference.Chat`.
+- **Class:** a matter, a file, or one note marked protected makes the whole conversation protected. It is checked at send, at retry and again before the call.
+- **Stopped:** a paused, archived or hidden bot, or one without the matter scope in a matter's chat, refuses new messages. The conversation stays readable.
+- **Lists:** `bot_id=<id>` lists the caller's chats with one bot and `bot_id=none` the rest. `POST .../seen` clears the count of new answers without changing the conversation's version.
+
 ## Validation
 Implemented on `pasu/06-chat` with native Go unit, settings, API contract, and Postgres integration coverage; exact revision checks and independent Codex review run on PR #363.

@@ -88,7 +88,7 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	class := inference.General
-	last, tuned := "", pasuChatRecord{OwnerID: p.UserID}
+	last, tuned := "", pasuChatRecord{OwnerID: p.UserID, BotID: domain.ID(r.URL.Query().Get("bot_id"))}
 	if raw := r.URL.Query().Get("conversation_id"); raw != "" {
 		convID, err := domain.ParseID(raw)
 		if err != nil {
@@ -119,20 +119,34 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		}
 		class = inference.Protected
 	}
+	if tuned.BotID != "" && tuned.ID == "" {
+		_, noted, err := a.pasuChatBotNotes(r.Context(), p, tuned)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if noted == inference.Protected {
+			class = inference.Protected
+		}
+	}
+	job := aiJobChat
+	if tuned.BotID != "" {
+		job = aiJobAssistant
+	}
 	if r.URL.Query().Get("files") == "true" {
 		class = inference.Protected
 	}
 	if cursor == "" {
 		if last == "" {
 			if registry, err := a.pickerRegistry(r.Context()); err == nil {
-				last = registry.Jobs[aiJobChat].ConnectionID
+				last = registry.Jobs[job].ConnectionID
 			}
 		}
 		if system, _, err := a.pasuChatTuning(r.Context(), tuned); err == nil {
 			a.warmPasuChat(r.Context(), last, system)
 		}
 	}
-	a.writePickerModels(w, r, p, pickerAsk{operation: inference.Chat, class: class, job: aiJobChat, cursor: cursor, size: size, allow: pasuChatCatalogAllow})
+	a.writePickerModels(w, r, p, pickerAsk{operation: inference.Chat, class: class, job: job, cursor: cursor, size: size, allow: pasuChatCatalogAllow})
 }
 
 type pasuChatSendInput struct {
@@ -271,6 +285,12 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 		// Shared readers and oversight are read-only.
 		writeErr(w, domain.Forbidden("only the conversation owner can post"))
 		return
+	}
+	if rec.BotID != "" {
+		if _, _, err := a.pasuChatBot(r.Context(), p, rec, true); err != nil {
+			writeErr(w, err)
+			return
+		}
 	}
 	if err := a.pasuChatValidateAttachments(r.Context(), p, rec, in.Attachments); err != nil {
 		writeErr(w, err)
@@ -569,22 +589,16 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 		}
 		original = prior
 	}
-	class := inference.General
-	if rec.MatterID != "" {
-		class = inference.Protected
-	}
-	if rec.ProjectID != "" {
-		ctxBundle, err := a.pasuProjectBuildContext(r.Context(), p, rec.ProjectID, rec.ProjectSourceIDs)
-		if err != nil {
+	if rec.BotID != "" {
+		if _, _, err := a.pasuChatBot(r.Context(), p, rec, true); err != nil {
 			writeErr(w, err)
 			return
 		}
-		if ctxBundle.class == inference.Protected {
-			class = inference.Protected
-		}
 	}
-	if a.pasuChatHistoryProtected(r.Context(), p, rec, original.Seq) {
-		class = inference.Protected
+	class, err := a.pasuChatEffectiveClass(r.Context(), p, rec, original.Seq)
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
 	if err := a.pasuChatCheckSelection(r.Context(), p, class, in); err != nil {
 		writeErr(w, err)
@@ -679,44 +693,33 @@ func (a *App) pasuChatRunActor(ctx context.Context, p domain.Principal, id domai
 	if len(refs) != 0 {
 		need = append(need, "files:read")
 	}
-	allowed := false
+	allowed := domain.Role("")
 	for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff} {
 		if current.HasRole(role) && a.Identity.StillHolds(ctx, current, role, need...) == nil {
-			allowed = true
+			allowed = role
 			break
 		}
 	}
-	if !allowed || a.pasuChatGuard(ctx, current, true) != nil {
+	if allowed == "" || a.pasuChatGuard(ctx, current, true) != nil {
 		return domain.Principal{}, inference.ErrDenied
 	}
 	rec, kind, err := a.pasuChatLoadRecord(ctx, current, id)
 	if err != nil || kind != pasuChatOwner || a.pasuChatValidateAttachments(ctx, current, rec, refs) != nil {
 		return domain.Principal{}, inference.ErrDenied
 	}
-	effectiveClass := inference.General
-	if rec.MatterID != "" {
-		effectiveClass = inference.Protected
-	}
-	if rec.ProjectID != "" {
-		ctxBundle, bErr := a.pasuProjectBuildContext(ctx, current, rec.ProjectID, rec.ProjectSourceIDs)
-		if bErr != nil {
+	if rec.BotID != "" {
+		if _, _, err := a.pasuChatBot(ctx, current, rec, true); err != nil || a.Identity.StillHolds(ctx, current, allowed, "pasu_bots:write") != nil {
 			return domain.Principal{}, inference.ErrDenied
 		}
-		if ctxBundle.class == inference.Protected {
-			effectiveClass = inference.Protected
-		}
 	}
-	if a.pasuChatHistoryProtected(ctx, current, rec, int64(none)) {
-		effectiveClass = inference.Protected
-	}
-	if effectiveClass != class {
+	if effective, err := a.pasuChatEffectiveClass(ctx, current, rec, int64(none)); err != nil || effective != class {
 		return domain.Principal{}, inference.ErrDenied
 	}
 	return current, nil
 }
 
 // pasuChatEffectiveClass computes the authorized inference classification for
-// rec using the same matter, inherited project source, and history checks
+// rec using the same matter, inherited project source, bot notes, and history checks
 // across model selection, send, and retry.
 func (a *App) pasuChatEffectiveClass(ctx context.Context, p domain.Principal, rec pasuChatRecord, beforeSeq int64) (inference.DataClass, error) {
 	class := inference.General
@@ -729,6 +732,15 @@ func (a *App) pasuChatEffectiveClass(ctx context.Context, p domain.Principal, re
 			return "", err
 		}
 		if ctxBundle.class == inference.Protected {
+			class = inference.Protected
+		}
+	}
+	if rec.BotID != "" {
+		_, noted, err := a.pasuChatBotNotes(ctx, p, rec)
+		if err != nil {
+			return "", err
+		}
+		if noted == inference.Protected {
 			class = inference.Protected
 		}
 	}
@@ -816,6 +828,13 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 					projectBundle = &bCopy
 				}
 			}
+			var notes string
+			if err == nil && rec.BotID != "" {
+				var noted inference.DataClass
+				if notes, noted, err = a.pasuChatBotNotes(runCtx, actor, rec); noted == inference.Protected && class != inference.Protected {
+					err = inference.ErrDenied // a note became a client's since the message was let through
+				}
+			}
 			var prompt doctender.Request
 			if err == nil {
 				prompt, err = a.pasuChatPrompt(runCtx, actor, history, text, effort, refs)
@@ -827,6 +846,9 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 				if guide = a.pasuHelpDesk(runCtx, actor, text, pasuLastQuestion(history), ""); guide.Prompt != "" {
 					prompt.Parts = append([]doctender.Part{{Text: guide.Prompt}}, prompt.Parts...)
 				}
+			}
+			if err == nil && notes != "" {
+				prompt.Parts = append([]doctender.Part{{Text: notes}}, prompt.Parts...)
 			}
 			prompt.System, prompt.Settings, prompt.Words = system, settings, reply.add
 			if err == nil {

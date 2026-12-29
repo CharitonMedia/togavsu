@@ -94685,6 +94685,15 @@
               "maxLength": 60
             },
             "description": "Only the caller's conversations in this folder."
+          },
+          {
+            "in": "query",
+            "name": "bot_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only the caller's conversations with this bot. none: everything but the caller's conversations with a bot."
           }
         ],
         "responses": {
@@ -94734,6 +94743,79 @@
                             "type": "string",
                             "format": "uuid",
                             "description": "UUIDv7."
+                          },
+                          "bot_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "The bot that answers. Left out in a plain conversation."
+                          },
+                          "bot": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "role": {
+                                "type": "string"
+                              },
+                              "face": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "shape": {
+                                    "type": "string",
+                                    "enum": [
+                                      "inkwell",
+                                      "envelope",
+                                      "bell",
+                                      "book",
+                                      "mug",
+                                      "seal",
+                                      "folder",
+                                      "stamp"
+                                    ]
+                                  },
+                                  "color": {
+                                    "type": "string",
+                                    "enum": [
+                                      "teal",
+                                      "orange",
+                                      "rose",
+                                      "blue",
+                                      "violet",
+                                      "green",
+                                      "red",
+                                      "gold",
+                                      "slate"
+                                    ]
+                                  },
+                                  "picture": {
+                                    "type": "string",
+                                    "description": "Where the picture is read that takes the drawing's place. Left out while the drawing is the face."
+                                  }
+                                },
+                                "required": [
+                                  "shape",
+                                  "color"
+                                ]
+                              },
+                              "away": {
+                                "type": "string",
+                                "description": "Why it can't answer the owner now. The conversation can still be read."
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "face"
+                            ],
+                            "description": "Only when one conversation is read."
                           },
                           "visibility": {
                             "type": "string",
@@ -95225,7 +95307,7 @@
       "post": {
         "operationId": "createPasuChatConversation",
         "summary": "Start a private chat conversation",
-        "description": "Creates a conversation, private by default. A matter_id binds it to a matter the caller can already see and moves it to protected classification.",
+        "description": "Creates a conversation, private by default. A matter_id binds it to a matter the caller can already see and moves it to protected classification. A bot_id makes one of the caller's bots answer in it, with its instructions, notes and skills; an API token then also needs pasu_bots:write, here and to send.",
         "tags": [
           "Pasu"
         ],
@@ -95278,6 +95360,79 @@
                       "type": "string",
                       "format": "uuid",
                       "description": "UUIDv7."
+                    },
+                    "bot_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "The bot that answers. Left out in a plain conversation."
+                    },
+                    "bot": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string"
+                        },
+                        "face": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "shape": {
+                              "type": "string",
+                              "enum": [
+                                "inkwell",
+                                "envelope",
+                                "bell",
+                                "book",
+                                "mug",
+                                "seal",
+                                "folder",
+                                "stamp"
+                              ]
+                            },
+                            "color": {
+                              "type": "string",
+                              "enum": [
+                                "teal",
+                                "orange",
+                                "rose",
+                                "blue",
+                                "violet",
+                                "green",
+                                "red",
+                                "gold",
+                                "slate"
+                              ]
+                            },
+                            "picture": {
+                              "type": "string",
+                              "description": "Where the picture is read that takes the drawing's place. Left out while the drawing is the face."
+                            }
+                          },
+                          "required": [
+                            "shape",
+                            "color"
+                          ]
+                        },
+                        "away": {
+                          "type": "string",
+                          "description": "Why it can't answer the owner now. The conversation can still be read."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "face"
+                      ],
+                      "description": "Only when one conversation is read."
                     },
                     "visibility": {
                       "type": "string",
@@ -95746,6 +95901,11 @@
                       }
                     ]
                   },
+                  "bot_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "UUIDv7."
+                  },
                   "system_prompt": {
                     "type": "string",
                     "maxLength": 20000
@@ -95866,6 +96026,79 @@
                       "type": "string",
                       "format": "uuid",
                       "description": "UUIDv7."
+                    },
+                    "bot_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "The bot that answers. Left out in a plain conversation."
+                    },
+                    "bot": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string"
+                        },
+                        "face": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "shape": {
+                              "type": "string",
+                              "enum": [
+                                "inkwell",
+                                "envelope",
+                                "bell",
+                                "book",
+                                "mug",
+                                "seal",
+                                "folder",
+                                "stamp"
+                              ]
+                            },
+                            "color": {
+                              "type": "string",
+                              "enum": [
+                                "teal",
+                                "orange",
+                                "rose",
+                                "blue",
+                                "violet",
+                                "green",
+                                "red",
+                                "gold",
+                                "slate"
+                              ]
+                            },
+                            "picture": {
+                              "type": "string",
+                              "description": "Where the picture is read that takes the drawing's place. Left out while the drawing is the face."
+                            }
+                          },
+                          "required": [
+                            "shape",
+                            "color"
+                          ]
+                        },
+                        "away": {
+                          "type": "string",
+                          "description": "Why it can't answer the owner now. The conversation can still be read."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "face"
+                      ],
+                      "description": "Only when one conversation is read."
                     },
                     "visibility": {
                       "type": "string",
@@ -96365,6 +96598,79 @@
                       "type": "string",
                       "format": "uuid",
                       "description": "UUIDv7."
+                    },
+                    "bot_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "The bot that answers. Left out in a plain conversation."
+                    },
+                    "bot": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string"
+                        },
+                        "face": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "shape": {
+                              "type": "string",
+                              "enum": [
+                                "inkwell",
+                                "envelope",
+                                "bell",
+                                "book",
+                                "mug",
+                                "seal",
+                                "folder",
+                                "stamp"
+                              ]
+                            },
+                            "color": {
+                              "type": "string",
+                              "enum": [
+                                "teal",
+                                "orange",
+                                "rose",
+                                "blue",
+                                "violet",
+                                "green",
+                                "red",
+                                "gold",
+                                "slate"
+                              ]
+                            },
+                            "picture": {
+                              "type": "string",
+                              "description": "Where the picture is read that takes the drawing's place. Left out while the drawing is the face."
+                            }
+                          },
+                          "required": [
+                            "shape",
+                            "color"
+                          ]
+                        },
+                        "away": {
+                          "type": "string",
+                          "description": "Why it can't answer the owner now. The conversation can still be read."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "face"
+                      ],
+                      "description": "Only when one conversation is read."
                     },
                     "visibility": {
                       "type": "string",
@@ -97724,6 +98030,131 @@
         ]
       }
     },
+    "/api/v1/pasu/chat/conversations/{conversation_id}/seen": {
+      "post": {
+        "operationId": "seePasuChatConversation",
+        "summary": "Mark a conversation as read",
+        "description": "Owner only. The answers so far no longer count as new beside the bot. The conversation's version and place in the list stay as they are.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter conversation_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "seen": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "seen"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "Pasu chat is private by default. When a person last read a conversation stays with it; no activity-stream event is emitted.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "seePasuChatConversation",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/pasu/chat/start": {
       "get": {
         "operationId": "startPasuChat",
@@ -97743,6 +98174,17 @@
               "description": "UUIDv7."
             },
             "description": "The matter the conversation will be bound to."
+          },
+          {
+            "in": "query",
+            "name": "bot_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "The bot that will answer. Then the model is the caller's choice for that bot, or the bot's own, or the one set for assistants."
           }
         ],
         "responses": {
@@ -99015,6 +99457,17 @@
               "default": false
             },
             "description": "The next message has files. Every file counts as a client's, so this asks for the protected classification."
+          },
+          {
+            "in": "query",
+            "name": "bot_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "The bot that a new conversation is with. Its notes can call for the protected classification."
           }
         ],
         "responses": {
@@ -101091,6 +101544,47 @@
                             "type": "string",
                             "maxLength": 8000
                           },
+                          "face": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "shape": {
+                                "type": "string",
+                                "enum": [
+                                  "inkwell",
+                                  "envelope",
+                                  "bell",
+                                  "book",
+                                  "mug",
+                                  "seal",
+                                  "folder",
+                                  "stamp"
+                                ]
+                              },
+                              "color": {
+                                "type": "string",
+                                "enum": [
+                                  "teal",
+                                  "orange",
+                                  "rose",
+                                  "blue",
+                                  "violet",
+                                  "green",
+                                  "red",
+                                  "gold",
+                                  "slate"
+                                ]
+                              },
+                              "picture": {
+                                "type": "string",
+                                "description": "Where the picture is read that takes the drawing's place. Left out while the drawing is the face."
+                              }
+                            },
+                            "required": [
+                              "shape",
+                              "color"
+                            ]
+                          },
                           "published": {
                             "type": "boolean"
                           },
@@ -101216,6 +101710,7 @@
                           "is_default",
                           "owner_id",
                           "name",
+                          "face",
                           "published",
                           "enabled",
                           "archived",
@@ -101381,6 +101876,47 @@
                           "type": "string",
                           "maxLength": 8000
                         },
+                        "face": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "shape": {
+                              "type": "string",
+                              "enum": [
+                                "inkwell",
+                                "envelope",
+                                "bell",
+                                "book",
+                                "mug",
+                                "seal",
+                                "folder",
+                                "stamp"
+                              ]
+                            },
+                            "color": {
+                              "type": "string",
+                              "enum": [
+                                "teal",
+                                "orange",
+                                "rose",
+                                "blue",
+                                "violet",
+                                "green",
+                                "red",
+                                "gold",
+                                "slate"
+                              ]
+                            },
+                            "picture": {
+                              "type": "string",
+                              "description": "Where the picture is read that takes the drawing's place. Left out while the drawing is the face."
+                            }
+                          },
+                          "required": [
+                            "shape",
+                            "color"
+                          ]
+                        },
                         "published": {
                           "type": "boolean"
                         },
@@ -101506,6 +102042,7 @@
                         "is_default",
                         "owner_id",
                         "name",
+                        "face",
                         "published",
                         "enabled",
                         "archived",
@@ -101646,6 +102183,45 @@
                     "type": "string",
                     "maxLength": 8000
                   },
+                  "face": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "shape": {
+                        "type": "string",
+                        "enum": [
+                          "inkwell",
+                          "envelope",
+                          "bell",
+                          "book",
+                          "mug",
+                          "seal",
+                          "folder",
+                          "stamp"
+                        ]
+                      },
+                      "color": {
+                        "type": "string",
+                        "enum": [
+                          "teal",
+                          "orange",
+                          "rose",
+                          "blue",
+                          "violet",
+                          "green",
+                          "red",
+                          "gold",
+                          "slate"
+                        ]
+                      }
+                    },
+                    "description": "Left out, a drawing and a color are chosen."
+                  },
+                  "picture": {
+                    "type": "string",
+                    "maxLength": 349528,
+                    "description": "A PNG or JPEG picture of at most 512 by 512 and 256 KB, in base64. It takes the place of the drawing. Empty takes the picture away."
+                  },
                   "published": {
                     "type": "boolean"
                   },
@@ -101768,6 +102344,47 @@
                     "instructions": {
                       "type": "string",
                       "maxLength": 8000
+                    },
+                    "face": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "shape": {
+                          "type": "string",
+                          "enum": [
+                            "inkwell",
+                            "envelope",
+                            "bell",
+                            "book",
+                            "mug",
+                            "seal",
+                            "folder",
+                            "stamp"
+                          ]
+                        },
+                        "color": {
+                          "type": "string",
+                          "enum": [
+                            "teal",
+                            "orange",
+                            "rose",
+                            "blue",
+                            "violet",
+                            "green",
+                            "red",
+                            "gold",
+                            "slate"
+                          ]
+                        },
+                        "picture": {
+                          "type": "string",
+                          "description": "Where the picture is read that takes the drawing's place. Left out while the drawing is the face."
+                        }
+                      },
+                      "required": [
+                        "shape",
+                        "color"
+                      ]
                     },
                     "published": {
                       "type": "boolean"
@@ -101894,6 +102511,7 @@
                     "is_default",
                     "owner_id",
                     "name",
+                    "face",
                     "published",
                     "enabled",
                     "archived",
@@ -102056,6 +102674,47 @@
                       "type": "string",
                       "maxLength": 8000
                     },
+                    "face": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "shape": {
+                          "type": "string",
+                          "enum": [
+                            "inkwell",
+                            "envelope",
+                            "bell",
+                            "book",
+                            "mug",
+                            "seal",
+                            "folder",
+                            "stamp"
+                          ]
+                        },
+                        "color": {
+                          "type": "string",
+                          "enum": [
+                            "teal",
+                            "orange",
+                            "rose",
+                            "blue",
+                            "violet",
+                            "green",
+                            "red",
+                            "gold",
+                            "slate"
+                          ]
+                        },
+                        "picture": {
+                          "type": "string",
+                          "description": "Where the picture is read that takes the drawing's place. Left out while the drawing is the face."
+                        }
+                      },
+                      "required": [
+                        "shape",
+                        "color"
+                      ]
+                    },
                     "published": {
                       "type": "boolean"
                     },
@@ -102181,6 +102840,7 @@
                     "is_default",
                     "owner_id",
                     "name",
+                    "face",
                     "published",
                     "enabled",
                     "archived",
@@ -102334,6 +102994,44 @@
                       }
                     ]
                   },
+                  "face": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "shape": {
+                        "type": "string",
+                        "enum": [
+                          "inkwell",
+                          "envelope",
+                          "bell",
+                          "book",
+                          "mug",
+                          "seal",
+                          "folder",
+                          "stamp"
+                        ]
+                      },
+                      "color": {
+                        "type": "string",
+                        "enum": [
+                          "teal",
+                          "orange",
+                          "rose",
+                          "blue",
+                          "violet",
+                          "green",
+                          "red",
+                          "gold",
+                          "slate"
+                        ]
+                      }
+                    }
+                  },
+                  "picture": {
+                    "type": "string",
+                    "maxLength": 349528,
+                    "description": "A PNG or JPEG picture of at most 512 by 512 and 256 KB, in base64. It takes the place of the drawing. Empty takes the picture away."
+                  },
                   "published": {
                     "anyOf": [
                       {
@@ -102472,6 +103170,109 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/pasu/bots/pictures/{bot_id}": {
+      "get": {
+        "operationId": "getPasuBotPicture",
+        "summary": "Read the picture that is a bot's face",
+        "description": "A PNG or JPEG picture, for whoever can see the bot. A bot with a drawn face has none.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "bot_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter bot_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPasuBotPicture",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "base64",
+              "media_type": "image/png",
+              "max_bytes": 16777216
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/pasu/bots/{bot_id}/selection": {
@@ -103946,10 +104747,15 @@
                           "updated_at"
                         ]
                       }
+                    },
+                    "more": {
+                      "type": "boolean",
+                      "description": "Whether older runs follow the last one."
                     }
                   },
                   "required": [
-                    "runs"
+                    "runs",
+                    "more"
                   ]
                 }
               }

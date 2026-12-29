@@ -1,0 +1,12 @@
+/* Bots, in Administrative > AI and inference */
+.bots-admin [hidden] { display: none; }
+.bots-admin form { display: grid; gap: .8rem; max-inline-size: 44rem; }
+.bots-admin label { display: grid; gap: .25rem; }
+.bots-admin :is(input[type="number"], select) { max-inline-size: 22rem; }
+.bots-admin .hint { margin: 0; }
+.bots-admin details { display: grid; gap: .6rem; }
+.bots-admin details > label { margin-block-start: .6rem; }
+.bots-admin fieldset { display: grid; gap: .5rem; min-inline-size: 0; }
+.bots-admin :is(.bots-admin-check, [data-skill-bots] label) { display: flex; align-items: center; gap: .5rem; min-block-size: 2rem; overflow-wrap: anywhere; }
+.bots-admin button { justify-self: start; }
+.bots-admin output:empty { display: none; }

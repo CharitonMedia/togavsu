@@ -42,6 +42,7 @@ func (a *App) pasuChatRoutes(m *http.ServeMux) {
 	m.HandleFunc("PATCH /api/v1/pasu/chat/conversations/{conversation_id}", a.pasuChatConversationEdit)
 	m.HandleFunc("DELETE /api/v1/pasu/chat/conversations/{conversation_id}", a.pasuChatConversationTrash)
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/restore", a.pasuChatConversationRestore)
+	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/seen", a.pasuChatSeen)
 	m.HandleFunc("GET /api/v1/pasu/chat/start", a.pasuChatStart)
 	m.HandleFunc("GET /api/v1/pasu/chat/defaults", a.pasuChatDefaultsGet)
 	m.HandleFunc("PUT /api/v1/pasu/chat/defaults", a.pasuChatDefaultsPut)
@@ -322,6 +323,8 @@ type pasuChatConversationView struct {
 	MatterID   string             `json:"matter_id,omitempty"`
 	MatterName string             `json:"matter_name,omitempty"`
 	ProjectID  domain.ID          `json:"project_id,omitempty"`
+	BotID      domain.ID          `json:"bot_id,omitempty"`
+	Bot        *pasuChatBotView   `json:"bot,omitempty"`
 	Visibility string             `json:"visibility"`
 	Count      int                `json:"message_count"`
 	TrashedAt  string             `json:"trashed_at,omitempty"`
@@ -381,7 +384,7 @@ func (a *App) pasuChatVisibleMessages(ctx context.Context, p domain.Principal, r
 func (a *App) pasuChatView(ctx context.Context, p domain.Principal, rec pasuChatRecord, kind pasuChatAccess) (pasuChatConversationView, error) {
 	view := pasuChatConversationView{
 		ID: rec.ID, OwnerID: rec.OwnerID, Title: pasuChatTitle(rec), MatterID: rec.MatterID, MatterName: a.pasuChatMatterName(ctx, rec.MatterID),
-		ProjectID: rec.ProjectID, Visibility: rec.Visibility, Count: len(rec.Messages), Version: rec.Version,
+		ProjectID: rec.ProjectID, BotID: rec.BotID, Bot: a.pasuChatBotViewOf(ctx, p, rec), Visibility: rec.Visibility, Count: len(rec.Messages), Version: rec.Version,
 		CreatedAt: domain.FormatUTC(time.UnixMicro(rec.CreatedAt)), UpdatedAt: domain.FormatUTC(time.UnixMicro(rec.UpdatedAt)),
 		Messages: a.pasuChatVisibleMessages(ctx, p, rec.Messages),
 	}
@@ -422,7 +425,7 @@ func (a *App) pasuChatView(ctx context.Context, p domain.Principal, rec pasuChat
 // pasuChatDraftViewOf is the message being written: its text, and the model it would go to. A
 // conversation with no choice of its own gets the one the administrator set.
 func (a *App) pasuChatDraftViewOf(ctx context.Context, p domain.Principal, rec pasuChatRecord) pasuChatDraftView {
-	pick := a.aiSelection(ctx, aiJobChat, pasuBotPickerSelection{ConnectionID: rec.DraftConnectionID, ConnectionRevision: rec.DraftConnectionRevision, Model: rec.DraftModel, Effort: rec.DraftEffort})
+	pick := a.pasuChatPick(ctx, p, rec)
 	rec.DraftConnectionID, rec.DraftConnectionRevision, rec.DraftModel, rec.DraftEffort = pick.ConnectionID, pick.ConnectionRevision, pick.Model, pick.Effort
 	draft := pasuChatDraftView{Text: rec.DraftText, ConnectionID: rec.DraftConnectionID, ConnectionRevision: rec.DraftConnectionRevision, Model: rec.DraftModel, Effort: rec.DraftEffort}
 	draft.Blocked = a.pasuChatDraftBlocked(ctx, p, rec)
@@ -442,6 +445,15 @@ func (a *App) pasuChatDraftBlocked(ctx context.Context, p domain.Principal, rec 
 		class = inference.Protected
 	} else if rec.ProjectID != "" {
 		if ctxBundle, bErr := a.pasuProjectBuildContext(ctx, p, rec.ProjectID, rec.ProjectSourceIDs); bErr == nil && ctxBundle.class == inference.Protected {
+			class = inference.Protected
+		}
+	}
+	if rec.BotID != "" {
+		_, noted, err := a.pasuChatBotNotes(ctx, p, rec)
+		if err != nil {
+			return true
+		}
+		if noted == inference.Protected {
 			class = inference.Protected
 		}
 	}
@@ -515,6 +527,7 @@ func (a *App) pasuChatConversationList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	entries = pasuChatWith(entries, p.UserID, q.Get("bot_id"))
 	var next any
 	var nextBefore any
 	var last pasuChatIndexEntry
@@ -578,7 +591,7 @@ func (a *App) pasuChatConversationList(w http.ResponseWriter, r *http.Request) {
 		}
 		last = e
 		view := pasuChatConversationView{
-			ID: e.ID, OwnerID: e.OwnerID, Title: e.Title, MatterID: e.MatterID, MatterName: matter, Visibility: e.Visibility, Count: e.Messages, Version: e.Version,
+			ID: e.ID, OwnerID: e.OwnerID, Title: e.Title, MatterID: e.MatterID, MatterName: matter, BotID: e.BotID, Visibility: e.Visibility, Count: e.Messages, Version: e.Version,
 			CreatedAt: domain.FormatUTC(time.UnixMicro(e.CreatedAt)), UpdatedAt: domain.FormatUTC(time.UnixMicro(e.UpdatedAt)),
 		}
 		if trash {
@@ -608,6 +621,7 @@ func (a *App) pasuChatConversationCreate(w http.ResponseWriter, r *http.Request)
 	}
 	var in struct {
 		MatterID     json.RawMessage  `json:"matter_id"`
+		BotID        domain.ID        `json:"bot_id"`
 		SystemPrompt string           `json:"system_prompt"`
 		Settings     harness.Settings `json:"settings"`
 	}
@@ -641,7 +655,13 @@ func (a *App) pasuChatConversationCreate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	at := domain.UnixMicroUTC(a.now())
-	rec := pasuChatRecord{ID: id, OwnerID: p.UserID, MatterID: string(matterID), SystemPrompt: in.SystemPrompt, Settings: in.Settings, Visibility: "private", Version: int64(oneTask), CreatedBy: p.UserID, CreatedAt: at, UpdatedAt: at}
+	rec := pasuChatRecord{ID: id, OwnerID: p.UserID, MatterID: string(matterID), BotID: in.BotID, SystemPrompt: in.SystemPrompt, Settings: in.Settings, Visibility: "private", Version: int64(oneTask), CreatedBy: p.UserID, CreatedAt: at, UpdatedAt: at}
+	if rec.BotID != "" {
+		if _, _, err := a.pasuChatBot(r.Context(), p, rec, true); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	rows, err := a.pasuChatRows()
 	if err != nil {
 		writeErr(w, err)

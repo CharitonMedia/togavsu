@@ -602,7 +602,7 @@ func TestPGPasuAssistantPageActions(t *testing.T) {
 	d := f.d
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
 
-	if page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body; !strings.Contains(page, "No assistant plans yet") {
+	if page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body; !strings.Contains(page, "No jobs in steps yet") {
 		t.Fatalf("empty bots tab did not render the empty state: %s", page)
 	}
 
@@ -625,7 +625,7 @@ func TestPGPasuAssistantPageActions(t *testing.T) {
 	if version != 1 {
 		t.Fatalf("proposed page plan version: %v", rows[0])
 	}
-	if page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body; !strings.Contains(page, "Page plan") || !strings.Contains(page, "awaiting decision") {
+	if page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body; !strings.Contains(page, "Page plan") || !strings.Contains(page, "waits for your yes") {
 		t.Fatalf("bots tab did not list the proposed plan: %s", page)
 	}
 
@@ -656,7 +656,7 @@ func TestPGPasuAssistantPageActions(t *testing.T) {
 	if task["matter_id"] != f.matterID || task["state"] != "open" || str(t, task, "title") != "Summary" {
 		t.Fatalf("linked page task is not on the board: %v", task)
 	}
-	if page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body; !strings.Contains(page, "accepted") {
+	if page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body; !strings.Contains(page, "ready to start") {
 		t.Fatalf("bots tab did not show the accepted plan: %s", page)
 	}
 
@@ -668,7 +668,7 @@ func TestPGPasuAssistantPageActions(t *testing.T) {
 		"idempotency_key": {string(startKey)},
 		"plan_id":         {planID},
 	})
-	if page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body; !strings.Contains(page, "run in progress") {
+	if page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body; !strings.Contains(page, ">under way<") {
 		t.Fatalf("bots tab did not show the started run: %s", page)
 	}
 

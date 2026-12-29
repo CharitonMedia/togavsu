@@ -247,5 +247,12 @@ func (a *App) pasuChatStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	pasuResult(w, a.pasuChatDraftViewOf(r.Context(), p, pasuChatRecord{OwnerID: p.UserID, MatterID: matter}), nil)
+	rec := pasuChatRecord{OwnerID: p.UserID, MatterID: matter, BotID: domain.ID(r.URL.Query().Get("bot_id"))}
+	if rec.BotID != "" {
+		if _, _, err := a.pasuChatBot(r.Context(), p, rec, false); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	pasuResult(w, a.pasuChatDraftViewOf(r.Context(), p, rec), nil)
 }

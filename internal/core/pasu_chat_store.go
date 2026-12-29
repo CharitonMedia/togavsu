@@ -48,11 +48,14 @@ type pasuChatRecord struct {
 	// everywhere but there; its filed transcripts stay where they were filed.
 	TrashedAt int64 `json:"trashed_at,omitempty"`
 	// Pinned and Folder are where the owner keeps it in their own list.
-	Pinned                  bool                    `json:"pinned,omitempty"`
-	Folder                  string                  `json:"folder,omitempty"`
-	OwnerID                 domain.ID               `json:"owner_id"`
-	MatterID                string                  `json:"matter_id,omitempty"`
-	ProjectID               domain.ID               `json:"project_id,omitempty"`
+	Pinned    bool      `json:"pinned,omitempty"`
+	Folder    string    `json:"folder,omitempty"`
+	OwnerID   domain.ID `json:"owner_id"`
+	MatterID  string    `json:"matter_id,omitempty"`
+	ProjectID domain.ID `json:"project_id,omitempty"`
+	// BotID is the bot that answers. SeenAt is when its owner last had the conversation open.
+	BotID                   domain.ID               `json:"bot_id,omitempty"`
+	SeenAt                  int64                   `json:"seen_at,omitempty"`
 	ProjectSourceIDs        []domain.ID             `json:"project_source_ids,omitempty"`
 	EverProtected           bool                    `json:"ever_protected,omitempty"`
 	Visibility              string                  `json:"visibility"`
@@ -141,6 +144,11 @@ type pasuChatIndexEntry struct {
 	CreatedAt               int64                 `json:"created_at"`
 	UpdatedAt               int64                 `json:"updated_at"`
 	Messages                int                   `json:"messages"`
+	// These are kept for conversations with a bot only, for the list of bots.
+	BotID   domain.ID `json:"bot_id,omitempty"`
+	Snippet string    `json:"snippet,omitempty"`
+	Unread  int       `json:"unread,omitempty"`
+	Writing bool      `json:"writing,omitempty"`
 }
 
 func (rec pasuChatRecord) trashed() bool { return rec.TrashedAt > int64(none) }
@@ -150,14 +158,18 @@ func (m pasuChatMessageRecord) replaced() bool { return m.ReplacedAt > int64(non
 func (e pasuChatIndexEntry) trashed() bool { return e.TrashedAt > int64(none) }
 
 func pasuChatIndexEntryOf(rec *pasuChatRecord) pasuChatIndexEntry {
-	return pasuChatIndexEntry{
+	e := pasuChatIndexEntry{
 		ID: rec.ID, Title: rec.Title, TrashedAt: rec.TrashedAt, Pinned: rec.Pinned, Folder: rec.Folder, OwnerID: rec.OwnerID, MatterID: rec.MatterID, Visibility: rec.Visibility,
 		Shares: rec.Shares, DraftText: rec.DraftText, DraftConnectionID: rec.DraftConnectionID,
 		DraftModel: rec.DraftModel, DraftEffort: rec.DraftEffort,
 		DraftConnectionRevision: rec.DraftConnectionRevision,
 		Version:                 rec.Version, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
-		Messages: len(rec.Messages),
+		Messages: len(rec.Messages), BotID: rec.BotID,
 	}
+	if rec.BotID != "" {
+		e.Snippet, e.Unread, e.Writing = rec.news()
+	}
+	return e
 }
 
 // pasuChatStore writes chat records through sealed settings rows. The index

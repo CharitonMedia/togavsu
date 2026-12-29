@@ -1,0 +1,158 @@
+{{define "pasu-bots"}}{{$v:=.}}
+<link rel="stylesheet" href="/ui/static/pasu-picker.css">
+<link rel="stylesheet" href="/ui/static/pasu-bots.css">
+<div class="pasu-bots" data-pasu-bots data-bots-admin="{{if $v.Admin}}true{{else}}false{{end}}">
+  <p>Give a bot a job here. It works by itself, so you can leave the page. To talk with a bot instead, press it at the left.</p>
+  <p class="bots-notice" data-bots-notice role="status" aria-live="polite" hidden></p>
+
+  <form class="bots-job" data-bot-run-form>
+    <label><span class="visually-hidden">What should be done?</span>
+      <textarea data-bot-run-input name="input" rows="3" maxlength="16000" placeholder="What should be done?" required></textarea></label>
+    <div class="bots-job-row">
+      <label>Who <select data-bot-pick></select></label>
+      <label>About <select data-bot-run-matter><option value="">The office</option></select></label>
+      <div class="bots-job-model"><span>Model</span><span data-bot-picker></span></div>
+      <button type="submit" class="bots-start" data-bot-run-submit>Start</button>
+    </div>
+    <label class="bots-check" data-bot-save-offer><input type="checkbox" data-bot-run-save> Save what it writes</label>
+    <div class="bots-job-row" data-bot-save-where hidden>
+      <label>As <select data-bot-save-kind><option value="note">A note</option><option value="skill">Steps that bots can follow</option></select></label>
+      <label>In <select data-bot-run-namespace></select></label>
+      <label>Named <input data-bot-save-name maxlength="100" placeholder="Hearing checklist" autocomplete="off"></label>
+      <p class="muted">You see it first, and it is saved only when you say yes.</p>
+    </div>
+    <p class="bots-blocked" data-bot-blocked role="alert" hidden></p>
+  </form>
+
+  <section class="bots-jobs" aria-labelledby="bots-jobs-title">
+    <div class="bots-head"><h3 id="bots-jobs-title">Jobs</h3>
+      <label>Show <select data-bots-filter><option value="">Every bot</option></select></label></div>
+    <ol class="bots-list" data-bot-runs role="list"></ol>
+    <p class="muted" data-bot-runs-empty hidden>Nothing yet. A job that you start shows here, with what came of it.</p>
+    <button type="button" data-bot-runs-more hidden>Show older jobs</button>
+  </section>
+
+  {{template "pasu-plans" $v}}
+
+  <details class="bots-about" data-bot-about hidden>
+    <summary data-bot-about-title>What this bot knows and may do</summary>
+    <p data-bot-effective></p>
+    <section data-learned>
+      <h4>What it learned from you</h4>
+      <p class="muted">Only you and this bot see this.</p>
+      <p data-learned-status role="status"></p>
+      <div class="bots-learned" data-learned-items></div>
+    </section>
+    <section data-bot-icm>
+      <h4>Notes that it reads</h4>
+      <label>Whose <select data-bot-icm-ns>
+        <option value="user">Yours</option><option value="firm">The firm's</option><option value="matter">The matter's, picked under About</option></select></label>
+      <ul class="bots-notes" data-bot-icm-list role="list"></ul>
+      <form class="bots-note-form" data-bot-icm-form>
+        <label>Name <input name="path" value="CONTEXT.md" maxlength="180" required></label>
+        <label>What it says <textarea name="content" rows="5" maxlength="32000"></textarea></label>
+        <button type="submit">Save the note</button>
+      </form>
+    </section>
+  </details>
+
+  <details class="bots-archived" data-bots-archived hidden>
+    <summary>Archived bots</summary>
+    <ul class="bots-notes" data-bots-archived-list role="list"></ul>
+  </details>
+</div>
+<script defer src="/ui/static/pasu-picker.js"></script>
+<script defer src="/ui/static/pasu-markdown.js"></script>
+<script defer src="/ui/static/pasu-bots.js"></script>
+{{end}}
+
+{{define "pasu-plans"}}{{$v:=.}}
+<details class="bots-steps"{{if or .Plans .ProposeDraft.Open}} open{{end}}><summary>Jobs in steps</summary>
+<p>Say what you need, and it comes back as steps for you to look over: summing up a document, suggesting dates, or writing a draft. Each step can wait for the one before it. Nothing starts until you say so.</p>
+{{if .CanChange}}
+<details class="pasu-new"{{if .ProposeDraft.Open}} open{{end}}><summary>Plan a job in steps</summary>
+  {{if .ProposeDraft.Error}}<p class="warn" role="alert">{{.ProposeDraft.Error}}</p>{{end}}
+  <form class="pasu-filter" method="post" action="/pasu/actions/propose">{{template "pasu-form-nav" .}}{{template "pasu-form-filters" .}}
+    <input type="hidden" name="idempotency_key" value="{{.CreateKey}}">
+    <label>What do you need? <textarea name="objective" maxlength="4000" required>{{.ProposeDraft.Objective}}</textarea></label>
+    <label for="pasu-plan-matter">About</label>
+    {{$matter := .ProposeDraft.Matter}}{{if eq $matter ""}}{{$matter = .Selection.Matter}}{{end}}
+    <span class="matter-pick" data-matter-lookup="/api/v1/matters/lookup?pickable=true"><select id="pasu-plan-matter" name="matter_id"><option value="">General office</option>
+      {{range .Matters}}<option value="{{.ID}}"{{if eq $matter .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select></span>
+    <label>Name <input name="title" maxlength="250" placeholder="Your own words, if you leave this empty" value="{{.ProposeDraft.Title}}"></label>
+    <details class="pasu-plan-stages"{{range .ProposeDraft.Stages}}{{if .Kind}} open{{end}}{{end}}>
+      <summary>Set the steps yourself</summary>
+      {{range $i, $stage := .ProposeDraft.Stages}}
+      <div class="pasu-plan-stage">
+        <label>Step <select name="stage_kind">
+          <option value="">None</option>
+          <option value="document_summary"{{if eq .Kind "document_summary"}} selected{{end}}>Sum up a document</option>
+          <option value="scheduling_proposal"{{if eq .Kind "scheduling_proposal"}} selected{{end}}>Suggest dates</option>
+          <option value="draft"{{if eq .Kind "draft"}} selected{{end}}>Write a draft</option>
+        </select></label>
+        <label>Name <input name="stage_title" maxlength="250" value="{{.Title}}"></label>
+        <label>What to do <input name="stage_instructions" maxlength="4000" value="{{.Instructions}}"></label>
+        <label>Waits for step <input name="stage_depends_on" maxlength="20" value="{{.DependsOn}}" placeholder="1"></label>
+      </div>
+      {{end}}
+    </details>
+    <button type="submit">Show me the steps</button>
+  </form>
+</details>
+{{end}}
+{{range .Plans}}{{$plan:=.}}
+<article class="pasu-card" data-plan-id="{{$plan.ID}}">
+  <h3>{{$plan.Title}} <span class="pasu-tag">{{$plan.StateLabel}}</span></h3>
+  {{if ne $plan.Objective $plan.Title}}<p>{{$plan.Objective}}</p>{{end}}
+  <p class="muted">{{if $plan.MatterID}}<a href="/practice/matters/{{$plan.MatterID}}">{{$plan.MatterName}}</a>{{else}}{{$plan.MatterName}}{{end}}{{with $plan.Run}}{{with .PauseReason}} · {{.}}{{end}}{{end}}</p>
+  <ol class="pasu-stage-list">
+    {{range $plan.StageRows}}{{$stage := .}}<li>{{$stage.Title}} <span class="pasu-tag">{{$stage.StateLabel}}</span>{{if $stage.Run}}{{if gt $stage.Run.Attempt 1}} <span class="muted">try {{$stage.Run.Attempt}}</span>{{end}}{{if $stage.Run.Artifact}} <a href="/files/{{$stage.Run.Artifact.FileID}}" data-file-id="{{$stage.Run.Artifact.FileID}}">Read what it wrote</a>{{end}}{{end}}
+      {{if $v.CanChange}}
+        {{if $stage.CanStart}}
+        <form class="pasu-card-action" method="post" action="/pasu/actions/execute" aria-label="Start {{$stage.Title}}">
+          {{template "pasu-form-base" $v}}<input type="hidden" name="stage_id" value="{{$stage.ID}}">
+          {{if $plan.Models}}{{template "pasu-plan-model" $plan}}<button type="submit">Start this step</button>{{else}}{{template "pasu-plan-no-model" $plan}}{{end}}
+        </form>
+        {{else if $stage.CanRetry}}
+        <form class="pasu-card-action" method="post" action="/pasu/actions/retry" aria-label="Try {{$stage.Title}} again">
+          {{template "pasu-form-base" $v}}<input type="hidden" name="stage_id" value="{{$stage.ID}}">
+          {{if $plan.Models}}{{template "pasu-plan-model" $plan}}<button type="submit">Try this step again</button>{{else}}{{template "pasu-plan-no-model" $plan}}{{end}}
+        </form>
+        {{else if $stage.CanResume}}
+        <form class="pasu-card-action" method="post" action="/pasu/actions/resume" aria-label="Carry on with {{$stage.Title}}">
+          {{template "pasu-form-base" $v}}<input type="hidden" name="stage_id" value="{{$stage.ID}}">
+          {{if $plan.Models}}{{template "pasu-plan-model" $plan}}<button type="submit">Carry on where it stopped</button>{{else}}{{template "pasu-plan-no-model" $plan}}{{end}}
+        </form>
+        {{else if $stage.CanReview}}
+        <form class="pasu-card-action" method="post" action="/pasu/actions/review" aria-label="Check {{$stage.Title}}">
+          {{template "pasu-form-base" $v}}<input type="hidden" name="stage_id" value="{{$stage.ID}}">
+          <button type="submit" name="decision" value="approve">Yes, that's right</button> <button type="submit" name="decision" value="reject">No, do it again</button>
+        </form>
+        {{end}}
+      {{end}}
+    </li>{{end}}
+  </ol>
+  {{if $v.CanChange}}
+    {{if eq $plan.State "proposed"}}
+    <form class="pasu-card-action" method="post" action="/pasu/actions/decide" aria-label="Decide on {{$plan.Title}}">
+      {{template "pasu-form-base" $v}}<input type="hidden" name="idempotency_key" value="{{$plan.ActionKey}}"><input type="hidden" name="plan_id" value="{{$plan.ID}}"><input type="hidden" name="version" value="{{$plan.Version}}">
+      <button type="submit" name="decision" value="accept">Yes, use these steps</button> <button type="submit" name="decision" value="reject">No</button>
+    </form>
+    {{else if and (eq $plan.State "accepted") (not $plan.Run)}}
+    <form class="pasu-card-action" method="post" action="/pasu/actions/start" aria-label="Start {{$plan.Title}}">
+      {{template "pasu-form-base" $v}}<input type="hidden" name="idempotency_key" value="{{$plan.ActionKey}}"><input type="hidden" name="plan_id" value="{{$plan.ID}}">
+      <button type="submit">Start the job</button>
+    </form>
+    {{end}}
+  {{end}}
+</article>
+{{else}}<p class="muted">No jobs in steps yet.</p>{{end}}
+{{if .Next}}<p><a href="{{.Next}}">Older jobs in steps</a></p>{{end}}
+</details>
+{{end}}
+
+{{define "pasu-plan-model"}}<label>Model <select name="model" required>{{range .Models}}<option value="{{.ConnectionID}}|{{.ConnectionRevision}}|{{.Model}}">{{.Model}}</option>{{end}}</select></label>
+{{end}}
+
+{{define "pasu-plan-no-model"}}<p class="muted">{{if .MatterID}}No model that may read client files is set up for this.{{else}}No model is set up for this.{{end}} An administrator adds one in AI and inference.</p>{{end}}

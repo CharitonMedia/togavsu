@@ -3,6 +3,7 @@
 //
 //   var panel = window.PasuChatControls.create({
 //     root: element,               // [data-chat-controls]
+//     bot: {name, prompt},         // the bot that this page is about, or null
 //     defaults: function () {},    // async () => GET /defaults
 //     models: function () {},      // async () => the model options of this chat
 //     selection: function () {},   // the model picked now, or null
@@ -71,13 +72,14 @@ window.PasuChatControls = (function () {
 
     function drawPrompt() {
       var firm = base ? base.firm_system_prompt : "";
-      var mine = base ? base.system_prompt : "";
+      var bot = opts.bot;
+      var mine = base && !bot ? base.system_prompt : ""; // a bot has words of its own instead
       var own = chat.system_prompt.trim();
-      promptEl.placeholder = mine ? "Your default applies: " + mine : "How should the model answer in this chat?";
-      var says = own ? "This chat's own words apply" : mine ? "Your default applies" : firm ? "The firm's words apply" : "Nobody has written one, so Togavsu's own short one applies";
-      if (firm && (own || mine)) says += ", after the firm's";
+      promptEl.placeholder = mine ? "Your default applies: " + mine : "How should " + (bot ? bot.name : "the model") + " answer in this chat?";
+      var says = bot ? bot.name + "'s own instructions apply" + (own ? ", with this chat's words after them" : "") : own ? "This chat's own words apply" : mine ? "Your default applies" : firm ? "The firm's words apply" : "Nobody has written one, so Togavsu's own short one applies";
+      if (firm && (own || mine || bot)) says += bot ? ". The firm's words come first" : ", after the firm's";
       saysEl.textContent = says + ".";
-      finishedEl.textContent = [firm, own || mine].filter(Boolean).join("\n\n") || (base ? base.built_in_system_prompt : "");
+      finishedEl.textContent = [firm, bot && bot.prompt, own || mine].filter(Boolean).join("\n\n") || (base ? base.built_in_system_prompt : "");
     }
 
     // ------------------------------------------------------------- how it is asked
