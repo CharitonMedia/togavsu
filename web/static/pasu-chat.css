@@ -16,7 +16,7 @@
 .area-pasu:has([data-pasu-chat]) > .pasu-tabs a { border: 0; border-block-end: 2px solid transparent; border-radius: 0; padding-inline: .65rem; min-block-size: 2.5rem; font-size: .9rem; white-space: nowrap; text-decoration: none; color: var(--muted); }
 .area-pasu:has([data-pasu-chat]) > .pasu-tabs a[aria-current="page"] { color: var(--text); border-block-end-color: var(--accent); }
 
-.pasu-chat { flex: 1; min-block-size: 0; display: flex; position: relative; --chat-soft: color-mix(in srgb, var(--text) 5%, var(--surface)); --chat-press: color-mix(in srgb, var(--text) 10%, var(--surface)); --chat-column: 48rem; }
+.pasu-chat { flex: 1; min-block-size: 0; display: flex; position: relative; -webkit-tap-highlight-color: transparent; --chat-soft: color-mix(in srgb, var(--text) 5%, var(--surface)); --chat-press: color-mix(in srgb, var(--text) 10%, var(--surface)); --chat-column: 48rem; }
 /* Author display rules such as grid/flex override the browser [hidden] style,
    so hidden chat panes and forms must be forced off or they stay on screen. */
 .pasu-chat [hidden] { display: none !important; }
@@ -188,7 +188,7 @@
 .pasu-controls-row-head button { border: 0; background: transparent; color: var(--muted); min-block-size: 2rem; padding: .2rem .5rem; font-size: .85rem; overflow-wrap: anywhere; text-align: end; }
 .pasu-controls-row-head button[aria-pressed="true"] { color: var(--text); font-weight: 600; }
 .pasu-controls-value { display: flex; align-items: center; gap: .6rem; }
-.pasu-controls-value input[type="range"] { flex: 1; min-inline-size: 0; padding: 0; accent-color: var(--accent); }
+.pasu-controls-value input[type="range"] { flex: 1; min-inline-size: 0; padding: 0; accent-color: var(--text); }
 .pasu-controls-value input:not([type="range"]) { min-block-size: 2.2rem; border-radius: .5rem; background: var(--surface); }
 .pasu-controls-value input[type="range"] + input { inline-size: 5rem; }
 .pasu-controls-value input:only-child { inline-size: 100%; }
