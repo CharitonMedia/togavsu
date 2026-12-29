@@ -302,10 +302,25 @@ func TestOpenCodeProgramWaitsForTheAccount(t *testing.T) {
 	m := confined(t)
 	m.Programs[programOpenCode] = program(t, "opencode")
 	m.Vault = &memory{}
-	console := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(4 * time.Second)
+	var console *httptest.Server
+	console = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"providers":{"opencode-go":{"name":"OpenCode Go"}}}`)
+		switch r.URL.Path {
+		case "/decide/systemone":
+			raw, _ := io.ReadAll(r.Body)
+			if !strings.Contains(string(raw), "gemini-decision-2") || !strings.Contains(string(raw), "made-up letter") || !strings.Contains(string(raw), "Depositions") {
+				t.Errorf("asked %s", raw)
+			}
+			_, _ = io.WriteString(w, `{"model":"m","answers":{"category":{"type":"choice","choice":"correspondence","probabilities":{"correspondence":0.9,"discovery":0.1},"confidence":0.88}},"usage":{"input_tokens":12,"output_tokens":1}}`)
+		case "/hear/audio/transcriptions":
+			_, _ = io.WriteString(w, `{"text":"hello there","duration":2,"segments":[{"id":0,"text":"hello there","start":0,"end":1.5}]}`)
+		default:
+			time.Sleep(4 * time.Second)
+			at := func(id, path string) string {
+				return `"` + id + `":{"settings":{"baseURL":"` + console.URL + path + `"}}`
+			}
+			_, _ = io.WriteString(w, `{"providers":{"opencode-go":{"name":"OpenCode Go"},"opencode":{"models":{`+at("gemini-decision-2", "/decide")+`,`+at("whisper-large-v3", "/hear")+`}}}}`)
+		}
 	}))
 	t.Cleanup(console.Close)
 	value, err := json.Marshal(gemini{"type": "oauth", "methodID": "device", "access": "a", "refresh": "r",
@@ -328,8 +343,12 @@ func TestOpenCodeProgramWaitsForTheAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	own, plan := 0, ""
+	own, plan, special := 0, "", map[string]bool{}
 	for _, model := range models {
+		if model.Decision || model.Speech {
+			special[model.ID] = true
+			continue
+		}
 		if strings.HasPrefix(model.ID, "opencode-go/") {
 			plan = model.Name
 			continue
@@ -338,6 +357,20 @@ func TestOpenCodeProgramWaitsForTheAccount(t *testing.T) {
 	}
 	if own < 30 || !strings.HasSuffix(plan, " (OpenCode Go)") {
 		t.Fatalf("%d models of OpenCode's own, one of the plan's is %q", own, plan)
+	}
+	// The models made for one job are listed for it, and answer.
+	if !special["gemini-decision-2"] || !special["opencode-go/gemini-decision-2"] || !special["whisper-large-v3"] || special["gpt-transcribe"] {
+		t.Errorf("%v", special)
+	}
+	at := openCodeEndpoint + "opencode"
+	got, err := m.Decide(t.Context(), at, Question{Model: "gemini-decision-2", Ask: "Which?", Text: "A made-up letter.",
+		Choices: []Choice{{"correspondence", "Letters"}, {"discovery", "Depositions"}}})
+	if err != nil || got != (Decided{Key: "correspondence", Confidence: 0.88, InputTokens: 12, OutputTokens: 1}) {
+		t.Errorf("%+v %v", got, err)
+	}
+	raw, err := m.Transcribe(t.Context(), at, Recording{Model: "whisper-large-v3", Audio: Part{Name: "a.wav", MediaType: "audio/wav", Data: silence}})
+	if err != nil || !strings.Contains(string(raw), `"end":1.5`) {
+		t.Errorf("%s %v", raw, err)
 	}
 	if provider, model := m.routed("opencode", "opencode-go/glm"); provider != "opencode-go" || model != "glm" {
 		t.Errorf("%s %s", provider, model)

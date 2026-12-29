@@ -136,6 +136,8 @@ type Model struct {
 	Efforts []string
 	// Speech marks a model that turns recordings into text, and does nothing else.
 	Speech bool
+	// Decision marks a model that picks one of the choices it is given, and says how sure it is.
+	Decision bool
 }
 
 // Part is text, or a file when Data is set.
