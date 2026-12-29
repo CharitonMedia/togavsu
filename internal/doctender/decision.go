@@ -160,6 +160,40 @@ func (r *Router) decide(ctx context.Context, base, key string, rt Route, req Req
 	return Response{Text: jsonText(a), PromptTokens: out.Usage.Input + out.Usage.TotalInput, CompletionTokens: out.Usage.Output + out.Usage.TotalOutput}, nil
 }
 
+// InWords turns a question for a decision model into one that any text model can answer, in
+// the same form. Its confidence is then the model's own estimate.
+func (req Request) InWords() Request {
+	var b strings.Builder
+	b.WriteString("Choose exactly one answer from this list:\n")
+	for _, c := range req.Choices {
+		fmt.Fprintf(&b, "- %s: %s\n", c.Key, c.About)
+	}
+	b.WriteString(req.System)
+	b.WriteString("\nAnswer with one JSON object: {\"category\": \"one key from the list\", \"confidence\": 0.0-1.0}. " +
+		"The confidence is how likely your choice is to be right. Give a low one when two answers fit.")
+	parts := slices.Clone(req.Parts)
+	for i := range parts {
+		parts[i].Text = quoted(parts[i].Text)
+	}
+	req.System, req.Parts, req.Choices, req.JSON = b.String(), parts, nil, true
+	return req
+}
+
+// ReadPick reads the answer to a question with choices, whichever kind of model gave it.
+func ReadPick(text string) (CategoryAnswer, error) {
+	var a struct {
+		Category   string   `json:"category"`
+		Confidence *float64 `json:"confidence"`
+	}
+	if err := json.Unmarshal([]byte(jsonObject(text)), &a); err != nil {
+		return CategoryAnswer{}, err
+	}
+	if a.Category = strings.TrimSpace(a.Category); a.Category == "" || a.Confidence == nil || *a.Confidence < float64(zero) || *a.Confidence > float64(one) {
+		return CategoryAnswer{}, errors.New("the model did not pick one and say how sure it is")
+	}
+	return CategoryAnswer{Category: a.Category, Confidence: *a.Confidence}, nil
+}
+
 // decided reads the one answer, from a map or a list. A refusal has no choice.
 func decided(raw json.RawMessage, name string) (CategoryAnswer, error) {
 	type answer struct {
@@ -255,8 +289,8 @@ func (s *Service) askChosen(ctx context.Context, r *Router, w *work, cats []Cate
 		// The provider's own words never reach a published note.
 		return CategoryAnswer{}, "", errors.New("the decision model did not answer")
 	}
-	var a CategoryAnswer
-	if err := json.Unmarshal([]byte(resp.Text), &a); err != nil {
+	a, err := ReadPick(resp.Text)
+	if err != nil {
 		return CategoryAnswer{}, "", errors.New("the decision model's answer could not be read")
 	}
 	return a, resp.Provider + "/" + resp.Model, nil

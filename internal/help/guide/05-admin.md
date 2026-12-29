@@ -382,7 +382,8 @@ On [Administrative > AI and inference](/admin?tab=ai), go to **Which model does 
 - **Backup** takes over when a call to the everyday model fails.
 - **AI Chat** is the model a new chat starts with. Each person can pick another.
 - **Assistants and workers** is the model a new assistant starts with.
-- **Recordings** and **Decision model** need models made for those jobs.
+- **Recordings** needs a model that transcribes with times.
+- **Decision model** picks a document's category first. Any text model can do it, and the ones made for it lead the list.
 
 **More jobs** holds one row each for reading scans, describing photos, grouping photos, naming documents, sorting documents, a second listen for recordings, and modules. It also holds **Second opinions, job by job**, to pick one for a single job.
 
@@ -392,7 +393,7 @@ On [Administrative > AI and inference](/admin?tab=ai), go to **Which model does 
 The backup model never transcribes. **Recordings, second listen**, under **More jobs**, hears a recording again when the first transcript has a gap. If it can't answer, recordings don't wait for it: the first model hears the recording once more, and a transcript that still has a gap goes to Doc Tender's review queue.
 
 ### Use a decision model such as Gemini Decision 2
-A decision model picks a document's category before any language model is asked, and says how sure it is. In the **Decision model** row on [Administrative > AI and inference](/admin?tab=ai), pick one from your connections. Gemini Decision 2 comes with an OpenCode account, an OpenRouter key, or a Gemini key from a paid plan; a Gemini sign-in doesn't have it.
+A decision model picks a document's category before any language model is asked, and says how sure it is. In the **Decision model** row on [Administrative > AI and inference](/admin?tab=ai), pick one from your connections. The list starts with **Made for decisions**. Under **Other text models** are all the others you've connected. Those work too, but such a model estimates its own certainty, so its score is less reliable. Gemini Decision 2 comes with an OpenCode account, an OpenRouter key, or a Gemini key from a paid plan; a Gemini sign-in doesn't have it.
 - **Try it** sends a made-up letter, so you see whether the account covers the model.
 - **How sure** is how sure it must be, 0.955 by default. Below that, the model for sorting documents decides.
 - **Use my own service** takes a decision service inside your install instead. Only one of the two decides.

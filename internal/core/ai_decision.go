@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -91,7 +90,10 @@ func (a *App) tryAIDecision(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Conflict("Choose a decision model first."))
 		return
 	case err == nil:
-		err = json.Unmarshal([]byte(resp.Text), &pick)
+		if pick, err = doctender.ReadPick(resp.Text); err != nil {
+			writeErr(w, domain.Conflict("It answered, but didn't pick one and say how sure it is. Pick another model."))
+			return
+		}
 	}
 	if err != nil {
 		log.Printf("core: the decision model did not answer a test: %v", err)

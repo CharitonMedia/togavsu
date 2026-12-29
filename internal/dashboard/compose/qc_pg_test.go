@@ -621,6 +621,10 @@ func TestAISetupInBrowser(t *testing.T) {
 			_, _ = io.WriteString(w, `{"answers":{"category":{"type":"choice","choice":"correspondence","confidence":0.97}}}`)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			_, _ = io.WriteString(w, `{"model":"hosted-large","choices":[{"message":{"content":"{\"category\":\"correspondence\",\"confidence\":0.9}"}}]}`)
+			return
+		}
 		_, _ = io.WriteString(w, `{"data":[{"id":"hosted-large"},{"id":"google/gemini-resold"},{"id":"whisper-large"},{"id":"other-decision-1","type":"decision"},{"id":"google/gemini-decision-2","name":"Gemini Decision 2","type":"decision"}`+many.String()+`]}`)
 	}))
 	defer keyed.Close()
