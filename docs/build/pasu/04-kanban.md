@@ -69,12 +69,22 @@ colors, and `web/static/pasu-board.js` drives the page.
   check. The message afterwards offers Undo, which is another move.
 - **Finding.** Search, people, Late and Due this week work on the cards already on
   the page. Filter asks the server, as before, and keeps its saved defaults.
+- **Clearing.** Finished cards have Clear, and Done and Waived have Clear all. A cleared
+  task leaves the boards for everyone, because the boards show one shared record. It is a
+  time on the task (`cleared_at`, migration 2641), not a state: the task's state, version,
+  comments, history and API answers stay as they are, each clearing is in the audit log,
+  and moving the task to another state puts it back. Clear all asks first, takes what the
+  column's filters select, and leaves tasks that changed after the page was drawn. One mark
+  covers everything it took, so Undo puts back exactly that. `cleared=1` shows a board's
+  cleared tasks, where they can be searched, opened and put back. REST and MCP clients go
+  on seeing a cleared task as done or waived.
 - **Narrow boards.** A phone, or a board made narrow in Customize, shows one column at a
   time with a colored button for each.
 - **The Board guide panels** start hidden. A saved setup that shows them still does.
 
 Going back: an older core ignores the column and shows started cards under Open.
-Migration 2640's down step drops the column and keeps every task. A setup saved
+Migration 2640's down step drops the column and keeps every task, and so does
+2641's, after which cleared tasks are back on the boards. A setup saved
 with an In progress name or default filter has to be reset before an older core
 will save changes to it.
 

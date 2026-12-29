@@ -30,7 +30,7 @@ type Service struct {
 }
 
 const (
-	taskColumns = `id,matter_id,assignee_id,created_by,created_at,updated_at,version,title,description,state,(state='open' AND in_progress),lane,priority,
+	taskColumns = `id,matter_id,assignee_id,created_by,created_at,updated_at,version,title,description,state,(state='open' AND in_progress),(cleared_at IS NOT NULL),lane,priority,
 		COALESCE(to_char(due_on,'YYYY-MM-DD'),''),source,artifact_file_id,artifact_version_id,run_id,stage_id,checkpoint_id`
 	taskConflict = "task changed; read the current version and retry"
 )
@@ -137,7 +137,7 @@ func loadTask(row audit.RowScanner) (Task, error) {
 	var created, updated int64
 	var file, ver, run, stage, checkpoint *domain.ID
 	err := row.Scan(&t.ID, &t.MatterID, &t.AssigneeID, &t.CreatedBy, &created, &updated, &t.Version,
-		&t.Title, &t.Description, &t.State, &t.InProgress, &t.Lane, &t.Priority, &t.DueOn, &t.Source, &file, &ver, &run, &stage, &checkpoint)
+		&t.Title, &t.Description, &t.State, &t.InProgress, &t.Cleared, &t.Lane, &t.Priority, &t.DueOn, &t.Source, &file, &ver, &run, &stage, &checkpoint)
 	if err != nil {
 		return Task{}, err
 	}
@@ -307,48 +307,63 @@ func (s *Service) RetainedAssignees(ctx context.Context, p domain.Principal) ([]
 	}, "SELECT DISTINCT assignee_id FROM pasu_tasks WHERE assignee_id IS NOT NULL ORDER BY assignee_id")
 }
 
-func (s *Service) List(ctx context.Context, p domain.Principal, f TaskQuery) (Page[Task], error) {
+// taskWhere selects tasks by the arguments that taskArgs makes. The cursor is the first.
+const taskWhere = `($1='' OR id<$1) AND ($2='' OR matter_id=$2) AND (NOT $3 OR assignee_id=$4)
+	AND ($5='' OR assignee_id=$5) AND ($6='' OR ($6='assigned' AND assignee_id IS NOT NULL)
+	  OR ($6='unassigned' AND assignee_id IS NULL))
+	AND ($7='' OR state=$7) AND ($8='' OR lane=$8) AND ($9='' OR priority=$9)
+	AND ($10::boolean IS NULL OR (state='open' AND in_progress)=$10)
+	AND ($11::boolean IS NULL OR (cleared_at IS NOT NULL)=$11)`
+
+// taskArgs checks what f asks for against what p may see.
+func (s *Service) taskArgs(ctx context.Context, p domain.Principal, f TaskQuery) ([]any, error) {
 	if err := authorize(p, taskRead); err != nil {
-		return Page[Task]{}, err
+		return nil, err
 	}
-	limit, cursor, err := bounds(f.Limit, f.Cursor)
+	_, cursor, err := bounds(f.Limit, f.Cursor)
 	if err != nil {
-		return Page[Task]{}, err
+		return nil, err
 	}
 	matter, err := idOptional("matter_id", f.Matter)
 	if err != nil {
-		return Page[Task]{}, err
+		return nil, err
 	}
 	if err := s.allowMatter(ctx, p, matter); err != nil {
-		return Page[Task]{}, err
+		return nil, err
 	}
 	assignee, err := idOptional("assignee_id", f.Assignee)
 	if err != nil {
-		return Page[Task]{}, err
+		return nil, err
 	}
 	if assignee != nil && !p.HasRole(domain.RoleAdmin) {
-		return Page[Task]{}, domain.Forbidden("Only a firm admin can inspect a specific person's board.")
+		return nil, domain.Forbidden("Only a firm admin can inspect a specific person's board.")
 	}
 	if !choice(f.Assignment, "", "assigned", "unassigned") || (f.Mine && assignee != nil) {
-		return Page[Task]{}, domain.Invalid("assignment", "select a valid assignment view")
+		return nil, domain.Invalid("assignment", "select a valid assignment view")
 	}
 	if !choice(f.State, "", "open", "done", "waived") || !choice(f.Priority, "", "low", "normal", "high", "urgent") {
-		return Page[Task]{}, domain.Invalid("filter", "select a valid state and priority")
+		return nil, domain.Invalid("filter", "select a valid state and priority")
 	}
 	lane, valid := clean(f.Lane, domain.PasuTaskLaneMaxChars)
 	if !valid {
-		return Page[Task]{}, domain.Invalid("lane", "choose a valid lane")
+		return nil, domain.Invalid("lane", "choose a valid lane")
+	}
+	return []any{cursor, exactID(matter), f.Mine, p.UserID, exactID(assignee), f.Assignment, f.State, lane, f.Priority, f.InProgress, f.Cleared}, nil
+}
+
+func (s *Service) List(ctx context.Context, p domain.Principal, f TaskQuery) (Page[Task], error) {
+	args, err := s.taskArgs(ctx, p, f)
+	if err != nil {
+		return Page[Task]{}, err
+	}
+	limit, _, err := bounds(f.Limit, f.Cursor)
+	if err != nil {
+		return Page[Task]{}, err
 	}
 	// Staff have firm-wide matter access. The predicates are applied before
 	// cursor pagination; filters never replace the authenticated viewer.
 	rows, err := audit.QueryRows(ctx, s.q(ctx), loadTask, `SELECT `+taskColumns+` FROM pasu_tasks
-		WHERE ($1='' OR id<$1) AND ($2='' OR matter_id=$2) AND (NOT $3 OR assignee_id=$4)
-		  AND ($5='' OR assignee_id=$5) AND ($6='' OR ($6='assigned' AND assignee_id IS NOT NULL)
-		    OR ($6='unassigned' AND assignee_id IS NULL))
-		  AND ($7='' OR state=$7) AND ($8='' OR lane=$8) AND ($9='' OR priority=$9)
-		  AND ($10::boolean IS NULL OR (state='open' AND in_progress)=$10)
-		ORDER BY id DESC LIMIT $11`, cursor, exactID(matter), f.Mine, p.UserID, exactID(assignee),
-		f.Assignment, f.State, lane, f.Priority, f.InProgress, limit+1)
+		WHERE `+taskWhere+` ORDER BY id DESC LIMIT $12`, append(args, limit+1)...)
 	if err != nil {
 		return Page[Task]{}, err
 	}
@@ -489,6 +504,7 @@ func (s *Service) auditTaskFields(ctx context.Context, p domain.Principal, old, 
 	for _, field := range []struct{ name, before, after string }{
 		{"state", old.State, t.State},
 		{"in_progress", strconv.FormatBool(old.InProgress), strconv.FormatBool(t.InProgress)},
+		{"cleared", strconv.FormatBool(old.Cleared), strconv.FormatBool(t.Cleared)},
 		{"lane", old.Lane, t.Lane},
 		{"priority", old.Priority, t.Priority},
 		{"due_on", old.DueOn, t.DueOn},
@@ -647,12 +663,16 @@ func (s *Service) Update(ctx context.Context, p domain.Principal, id domain.ID, 
 		if err := checkTask(t); err != nil {
 			return err
 		}
+		if t.State != old.State {
+			t.Cleared = false // a task that moves again belongs on the boards
+		}
 		if *t == old {
 			return nil // no semantic edit, no new version, audit entry or event
 		}
 		_, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_tasks SET title=$1,description=$2,state=$3,lane=$4,priority=$5,
-			due_on=NULLIF($6,'')::date,updated_at=$7,in_progress=$8,version=version+1 WHERE id=$9`,
-			t.Title, t.Description, t.State, t.Lane, t.Priority, t.DueOn, s.Now().UnixMicro(), t.InProgress, t.ID)
+			due_on=NULLIF($6,'')::date,updated_at=$7,in_progress=$8,version=version+1,
+			cleared_at=CASE WHEN $10 THEN cleared_at END WHERE id=$9`,
+			t.Title, t.Description, t.State, t.Lane, t.Priority, t.DueOn, s.Now().UnixMicro(), t.InProgress, t.ID, t.Cleared)
 		if err != nil {
 			return err
 		}
