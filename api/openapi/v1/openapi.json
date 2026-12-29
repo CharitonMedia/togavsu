@@ -94474,6 +94474,14 @@
                                 "marker": {
                                   "type": "string"
                                 },
+                                "connection_name": {
+                                  "type": "string",
+                                  "description": "The connection's name, for people."
+                                },
+                                "model_name": {
+                                  "type": "string",
+                                  "description": "The model's name, for people."
+                                },
                                 "attachments": {
                                   "type": "array",
                                   "items": {
@@ -94921,6 +94929,14 @@
                           "marker": {
                             "type": "string"
                           },
+                          "connection_name": {
+                            "type": "string",
+                            "description": "The connection's name, for people."
+                          },
+                          "model_name": {
+                            "type": "string",
+                            "description": "The model's name, for people."
+                          },
                           "attachments": {
                             "type": "array",
                             "items": {
@@ -95367,6 +95383,14 @@
                           "marker": {
                             "type": "string"
                           },
+                          "connection_name": {
+                            "type": "string",
+                            "description": "The connection's name, for people."
+                          },
+                          "model_name": {
+                            "type": "string",
+                            "description": "The model's name, for people."
+                          },
                           "attachments": {
                             "type": "array",
                             "items": {
@@ -95776,6 +95800,14 @@
                           },
                           "marker": {
                             "type": "string"
+                          },
+                          "connection_name": {
+                            "type": "string",
+                            "description": "The connection's name, for people."
+                          },
+                          "model_name": {
+                            "type": "string",
+                            "description": "The model's name, for people."
                           },
                           "attachments": {
                             "type": "array",
@@ -96603,6 +96635,14 @@
                         "marker": {
                           "type": "string"
                         },
+                        "connection_name": {
+                          "type": "string",
+                          "description": "The connection's name, for people."
+                        },
+                        "model_name": {
+                          "type": "string",
+                          "description": "The model's name, for people."
+                        },
                         "attachments": {
                           "type": "array",
                           "items": {
@@ -96708,6 +96748,14 @@
                         },
                         "marker": {
                           "type": "string"
+                        },
+                        "connection_name": {
+                          "type": "string",
+                          "description": "The connection's name, for people."
+                        },
+                        "model_name": {
+                          "type": "string",
+                          "description": "The model's name, for people."
                         },
                         "attachments": {
                           "type": "array",
@@ -98381,6 +98429,14 @@
                     "marker": {
                       "type": "string"
                     },
+                    "connection_name": {
+                      "type": "string",
+                      "description": "The connection's name, for people."
+                    },
+                    "model_name": {
+                      "type": "string",
+                      "description": "The model's name, for people."
+                    },
                     "attachments": {
                       "type": "array",
                       "items": {
@@ -98599,6 +98655,14 @@
                     },
                     "marker": {
                       "type": "string"
+                    },
+                    "connection_name": {
+                      "type": "string",
+                      "description": "The connection's name, for people."
+                    },
+                    "model_name": {
+                      "type": "string",
+                      "description": "The model's name, for people."
                     },
                     "attachments": {
                       "type": "array",

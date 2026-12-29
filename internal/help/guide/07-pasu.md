@@ -15,7 +15,18 @@ Click **Customize** to arrange the panels. Set their size and, on a board, choos
 An admin can use **Set starting layout** while customizing to set a role's starting layout. For a read-only look at someone else's board or Inbox, select their name under **View a staff workspace** and click **View workspace**. This doesn't change that person's tasks, handoffs, or layout.
 
 ### If a tab is missing
-In [Administrative > AI and inference](/admin?tab=ai), the Pasu settings control each surface separately. Turning off **Kanban & Inbox** hides the boards and Inbox without deleting tasks, handoffs, or saved setups. Conventional tasks still work. **Bots** and **Chat** may appear when their respective switches are on. Worker runs and chat conversations aren't available from these tabs yet; opening them doesn't start a worker or contact an AI provider.
+In [Administrative > AI and inference](/admin?tab=ai), the Pasu settings control each surface separately. Turning off **Kanban & Inbox** hides the boards and Inbox without deleting tasks, handoffs, or saved setups. Conventional tasks still work. **Bots** and **Chat** may appear when their respective switches are on. Worker runs aren't available from the Bots tab yet.
+
+### AI Chat {#pasu-chat}
+**Chat** opens ready to type in. Press **Enter** to send and **Shift+Enter** for a new line. On a phone, Enter starts a new line and the arrow button sends.
+
+1. Pick the model at the top. Everything you've connected is in the list, and you can search it.
+2. Before the first message, press **Office** under the box to choose a matter instead. A chat keeps its matter from then on, and only models cleared for client files can be used in it.
+3. Your chats are on the left, named after their first message. **Search** looks through names and everything that was said. Point at a chat and press the three dots to rename or delete it.
+
+The three dots at the top of an open chat also let you share it with colleagues you name, file its transcript, or link it to a board task. A deleted chat goes to **Trash** at the bottom of the list, where **Restore** brings it back. Filed transcripts stay in your files either way.
+
+While a model is answering, the arrow turns into a stop button. Under each answer you can copy it or see which model and connection gave it.
 
 ## Pasu notice history {#pasu-notice-history}
 <!-- template: trust/pasu-history.html | path: /pasu/notices, /pasu/notices/{notification_id} | where: Notifications > My Pasu notice history | keywords: historical notices, dismissed, audit, archive -->

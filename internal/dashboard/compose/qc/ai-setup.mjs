@@ -284,8 +284,7 @@ try {
   await shot("chat-3", false);
   await page.keyboard.press("Escape");
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true }); // this reloads the page
-  await (await page.waitForSelector("[data-chat-list] button[data-conversation-id]", { visible: true })).click();
-  await page.waitForSelector(mount + " .pasu-picker-trigger", { visible: true });
+  await shows(mount + " .pasu-picker-trigger", "Office model one"); // nothing was sent, so the page is on a new chat again
   await openChatPicker();
   heads = await headings();
   check(heads.filter((h) => h.text !== "In use").every((h) => h.seen), "every provider is in plain view on a phone: " + JSON.stringify(heads));

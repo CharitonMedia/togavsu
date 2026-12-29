@@ -18,6 +18,8 @@ _MESSAGE = _obj({
     "connection_id": {"type": "string"}, "connection_revision": {"type": "integer", "minimum": 1},
     "model": {"type": "string"}, "effort": _EFFORT,
     "provider": {"type": "string"}, "marker": {"type": "string"},
+    "connection_name": {"type": "string", "description": "The connection's name, for people."},
+    "model_name": {"type": "string", "description": "The model's name, for people."},
     "attachments": {"type": "array", "items": _ATTACHMENT, "maxItems": 8},
     "project_manifest": {"type": "object"},
     "created_at": _STAMP, "updated_at": _STAMP,

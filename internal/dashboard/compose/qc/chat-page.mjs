@@ -1,0 +1,189 @@
+// AI Chat in a real browser: it opens ready to type in, sends, draws the reply, stops one,
+// and keeps, finds, renames, deletes and restores chats, on a desktop and on a phone.
+//
+//   node chat-page.mjs plan.json [screenshot-folder]
+//
+// plan.json comes from TestChatPageInBrowser: {base, cookies, matter}. Exit 1 on any failed step.
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+
+const require = createRequire(process.env.QC_NODE_MODULES ? path.join(process.env.QC_NODE_MODULES, "x.js") : import.meta.url);
+const puppeteer = require("puppeteer-core");
+
+const plan = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const out = process.argv[3];
+const base = new URL(plan.base);
+const browser = await puppeteer.launch({
+  executablePath: process.env.CHROME || "/usr/bin/google-chrome",
+  args: ["--no-sandbox", "--disable-gpu", "--font-render-hinting=none"],
+});
+let failed = false;
+function check(ok, what) {
+  console.log((ok ? "ok   " : "FAIL ") + what);
+  if (!ok) failed = true;
+}
+
+try {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  await page.setViewport({ width: 1366, height: 900 });
+  page.on("pageerror", (e) => check(false, "page error: " + e.message));
+  page.on("console", (m) => { if (m.type() === "error") check(false, "console error: " + m.text()); });
+  await page.setCookie(...plan.cookies.map((c) => ({ name: c.name, value: c.value, domain: base.hostname, path: "/", httpOnly: true })));
+  const shot = async (name) => { if (out) await page.screenshot({ path: path.join(out, "chat-page-" + name + ".png") }); };
+  const visible = (s) => page.waitForSelector(s, { visible: true });
+  const shows = (s, text) => page.waitForFunction((q, t) => [...document.querySelectorAll(q)].some((n) => n.innerText.includes(t)), {}, s, text);
+  const press = async (s, label) => (await visible(`${s} ::-p-xpath(.//button[contains(normalize-space(), "${label}")])`)).click();
+  const box = "[data-chat-text]";
+  const replies = (n) => page.waitForFunction((want) => document.querySelectorAll(".pasu-chat-message.is-reply.is-complete").length === want, {}, n);
+  // fits says whether the page keeps to the window: no scrolling sideways, and the box in view.
+  const fits = async (what) => {
+    const at = await page.evaluate(() => {
+      const box = document.querySelector("[data-chat-composer]").getBoundingClientRect();
+      const bar = document.querySelector(".tabbar");
+      const floor = bar && getComputedStyle(bar).display !== "none" ? bar.getBoundingClientRect().top : innerHeight;
+      return { wide: document.documentElement.scrollWidth - innerWidth, bottom: Math.round(floor - box.bottom), top: Math.round(box.top) };
+    });
+    check(at.wide <= 0 && at.bottom >= 0 && at.top > 0, what + " fits the window: " + JSON.stringify(at));
+  };
+
+  await page.goto(plan.base + "/pasu?view=chat", { waitUntil: "networkidle0" });
+  await visible(box);
+  check(await page.evaluate((s) => document.activeElement === document.querySelector(s), box), "the page opens with the box ready to type in");
+  await shows("[data-chat-greeting]", "Hello, ");
+  await fits("a new chat");
+  await shot("1-new");
+
+  // The matter is chosen before the first message. This model isn't cleared for client files.
+  await page.click("[data-chat-matter-button]");
+  await shows("[data-chat-matter-list]", "Estate of Browser");
+  await shot("2-matter");
+  await press("[data-chat-matter-list]", "Estate of Browser");
+  await shows("[data-chat-matter-button]", "Estate of Browser");
+  await page.click("[data-chat-matter-button]");
+  await press("[data-chat-matter-list]", "Office");
+  await shows("[data-chat-matter-button]", "Office");
+
+  await page.click("[data-chat-picker] .pasu-picker-trigger");
+  await (await visible("[data-chat-picker] [role=option]")).click();
+  await page.click(box);
+  await page.keyboard.type("What does a pour-over will need");
+  await page.keyboard.down("Shift");
+  await page.keyboard.press("Enter");
+  await page.keyboard.up("Shift");
+  await page.keyboard.type("in Missouri?");
+  check((await page.$eval(box, (n) => n.value)) === "What does a pour-over will need\nin Missouri?", "Shift and Enter start a new line");
+  await page.keyboard.press("Enter");
+  check((await page.$eval(box, (n) => n.value)) === "", "Enter sends, and the box is empty at once");
+  await shows(".pasu-chat-message.is-user", "in Missouri?");
+  await replies(1);
+  check((await page.$$(".pasu-md table tbody tr")).length === 3 && (await page.$$(".pasu-md ol > li")).length === 3, "the reply's table and list are drawn");
+  await shows("[data-chat-list] [aria-current]", "What does a pour-over will need in Missouri?");
+  check(new URL(page.url()).searchParams.has("conversation"), "the address keeps the open chat");
+  await page.type(box, "Thanks. Who can be a witness?");
+  await page.keyboard.press("Enter");
+  await replies(2);
+  await page.waitForFunction(() => { const s = document.querySelector("[data-chat-scroll]"); return s.scrollHeight - s.scrollTop - s.clientHeight < 80; });
+  check(true, "the newest reply is in view");
+  await fits("a long chat");
+  await page.$eval("[data-chat-scroll]", (s) => { s.scrollTop = 0; });
+  await visible("[data-chat-down]");
+  await shot("3-chat");
+
+  // A reply that takes long can be stopped, and what is written meanwhile stays.
+  await page.type(box, "Write me a very long memo");
+  await page.keyboard.press("Enter");
+  await visible("[data-chat-stop]");
+  await page.type(box, "Actually, a short one");
+  await page.click("[data-chat-stop]");
+  await shows(".pasu-chat-message.is-cancelled", "Stopped.");
+  check((await page.$eval(box, (n) => n.value)) === "Actually, a short one", "the next message is still in the box");
+  await page.reload({ waitUntil: "networkidle0" });
+  await shows(".pasu-chat-message", "in Missouri?");
+  await page.waitForFunction((s) => document.querySelector(s).value === "Actually, a short one", {}, box);
+  check(true, "a reload comes back to the chat and its draft");
+
+  await page.click("[data-chat-menu]");
+  await shot("4-menu");
+  await press("[role=menu]", "Rename");
+  const name = await visible("[data-chat-rename-text]");
+  await name.click({ clickCount: 3 });
+  await page.keyboard.type("Pour-over wills");
+  await press("[data-chat-rename]", "Save");
+  await shows("[data-chat-list] [aria-current]", "Pour-over wills");
+  for (const [item, dialog] of [["Share with colleagues", "share"], ["File the transcript", "filing"], ["Link a board task", "tasklink"]]) {
+    await page.click("[data-chat-menu]");
+    await press("[role=menu]", item);
+    await visible(`[data-chat-dialog="${dialog}"][open] form`);
+    if (dialog === "share") await shot("5-share");
+    await press(`[data-chat-dialog="${dialog}"]`, "Done");
+  }
+  check(true, "sharing, filing and task links open from the menu");
+
+  await page.click("[data-chat-new]");
+  await page.waitForFunction((s) => document.querySelector("[data-pasu-chat]").dataset.chatState === "new" && document.activeElement === document.querySelector(s), {}, box);
+  check(!(await page.$(".pasu-chat-message")), "New chat is empty and ready to type in");
+  await page.type("[data-chat-search]", "witnesses notary");
+  await page.waitForFunction(() => document.querySelectorAll("[data-chat-list] button[data-conversation-id]").length === 1);
+  await page.$eval("[data-chat-search]", (n) => { n.value = "zebra"; n.dispatchEvent(new Event("input", { bubbles: true })); });
+  await shows("[data-chat-list-empty]", "No chat matches.");
+  await page.$eval("[data-chat-search]", (n) => { n.value = ""; n.dispatchEvent(new Event("input", { bubbles: true })); });
+  await visible("[data-chat-list] button[data-conversation-id]");
+  check(true, "a search finds a chat by what was said in it");
+
+  await page.hover(".pasu-chat-item");
+  await page.click(".pasu-chat-item .pasu-chat-tool");
+  await press("[role=menu]", "Delete");
+  await shows(".pasu-chat-toast", "The chat is in the trash.");
+  check(!(await page.$("[data-chat-list] button[data-conversation-id]")), "a deleted chat leaves the list");
+  await page.click("[data-chat-trash]");
+  await shows("[data-chat-list]", "Pour-over wills");
+  await shot("6-trash");
+  await page.click("[data-chat-trash]");
+  await press(".pasu-chat-toast", "Undo");
+  await shows(".pasu-chat-message", "in Missouri?");
+  check(true, "Undo brings the chat back");
+
+  await page.click("[data-chat-side-close]");
+  await page.waitForFunction(() => getComputedStyle(document.querySelector("[data-chat-side]")).display === "none");
+  await shot("7-list-closed");
+  await page.click("[data-chat-side-open]");
+  await visible("[data-chat-side]");
+
+  if (out) {
+    await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+    await page.evaluate(() => { document.documentElement.dataset.mode = "dark"; });
+    await shot("8-dark");
+    await page.emulateMediaFeatures([]);
+  }
+
+  // A phone.
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  await page.goto(plan.base + "/pasu?view=chat", { waitUntil: "networkidle0" });
+  await visible(box);
+  await fits("a new chat on a phone");
+  await shot("9-phone-new");
+  await page.tap("[data-chat-side-open]");
+  await page.waitForFunction(() => document.querySelector("[data-chat-side]").getBoundingClientRect().left === 0);
+  await shot("9-phone-list");
+  await page.tap("[data-chat-list] button[data-conversation-id]");
+  await shows(".pasu-chat-message", "in Missouri?");
+  await page.waitForFunction(() => document.querySelector("[data-chat-side]").getBoundingClientRect().right <= 0);
+  await fits("a chat on a phone");
+  const small = await page.$$eval(".pasu-chat-main button, .pasu-chat-main select", (all) => all.map((b) => [b.getAttribute("aria-label") || b.innerText, b.getBoundingClientRect()]).filter(([, r]) => r.width && r.height < 44).map(([n]) => n));
+  check(!small.length, "every control is big enough for a finger: " + JSON.stringify(small));
+  await page.$eval("[data-chat-scroll]", (s) => { s.scrollTop = 0; });
+  await shot("9-phone-chat");
+  await page.type(box, "One line");
+  await page.keyboard.press("Enter");
+  check((await page.$eval(box, (n) => n.value)).endsWith("One line\n"), "Enter starts a line on a phone");
+  await page.tap("[data-chat-send]");
+  await replies(3);
+  check(true, "the button sends on a phone");
+} catch (e) {
+  check(false, e.stack || String(e));
+} finally {
+  await browser.close();
+}
+process.exit(failed ? 1 : 0);

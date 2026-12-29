@@ -128,6 +128,16 @@ class Element {
     if (this.tag === "select") this._value = "";
     for (const node of nodes) this.appendChild(node);
   }
+  replaceWith(node) {
+    const parent = this.parentNode;
+    const at = parent.children.indexOf(this);
+    this.remove();
+    if (node.parentNode) node.parentNode.removeChild(node);
+    parent.children.splice(at, 0, node);
+    node.parentNode = parent;
+  }
+  contains(node) { return node === this || this.children.some((c) => c.contains(node)); }
+  focus() {}
   add(option) { this.appendChild(option); }
   remove() {
     if (this.parentNode) this.parentNode.removeChild(this);
@@ -263,6 +273,7 @@ async function boot(world) {
       err.name = "AbortError";
       throw err;
     }
+    if (url.startsWith("/api/v1/pasu/chat/start")) return jsonResponse(200, { text: "", blocked: false });
     if (url === "/api/v1/me") return jsonResponse(200, { id: world.me });
     if (url.startsWith("/api/v1/user-directory")) {
       return jsonResponse(200, { data: world.users || [], page: {} });

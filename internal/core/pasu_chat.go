@@ -220,6 +220,8 @@ type pasuChatMessageView struct {
 	Effort             string                          `json:"effort,omitempty"`
 	Provider           string                          `json:"provider,omitempty"`
 	Marker             string                          `json:"marker,omitempty"`
+	ConnectionName     string                          `json:"connection_name,omitempty"`
+	ModelName          string                          `json:"model_name,omitempty"`
 	Attachments        []pasuChatAttachmentRef         `json:"attachments,omitempty"`
 	ProjectManifest    *pasuProjectContextManifestView `json:"project_manifest,omitempty"`
 	CreatedAt          string                          `json:"created_at"`
@@ -307,7 +309,17 @@ type pasuChatConversationView struct {
 
 func (a *App) pasuChatVisibleMessages(ctx context.Context, p domain.Principal, records []pasuChatMessageRecord) []pasuChatMessageView {
 	messages := pasuChatMessageViewsOf(records)
+	type route struct{ connection, model string }
+	names := map[route][2]string{}
 	for i := range messages {
+		m := &messages[i]
+		at := route{m.ConnectionID, m.Model}
+		name, known := names[at]
+		if !known {
+			name[0], name[1] = a.aiNames(ctx, m.ConnectionID, m.Model)
+			names[at] = name
+		}
+		m.ConnectionName, m.ModelName = name[0], name[1]
 		if records[i].ProjectManifest != nil {
 			filtered := a.pasuProjectAuthorizeManifest(ctx, p, nil, *records[i].ProjectManifest)
 			messages[i].ProjectManifest = &filtered
