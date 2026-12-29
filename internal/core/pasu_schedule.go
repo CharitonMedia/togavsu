@@ -579,7 +579,7 @@ func pasuDaysAway(today string, day time.Time) string {
 	if err != nil {
 		return "no date"
 	}
-	switch n := int(day.Sub(from) / (24 * time.Hour)); {
+	switch n := int(day.Sub(from) / domain.PasuBotDay); {
 	case n < -oneTask:
 		return "overdue by " + strconv.Itoa(-n) + " days"
 	case n < none:
