@@ -82,7 +82,8 @@ func TestPGPasuBotChats(t *testing.T) {
 	const bots, base = "/api/v1/pasu/bots", "/api/v1/pasu/chat/conversations"
 	peer, _ := enrollUser(t, d.app, d.srv.URL, d.admin, "Synthetic chat peer", "bot-chat-peer@firm.example", domain.RoleStaff)
 
-	// Until the firm uses bots, the pages show none.
+	// While the firm doesn't use bots, the pages show none.
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": false})
 	if page := d.staff.must(http.StatusOK, "GET", "/pasu", nil).body; strings.Contains(page, "data-pasu-rail") {
 		t.Fatal("the page shows bots while they are off")
 	}
