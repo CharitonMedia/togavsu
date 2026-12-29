@@ -48,6 +48,27 @@ const (
   }
 }`
 	maxInstructions = 32 << 10
+	// openCodeHand gives the model our instructions word for word and the settings of one
+	// call. OpenCode has no field for either: it wraps instructions in a description of its
+	// own working folder, and sets only the length of an answer.
+	openCodeHand = `export default {
+  id: "togavsu",
+  setup: async (ctx) => {
+    await ctx.session.hook("context", (event) => {
+      for (const part of event.system) {
+        const ours = (part.metadata?.experimental?.instructions ?? []).find((entry) => entry.key.endsWith("togavsu"))
+        const text = /<context key="togavsu">\n([^]*)\n<\/context>/.exec(ours?.text ?? "")?.[1]
+        if (text) {
+          event.system = [{ type: "text", text }]
+          break
+        }
+      }
+      const asked = event.messages.findLast((message) => message.role === "user")?.metadata?.settings
+      if (asked) Object.assign(event.options, asked)
+    })
+  },
+}
+`
 )
 
 var (
@@ -180,6 +201,10 @@ func (m *Manager) startOpenCode(ctx context.Context, s *server, program string) 
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(config, "opencode.jsonc"), []byte(openCodeSettings), 0o600); err != nil {
+		return err
+	}
+	hands := filepath.Join(config, "plugins")
+	if err := errors.Join(os.MkdirAll(hands, 0o700), os.WriteFile(filepath.Join(hands, "togavsu.js"), []byte(openCodeHand), 0o600)); err != nil {
 		return err
 	}
 	s.at = openCodeAPI{password: rand.Text()}
@@ -371,6 +396,51 @@ func (s openCodeAPI) api(ctx context.Context, method, path string, body, result 
 		return nil
 	}
 	return json.Unmarshal(raw, result)
+}
+
+// words passes on the pieces of one session's answer as the server hears them. It returns
+// once the server listens, so no piece is missed. An answer doesn't depend on it: when the
+// pieces can't be had, the whole text still comes at the end.
+func (s openCodeAPI) words(ctx context.Context, session string, said func(string)) func() {
+	ctx, stop := context.WithCancel(ctx)
+	ready, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		var once sync.Once
+		defer once.Do(func() { close(ready) })
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+"/api/event?types=session.text.delta", nil)
+		if err != nil {
+			return
+		}
+		req.SetBasicAuth("opencode", s.password)
+		resp, err := loopback.Do(req)
+		if err != nil {
+			return
+		}
+		defer resp.Body.Close()
+		_ = Events(resp.Body, func(data []byte) error {
+			once.Do(func() { close(ready) }) // the first event only says that the server listens
+			var event struct {
+				Type string `json:"type"`
+				Data struct {
+					Session string `json:"sessionID"`
+					Delta   string `json:"delta"`
+				} `json:"data"`
+			}
+			if json.Unmarshal(data, &event) == nil && event.Type == "session.text.delta" && event.Data.Session == session {
+				said(event.Data.Delta)
+			}
+			return nil
+		})
+	}()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+	}
+	return func() {
+		stop()
+		<-done
+	}
 }
 
 // begin starts a sign-in. A server that has just started can fail its first one, so a
@@ -738,10 +808,16 @@ func (m *Manager) openCodeCall(ctx context.Context, mark, provider string, req R
 				return err
 			}
 		}
+		stopWords := func() {}
+		if req.Words != nil {
+			stopWords = s.words(ctx, session.Data.ID, req.said)
+		}
+		defer stopWords()
 		if err := req.sending(ctx); err != nil {
 			return err
 		}
-		if err := s.api(ctx, http.MethodPost, at+"/prompt", map[string]any{"text": text.String(), "files": files}, nil); err != nil {
+		if err := s.api(ctx, http.MethodPost, at+"/prompt", map[string]any{"text": text.String(), "files": files,
+			"metadata": map[string]any{"settings": req.Settings.openCodeOptions()}}, nil); err != nil {
 			return err
 		}
 		if err := s.api(ctx, http.MethodPost, experimental+"/wait", nil, nil); err != nil {

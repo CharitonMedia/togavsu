@@ -74,11 +74,12 @@ _MODEL = _obj({
     "connection_revision": {"type": "integer", "minimum": 1},
     "availability": _AVAILABILITY,
     "efforts": {"type": "array", "items": {"type": "string"}, "description": "Named efforts the approved metadata advertises. An empty list means this model does not advertise an effort control."},
+    "controls": {"type": "array", "items": {"type": "string", "enum": ["temperature", "top_p", "top_k", "max_tokens", "stop", "seed", "frequency_penalty", "presence_penalty"]}, "description": "The settings this connection takes for this model. An empty list means none."},
     "connection_name": {"type": "string", "description": "The connection's name, for people."},
     "model_name": {"type": "string", "description": "The model's name, for people."},
     "default": {"type": "boolean", "description": "The model that the administrator chose for this work."},
     "assigned": {"type": "boolean", "description": "The model does one of the firm's jobs."},
-}, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts", "connection_name", "model_name", "default", "assigned"])
+}, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts", "controls", "connection_name", "model_name", "default", "assigned"])
 _MISSING = _obj({
     "connection_name": {"type": "string"},
     "reason": {"type": "string", "enum": ["no_models", "not_for_this", "no_client_files"], "description": "no_models: the provider has listed none yet. not_for_this: an administrator hasn't opened the connection for this work. no_client_files: it may not read client files, and this work can hold them."},
@@ -271,6 +272,10 @@ def add_pasu_chat_routes(api) -> None:
             body_schema=_obj({"task_id": _ID}, ["task_id"]),
             response_schema=_obj({"task_id": _ID, "created_at": _STAMP}, ["task_id", "created_at"]),
             success="201", **{**write, "scopes": ["pasu_chat:write", "pasu_tasks:read"]})
+    api.add("get", "/api/v1/pasu/chat/messages/{message_id}/stream", operation_id="streamPasuChatMessage",
+            summary="Follow a reply as it is written",
+            description="Server-sent events, for whoever may read the conversation. \"delta\" events carry {\"text\"}: first everything written so far, then each new piece. One \"done\" event ends the stream with the settled message, whose body is the whole reply. A reply that has already settled answers at once. Access is checked again while a long reply is written.",
+            response_schema={"type": "string"}, content_type="text/event-stream", **read)
     api.add("post", "/api/v1/pasu/chat/messages/{message_id}/cancel", operation_id="cancelPasuChatMessage",
             summary="Cancel a pending reply",
             description="Owner only. Cancels a reply that has not settled; a reply that finished first makes the cancel a conflict. A cancelled reply can be retried with its recorded selection.",

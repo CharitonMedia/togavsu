@@ -95,6 +95,11 @@ func (a *App) tryAIDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		log.Printf("core: the decision model did not answer a test: %v", err)
+		var why doctender.Refusal
+		if errors.As(err, &why) {
+			writeErr(w, domain.Conflict("It didn't answer. "+why.Error()))
+			return
+		}
 		writeErr(w, domain.Conflict("It didn't answer. The account behind this connection may not cover it. Pick another model or connection."))
 		return
 	}

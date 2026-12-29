@@ -17,6 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
+	"github.com/CharitonMedia/togavsu/internal/harness"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
@@ -53,6 +54,7 @@ func (a *App) pasuChatRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/filing", a.pasuChatFiling)
 	m.HandleFunc("GET /api/v1/pasu/chat/conversations/{conversation_id}/task-candidates", a.pasuChatTaskCandidates)
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/task-links", a.pasuChatTaskLink)
+	m.HandleFunc("GET /api/v1/pasu/chat/messages/{message_id}/stream", a.pasuChatStream)
 	m.HandleFunc("POST /api/v1/pasu/chat/messages/{message_id}/cancel", a.pasuChatCancel)
 	m.HandleFunc("POST /api/v1/pasu/chat/messages/{message_id}/retry", a.pasuChatRetry)
 }
@@ -306,7 +308,7 @@ type pasuChatConversationView struct {
 	Draft      *pasuChatDraftView `json:"draft,omitempty"`
 	// SystemPrompt and Settings are the chat's own, for its owner alone.
 	SystemPrompt string                `json:"system_prompt,omitempty"`
-	Settings     *pasuChatSettings     `json:"settings,omitempty"`
+	Settings     *harness.Settings     `json:"settings,omitempty"`
 	Messages     []pasuChatMessageView `json:"messages,omitempty"`
 	Shares       []pasuChatShareView   `json:"shares,omitempty"`
 	Filing       *pasuChatFilingView   `json:"filing,omitempty"`
@@ -569,7 +571,7 @@ func (a *App) pasuChatConversationCreate(w http.ResponseWriter, r *http.Request)
 	var in struct {
 		MatterID     json.RawMessage  `json:"matter_id"`
 		SystemPrompt string           `json:"system_prompt"`
-		Settings     pasuChatSettings `json:"settings"`
+		Settings     harness.Settings `json:"settings"`
 	}
 	if _, err := decodePasu(r, &in, "matter_id"); err != nil {
 		writeErr(w, err)
@@ -591,7 +593,7 @@ func (a *App) pasuChatConversationCreate(w http.ResponseWriter, r *http.Request)
 		writeErr(w, err)
 		return
 	}
-	if err := in.Settings.check(); err != nil {
+	if err := checkPasuChatSettings(in.Settings); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -662,7 +664,7 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 		DraftModel         json.RawMessage  `json:"draft_model"`
 		DraftEffort        json.RawMessage  `json:"draft_effort"`
 		SystemPrompt       string           `json:"system_prompt"`
-		Settings           pasuChatSettings `json:"settings"`
+		Settings           harness.Settings `json:"settings"`
 	}
 	fields, err := decodePasu(r, &in, "title", "visibility", "draft_text", "draft_connection_id", "draft_connection_revision", "draft_model", "draft_effort")
 	if err != nil {
@@ -673,7 +675,7 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if err := in.Settings.check(); err != nil {
+	if err := checkPasuChatSettings(in.Settings); err != nil {
 		writeErr(w, err)
 		return
 	}

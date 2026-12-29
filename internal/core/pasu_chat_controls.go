@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/harness"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
@@ -18,20 +19,9 @@ const pasuChatDefaultsKey = pasuChatKeyPrefix + "defaults"
 
 func pasuChatPersonDefaultsKey(id domain.ID) string { return pasuChatDefaultsKey + "." + string(id) }
 
-// pasuChatSettings holds only what somebody set. A setting left alone is not sent, so the
-// provider uses its own.
-type pasuChatSettings struct {
-	Temperature      *float64 `json:"temperature,omitempty"`
-	TopP             *float64 `json:"top_p,omitempty"`
-	TopK             *int64   `json:"top_k,omitempty"`
-	MaxTokens        *int64   `json:"max_tokens,omitempty"`
-	Stop             []string `json:"stop,omitempty"`
-	Seed             *int64   `json:"seed,omitempty"`
-	FrequencyPenalty *float64 `json:"frequency_penalty,omitempty"`
-	PresencePenalty  *float64 `json:"presence_penalty,omitempty"`
-}
-
-func (s pasuChatSettings) check() error {
+// checkPasuChatSettings keeps out what no provider takes. A setting left alone is not sent,
+// so the provider uses its own.
+func checkPasuChatSettings(s harness.Settings) error {
 	for _, f := range []struct {
 		name     string
 		value    *float64
@@ -48,10 +38,10 @@ func (s pasuChatSettings) check() error {
 	}
 	for _, f := range []struct {
 		name  string
-		value *int64
-		to    int64
+		value *int
+		to    int
 	}{{"top_k", s.TopK, domain.PasuChatTopKMax}, {"max_tokens", s.MaxTokens, domain.PasuChatMaxTokensMax}} {
-		if f.value != nil && (*f.value < int64(oneTask) || *f.value > f.to) {
+		if f.value != nil && (*f.value < oneTask || *f.value > f.to) {
 			return domain.Invalid("settings."+f.name, "supply a whole number in this setting's range")
 		}
 	}
@@ -66,9 +56,8 @@ func (s pasuChatSettings) check() error {
 	return nil
 }
 
-// over puts a chat's settings over the person's defaults, one by one.
-func (s pasuChatSettings) over(under pasuChatSettings) pasuChatSettings {
-	out := under
+// pasuChatSettingsOver puts a chat's settings over the person's defaults, one by one.
+func pasuChatSettingsOver(s, out harness.Settings) harness.Settings {
 	if s.Temperature != nil {
 		out.Temperature = s.Temperature
 	}
@@ -99,7 +88,7 @@ func (s pasuChatSettings) over(under pasuChatSettings) pasuChatSettings {
 // pasuChatDefaults is what one person, or the firm, has set for every chat.
 type pasuChatDefaults struct {
 	SystemPrompt string           `json:"system_prompt"`
-	Settings     pasuChatSettings `json:"settings"`
+	Settings     harness.Settings `json:"settings"`
 }
 
 func pasuChatCleanPrompt(raw string) (string, error) {
@@ -128,22 +117,23 @@ func (s *pasuChatStore) putDefaults(ctx context.Context, actor domain.ID, key st
 	})
 }
 
-// pasuChatAsk is how a message in a conversation is asked: the finished system prompt, and
-// the settings. The caller sends only those settings that the model takes.
-func (a *App) pasuChatAsk(ctx context.Context, rec pasuChatRecord) (string, pasuChatSettings, error) {
+// pasuChatTuning is what one conversation asks of the model besides its question: the
+// finished system prompt and the settings. Those that the model doesn't take are left out
+// when it is asked.
+func (a *App) pasuChatTuning(ctx context.Context, rec pasuChatRecord) (string, harness.Settings, error) {
 	rows, err := a.pasuChatRows()
 	if err != nil {
-		return "", pasuChatSettings{}, err
+		return "", harness.Settings{}, err
 	}
 	firm, err := rows.getDefaults(ctx, pasuChatDefaultsKey)
 	if err != nil {
-		return "", pasuChatSettings{}, err
+		return "", harness.Settings{}, err
 	}
 	person, err := rows.getDefaults(ctx, pasuChatPersonDefaultsKey(rec.OwnerID))
 	if err != nil {
-		return "", pasuChatSettings{}, err
+		return "", harness.Settings{}, err
 	}
-	return pasuChatFinishedPrompt(firm.SystemPrompt, person.SystemPrompt, rec.SystemPrompt), rec.Settings.over(person.Settings), nil
+	return pasuChatFinishedPrompt(firm.SystemPrompt, person.SystemPrompt, rec.SystemPrompt), pasuChatSettingsOver(rec.Settings, person.Settings), nil
 }
 
 // pasuChatFinishedPrompt joins the words that apply. Togavsu's own are for when nobody wrote any.
@@ -166,7 +156,7 @@ func pasuChatFinishedPrompt(firm, person, chat string) string {
 type pasuChatDefaultsView struct {
 	FirmPrompt   string           `json:"firm_system_prompt"`
 	SystemPrompt string           `json:"system_prompt"`
-	Settings     pasuChatSettings `json:"settings"`
+	Settings     harness.Settings `json:"settings"`
 	BuiltIn      string           `json:"built_in_system_prompt"`
 	CanEditFirm  bool             `json:"can_edit_firm"`
 }
@@ -246,7 +236,7 @@ func (a *App) pasuChatDefaultsSave(w http.ResponseWriter, r *http.Request, keyOf
 		writeErr(w, err)
 		return
 	}
-	if err := in.Settings.check(); err != nil {
+	if err := checkPasuChatSettings(in.Settings); err != nil {
 		writeErr(w, err)
 		return
 	}

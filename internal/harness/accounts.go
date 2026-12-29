@@ -60,6 +60,7 @@ func (m *Manager) useAccount(s staged) error {
 	if err := os.Rename(next, filepath.Join(base, accountInUse)); err != nil {
 		return err
 	}
+	m.dropAhead() // it holds the sign-in that was in use until now
 	others, err := os.ReadDir(base)
 	if err != nil {
 		return err

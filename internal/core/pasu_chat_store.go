@@ -11,6 +11,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/harness"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
@@ -58,7 +59,7 @@ type pasuChatRecord struct {
 	DraftEffort             string                  `json:"draft_effort,omitempty"`
 	DraftConnectionRevision int64                   `json:"draft_connection_revision,omitempty"`
 	SystemPrompt            string                  `json:"system_prompt,omitempty"`
-	Settings                pasuChatSettings        `json:"settings"`
+	Settings                harness.Settings        `json:"settings"`
 	Version                 int64                   `json:"version"`
 	CreatedBy               domain.ID               `json:"created_by"`
 	CreatedAt               int64                   `json:"created_at"`

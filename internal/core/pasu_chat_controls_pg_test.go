@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/harness"
 )
 
 func TestPGPasuChatControls(t *testing.T) {
@@ -37,7 +38,7 @@ func TestPGPasuChatControls(t *testing.T) {
 		t.Fatalf("a colleague reads %s", theirs.body)
 	}
 
-	ask := func(id string) (string, pasuChatSettings) {
+	ask := func(id string) (string, harness.Settings) {
 		t.Helper()
 		rows, err := d.app.pasuChatRows()
 		if err != nil {
@@ -47,7 +48,7 @@ func TestPGPasuChatControls(t *testing.T) {
 		if err != nil || !found {
 			t.Fatal(found, err)
 		}
-		system, set, err := d.app.pasuChatAsk(context.Background(), rec)
+		system, set, err := d.app.pasuChatTuning(context.Background(), rec)
 		if err != nil {
 			t.Fatal(err)
 		}
