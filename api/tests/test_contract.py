@@ -132,6 +132,8 @@ PRD_PATHS = [
     "/api/v1/doc-tender/naming",
     "/help/guide",
     "/help/guide.pdf",
+    "/help/guide.okf.zip",
+    "/api/v1/help/answers",
     "/ical/{secret}.ics",
     "/api/v1/contacts/{contact_id}/history",
     "/api/v1/matters/{matter_id}/history",

@@ -111,6 +111,9 @@ type Service struct {
 	d   Deps
 	mu  sync.Mutex
 	pdf []byte
+	// asked is the help desk's index and the sum of the module pages it was made from.
+	asked    *index
+	askedSum uint64
 }
 
 // New checks dependencies; a nil Guide loads the embedded one.
@@ -672,8 +675,8 @@ func (s *Service) moduleState(ctx context.Context, module string) (bool, bool) {
 	return on, ok
 }
 
-// ModuleTopics returns the enabled modules' pages as topics under each module heading.
-func (s *Service) ModuleTopics(ctx context.Context) ([]Chapter, error) {
+// modulesOn are the modules turned on here, in order, with or without help pages.
+func (s *Service) modulesOn(ctx context.Context) ([]string, error) {
 	mods, err := s.d.Store.Modules(ctx)
 	if err != nil {
 		return nil, err
@@ -685,6 +688,15 @@ func (s *Service) ModuleTopics(ctx context.Context) ([]Chapter, error) {
 		}
 	}
 	sort.Strings(names)
+	return names, nil
+}
+
+// ModuleTopics returns the enabled modules' pages as topics under each module heading.
+func (s *Service) ModuleTopics(ctx context.Context) ([]Chapter, error) {
+	names, err := s.modulesOn(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []Chapter
 	for _, m := range names {
 		pages, err := s.d.Store.Pages(ctx, m)

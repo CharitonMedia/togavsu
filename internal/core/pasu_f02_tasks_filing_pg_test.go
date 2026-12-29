@@ -438,7 +438,7 @@ func TestPGPasuF02HiddenMyBoardLinkedCardKeepsMoveDestinations(t *testing.T) {
 	if !strings.Contains(body, `aria-current="true"`) || !f02HasReturnLink(body, returnTo) {
 		t.Fatal("hidden my-board page omitted the highlighted card or conversation return link")
 	}
-	for _, state := range []string{"open", "done", "waived"} {
+	for _, state := range []string{"open", "in_progress", "done", "waived"} {
 		if !strings.Contains(body, `data-state="`+state+`"`) {
 			t.Fatalf("revealed hidden board omitted the %s column: %s", state, body)
 		}
@@ -447,7 +447,7 @@ func TestPGPasuF02HiddenMyBoardLinkedCardKeepsMoveDestinations(t *testing.T) {
 	article := f02CardArticle(t, body, task)
 	move := f02Form(t, article, "/pasu/actions/move")
 	gotStates := f02MoveStates(move)
-	for _, state := range []string{"open", "done", "waived"} {
+	for _, state := range []string{"open", "in_progress", "done", "waived"} {
 		found := false
 		for _, got := range gotStates {
 			if got == state {

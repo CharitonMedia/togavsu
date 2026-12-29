@@ -103,7 +103,7 @@ func TestPasuGuideCoversNativeWorkspace(t *testing.T) {
 		t.Fatalf("Pasu template resolves to %q, want %q", byTemplate.ID, byPath.ID)
 	}
 	body := string(RenderMarkdown(byPath.Markdown))
-	for _, want := range []string{"<h4>Steps</h4>", "<strong>Move task</strong>", "<strong>Accept handoff</strong>", "<strong>Save panel preferences</strong>", "<strong>View workspace</strong>"} {
+	for _, want := range []string{"<h4>Make, move, assign, or hand off a task</h4>", "<strong>Move task</strong>", "<strong>Accept handoff</strong>", "<strong>Save panel preferences</strong>", "<strong>View workspace</strong>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Pasu guide doesn't render %q", want)
 		}
@@ -170,7 +170,7 @@ func TestSectionsAndItems(t *testing.T) {
 func TestModulePagesStayUnderTheirHeading(t *testing.T) {
 	ctx := context.Background()
 	svc := newSvc(t, fakeSettings{})
-	pg := PageInput{ID: "start", Title: "Matter clock basics", Markdown: "Start the **clock** from the matter tab.", Keywords: []string{"stopwatch"}, Covers: []string{"matter-clock.widget"}}
+	pg := PageInput{ID: "start", Title: "Matter clock basics", Markdown: "Start the **clock** from the matter tab.", Keywords: []string{"chronograph"}, Covers: []string{"matter-clock.widget"}}
 	if _, err := svc.RegisterPage(ctx, module, "other-module", pg); codeOf(err) != domain.CodeForbidden {
 		t.Fatalf("module wrote under another heading: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestModulePagesStayUnderTheirHeading(t *testing.T) {
 	if _, err := svc.RegisterPage(ctx, module, "matter-clock", pg); err != nil {
 		t.Fatal(err)
 	}
-	hits, _ := svc.SearchTopics(ctx, staff, "stopwatch", "")
+	hits, _ := svc.SearchTopics(ctx, staff, "chronograph", "")
 	if len(hits) != 1 || hits[0].ID != "matter-clock.start" {
 		t.Fatalf("module page not in guide search: %+v", hits)
 	}

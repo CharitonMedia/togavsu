@@ -19,6 +19,7 @@ type Task struct {
 	Title       string     `json:"title"`
 	Description string     `json:"description"`
 	State       string     `json:"state"`
+	InProgress  bool       `json:"in_progress"` // someone has started this open task
 	Lane        string     `json:"lane"`
 	Priority    string     `json:"priority"`
 	DueOn       string     `json:"due_on"`
@@ -42,9 +43,12 @@ type Edit struct {
 	Title       *string `json:"title"`
 	Description *string `json:"description"`
 	State       *string `json:"state"`
-	Lane        *string `json:"lane"`
-	Priority    *string `json:"priority"`
-	DueOn       *string `json:"due_on"`
+	// Left out of the stored request when absent, so a retry sent before an
+	// upgrade still matches its receipt after it.
+	InProgress *bool   `json:"in_progress,omitempty"`
+	Lane       *string `json:"lane"`
+	Priority   *string `json:"priority"`
+	DueOn      *string `json:"due_on"`
 }
 
 type Artifact struct {
@@ -94,6 +98,7 @@ type TaskQuery struct {
 	Assignee   *domain.ID
 	Assignment string // empty, assigned or unassigned
 	State      string
+	InProgress *bool // nil for either; true or false selects within open work
 	Lane       string
 	Priority   string
 	Cursor     domain.ID

@@ -271,13 +271,16 @@ def _pasu_tasks(api: Contract) -> None:
     event_scope = {"event_read_scopes": read}
     edit = [*write, *read]
     api.add("get", tasks, operation_id="listPasuTasks", summary="List canonical Pasu tasks",
-            description="Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter, state, lane, priority and assignment narrow either view. Only a firm admin can specify an assignee in the firm view.",
+            description="Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter, state, progress, lane, priority and assignment narrow either view. Only a firm admin can specify an assignee in the firm view.",
             scopes=read, paginate=True, query=["matter_id"], extra_parameters=[{
                 "in": "query", "name": "scope", "required": False, "schema": {"enum": ["firm", "mine"]},
                 "description": "Task view filter; defaults to firm.",
             }, {
                 "in": "query", "name": "state", "required": False, "schema": {"enum": ["open", "done", "waived"]},
-                "description": "Filter by canonical task state.",
+                "description": "Filter by canonical task state. Open includes tasks in progress.",
+            }, {
+                "in": "query", "name": "in_progress", "required": False, "schema": {"type": "boolean"},
+                "description": "True for tasks someone has started, false for the rest.",
             }, {
                 "in": "query", "name": "priority", "required": False, "schema": {"enum": ["low", "normal", "high", "urgent"]},
                 "description": "Filter by canonical task priority.",
@@ -298,7 +301,7 @@ def _pasu_tasks(api: Contract) -> None:
             description="Reads the same task used across firm, personal and matter views. Inaccessible artifact and stage references are omitted.",
             scopes=read, response="PasuTask", writes=False, **opts)
     api.add("patch", task, operation_id="updatePasuTask", summary="Update a Pasu task",
-            description="Changes task details or state only against the current task version. A stale version returns conflict. An unchanged normalized edit returns the existing version.",
+            description="Changes task details or state only against the current task version. Set in_progress to true to move an open card to In progress and false to move it back to Open; a done or waived task must be set to open in the same edit. A stale version returns conflict. An unchanged normalized edit returns the existing version.",
             scopes=edit, body="PasuTaskEdit", response="PasuTask", events=["pasu_task.updated"], extra_access=event_scope, **opts)
     api.add("post", task + "/assignment", operation_id="assignPasuTask", summary="Change a Pasu task assignment",
             description="Assigns an active firm staff user or clears the assignment with null. Repeating the existing assignment at its current version returns the existing task unchanged; stale versions conflict.",
@@ -5153,6 +5156,32 @@ def _shell(api: Contract) -> None:
     )
     api.add(
         "get",
+        "/api/v1/help/guide.okf.zip",
+        operation_id="getHelpGuideOkf",
+        summary="User guide as an OKF bundle",
+        description="The same guide and the pages of the enabled modules as an Open Knowledge Format 0.3 bundle: a zip of Markdown files with YAML front matter, for an agent to read. A client gets not_found.",
+        tag="Help",
+        features=["help-guide"],
+        roles=FIRM + ["client"],
+        scopes=["help:read"],
+        response_content={"application/zip": {"schema": {"type": "string", "contentMediaType": "application/zip"}}},
+        extra_access=dict(MODULE_GUIDE),
+    )
+    api.add(
+        "get",
+        "/api/v1/help/answers",
+        operation_id="findHelpAnswers",
+        summary="Find the guide sections that answer a question",
+        description="Up to four sections of the guide and of the enabled modules' pages, best first, for a question in plain words (q). screen is the path of the screen the person is on. An empty list means the guide has no answer.",
+        tag="Help",
+        features=["help-guide"],
+        roles=FIRM,
+        scopes=["help:read"],
+        query=["q", "screen"],
+        response_schema={"type": "object", "additionalProperties": False, "required": ["data"], "properties": {"data": {"type": "array", "items": {"$ref": "#/components/schemas/HelpPassage"}}}},
+    )
+    api.add(
+        "get",
         "/help/guide",
         operation_id="getHelpGuideAlias",
         summary="User guide browser path",
@@ -5179,6 +5208,21 @@ def _shell(api: Contract) -> None:
         response_content={"application/pdf": {"schema": {"type": "string", "contentMediaType": "application/pdf"}}},
         mcp="alias",
         canonical="getHelpGuidePdf",
+        extra_access=dict(MODULE_GUIDE),
+    )
+    api.add(
+        "get",
+        "/help/guide.okf.zip",
+        operation_id="getHelpGuideOkfAlias",
+        summary="User guide OKF bundle browser path",
+        description="Browser path for getHelpGuideOkf, with the same rules.",
+        tag="Help",
+        features=["help-guide"],
+        roles=FIRM + ["client"],
+        scopes=["help:read"],
+        response_content={"application/zip": {"schema": {"type": "string", "contentMediaType": "application/zip"}}},
+        mcp="alias",
+        canonical="getHelpGuideOkf",
         extra_access=dict(MODULE_GUIDE),
     )
     api.add(

@@ -19,6 +19,32 @@ type limits struct {
 	WeightKeyword    int `json:"weight_keyword"`
 	WeightBody       int `json:"weight_body"`
 	WeightPhrase     int `json:"weight_phrase"`
+
+	// The help desk's search (ask.go): how much a word counts where it stands, the BM25
+	// constants, and how much of the guide goes with one question.
+	AskHeading    float64 `json:"ask_heading"`
+	AskTitle      float64 `json:"ask_title"`
+	AskKeyword    float64 `json:"ask_keyword"`
+	AskBody       float64 `json:"ask_body"`
+	AskAsks       float64 `json:"ask_asks"`
+	AskLike       float64 `json:"ask_like"`
+	AskK1         float64 `json:"ask_k1"`
+	AskB          float64 `json:"ask_b"`
+	AskBefore     float64 `json:"ask_before"`
+	AskScreen     float64 `json:"ask_screen"`
+	AskScreenBase float64 `json:"ask_screen_base"`
+	AskThisScreen float64 `json:"ask_this_screen"`
+	AskFloor      float64 `json:"ask_floor"`
+	AskPassages   int     `json:"ask_passages"`
+	AskOthers     int     `json:"ask_others"`
+	AskChars      int     `json:"ask_chars"`
+	AskFewWords   int     `json:"ask_few_words"`
+	AskFollowUp   int     `json:"ask_follow_up"`
+	AskShort      int     `json:"ask_short"`
+	AskUnknown    float64 `json:"ask_unknown"`
+	AskSure       float64 `json:"ask_sure"`
+	StemMin       int     `json:"stem_min"`
+	TypoMin       int     `json:"typo_min"`
 }
 
 //go:embed fixed.json

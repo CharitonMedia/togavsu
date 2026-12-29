@@ -31,6 +31,28 @@ initial page through the existing authorized lookup. Filters include readable
 historical matters. Canonical creation (native, REST and MCP) uses the practice
 pickable policy and locks the current matter before refusing closed, archived,
 or Conflict No-Go records. Retained tasks remain readable.
+
+### In progress column
+
+The board shows Open, In progress, Done and Waived. In progress is a mark on an
+open task (`in_progress`, migration 2640), not a fourth state: the task's `state`
+stays `open` until it is done or waived, and closing it clears the mark. Every
+reader that knows only the three states therefore keeps treating started work as
+unfinished, handoffs still work on it, and an edit that sends back `state: open`
+leaves it in place. REST and MCP clients read `in_progress` on the task, set it on
+the ordinary task update under the same scopes, and can filter by it. The board's
+Open filter includes started work.
+
+A saved column order still names the three states; In progress always follows
+Open, so setups saved before it keep their order and names. A card moves by
+dragging it, or with Move to and Move task, which stay the way to do it by keyboard
+and on a phone. Both submit the same form with the same version check.
+
+Going back: an older core ignores the column and shows started cards under Open.
+Migration 2640's down step drops the column and keeps every task. A setup saved
+with an In progress name or default filter has to be reset before an older core
+will save changes to it.
+
 ### Durable notice and firm history
 
 - Administrators may inspect all Pasu boards, tasks, Inbox items, notices, and

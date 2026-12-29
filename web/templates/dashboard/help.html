@@ -6,6 +6,7 @@
 {{define "help:user-guide"}}{{with .Page}}<div class="guide-cards">
   <a class="card guide-card" href="/help/guide" target="_blank" rel="noopener"><h3>User guide</h3><p>The Togavsu user guide for version {{.Version}}, in a new tab.</p></a>
   <a class="card guide-card" href="/help/guide.pdf"><h3>User guide (PDF)</h3><p>The same guide as a PDF, with a table of contents. Print it or read it offline.</p></a>
+  <a class="card guide-card" href="/help/guide.okf.zip"><h3>User guide for AI agents (OKF)</h3><p>The same guide, with the modules you have on, as a zip of Markdown files in the Open Knowledge Format. Pasu already knows it.</p></a>
 </div>{{end}}{{end}}
 
 {{define "help:getting-started"}}{{with .Page}}<ul class="menu-list">{{range .Tutorials}}<li><a href="{{.Path}}">{{.Title}}</a></li>{{end}}</ul>{{end}}{{end}}

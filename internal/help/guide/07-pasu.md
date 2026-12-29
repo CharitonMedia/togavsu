@@ -1,47 +1,53 @@
 # Pasu
 
 ## Pasu boards and Inbox {#pasu}
-<!-- template: pasu/page.html | path: /pasu | where: Sidebar > Pasu (admins, attorneys, and staff) | keywords: kanban, my board, firm board, inbox, office tasks, assignment, handoff, presets, bots, chat -->
+<!-- template: pasu/page.html | path: /pasu | where: Sidebar > Pasu (admins, attorneys, and staff) | roles: admin, attorney, staff | keywords: kanban, in progress, to-do list, todo, my board, firm board, inbox, office tasks, assign a task, assignment, delegate, handoff, presets, due date, priority, lane | summary: Your task boards and Inbox: make tasks, move them, assign them, and hand them to a colleague. -->
 **My Board** shows tasks assigned to you. **Firm Board** shows shared work, including unassigned and general office tasks. Both boards show the same task record wherever it appears. A matter card links to its matter.
 
-### Steps
-1. Open **Pasu** in the sidebar and choose a board. Use **New task** to create a card. Pick a matter or choose **General office** for work with no matter. Use **Filter tasks** to narrow the board without changing your saved defaults.
-2. To change a card's state, choose a value under **Move to** and click **Move task**. To change who owns it, open **Assignment and handoff**, choose a person under **Assign to**, and click **Save assignment**.
-3. To hand off an open task, choose a recipient under **Send to inbox** and click **Send handoff**. In your **Inbox**, click **Accept handoff** to take the assignment. **Forward handoff** sends the same task to another person without accepting it for you or changing your receipt. If the task changed while you were looking at it, reload before trying again.
+### Make, move, assign, or hand off a task
+1. Open **Pasu** in the sidebar and choose **My Board** or **Firm Board**. Use **New task** to create a card. Pick a matter or choose **General office** for work with no matter. Use **Filter tasks** to narrow the board without changing your saved defaults.
+2. When you start on a card, move it to **In progress** so everyone can see it's being worked on. Drag it to that column, or choose the column under **Move to** and click **Move task**. An in progress task still counts as open until you move it to **Done** or **Waived**. To change who owns it, open **Assignment and handoff**, choose a person under **Assign to**, and click **Save assignment**.
+3. To hand off an open or in progress task, choose a recipient under **Send to inbox** and click **Send handoff**. In your **Inbox**, click **Accept handoff** to take the assignment. **Forward handoff** sends the same task to another person without accepting it for you or changing your receipt. If the task changed while you were looking at it, reload before trying again.
 
 ### Set up your board
-Click **Customize** to arrange the panels. Set their size and, on a board, choose default filters, column labels, and order. Click **Save panel preferences** for the panel you changed. Use **Save as** to name a setup and **Page setup** or **Reset** to reopen it. You can mark a setup as your default. Changes to your setup don't affect another user's screen.
+On **My Board**, **Firm Board**, or **Inbox**, click **Customize** to arrange the panels. Set their size and, on a board, choose default filters, column labels, and order. Click **Save panel preferences** for the panel you changed. Use **Save as** to name a setup and **Page setup** or **Reset** to reopen it. You can mark a setup as your default. Changes to your setup don't affect another user's screen.
 
 An admin can use **Set starting layout** while customizing to set a role's starting layout. For a read-only look at someone else's board or Inbox, select their name under **View a staff workspace** and click **View workspace**. This doesn't change that person's tasks, handoffs, or layout.
 
-### If a tab is missing
-In [Administrative > AI and inference](/admin?tab=ai), the Pasu settings control each surface separately. Turning off **Kanban & Inbox** hides the boards and Inbox without deleting tasks, handoffs, or saved setups. Conventional tasks still work. **Bots** and **Chat** may appear when their respective switches are on.
+### If a Pasu tab is missing
+An administrator turns each part of Pasu on or off in [Administrative > AI and inference](/admin?tab=ai). **Kanban & Inbox** is the boards and Inbox, **AI Assistants & Workers** is **Bots**, and **AI Chat** is **Chat**. Turning one off hides its tabs. It deletes no tasks, handoffs, chats, or saved setups. If all three are off, Pasu leaves the sidebar. Accountants and clients don't have Pasu.
 
-### AI Chat {#pasu-chat}
-**Chat** opens ready to type in. Press **Enter** to send and **Shift+Enter** for a new line. On a phone, Enter starts a new line and the arrow button sends.
+## AI Chat {#pasu-chat}
+<!-- where: Sidebar > Pasu > Chat | roles: admin, attorney, staff | keywords: chatgpt, claude, gemini, grok, ask ai, model, system prompt, temperature, attach a file, saved prompts, folders, pin, share a chat, transcript, stop, retry | summary: Ask a model you've connected, about the office or one matter, with files, saved prompts, and your own instructions. -->
+**Chat** in Pasu opens ready to type in. Press **Enter** to send and **Shift+Enter** for a new line. On a phone, Enter starts a new line and the arrow button sends.
 
 1. Pick the model at the top. Everything you've connected is in the list, and you can search it.
 2. Before the first message, press **Office** under the box to choose a matter instead. A chat keeps its matter from then on, and only models cleared for client files can be used in it.
 3. Your chats are on the left, named after their first message. **Search** looks through names and everything that was said. Point at a chat and press the three dots to rename or delete it.
 
-The three dots at the top of an open chat also let you share it with colleagues you name, file its transcript, or link it to a board task. A deleted chat goes to **Trash** at the bottom of the list, where **Restore** brings it back. Filed transcripts stay in your files either way.
-
 While a model is answering, the arrow turns into a stop button. Under each answer you can copy it, ask for another one, or see which model and connection gave it and how long it took.
 
-- **Other words:** press the pencil under your message, change it and send. The chat goes on from there.
-- **Another answer:** press the round arrow under a reply, and pick the same model or another.
-- What was there before stays under **Earlier version**. It stays in the filed transcript too, and no model is given it again.
+### Share, file, or delete a chat
+The three dots at the top of an open chat let you share it with colleagues you name, file its transcript, or link it to a board task. A deleted chat goes to **Trash** at the bottom of the list, where **Restore** brings it back. Filed transcripts stay in your files either way.
 
-**The plus sign** by the box adds files and saved prompts. You can also drop files on the chat or paste a picture.
+### Change a message or ask for another answer
+In a chat, press the pencil under your message to change it and send it again. The chat goes on from there. For another answer, press the round arrow under a reply and pick the same model or another.
+
+What was there before stays under **Earlier version**. It stays in the filed transcript too, and no model is given it again.
+
+### Add files and saved prompts to a chat
+In a chat, the plus sign by the box adds files and saved prompts. You can also drop files on the chat or paste a picture.
 
 - **Files** can be pictures, PDFs, Word files, spreadsheets and text, up to eight and 32 MB each. A model gets a document's words, so a scan has to go through [Doc Tender](/help/topics/doc-tender) first. Later questions in the chat are still about the same files.
 - In a matter's chat, new files are saved with the matter's files. In an office chat, only people who can read the chat can open them.
 - Every file counts as a client file. Once a chat has one, only connections allowed to read client files can answer in it, and the list of models says which ones are left out for that. An administrator sets this for each connection in [AI and inference](/admin?tab=ai).
 - **Saved prompts** are messages you use often. Type **/** in an empty box to open them. An administrator can save prompts for everyone.
 
-**Pin** a chat or **move it to a folder** from the three dots beside it. A folder is made with its first chat and goes when it is empty. Pins and folders are yours alone, even on a shared chat.
+### Pin a chat or put it in a folder
+Press the three dots beside a chat in the list, then **Pin** or **Move to a folder**. A folder is made with its first chat and goes when it is empty. Pins and folders are yours alone, even on a shared chat.
 
-**Controls**, the sliders beside the three dots, sets how the model answers in this chat:
+### Change how the model answers
+In a chat, **Controls**, the sliders beside the three dots, sets how the model answers:
 
 - **System prompt** is what the model is told before every message. **What the model is told** shows the finished words, and the line under the box says whose apply.
 - **Settings** such as temperature stay on **Default** until you press one. Only the ones your model takes are listed; under them you see which connections take the others.
@@ -49,22 +55,30 @@ While a model is answering, the arrow turns into a stop button. Under each answe
 
 An administrator can also write a prompt for the whole firm there. It goes first in everyone's chats, before their own.
 
+### Ask how Togavsu works
+Type the question in a chat, the way you'd ask a colleague: "How do I void an invoice?" or "Where do I add a court date?" Pasu looks it up in this guide and in the guides of the modules your firm has turned on, answers in steps, and links to the screen or the Help page. It knows your role, so it says when a step needs an administrator. If the guide has no answer, it says so. It reads the guide only for this, not your matters or settings.
+
 ## Your bots {#pasu-bot-chats}
-<!-- template: pasu/rail.html | path: /pasu?view=chat | where: Pasu > the left side of every page | keywords: bot, bots, assistant, avatar, face, picture, chat with a bot, pause a bot -->
+<!-- template: pasu/rail.html | path: /pasu?view=chat | where: Pasu > the left side of every page | roles: admin, attorney, staff | keywords: bot, bots, assistant, avatar, face, picture, chat with a bot, pause a bot, personal assistant | summary: The bots at the left of every Pasu page: chat with one, make your own, and give it a face. -->
 The bots stand at the left of every Pasu page. Press one to open a chat with it. Under **Mine** are the bots that only you can use. Under **Firm** are the ones that everyone can.
 
-### Steps
-1. Press a bot. Its last chat opens, or a new one if you haven't talked yet. Write what you need and press **Enter**.
+### Chat with a bot
+1. On any Pasu page, press a bot at the left. Its last chat opens, or a new one if you haven't talked yet. Write what you need and press **Enter**.
 2. To give work about a matter, press **Office** under the box before the first message and choose the matter.
 3. **New chat** starts over with the same bot. Your chats with a bot stay with that bot. The other chats are under **Chat** at the top.
 
+A bot also answers questions about Togavsu itself, such as "How do I void an invoice?", from this guide. See [AI Chat](/help/topics/pasu-chat).
+
+### What the marks on a bot mean
 A number beside a bot counts the answers that you haven't seen. **Working on it** means that it is writing. **Needs you** means that a piece of work waits for your yes or no, and pressing the bot takes you there.
 
 ### Make a bot or change one
-Press the plus sign over the list. Give the bot a name and a job, and say what it should do and how. Pick a face and a color, or press **Use a picture** to use one of your own. To change a bot later, open its chat and press the pencil beside its name. **Pause** keeps a bot from answering until you start it again, and **Archive** takes it off the list. Its chats stay either way. Only an administrator can make or change a bot for the whole firm.
+On any Pasu page, press the plus sign over the list of bots. Give the bot a name and a job, and say what it should do and how. Pick a face and a color, or press **Use a picture** to use one of your own. To change a bot later, open its chat and press the pencil beside its name.
+
+**Pause** keeps a bot from answering until you start it again, and **Archive** takes it off the list. Its chats stay either way. Only an administrator can make or change a bot for the whole firm. The button beside the plus sign shows only the faces, for more room.
 
 ### Start from a ready-made bot
-In the box for a new bot, **Start from** offers bots for a law office. Picking one fills in its name, its face and how it works. Change what you like, then press **Save**.
+Press the plus sign over the list of bots. In the box for a new bot, **Start from** offers bots for a law office. Picking one fills in its name, its face and how it works. Change what you like, then press **Save**.
 
 - **Planner** plans your day, and **Lookout** speaks up only when a deadline or a hearing is close. Each comes with a regular job that you still set up yourself, on the page that opens.
 - **Letters** drafts letters to clients in plain words. **Second reader** lists what doesn't agree in a draft.
@@ -73,14 +87,12 @@ In the box for a new bot, **Start from** offers bots for a law office. Picking o
 
 They mark what a lawyer has to confirm with [check]. Read their work before you use it, as you would a new assistant's.
 
-The button beside the plus sign shows only the faces, for more room.
-
 ### When a bot offers to do something
 Ask a bot to put something on your list, to mark a task as done, or to remember how you like things, and it answers with a card. The card shows exactly what would happen. **Yes** does it, **No** leaves everything as it is, and nothing happens without your answer.
 
-- **A task** goes on your board. In a matter's chat it is on that matter.
-- **A change** marks a task as done, moves its due date or renames it.
-- **Something to remember** goes in your own notes, which all your bots read. In a matter's chat it goes in the matter's notes instead. A chat with a client's file in it, outside a matter, makes no such offer.
+- A task goes on your board. In a matter's chat it is on that matter.
+- A change marks a task as done, moves its due date or renames it.
+- Something to remember goes in your own notes, which all your bots read. In a matter's chat it goes in the matter's notes instead. A chat with a client's file in it, outside a matter, makes no such offer.
 
 **Undo** takes it back. A task that was added is then marked as waived, because tasks are never deleted. If somebody changed the task in the meantime, change it on the board instead.
 
@@ -91,25 +103,27 @@ A bot reads the firm's notes, your own notes and, in a matter's chat, that matte
 An administrator switches **Bots** on in [AI and inference](/admin?tab=ai). Chats with them need **Chat** as well.
 
 ## Jobs for bots {#pasu-bot-jobs}
-<!-- template: pasu/bots.html | path: /pasu?view=bots | where: Pasu > Bots | keywords: bot job, run, approve, save a note, plan, steps, learned, archived bots, schedule, regular job, every day, morning -->
+<!-- template: pasu/bots.html | path: /pasu?view=bots | where: Pasu > Bots | roles: admin, attorney, staff | keywords: bot job, run, approve, save a note, plan, steps, learned, archived bots, automation, background, schedule, regular job, every day, morning | summary: Give a bot a piece of work that it does by itself, once or on a schedule, and approve what it wants to save. -->
 A chat is for talking with a bot. A job is for work that it does by itself: you can leave the page and come back to the result.
 
-### Steps
+### Give a bot a job
 1. Open **Pasu** and press **Bots** at the top.
 2. Say what should be done. Pick who does it under **Who**, and a matter under **About** if it is for one.
 3. Press **Start**. The job shows under **Jobs**, where **Read what it wrote** opens the result.
 
-To keep what the bot writes, tick **Save what it writes**, pick where, and give it a name. The bot shows you the text first. It is saved only when you press **Yes, save it**. A job that waits for you stands first in the list, and the bot at the left says **Needs you**.
+### Approve what a bot wants to save
+On Pasu's Bots page, tick **Save what it writes** when you give the job, pick where, and give it a name. The bot shows you the text first. It is saved only when you press **Yes, save it**. A job that waits for you stands first in the list, and the bot at the left says **Needs you**.
 
-A job that broke off has a button to try again or to carry on where it stopped. If a model that you picked can't be used any more, the page says so and starts nothing. No other model takes its place.
+### If a bot's job broke off
+On Pasu's Bots page, a job that broke off has a button to try again or to carry on where it stopped. If a model that you picked can't be used any more, the page says so and starts nothing. No other model takes its place.
 
 ### What a job sees
-A bot knows only what you write, its notes and, under **It sees**, as much of your work as you pick: your own open tasks, deadlines and calendar for today, or for 3, 7 or 14 days, with what is overdue. If the job is about a matter, it sees that matter's instead. Such a job runs only over a connection that may read client files.
+In a job, a bot knows only what you write, its notes and, under **It sees**, as much of your work as you pick: your own open tasks, deadlines and calendar for today, or for 3, 7 or 14 days, with what is overdue. If the job is about a matter, it sees that matter's instead. Such a job runs only over a connection that may read client files.
 
 A model can still put a date beside the wrong thing. **Check it against your tasks and dates** under the result opens the list that the bot was given. Go by that list and your calendar.
 
-### Regular jobs
-A bot can do a job again and again, such as telling you each morning what is due.
+### Give a bot a regular job
+A bot can do a job again and again by itself, such as telling you each morning what is due. You set it up on Pasu's Bots page.
 
 1. Write the job as usual and pick how often under **When**, with the day and the time. The time is the firm's.
 2. Under **Tell me**, pick **Each time**, or **Only when I need to know or do something** to hear nothing on a quiet day.
@@ -121,18 +135,19 @@ The bell in Togavsu tells you when it is finished, when it needs your yes and wh
 A regular job works with your rights as they are at that moment, and only you see it. What a bot wrote from your tasks and dates is only for you too, even when the bot is the firm's.
 
 ### Jobs in steps
-Under **Jobs in steps**, say what you need and press **Show me the steps**. You get steps to look over: summing up a document, suggesting dates, or writing a draft. Press **Yes, use these steps**, then **Start the job**, and start each step when you are ready. A step that needs your check waits until you say that it is right.
+On Pasu's Bots page, under **Jobs in steps**, say what you need and press **Show me the steps**. You get steps to look over: summing up a document, suggesting dates, or writing a draft. Press **Yes, use these steps**, then **Start the job**, and start each step when you are ready. A step that needs your check waits until you say that it is right.
 
-### What a bot knows and may do
-The last part of the page says what the bot in **Who** reads, where it can save, and what it learned from your corrections. You can make it forget a lesson or go back to an earlier one.
+### What a bot knows and learned
+The last part of Pasu's Bots page says what the bot in **Who** reads, where it can save, and what it learned from your corrections. You can make it forget a lesson or go back to an earlier one.
 
-### Notes
-**Notes** holds what bots go by. Pick whose: yours, the firm's, or one matter's. Bots read two of them before every answer: **What to know** is for facts and wishes, and **How to work** is for ways of doing things. The others are what jobs saved, for you to read.
+### The notes that bots go by
+On Pasu's Bots page, **Notes** holds what bots go by. Pick whose: yours, the firm's, or one matter's. Bots read two of them before every answer: **What to know** is for facts and wishes, and **How to work** is for ways of doing things. The others are what jobs saved, for you to read.
 
 Press **Change** to correct a note and **Take it out** to empty it. **How it was before** shows the last five versions, and **Go back to this** brings one back. Only an administrator changes the firm's notes.
 
-**Archived bots** lists the bots that were taken off the list. **Bring back** returns one with its history.
+### Bring back an archived bot
+At the end of Pasu's Bots page, **Archived bots** lists the bots that were taken off the list. **Bring back** returns one with its history.
 
 ## Pasu notice history {#pasu-notice-history}
-<!-- template: trust/pasu-history.html | path: /pasu/notices, /pasu/notices/{notification_id} | where: Notifications > My Pasu notice history | keywords: historical notices, dismissed, audit, archive -->
+<!-- template: trust/pasu-history.html | path: /pasu/notices, /pasu/notices/{notification_id} | where: Notifications > My Pasu notice history | roles: admin, attorney, staff, accountant | keywords: historical notices, old notifications, dismissed, audit, archive | summary: Find a Pasu notice after it leaves your bell. -->
 Open **My Pasu notice history** from Notifications to find a notice after it leaves your bell. The archive shows the original notice and its recorded actions. The current item link still follows today's permissions. Administrators can inspect the firm's notices without changing anyone's read state.

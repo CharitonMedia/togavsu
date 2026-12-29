@@ -117,7 +117,7 @@ async function verifyNarrowBoard(page, width, column, image) {
 
   const geometry = await boardGeometry(page);
   assert.equal(geometry.tracks, 1, JSON.stringify(geometry));
-  assert.equal(geometry.columns.length, 3, "all task states must remain available");
+  assert.equal(geometry.columns.length, 4, "all task states must remain available");
   for (const [i, lane] of geometry.columns.entries()) {
     assert.ok(Math.abs(lane.width - geometry.width) < 1, JSON.stringify(geometry));
     if (i) assert.ok(lane.top > geometry.columns[i - 1].top, JSON.stringify(geometry));
@@ -127,14 +127,41 @@ async function verifyNarrowBoard(page, width, column, image) {
   const submit = await targetGeometry(page, button);
   await page.focus(state);
   await page.keyboard.press("ArrowDown");
-  assert.equal(await page.$eval(state, node => node.value), "done");
+  assert.equal(await page.$eval(state, node => node.value), "in_progress");
   await page.keyboard.press("Tab");
   const focus = await page.$eval(button, node => document.activeElement === node &&
     node.matches(":focus-visible") && getComputedStyle(node).outlineStyle !== "none");
   assert.ok(focus, "Move task was not visibly reachable by Tab");
-  assert.equal(await page.$eval(card, node => node.dataset.version), "3", "layout check changed the task");
+  assert.equal(await page.$eval(card, node => node.dataset.version), "4", "layout check changed the task");
   await page.screenshot({path: path.join(out, image), fullPage: true});
   return {column, geometry, select, submit, focus};
+}
+
+// Drag with the real pointer, so the browser itself decides what can be dropped.
+async function dragCard(page, column) {
+  const target = `${board} .pasu-column[data-state="${column}"]`;
+  await page.$eval(target + " h3", node => node.scrollIntoView({block: "center", behavior: "instant"}));
+  const [from, to] = [await page.$eval(card + " h4", middle), await page.$eval(target + " h3", middle)];
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 12, from.y + 12, {steps: 4});
+  await page.mouse.move(to.x, to.y, {steps: 8});
+  await page.waitForSelector(target + ".is-over");
+  let moves = 0;
+  const count = req => { if (req.method() === "POST") moves++; };
+  page.on("request", count);
+  await page.mouse.up();
+  await page.waitForSelector(`${target} ${card}`);
+  await page.waitForNetworkIdle();
+  page.off("request", count);
+  assert.equal(moves, 1, "one drop must send one move");
+  const landed = await page.$eval(card, node => ({column: node.closest("[data-state]").dataset.state, version: node.dataset.version}));
+  assert.deepEqual(landed, {column, version: "3"});
+  return landed;
+}
+function middle(node) {
+  const box = node.getBoundingClientRect();
+  return {x: box.left + box.width / 2, y: box.top + box.height / 2};
 }
 
 async function verifyLongInbox(page) {
@@ -196,7 +223,7 @@ try {
       assert.equal(response.status(), 200);
       await page.waitForSelector(state, {visible: true});
       rec.defaultBoard = await boardGeometry(page);
-      assert.equal(rec.defaultBoard.tracks, mobile ? 1 : 3, JSON.stringify(rec.defaultBoard));
+      assert.equal(rec.defaultBoard.tracks, mobile ? 1 : 4, JSON.stringify(rec.defaultBoard));
       if (mobile) {
         await page.waitForSelector('.tabbar a[href="/pasu"]', {visible: true});
         await page.select(state, "open");
@@ -221,18 +248,19 @@ try {
         rec.foundMatterBeyondCap = true;
         await page.focus(state);
         await page.keyboard.press("ArrowDown");
-        assert.equal(await page.$eval(state, node => node.value), "done");
+        assert.equal(await page.$eval(state, node => node.value), "in_progress");
         await page.focus(button);
         await Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.keyboard.press("Enter")]);
       }
-      const expected = mobile ? "open" : "done";
+      const expected = mobile ? "open" : "in_progress";
       assert.equal(await page.$eval(card, node => node.closest("[data-state]").dataset.state), expected);
-      assert.equal(await page.$eval(card, node => node.dataset.version), mobile ? "3" : "2");
+      assert.equal(await page.$eval(card, node => node.dataset.version), mobile ? "4" : "2");
       rec.state = expected;
       rec.final = new URL(page.url()).pathname;
       await page.evaluate(() => window.scrollTo({top: 0, behavior: "instant"}));
       await page.screenshot({path: path.join(out, mobile ? "pasu-mobile.png" : "pasu-desktop.png"), fullPage: true});
       if (mobile) rec.inbox = await verifyLongInbox(page);
+      else rec.drag = await dragCard(page, "done");
       assert.deepEqual(rec.console, []);
       assert.deepEqual(rec.failures, []);
       reports.push(rec);
