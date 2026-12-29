@@ -1,11 +1,7 @@
 package core
 
 import (
-	"encoding/json"
 	"net/http"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -461,69 +457,5 @@ func TestPGF03LifecycleCountsMatchVisibleIdentitiesAfterReload(t *testing.T) {
 	persisted := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/"+workerID, nil).json
 	if persisted["archived"] != true {
 		t.Fatalf("archived worker did not persist: %v", persisted)
-	}
-}
-
-func TestPGF03BrowserRendersEffectivePermissionsAndLifecycleCounts(t *testing.T) {
-	if _, err := exec.LookPath("node"); err != nil {
-		t.Skip("node is not installed")
-	}
-	if os.Getenv("CHROME") == "" || os.Getenv("PLAYWRIGHT_MODULE") == "" {
-		t.Skip("CHROME and PLAYWRIGHT_MODULE are required for the bot workspace browser check")
-	}
-	p := newD05Provider(t)
-	d := d05Setup(t, p)
-	personalID, workerID := d05PersonalAndWorker(t, d)
-	_ = d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil)
-	d.staff.must(http.StatusOK, "PUT", "/api/v1/pasu/bots/icm", map[string]any{
-		"namespace": "user", "path": "CONTEXT.md", "content": "F03 browser personal context",
-	})
-
-	out := t.TempDir()
-	plan := map[string]any{
-		"base":         d.srv.URL,
-		"personalId":   personalID,
-		"workerId":     workerID,
-		"staffCookies": pasuChatBrowserCookies(t, d.staff, d.srv.URL),
-		"adminCookies": pasuChatBrowserCookies(t, d.admin, d.srv.URL),
-	}
-	raw, err := json.Marshal(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	planPath := filepath.Join(out, "plan.json")
-	if err := os.WriteFile(planPath, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	root := moduleRoot(t)
-	cmd := exec.Command("node",
-		nodeVisiblePath(filepath.Join(root, "internal", "core", "testdata", "pasu-bots-f03-browser.mjs")),
-		nodeVisiblePath(planPath),
-		nodeVisiblePath(out),
-	)
-	cmd.Dir = root
-	cmd.Env = os.Environ()
-	browserOut, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("F03 bot workspace browser: %v\n%s", err, browserOut)
-	}
-	t.Logf("F03 bot workspace browser: %s", browserOut)
-
-	if got := f03ICMContent(t, d.staff, "user", "CONTEXT.md"); got != "F03 browser personal context" {
-		t.Fatalf("browser context update did not persist: %q", got)
-	}
-	worker := d.admin.must(http.StatusOK, "GET", "/api/v1/pasu/bots/"+workerID, nil).json
-	if worker["archived"] != true {
-		t.Fatalf("browser archive did not persist: %v", worker)
-	}
-	staffCounts := f03Counts(t, d.staff)
-	if f03Int(t, staffCounts, "archived_bots") != 1 || f03Int(t, staffCounts, "active_bots") != 1 {
-		t.Fatalf("persisted staff counts after browser archive = %v", staffCounts)
-	}
-	if f03Int(t, staffCounts, "published_bots") != 0 {
-		t.Fatalf("archived worker still counted as published: %v", staffCounts)
-	}
-	if !strings.Contains(string(browserOut), "after-archive") {
-		t.Fatalf("browser evidence omitted after-archive snapshot: %s", browserOut)
 	}
 }

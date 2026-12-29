@@ -328,7 +328,7 @@ func (a *App) pasuBotRunsList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	pastCursor := cursorID == ""
+	pastCursor, more := cursorID == "", false
 	out := make([]pasuBotRunView, 0, len(entries))
 	for _, e := range entries {
 		if !pastCursor {
@@ -354,12 +354,13 @@ func (a *App) pasuBotRunsList(w http.ResponseWriter, r *http.Request) {
 		if !found || !a.pasuBotRunVisible(r.Context(), p, rec) {
 			continue
 		}
-		out = append(out, pasuBotRunViewOf(rec))
 		if len(out) == size {
+			more = true
 			break
 		}
+		out = append(out, pasuBotRunViewOf(rec))
 	}
-	pasuResult(w, map[string]any{"runs": out}, nil)
+	pasuResult(w, map[string]any{"runs": out, "more": more}, nil)
 }
 
 func (a *App) pasuBotRunGet(w http.ResponseWriter, r *http.Request) {

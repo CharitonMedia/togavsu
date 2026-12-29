@@ -134,7 +134,7 @@ This tab also sets the firm's default channels for each kind of notification. Tr
 Pick a preset (Navy and gold, Charcoal and copper, Forest and cream, or Maximum contrast) or set your own staff portal colors for the sidebar, header, page, and accents. This tab also sets the fonts, the text size, the client portal header color, and the labels for both portals. The staff portal label sits under the firm's short name and reads Staff portal by default. The firm's default mode follows each user's device unless you pick light or dark. Click **Save appearance**. Changes show on the next page load.
 
 ## AI and inference {#admin-ai}
-<!-- tab: ai | template: admin/ai_setup.html | path: /admin?tab=ai | where: Administrative > AI and inference | keywords: api keys, provider, model, sign in, gemini, claude, chatgpt, grok, opencode, openrouter, nvidia, local model, fallback, timeout -->
+<!-- tab: ai | template: admin/ai_setup.html, admin/bots.html | path: /admin?tab=ai | where: Administrative > AI and inference | keywords: api keys, provider, model, sign in, gemini, claude, chatgpt, grok, opencode, openrouter, nvidia, local model, fallback, timeout -->
 Connect a provider once. Then choose which of its models does each job.
 
 **Connect.** Under **Add a connection**, pick a provider and use one of these:
@@ -161,6 +161,8 @@ Keys and sign-ins are stored encrypted or in Togavsu's private storage, and neve
 - **More** refreshes its models or renames it.
 
 To use two accounts of one provider, press **Add another account** under **Add a connection**.
+
+**Bots** says how many bots and jobs there are now, and sets how many jobs run at the same time, how long one may take, and whether bots learn from corrections. **Steps that bots follow** keeps your firm's way of doing things: write the steps once, or bring in a SKILL.md file, and tick the bots that follow them. Keep client information out of them.
 
 **Other AI settings** holds the older provider settings. They choose models only until Everyday work has one. The wait before the backup takes over (30 seconds by default) and the model prices always apply. A model with no price is unpriced. A listed price of zero is free. Unpriced work is not shown as zero spend. The **AI call log** at the bottom filters by task and provider.
 

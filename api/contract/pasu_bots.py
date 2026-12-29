@@ -356,7 +356,7 @@ def add_pasu_bots_routes(api) -> None:
     api.add("get", "/api/v1/pasu/bots/runs", operation_id="listPasuBotRuns",
             summary="List visible bot runs and queue items",
             description="Lists runs visible to the caller (own runs plus firm worker runs for administrators), newest first.",
-            response_schema=_obj({"runs": {"type": "array", "items": _RUN}}, ["runs"]),
+            response_schema=_obj({"runs": {"type": "array", "items": _RUN}, "more": {"type": "boolean", "description": "Whether older runs follow the last one."}}, ["runs", "more"]),
             query=["limit"], extra_parameters=[
                 _CURSOR,
                 {"in": "query", "name": "bot_id", "required": False, "schema": _ID},

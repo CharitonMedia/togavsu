@@ -1,6 +1,6 @@
 // The bots at the left of Pasu's pages in a real browser: the list beside the board, making
-// one with a face, talking with it, giving it a picture and pausing it, on a desktop and on a
-// phone.
+// one with a face, talking with it, giving it a picture, pausing it, a job that asks before it
+// saves, and archiving, on a desktop and on a phone.
 //
 //   node bots-page.mjs plan.json [screenshot-folder]
 //
@@ -36,6 +36,7 @@ try {
   const shot = async (name) => { if (out) await page.screenshot({ path: path.join(out, "bots-" + name + ".png") }); };
   const visible = (s) => page.waitForSelector(s, { visible: true });
   const shows = (s, text) => page.waitForFunction((q, t) => [...document.querySelectorAll(q)].some((n) => n.innerText.includes(t)), {}, s, text);
+  const press = async (s, label) => (await visible(`${s} ::-p-xpath(.//button[contains(normalize-space(), "${label}")])`)).click();
   const width = (s) => page.$eval(s, (n) => Math.round(n.getBoundingClientRect().width));
   const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   // Every face is drawn: a picture has loaded, and a drawing takes up room on the page.
@@ -146,6 +147,52 @@ try {
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click("[data-bot-pause]")]);
   await visible(box);
 
+  // A job, with what it writes kept as a note after a yes.
+  const jobs = "[data-bot-runs]";
+  await page.goto(plan.base + "/pasu?view=bots", { waitUntil: "networkidle0" });
+  const pickBot = async (name) => {
+    await page.select("[data-bot-pick]", await page.$$eval("[data-bot-pick] option", (all, n) => all.find((o) => o.text === n).value, name));
+    await shows("[data-bot-about-title]", name);
+  };
+  await shows("[data-bot-runs-empty]", "Nothing yet.");
+  await pickBot("Scout");
+  check(await page.$eval("[data-bot-save-offer]", (n) => n.hidden), "a firm bot that staff may not let write offers no place to save");
+  await pickBot("Quill");
+  await page.type("[data-bot-run-input]", "Write down what we do before a hearing.");
+  await page.click("[data-bot-run-save]");
+  await page.type("[data-bot-save-name]", "Hearing steps");
+  if (!(await page.$eval("[data-bot-picker]", (n) => n.innerText)).includes("office-model")) {
+    await page.click("[data-bot-picker] .pasu-picker-trigger");
+    await (await visible('[data-bot-picker] ::-p-xpath(.//*[@role="option"][contains(normalize-space(), "office-model")])')).click();
+  }
+  await shot("d-job");
+  await page.click("[data-bot-run-submit]");
+  await shows(jobs + " .is-awaiting_approval", "Quill wants to save this in your notes, as outputs/hearing-steps.md.");
+  await shows(jobs + " .is-awaiting_approval .pasu-md ol", "Call the clerk");
+  await shows(".pasu-rail-bot.is-asking", "Quill");
+  check((await sideways()) <= 0, "a job that waits for a yes fits the page");
+  await shot("e-job-asks");
+  await press(jobs, "Yes, save it");
+  await shows(jobs + " .is-complete .bots-state", "Done");
+  await page.click("[data-bot-about] > summary");
+  await shows("[data-bot-icm-list]", "outputs/hearing-steps.md");
+  await shows("[data-bot-effective]", "It can save something in your notes, and only after you say yes.");
+  await shot("f-about");
+
+  // A bot that is archived leaves the list and can come back.
+  page.once("dialog", (d) => d.accept());
+  await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(bot("Quill"))]);
+  await page.click("[data-bot-edit]");
+  await visible("[data-bot-dialog][open]");
+  await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click("[data-bot-archive-it]")]);
+  check(!(await page.$(bot("Quill"))), "an archived bot leaves the list");
+  await page.click("[data-bots-archived] > summary");
+  await press("[data-bots-archived-list]", "Bring back");
+  await visible(bot("Quill"));
+  await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(bot("Quill"))]);
+  await shows(".pasu-chat-message", "Dear Ms. Example");
+  check(true, "a bot that is brought back has its chats");
+
   if (out) {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
     await page.evaluate(() => { document.documentElement.dataset.mode = "dark"; });
@@ -161,6 +208,11 @@ try {
   const small = await page.$$eval("[data-pasu-rail] a, [data-pasu-rail] button", (all) => all.map((b) => [b.getAttribute("aria-label") || b.innerText, b.getBoundingClientRect()]).filter(([, r]) => r.width && (r.height < 44 || r.width < 44)).map(([n]) => n));
   check(!small.length, "every bot is big enough for a finger: " + JSON.stringify(small));
   await shot("a-phone-board");
+  await page.goto(plan.base + "/pasu?view=bots", { waitUntil: "networkidle0" });
+  await shows(jobs, "Write down what we do before a hearing.");
+  check((await sideways()) <= 0, "the jobs fit a phone");
+  await shot("g-phone-jobs");
+  await page.goto(plan.base + "/pasu?view=my", { waitUntil: "networkidle0" });
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.tap(bot("Quill"))]);
   await shows(".pasu-chat-message", "Dear Ms. Example");
   check(!(await page.$eval(rail, (n) => n.getClientRects().length)) && (await sideways()) <= 0, "inside a chat the row makes room");

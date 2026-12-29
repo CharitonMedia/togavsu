@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
@@ -21,7 +22,7 @@ import (
 )
 
 // TestBotsInBrowser runs qc/bots-page.mjs in headless Chrome: the bots at the left of the
-// board, a chat with one, making and changing one, on a desktop and on a phone. A stand-in
+// board, a chat with one, making and changing one, a job for one, on a desktop and on a phone. A stand-in
 // plays the model. It runs only with TOGAVSU_UI_QC_NODE_MODULES set (tests/ui/run.sh).
 func TestBotsInBrowser(t *testing.T) {
 	mods := os.Getenv("TOGAVSU_UI_QC_NODE_MODULES")
@@ -33,7 +34,11 @@ func TestBotsInBrowser(t *testing.T) {
 			_, _ = io.WriteString(w, `{"data":[{"id":"office-model"}]}`)
 			return
 		}
-		_, _ = io.Copy(io.Discard, r.Body)
+		asked, _ := io.ReadAll(r.Body)
+		if !bytes.Contains(asked, []byte(`"stream":true`)) { // a job, which waits for all of the answer
+			_, _ = io.WriteString(w, `{"model":"office-model","choices":[{"message":{"content":"# Before a hearing\n\n1. Call the clerk\n2. Send the client the time"}}]}`)
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		say := func(words, finish string) {
 			raw, _ := json.Marshal(map[string]any{"model": "office-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": words}, "finish_reason": finish}}})
@@ -49,9 +54,12 @@ func TestBotsInBrowser(t *testing.T) {
 		c.PasuTLSRoots = x509.NewCertPool()
 		c.PasuTLSRoots.AddCert(model.Certificate())
 	})
+	approve := func(operation string) map[string]any {
+		return map[string]any{"route": map[string]any{"connection_id": "office", "connection_revision": 1, "model": "office-model", "operation": operation}, "revision": 1, "approved": true, "allow_general": true, "allow_protected": false}
+	}
 	e.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": 1, "revision": 2,
 		"connections": []any{map[string]any{"id": "office", "revision": 1, "provider": "local", "endpoint_id": "office", "base_url": model.URL + "/v1", "account_id": "office", "mode": "local", "enabled": true, "has_credential": false}},
-		"approvals":   []any{map[string]any{"route": map[string]any{"connection_id": "office", "connection_revision": 1, "model": "office-model", "operation": "chat"}, "revision": 1, "approved": true, "allow_general": true, "allow_protected": false}}})
+		"approvals":   []any{approve("chat"), approve("bot_stage")}})
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
 	for _, b := range []struct{ name, role, shape, color string }{
 		{"Scout", "Deadlines and dates", "bell", "orange"},
@@ -80,6 +88,9 @@ func TestBotsInBrowser(t *testing.T) {
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("bots browser case failed: %v", err)
+	}
+	if note := e.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots/icm?namespace=user", nil).body; !strings.Contains(note, "outputs/hearing-steps.md") || !strings.Contains(note, "Call the clerk") {
+		t.Fatalf("what the bot wrote wasn't saved after the yes: %s", note)
 	}
 	made := e.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil).body
 	if !strings.Contains(made, `"name":"Quill"`) || !strings.Contains(made, `"role":"Letters and memos"`) || !strings.Contains(made, "/pictures/") {

@@ -57,7 +57,7 @@ func pasuPageDefinition() pagelayout.Page {
 			{ID: "firm-guide", Title: "Board guide", Tab: pasuFirm, Side: true},
 			{ID: "inbox-items", Title: "Task handoffs", Tab: pasuInbox},
 			{ID: "inbox-guide", Title: "Inbox guide", Tab: pasuInbox, Side: true},
-			{ID: "bot-activity", Title: "Bot activity", Tab: pasuBots},
+			{ID: "bot-activity", Title: "Bot jobs", Tab: pasuBots},
 			{ID: "chat", Title: "Chat", Tab: pasuChat},
 		},
 	}
@@ -220,15 +220,15 @@ func (s pasuStageRow) StateLabel() string {
 		return "not started"
 	case "running":
 		if s.expiredRunningLease() {
-			return "failed"
+			return "didn't finish"
 		}
-		return "dispatching"
+		return "being worked on"
 	case "failed":
-		return "failed"
+		return "didn't finish"
 	case "review":
-		return "awaiting review"
+		return "waits for your check"
 	case "completed":
-		return "completed"
+		return "done"
 	}
 	return s.Run.State
 }
@@ -290,6 +290,24 @@ type pasuPlanRow struct {
 	StageRows  []pasuStageRow
 	Models     []pasuassist.ModelOption
 }
+
+// StateLabel says where a job in steps stands.
+func (p pasuPlanRow) StateLabel() string {
+	switch {
+	case p.State == "proposed":
+		return "waits for your yes"
+	case p.State == "rejected":
+		return "turned down"
+	case p.Run == nil:
+		return "ready to start"
+	case p.Run.State == "completed":
+		return "done"
+	case p.Run.State == "paused":
+		return "stopped partway"
+	}
+	return "under way"
+}
+
 type pasuCell struct {
 	Panel    pagelayout.Placed
 	Controls pagelayout.Controls
@@ -999,7 +1017,7 @@ func (u *UI) proposePasuPlanForm(r *http.Request, p domain.Principal) (string, e
 	f := r.PostForm
 	key, err := domain.ParseID(f.Get("idempotency_key"))
 	if err != nil {
-		return "", domain.Invalid("idempotency_key", "Refresh the page before proposing a plan.")
+		return "", domain.Invalid("idempotency_key", "Refresh the page, then try again.")
 	}
 	matter := optionalPasuID(f.Get("matter_id"))
 	if matter != nil {
@@ -1030,7 +1048,7 @@ func (u *UI) proposePasuPlanForm(r *http.Request, p domain.Principal) (string, e
 		}
 		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: plan.ID}}, nil
 	})
-	return "Plan proposed. Review its stages, then record its one decision.", err
+	return "Here are the steps. Say yes to use them.", err
 }
 
 func emptyProposeStages() []pasuProposeStageRow {
@@ -1139,7 +1157,7 @@ func (u *UI) decidePasuPlanForm(r *http.Request, p domain.Principal) (string, er
 	f := r.PostForm
 	key, err := domain.ParseID(f.Get("idempotency_key"))
 	if err != nil {
-		return "", domain.Invalid("idempotency_key", "Refresh the page before deciding a plan.")
+		return "", domain.Invalid("idempotency_key", "Refresh the page, then try again.")
 	}
 	version, err := strconv.ParseInt(f.Get("version"), 10, 64)
 	if err != nil {
@@ -1166,9 +1184,9 @@ func (u *UI) decidePasuPlanForm(r *http.Request, p domain.Principal) (string, er
 		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: domain.ID(f.Get("plan_id"))}}, nil
 	})
 	if decision == "accept" {
-		return "Plan accepted. Its assigned stages now appear as Kanban tasks.", err
+		return "The steps are set. Those with a person on them are on the board.", err
 	}
-	return "Plan rejected.", err
+	return "The steps were turned down.", err
 }
 
 // startPasuPlanForm opens an accepted plan's single run. The unique run keeps
@@ -1177,7 +1195,7 @@ func (u *UI) startPasuPlanForm(r *http.Request, p domain.Principal) (string, err
 	f := r.PostForm
 	key, err := domain.ParseID(f.Get("idempotency_key"))
 	if err != nil {
-		return "", domain.Invalid("idempotency_key", "Refresh the page before starting a run.")
+		return "", domain.Invalid("idempotency_key", "Refresh the page, then try again.")
 	}
 	planID := domain.ID(f.Get("plan_id"))
 	var body []byte
@@ -1197,7 +1215,7 @@ func (u *UI) startPasuPlanForm(r *http.Request, p domain.Principal) (string, err
 		}
 		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: run.ID}}, nil
 	})
-	return "Run started. Workers advance one fenced stage at a time.", err
+	return "The job is open. Start its first step.", err
 }
 
 func pasuStageExecuteInput(f url.Values) (pasuassist.ExecuteInput, error) {
@@ -1209,7 +1227,7 @@ func pasuStageExecuteInput(f url.Values) (pasuassist.ExecuteInput, error) {
 	}
 	rev, err := strconv.ParseUint(revRaw, 10, 64)
 	if err != nil || rev < domain.PasuTaskInitialVersion || strings.TrimSpace(conn) == "" || strings.TrimSpace(model) == "" {
-		return pasuassist.ExecuteInput{}, domain.Invalid("model", "Choose an approved model before starting or retrying a stage.")
+		return pasuassist.ExecuteInput{}, domain.Invalid("model", "Choose a model for this step first.")
 	}
 	return pasuassist.ExecuteInput{
 		ConnectionID: conn, ConnectionRevision: rev, Model: model,
@@ -1226,12 +1244,12 @@ func (u *UI) executePasuStageForm(r *http.Request, p domain.Principal, action st
 		return "", err
 	}
 	if stage.State == "failed" {
-		return "Stage failed. Retry it with an approved model.", nil
+		return "The step didn't finish. Try it again, or pick another model.", nil
 	}
 	if action == "retry" {
-		return "Stage retried.", nil
+		return "The step ran again.", nil
 	}
-	return "Stage started.", nil
+	return "The step ran.", nil
 }
 
 func (u *UI) resumePasuStageForm(r *http.Request, p domain.Principal) (string, error) {
@@ -1244,9 +1262,9 @@ func (u *UI) resumePasuStageForm(r *http.Request, p domain.Principal) (string, e
 		return "", err
 	}
 	if stage.State == "failed" {
-		return "Resume failed. Retry only after this checkpoint finishes.", nil
+		return "It couldn't carry on. Try again in a moment.", nil
 	}
-	return "Stage resumed from its checkpoint.", nil
+	return "The step carried on where it stopped.", nil
 }
 
 func (u *UI) reviewPasuStageForm(r *http.Request, p domain.Principal) (string, error) {
@@ -1256,9 +1274,9 @@ func (u *UI) reviewPasuStageForm(r *http.Request, p domain.Principal) (string, e
 		return "", err
 	}
 	if stage.State == "completed" {
-		return "Stage approved.", nil
+		return "Checked. The next step can start.", nil
 	}
-	return "Stage rejected. Retry it with a corrected attempt.", nil
+	return "The step was sent back. Try it again.", nil
 }
 
 func (u *UI) applyPasuForm(r *http.Request, p domain.Principal, sel pasuSelection, action string) (string, error) {

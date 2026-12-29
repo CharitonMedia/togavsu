@@ -107,27 +107,23 @@ function el(tag, attrs = {}) {
 const root = el("section", { "data-pasu-bots": "" });
 const nodes = {
   notice: el("p", { "data-bots-notice": "", hidden: true }),
-  runtime: el("p", { "data-bots-runtime": "" }),
-  list: el("ul", { "data-bots-list": "" }),
-  showArchived: el("input", { "data-bots-show-archived": "" }),
-  refresh: el("button", { "data-bots-refresh": "" }),
-  detail: el("section", { "data-bot-detail": "", hidden: true }),
-  name: el("h3", { "data-bot-name": "" }),
-  meta: el("p", { "data-bot-meta": "" }),
-  picker: el("span", { "data-bot-picker": "" }),
-  toggle: el("button", { "data-bot-toggle-enabled": "" }),
-  archive: el("button", { "data-bot-archive": "" }),
-  blocked: el("p", { "data-bot-blocked": "", hidden: true }),
   runForm: el("form", { "data-bot-run-form": "" }),
-  runMatter: el("select", { "data-bot-run-matter": "" }),
   runInput: el("textarea", { "data-bot-run-input": "" }),
-  runAction: el("select", { "data-bot-run-action": "" }),
-  runNamespace: el("select", { "data-bot-run-namespace": "" }),
-  runActionPath: el("input", { "data-bot-run-action-path": "" }),
-  effective: el("p", { "data-bot-effective": "" }),
+  pick: el("select", { "data-bot-pick": "" }),
+  runMatter: el("select", { "data-bot-run-matter": "" }),
+  picker: el("span", { "data-bot-picker": "" }),
   runSubmit: el("button", { "data-bot-run-submit": "" }),
-  runs: el("ul", { "data-bot-runs": "" }),
+  saveOffer: el("label", { "data-bot-save-offer": "" }),
+  save: el("input", { "data-bot-run-save": "" }),
+  saveWhere: el("div", { "data-bot-save-where": "", hidden: true }),
+  saveKind: el("select", { "data-bot-save-kind": "", value: "note" }),
+  runNamespace: el("select", { "data-bot-run-namespace": "" }),
+  saveName: el("input", { "data-bot-save-name": "" }),
+  blocked: el("p", { "data-bot-blocked": "", hidden: true }),
+  filter: el("select", { "data-bots-filter": "" }),
+  runs: el("ol", { "data-bot-runs": "" }),
   runsEmpty: el("p", { "data-bot-runs-empty": "" }),
+  runsMore: el("button", { "data-bot-runs-more": "", hidden: true }),
 };
 for (const node of Object.values(nodes)) root.appendChild(node);
 
@@ -194,8 +190,8 @@ const sandbox = {
     return option;
   },
   URLSearchParams,
-  setInterval() { return 1; },
-  clearInterval() {},
+  setTimeout() { return 1; },
+  clearTimeout() {},
   console,
 };
 sandbox.window.document = document;
@@ -242,14 +238,14 @@ for (const expect of fixture.expect) {
   };
   visit(card);
   const labels = buttons.map((b) => b.textContent);
-  const recovery = labels.filter((label) => label === "Retry run" || label === "Resume from checkpoint");
+  const recovery = labels.filter((label) => label === "Try again" || label === "Carry on where it stopped");
   assert.deepEqual(recovery, expect.button ? [expect.button] : [],
     run.state + " with checkpoints " + run.checkpoints.map((cp) => cp.status).join(","));
   if (expect.button) {
     assert.ok(labels.includes(expect.button), expect.id + " missing " + expect.button + ": " + labels.join(","));
   } else {
-    assert.ok(!labels.includes("Resume from checkpoint"), expect.id + " unexpectedly offered Resume: " + labels.join(","));
-    assert.ok(!labels.includes("Retry run"), expect.id + " unexpectedly offered Retry: " + labels.join(","));
+    assert.ok(!labels.includes("Carry on where it stopped"), expect.id + " unexpectedly offered Resume: " + labels.join(","));
+    assert.ok(!labels.includes("Try again"), expect.id + " unexpectedly offered Retry: " + labels.join(","));
   }
   if (expect.absent) {
     for (const label of expect.absent) {

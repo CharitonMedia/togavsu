@@ -106,7 +106,7 @@ func TestPGD06TwoStagePlanPersistsReviewedOutput(t *testing.T) {
 	runID := str(t, run, "id")
 
 	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-	if !strings.Contains(page, "Start stage") || strings.Contains(page, "Resume from checkpoint") {
+	if !strings.Contains(page, "Start this step") || strings.Contains(page, "Carry on where it stopped") {
 		t.Fatalf("started plan did not offer start without resume: %s", page)
 	}
 
@@ -115,7 +115,7 @@ func TestPGD06TwoStagePlanPersistsReviewedOutput(t *testing.T) {
 		"model":    {f.connID + "|1|" + pasuAssistantModelA},
 	})
 	page = d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-	if !strings.Contains(page, "awaiting review") || !strings.Contains(page, "Record review") {
+	if !strings.Contains(page, "waits for your check") || !strings.Contains(page, "Yes, that's right") {
 		t.Fatalf("review gate missing from status UI: %s", page)
 	}
 
@@ -124,7 +124,7 @@ func TestPGD06TwoStagePlanPersistsReviewedOutput(t *testing.T) {
 		t.Fatalf("reject: %v", rejected)
 	}
 	page = d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-	if !strings.Contains(page, "Retry stage") || strings.Contains(page, "Resume from checkpoint") {
+	if !strings.Contains(page, "Try this step again") || strings.Contains(page, "Carry on where it stopped") {
 		t.Fatalf("rejected stage offered the wrong control: %s", page)
 	}
 	boardForm(t, d.admin, "retry", "bots", url.Values{
@@ -132,7 +132,7 @@ func TestPGD06TwoStagePlanPersistsReviewedOutput(t *testing.T) {
 		"model":    {f.connID + "|1|" + pasuAssistantModelB},
 	})
 	page = d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-	if !strings.Contains(page, "awaiting review") {
+	if !strings.Contains(page, "waits for your check") {
 		t.Fatalf("retry did not return the stage to review: %s", page)
 	}
 	boardForm(t, d.staff, "review", "bots", url.Values{
@@ -160,7 +160,7 @@ func TestPGD06TwoStagePlanPersistsReviewedOutput(t *testing.T) {
 		t.Fatalf("duplicate or missing stage tasks: %d", n)
 	}
 	page = d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-	if !strings.Contains(page, "completed") {
+	if !strings.Contains(page, ">done<") {
 		t.Fatalf("completed run missing from status UI: %s", page)
 	}
 }
@@ -206,7 +206,7 @@ func TestPGD06InterruptBeforeCheckpointRetriesWithoutResume(t *testing.T) {
 		t.Fatalf("interrupt before checkpoint wrote a checkpoint: %d", n)
 	}
 	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-	if !strings.Contains(page, "Retry stage") || strings.Contains(page, "Resume from checkpoint") {
+	if !strings.Contains(page, "Try this step again") || strings.Contains(page, "Carry on where it stopped") {
 		t.Fatalf("zero-checkpoint interrupt offered the wrong control: %s", page)
 	}
 	resume := d.admin.do("POST", "/api/v1/pasu/assistant/stages/"+stage1+"/resume", map[string]any{
@@ -238,7 +238,7 @@ func TestPGD06InterruptAfterCheckpointResumesWithoutDuplicates(t *testing.T) {
 		t.Fatalf("resume with zero checkpoints: %d %s", resumeEarly.code, resumeEarly.body)
 	}
 	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-	if strings.Contains(page, "Resume from checkpoint") {
+	if strings.Contains(page, "Carry on where it stopped") {
 		t.Fatalf("resume offered with zero checkpoints: %s", page)
 	}
 
@@ -271,7 +271,7 @@ func TestPGD06InterruptAfterCheckpointResumesWithoutDuplicates(t *testing.T) {
 		t.Fatalf("interrupted stage was not settled: %v", recovered)
 	}
 	page = d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-	if !strings.Contains(page, "Resume from checkpoint") || strings.Contains(page, "Retry stage") {
+	if !strings.Contains(page, "Carry on where it stopped") || strings.Contains(page, "Try this step again") {
 		t.Fatalf("interrupted checkpoint offered the wrong control: %s", page)
 	}
 
@@ -496,7 +496,7 @@ func TestPGD06ConcurrentResumeDispatchesOnce(t *testing.T) {
 		t.Fatalf("first resume did not lease the stage: %v", live)
 	}
 	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-	if strings.Contains(page, "Resume from checkpoint") {
+	if strings.Contains(page, "Carry on where it stopped") {
 		t.Fatalf("live running stage offered Resume: %s", page)
 	}
 
@@ -529,7 +529,7 @@ func TestPGD06ExecuteRefusesUnfinishedCheckpoint(t *testing.T) {
 	d.restart()
 
 	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-	if !strings.Contains(page, "Resume from checkpoint") || strings.Contains(page, "Retry stage") {
+	if !strings.Contains(page, "Carry on where it stopped") || strings.Contains(page, "Try this step again") {
 		t.Fatalf("recovered unfinished checkpoint offered the wrong control: %s", page)
 	}
 	before := d.count(`SELECT count(*) FROM pasu_assistant_checkpoints WHERE stage_id=$1`, stage1)
@@ -1046,10 +1046,10 @@ func TestPGD06CancelledBotAfterCheckpointRetriesWithoutDeadlock(t *testing.T) {
 		t.Fatalf("bots page did not load the run controls: %s", page)
 	}
 	js := d.staff.must(http.StatusOK, "GET", "/ui/static/pasu-bots.js", nil).body
-	if !strings.Contains(js, `"Retry run"`) {
+	if !strings.Contains(js, `"Try again"`) {
 		t.Fatalf("cancelled bot UI lost the retry control: %s", js)
 	}
-	cancelledOffersResume := strings.Contains(js, `checkpointCount ? "Resume from checkpoint"`) &&
+	cancelledOffersResume := strings.Contains(js, `checkpointCount ? "Carry on where it stopped"`) &&
 		!strings.Contains(js, `cancelledRun`) &&
 		!strings.Contains(js, `r.state === "cancelled" ?`)
 	if cancelledOffersResume {
@@ -1272,8 +1272,8 @@ func TestPGD06PausedBotRunOffersResumeFromCheckpoint(t *testing.T) {
 		t.Fatalf("paused run missing from list: %v", listed)
 	}
 	d06RenderBotRunCards(t, botDetail, []map[string]any{pausedView}, []map[string]any{{
-		"id": runID, "button": "Resume from checkpoint", "path": "/resume", "click": true,
-		"absent": []string{"Retry run"},
+		"id": runID, "button": "Carry on where it stopped", "path": "/resume", "click": true,
+		"absent": []string{"Try again"},
 	}})
 
 	hold.Store(false)
@@ -1338,8 +1338,8 @@ func TestPGD06PausedBotRunWithoutCheckpointOffersRetry(t *testing.T) {
 		t.Fatalf("paused zero-checkpoint fixture: %v", paused)
 	}
 	d06RenderBotRunCards(t, botDetail, []map[string]any{paused}, []map[string]any{{
-		"id": runID, "button": "Retry run", "path": "/retry", "click": true,
-		"absent": []string{"Resume from checkpoint"},
+		"id": runID, "button": "Try again", "path": "/retry", "click": true,
+		"absent": []string{"Carry on where it stopped"},
 	}})
 	if resume := d.staff.do("POST", "/api/v1/pasu/bots/runs/"+runID+"/resume", map[string]any{}); resume.code != http.StatusConflict {
 		t.Fatalf("resume of paused run with zero checkpoints: %d %s", resume.code, resume.body)
@@ -1429,7 +1429,7 @@ func TestPGD06BotRecoveryMatrix(t *testing.T) {
 				}
 				expect := map[string]any{"id": id}
 				if action != "" {
-					expect["button"] = map[string]string{"retry": "Retry run", "resume": "Resume from checkpoint"}[action]
+					expect["button"] = map[string]string{"retry": "Try again", "resume": "Carry on where it stopped"}[action]
 					expect["click"], expect["path"] = true, "/"+action
 				}
 				d06RenderBotRunCards(t, detail, []map[string]any{view}, []map[string]any{expect})
@@ -2148,7 +2148,7 @@ func TestPGD06DisconnectedStageDispatchSettlesOrOffersResume(t *testing.T) {
 			t.Fatal(err)
 		}
 		page = d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-		if strings.Contains(page, "dispatching") || !strings.Contains(page, "Resume from checkpoint") {
+		if strings.Contains(page, "being worked on") || !strings.Contains(page, "Carry on where it stopped") {
 			t.Fatalf("disconnected running stage stayed stuck after lease expiry: %s", page)
 		}
 		resumed := d.admin.do("POST", "/api/v1/pasu/assistant/stages/"+stage1+"/resume", map[string]any{
@@ -2162,10 +2162,10 @@ func TestPGD06DisconnectedStageDispatchSettlesOrOffersResume(t *testing.T) {
 	if stage["state"] != "failed" {
 		t.Fatalf("disconnected stage settled to unexpected state: %v", live)
 	}
-	if strings.Contains(page, "dispatching") {
+	if strings.Contains(page, "being worked on") {
 		t.Fatalf("disconnected stage stayed on dispatching: %s", page)
 	}
-	if !strings.Contains(page, "Retry stage") && !strings.Contains(page, "Resume from checkpoint") {
+	if !strings.Contains(page, "Try this step again") && !strings.Contains(page, "Carry on where it stopped") {
 		t.Fatalf("disconnected stage offered no recovery control: %s", page)
 	}
 }
@@ -2200,7 +2200,7 @@ func TestPGD06ExpiredRunningLeaseOffersResumeWithoutRestart(t *testing.T) {
 	}
 
 	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-	if strings.Contains(page, "dispatching") || !strings.Contains(page, "Resume from checkpoint") {
+	if strings.Contains(page, "being worked on") || !strings.Contains(page, "Carry on where it stopped") {
 		t.Fatalf("expired running lease stayed stuck on dispatching: %s", page)
 	}
 	resumed := d.admin.do("POST", "/api/v1/pasu/assistant/stages/"+stage1+"/resume", map[string]any{
@@ -2233,7 +2233,7 @@ func TestPGD06LiveRunningStageHidesResume(t *testing.T) {
 		t.Fatalf("live stage was not running: %v", live)
 	}
 	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=bots", nil).body
-	if !strings.Contains(page, "dispatching") || strings.Contains(page, "Resume from checkpoint") {
+	if !strings.Contains(page, "being worked on") || strings.Contains(page, "Carry on where it stopped") {
 		t.Fatalf("live running stage offered Resume: %s", page)
 	}
 	close(release)
