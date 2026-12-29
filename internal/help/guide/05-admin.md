@@ -79,7 +79,9 @@ On the user's page, reached from [Administrative > Users and roles](/admin?tab=u
 ### If you can't deactivate a user or change their role
 You can't deactivate yourself; ask another admin. The firm needs at least one active admin, so the last one can't be deactivated or lose the admin role. Give someone else the admin role first.
 
-### Help someone who can't sign in {#sign-in-help}
+### Help someone who can't sign in
+If your system mail works, a person who forgot their password can click **Forgot your password?** on the [sign-in page](/help/topics/sign-in) themselves. For anything else:
+
 Open [Administrative > Users and roles](/admin?tab=users_roles), click **Edit** on the person, and go to **Help them sign in**. It says whether they're locked out and whether two-factor is on. Make sure it's really them asking, by phone or in person. Then choose what to do, type your own password, and click **Do it**.
 
 - **Unlock the account now**: shows while they're locked out. They sign in with the password they had.
