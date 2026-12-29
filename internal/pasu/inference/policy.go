@@ -77,6 +77,9 @@ var (
 	ErrConfig   = errors.New("invalid inference registry")
 	ErrDenied   = errors.New("inference route is not approved for this request")
 	ErrProvider = errors.New("approved inference provider did not return a usable answer")
+	// ErrDeclined and ErrNoCredit come with ErrProvider when the provider said that much.
+	ErrDeclined = errors.New("the provider declined this request")
+	ErrNoCredit = errors.New("the provider's account has no quota or billing for this model")
 )
 
 // Connection stores no secrets; the server resolves CredentialRef in existing

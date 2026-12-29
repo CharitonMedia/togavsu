@@ -180,6 +180,9 @@ func (a *App) recoverPasuPendingChat(ctx context.Context) error {
 				if c.Messages[i].Role == "assistant" && c.Messages[i].State == "pending" {
 					c.Messages[i].State = "failed"
 					c.Messages[i].Body = ""
+					if c.Messages[i].Make != nil {
+						c.Messages[i].Problem = pasuMakeInterrupted
+					}
 					c.Messages[i].UpdatedAt = at
 					changed = true
 				}

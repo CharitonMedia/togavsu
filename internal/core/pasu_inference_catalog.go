@@ -20,7 +20,7 @@ func textModel(p inference.Provider, id string) bool {
 	id = strings.ToLower(id)
 	others := []string{"embed", "whisper", "tts", "transcribe", "rerank"}
 	if p != inference.Local {
-		others = append(others, "dall-e", "image", "imagen", "veo", "sora", "moderation", "realtime", "guard")
+		others = append(others, "dall-e", "image", "imagen", "veo", "sora", "moderation", "realtime", "guard", "nano-banana", "gemini-omni", "lyria")
 	}
 	for _, other := range others {
 		if strings.Contains(id, other) {
@@ -162,7 +162,7 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 					chosen := slices.ContainsFunc([]string{aiJobChat, aiJobAssistant}, func(job string) bool {
 						return registry.Jobs[job].ConnectionID == c.ID && registry.Jobs[job].Model == model
 					})
-					if chosen || !catalog[model].Speech && (!catalog[model].Decision || doctender.DecidesAndWrites(model)) && textModel(c.Provider, model) {
+					if chosen || !catalog[model].Speech && !catalog[model].Picture && !catalog[model].Video && (!catalog[model].Decision || doctender.DecidesAndWrites(model)) && textModel(c.Provider, model) {
 						models = append(models, model)
 					}
 				}

@@ -636,3 +636,55 @@ const (
 	// PasuInferenceTryLimit is how long a test question may take.
 	PasuInferenceTryLimit = time.Minute
 )
+
+// Pictures and videos that Pasu makes in a chat.
+const (
+	MakeMinCall         = 20 * time.Minute // how long one picture or video may take
+	MakePoll            = 5 * time.Second
+	MakeCleanUp         = 20 * time.Second
+	MakeSave            = 2 * time.Minute // it was paid for, so saving it gets time
+	MakeReplyMaxBytes   = 128 << 20
+	MakeRedirects       = 3
+	MakeVideoMinSeconds = 3
+	MakeVideoMaxSeconds = 15
+	MakeNameWords       = 6
+	MakeNameMaxChars    = 60
+)
+
+// MakeShapes are the shapes that Google's models take, width to height, the usual one first.
+func MakeShapes(video bool) []string {
+	if video {
+		return []string{"16:9", "9:16"}
+	}
+	return []string{"16:9", "4:3", "1:1", "9:16"}
+}
+
+// MakeVideoLengths are the lengths the chat offers, in seconds.
+func MakeVideoLengths() []int { return []int{4, 6, 8, 10, 15} }
+
+// MakePrice is what Google publishes for a model that makes pictures or videos, in cents
+// per million tokens (https://ai.google.dev/gemini-api/docs/pricing, read Dec 29, 2026).
+type MakePrice struct {
+	Input, Text, Media float64
+	// Tokens is what one picture takes at Size, or one second of video.
+	Tokens int
+	Size   string
+}
+
+var makePrices = map[string]MakePrice{
+	"gemini-nano-banana-3":        {Input: 150, Text: 750, Media: 3000, Tokens: 1680, Size: "2K"},
+	"gemini-nano-banana-2.1":      {Input: 150, Text: 750, Media: 3000, Tokens: 1680, Size: "2K"},
+	"gemini-3.1-flash-image":      {Input: 50, Text: 300, Media: 6000, Tokens: 1680, Size: "2K"},
+	"gemini-3.1-flash-lite-image": {Input: 25, Text: 150, Media: 3000, Tokens: 1120, Size: "1K"},
+	"gemini-3-pro-image":          {Input: 200, Text: 1200, Media: 12000, Tokens: 1120, Size: "2K"},
+	"gemini-omni-1.2-flash":       {Input: 150, Text: 900, Media: 1200, Tokens: 5792, Size: "720p"},
+}
+
+// MakePriceOf returns a model's published price; ok is false when it isn't known here.
+func MakePriceOf(model string) (p MakePrice, ok bool) {
+	p, ok = makePrices[model]
+	return p, ok
+}
+
+// Cents is about what one picture costs, or one second of video.
+func (p MakePrice) Cents() float64 { return float64(p.Tokens) * p.Media / 1e6 }

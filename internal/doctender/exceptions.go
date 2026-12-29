@@ -636,6 +636,9 @@ func (s *Service) Status(ctx context.Context, p domain.Principal, fileID domain.
 	}
 	if len(jobs) > zero {
 		out.Status = jobs[zero].Status
+	} else if f.Source == files.SourceMade {
+		out.Label = "Not processed (made by AI)"
+		return out, nil
 	}
 	switch out.Status {
 	case StatusMatterClosed:

@@ -107,7 +107,7 @@ func (s *Service) shareable(ctx context.Context, p domain.Principal, id domain.I
 	}
 	// Pasu office-library transcripts cannot be redistributed by read-only
 	// participants or oversight admins via public download links.
-	if f.Source == "pasu" && f.Library && p.Source != domain.SourceSystem {
+	if chatOwned(f) && p.Source != domain.SourceSystem {
 		if s.pasuFileAccess == nil {
 			return fileRow{}, domain.FileVersion{}, domain.Forbidden("only the conversation owner can share this transcript")
 		}

@@ -534,7 +534,7 @@ func (a *App) pasuTransport(ctx context.Context) (doctender.PasuTransport, error
 	if err != nil {
 		return doctender.PasuTransport{}, inference.ErrConfig
 	}
-	return doctender.PasuTransport{Timeout: duration, RootCAs: a.pasuTLSRoots, Harness: a.harness}, nil
+	return doctender.PasuTransport{Timeout: duration, RootCAs: a.pasuTLSRoots, Resolve: a.pasuResolve, Dial: a.pasuDial, Harness: a.harness}, nil
 }
 
 func pasuInferenceSurface(operation inference.Operation) (pasu.Surface, error) {

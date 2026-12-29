@@ -223,13 +223,16 @@ func (s *Service) Enqueue(ctx context.Context, fileID, versionID, matterID domai
 
 func (s *Service) enqueue(ctx context.Context, kind string, fileID, versionID, matterID domain.ID, reason string) (domain.ID, error) {
 	if !fileID.IsZero() {
-		var class string
-		err := s.row(ctx, `SELECT financial_class FROM files WHERE id = ?`, string(fileID)).Scan(&class)
+		var class, source string
+		err := s.row(ctx, `SELECT financial_class, source FROM files WHERE id = ?`, string(fileID)).Scan(&class, &source)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
 		if class == string(domain.FileTrustRecord) {
 			return "", domain.Invalid("file_id", "trust records are not processed by Doc Tender")
+		}
+		if source == files.SourceMade {
+			return "", domain.Invalid("file_id", "pictures and videos made by AI are not processed by Doc Tender")
 		}
 	}
 	id, err := s.id()
@@ -258,11 +261,12 @@ VALUES (?,?,?,?,?,?,?,0,?,'','',0,?,?,?,?) ON CONFLICT DO NOTHING`, id, at, at, 
 // at once (PRD 8.21 "each file as it arrives"). A grouped PDF Doc Tender made is queued
 // by the grouping step itself, with its pages already read, and a report or transcript
 // it derived from a recording is not read again. A new version of a file Doc Tender
-// already published is an edit: it waits for the file to settle (enqueueEdit). A trust
-// record (a signed reconciliation report) is never read: it holds every client's trust
-// balance, and only the system may open it, so no review item from it could be seen.
+// already published is an edit: it waits for the file to settle (enqueueEdit). A
+// picture or video that Pasu made is never read. Neither is a trust record (a signed
+// reconciliation report): it holds every client's trust balance, and only the system
+// may open it, so no review item from it could be seen.
 func (s *Service) OnVersion(ctx context.Context, ev files.VersionCreated) {
-	if derivedVersion(ev) || ev.How == "grouping" || ev.Library || ev.FinancialClass == string(domain.FileTrustRecord) {
+	if derivedVersion(ev) || ev.How == "grouping" || ev.Library || ev.Source == files.SourceMade || ev.FinancialClass == string(domain.FileTrustRecord) {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
@@ -729,7 +733,7 @@ func (s *Service) MatterReopened(ctx context.Context, matter domain.ID) error {
 		return err
 	}
 	for _, f := range fs {
-		if f.CurrentVersionID == nil {
+		if f.CurrentVersionID == nil || f.Source == files.SourceMade {
 			continue
 		}
 		// Settled stays settled: a version that already has a job (published, in the
@@ -757,7 +761,7 @@ func (s *Service) MatterReopened(ctx context.Context, matter domain.ID) error {
 // recorded) wait for Process with Doc Tender. It processes nothing itself.
 func (s *Service) Sweep(ctx context.Context) (int, error) {
 	rows, err := s.query(ctx, `SELECT f.id, f.current_version_id, COALESCE(f.matter_id, '') FROM files f
-WHERE f.trashed_at = 0 AND f.purged_at = 0 AND f.current_version_id <> '' AND NOT f.library AND f.financial_class <> 'trust_record'
+WHERE f.trashed_at = 0 AND f.purged_at = 0 AND f.current_version_id <> '' AND NOT f.library AND f.source <> '`+files.SourceMade+`' AND f.financial_class <> 'trust_record'
   AND f.created_at > COALESCE((SELECT m.sent_at FROM doc_tender_mail m WHERE m.kind = 'installed'), 0)
   AND NOT EXISTS (SELECT 1 FROM doc_tender_jobs j WHERE j.file_version_id = f.current_version_id)
   AND NOT EXISTS (SELECT 1 FROM doc_tender_group_members g WHERE g.file_id = f.id)

@@ -23,6 +23,9 @@ type CatalogModelMeta struct {
 	Speech bool
 	// Decision marks a model that picks one of the choices it is given, and does nothing else.
 	Decision bool
+	// Picture and Video mark a model that makes those, and Togavsu knows how to ask it.
+	Picture bool
+	Video   bool
 }
 
 // Listing is what a provider said about its models. Complete means that a model it left out
@@ -33,6 +36,8 @@ type Listing struct {
 	Names    map[string]string
 	Speech   map[string]bool
 	Decision map[string]bool
+	Picture  map[string]bool
+	Video    map[string]bool
 	Complete bool
 }
 
@@ -101,6 +106,8 @@ type savedCatalog struct {
 	Names    map[string]string   `json:"Names,omitempty"`
 	Speech   map[string]bool     `json:"Speech,omitempty"`
 	Decision map[string]bool     `json:"Decision,omitempty"`
+	Picture  map[string]bool     `json:"Picture,omitempty"`
+	Video    map[string]bool     `json:"Video,omitempty"`
 	Complete bool
 }
 
@@ -157,6 +164,7 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 			past.Names = maps.Clone(past.Names)
 			past.Speech = maps.Clone(past.Speech)
 			past.Decision = maps.Clone(past.Decision)
+			past.Picture, past.Video = maps.Clone(past.Picture), maps.Clone(past.Video)
 		}
 		if past.Models == nil {
 			past.Models = make(map[string]bool, len(ids))
@@ -168,6 +176,8 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 			past.Models[model] = true
 			past.Speech = marked(past.Speech, model, list.Speech[model])
 			past.Decision = marked(past.Decision, model, list.Decision[model])
+			past.Picture = marked(past.Picture, model, list.Picture[model])
+			past.Video = marked(past.Video, model, list.Video[model])
 			// A provider that sends no name keeps the one an OpenCode settings file gave.
 			name := names[model]
 			if (name == "" || name == model) && original.Revision == c.Revision {
@@ -199,7 +209,7 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 		}
 		if original.Revision == past.Revision && original.Complete == past.Complete &&
 			maps.Equal(original.Models, past.Models) && equalEfforts(original.Efforts, past.Efforts) && maps.Equal(original.Names, past.Names) && maps.Equal(original.Speech, past.Speech) &&
-			maps.Equal(original.Decision, past.Decision) {
+			maps.Equal(original.Decision, past.Decision) && maps.Equal(original.Picture, past.Picture) && maps.Equal(original.Video, past.Video) {
 			return nil
 		}
 		raw, err := json.Marshal(past)
@@ -307,7 +317,8 @@ func (s *Store) Catalog(ctx context.Context, c Connection) (map[string]CatalogMo
 	}
 	out := make(map[string]CatalogModelMeta, len(saved.Models))
 	for id := range saved.Models {
-		out[id] = CatalogModelMeta{Availability: ModelAvailable, Name: saved.Names[id], Efforts: saved.Efforts[id], Speech: saved.Speech[id], Decision: saved.Decision[id]}
+		out[id] = CatalogModelMeta{Availability: ModelAvailable, Name: saved.Names[id], Efforts: saved.Efforts[id], Speech: saved.Speech[id], Decision: saved.Decision[id],
+			Picture: saved.Picture[id], Video: saved.Video[id]}
 	}
 	return out, nil
 }

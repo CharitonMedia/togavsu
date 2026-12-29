@@ -649,6 +649,11 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-chat | `POST` | `/api/v1/pasu/chat/messages/{message_id}/cancel` | `cancelPasuChatMessage` | required:cancelPasuChatMessage | admin, attorney, staff | pasu_chat:write |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/messages/{message_id}/retry` | `retryPasuChatMessage` | required:retryPasuChatMessage | admin, attorney, staff | pasu_chat:write |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/messages/{message_id}/offers/{offer_id}` | `answerPasuChatOffer` | required:answerPasuChatOffer | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/conversations/{conversation_id}/making` | `getPasuChatMaking` | required:getPasuChatMaking | admin, attorney, staff | pasu_chat:read |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/making` | `makePasuChatMedia` | required:makePasuChatMedia | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/making` | `startPasuChatMaking` | required:startPasuChatMaking | admin, attorney, staff | pasu_chat:read |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/messages/{message_id}/media` | `getPasuChatMedia` | required:getPasuChatMedia | admin, attorney, staff | pasu_chat:read, files:read |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/messages/{message_id}/media/filing` | `filePasuChatMedia` | required:filePasuChatMedia | admin, attorney, staff | pasu_chat:write, pasu_chat:read, files:write |
 | pasu-bots | `GET` | `/api/v1/pasu/bots` | `listPasuBots` | required:listPasuBots | admin, attorney, staff | pasu_bots:read |
 | pasu-bots | `POST` | `/api/v1/pasu/bots` | `createPasuBot` | required:createPasuBot | admin, attorney, staff | pasu_bots:write |
 | pasu-bots | `GET` | `/api/v1/pasu/bots/{bot_id}` | `getPasuBot` | required:getPasuBot | admin, attorney, staff | pasu_bots:read |
@@ -699,4 +704,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 693.
+Operations: 698.
