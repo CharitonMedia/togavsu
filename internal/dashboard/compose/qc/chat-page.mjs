@@ -49,9 +49,10 @@ try {
       const box = document.querySelector("[data-chat-composer]").getBoundingClientRect();
       const bar = document.querySelector(".tabbar");
       const floor = bar && getComputedStyle(bar).display !== "none" ? bar.getBoundingClientRect().top : innerHeight;
-      return { wide: document.documentElement.scrollWidth - innerWidth, bottom: Math.round(floor - box.bottom), top: Math.round(box.top) };
+      const area = document.querySelector(".area-pasu");
+      return { stretched: area.scrollHeight - area.clientHeight, wide: document.documentElement.scrollWidth - innerWidth, bottom: Math.round(floor - box.bottom), top: Math.round(box.top) };
     });
-    check(at.wide <= 0 && at.bottom >= 0 && at.top > 0, what + " fits the window: " + JSON.stringify(at));
+    check(at.stretched <= 0 && at.wide <= 0 && at.bottom >= 0 && at.top > 0, what + " fits the window: " + JSON.stringify(at));
   };
 
   await page.goto(plan.base + "/pasu?view=chat", { waitUntil: "networkidle0" });
