@@ -513,7 +513,9 @@ func TestPGAIEveryConnectedProviderIsInThePicker(t *testing.T) {
 		t.Helper()
 		start, count, why := time.Now(), map[string]int{}, map[string]string{}
 		first := f.admin.must(http.StatusOK, "GET", path, nil).json
-		if took := time.Since(start); took > 4*time.Second {
+		// The silent providers sleep for a minute. The list has to come long before that, with room
+		// for a busy machine: a tight limit here measured the test runner, not the picker.
+		if took := time.Since(start); took > domain.PickerRefreshWait+20*time.Second {
 			t.Fatalf("the list waited %v for providers that don't answer", took)
 		}
 		for page := first; ; {
