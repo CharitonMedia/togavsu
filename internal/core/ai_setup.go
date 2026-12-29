@@ -1380,14 +1380,13 @@ func (a *App) putAIJobs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// aiMisfit says why a model can't do a job that it wasn't made for. A model on the firm's
-// own server may have any name, so a recording can go to each of those.
+// aiMisfit says why a model can't do a job that it wasn't made for. Any model that writes can
+// make decisions too. A model on the firm's own server may have any name, so a recording can
+// go to each of those.
 func aiMisfit(job string, c inference.Connection, id string, m inference.CatalogModelMeta) string {
 	voice := doctender.OnlyHearsVoice(c.BaseURL, id)
 	hears, picks := job == doctender.JobSpeech || job == doctender.JobSpeechAgain, job == doctender.JobDecision
 	switch {
-	case picks && !m.Decision:
-		return "that model doesn't pick from choices with a confidence. Pick a decision model."
 	case !picks && m.Decision && !doctender.DecidesAndWrites(id):
 		return "that is a decision model, which writes nothing. Pick another."
 	case c.Provider == inference.Local:
@@ -1439,6 +1438,21 @@ func (c aiConnections) find(ctx context.Context, id string) (inference.Connectio
 		return inference.Connection{}, "", errors.New("the AI connection " + id + " is not there any more")
 	}
 	return r.Connections[at], r.Name(id), nil
+}
+
+// writes reports whether a model makes a decision in words, because it wasn't made for them.
+// One that its provider has stopped listing is asked as a decision model, as before.
+func (c aiConnections) writes(ctx context.Context, conn inference.Connection, model string) (bool, error) {
+	store, err := c.a.inferenceStore()
+	if err != nil {
+		return false, err
+	}
+	catalog, err := store.Catalog(ctx, conn)
+	if err != nil {
+		return false, err
+	}
+	m, listed := catalog[model]
+	return listed && !m.Decision, nil
 }
 
 // Address is where a connection sends recordings.
@@ -1498,6 +1512,15 @@ func (c aiConnections) Call(ctx context.Context, to doctender.Assigned, req doct
 	}
 	key := inference.Key{ConnectionID: id, ConnectionRevision: conn.Revision, Model: to.Model, Operation: inference.Automation}
 	req.Effort = to.Effort
+	if len(req.Choices) > 0 {
+		words, err := c.writes(ctx, conn, to.Model)
+		if err != nil {
+			return doctender.Response{}, err
+		}
+		if words {
+			req = req.InWords()
+		}
+	}
 	// Every job here can hold client files, so each one needs the administrator's choice.
 	resp, _, err := c.a.callPasuInference(ctx, systemPrincipal(), inference.Request{Primary: key, Class: inference.Protected}, req,
 		func(_ context.Context, k inference.Key, _ inference.DataClass) error {

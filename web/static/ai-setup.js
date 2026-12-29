@@ -436,16 +436,20 @@
 
   function hears(job) { return job.id === "speech" || job.id === "speech_again"; }
 
+  function decides(job) { return job.id === "decision"; }
+
   function options(job) {
     var out = [];
     setup.connections.forEach(function (c) {
       c.models.forEach(function (m) {
         // A server with one model may give it any name, so nothing is hidden there.
-        var fits = job.id === "voice" ? m.voice || c.card === "local" : job.id === "decision" ? m.decision : c.card === "local" ? m.writes || hears(job) : hears(job) ? m.speech : m.writes && !other(m.id);
-        if (fits) out.push({ connection_id: c.id, connection_revision: 1, connection_name: c.name, model: m.id, model_name: m.name, efforts: m.efforts, availability: "available", assigned: used(c.id, m.id), 
-          first: job.id === "voice" ? /^gpt-transcribe/.test(m.id) : hears(job) ? /^(x-ai\/)?grok-/.test(m.id) : job.id === "decision" && /(^|\/)gemini-decision-2$/.test(m.id) });
+        var fits = job.id === "voice" ? m.voice || c.card === "local" : decides(job) && m.decision || (c.card === "local" ? m.writes || hears(job) : hears(job) ? m.speech : m.writes && !other(m.id));
+        if (fits) out.push({ connection_id: c.id, connection_revision: 1, connection_name: c.name, model: m.id, model_name: m.name, efforts: m.efforts, availability: "available", assigned: used(c.id, m.id),
+          best: decides(job) && /(^|\/)gemini-decision-2$/.test(m.id),
+          first: job.id === "voice" ? /^gpt-transcribe/.test(m.id) : hears(job) ? /^(x-ai\/)?grok-/.test(m.id) : decides(job) && m.decision });
       });
     });
+    if (decides(job)) return out.sort(function (a, b) { return b.best - a.best; });
     // Grok's own service hears a whole recording at once, so it goes before a reseller of it.
     return out.sort(function (a, b) { return a.first && b.first ? /^x-ai/.test(a.model) - /^x-ai/.test(b.model) : 0; });
   }
@@ -489,22 +493,26 @@
   // must be, and the service of the firm's own that can do it in place of a connection's model.
   function decisionHelp(chosen) {
     var d = setup.decision;
+    var made = chosen && modelOf(chosen);
+    var plain = made && !made.decision;
     var state = chosen ? "" :
       !d.address ? "Off. The model for sorting documents decides." :
       d.answers ? "Your own service is on: " + d.model + " answers at " + d.address + "." : "";
     var card = setup.cards.find(function (c) { return c.id === "gemini"; });
-    var gemini = options({ id: "decision" }).some(function (o) { return o.first; });
+    var gemini = options({ id: "decision" }).some(function (o) { return o.best; });
     var tried = el("p", { "class": "ai-sub", role: "status", "data-ai-tried": true, hidden: !chosen || !answer, text: answer });
     var ask = button("Try it", null);
     ask.addEventListener("click", busy(ask, said, async function () {
       ask.textContent = "Trying…";
       try {
         var out = await api("POST", "/decision/try", {});
-        said("It answers. It filed a made-up letter under " + out.category.replace(/_/g, " ") + ", " + Math.round(out.confidence * 100) + "% sure.");
+        said("It answers. It filed a made-up letter under " + out.category.replace(/_/g, " ") + ", " + Math.round(out.confidence * 100) + "% sure" + (plain ? " by its own estimate." : "."));
       } finally { ask.textContent = "Try it"; }
     }));
     return el("div", { "class": "ai-job-help" }, [
       state ? el("p", { text: state }) : null,
+      plain ? el("p", { "class": "ai-sub", text: made.name + " wasn't made for decisions. It estimates its own certainty, so its score is less reliable." }) :
+        !chosen && !d.address ? el("p", { "class": "ai-sub", text: "Models made for decisions come first in the list. Any other text model works too, but it estimates its own certainty, so its score is less reliable." }) : null,
       tried,
       !chosen && d.address && !d.answers ? el("p", { "class": "ai-problem", text: "Nothing answers at " + d.address + ". Until it does, the model for sorting documents decides." }) : null,
       !gemini && card ? el("p", { "class": "ai-sub", text: "Gemini Decision 2 comes with an OpenCode account, an OpenRouter key, or a Gemini key from a paid plan." }) : null,
@@ -585,9 +593,14 @@
     more.append(el("details", {}, [el("summary", { text: "Second opinions, job by job" }), checks]));
   }
 
+  function modelOf(choice) {
+    var c = setup.connections.find(function (x) { return x.id === choice.connection_id; });
+    return c && c.models.find(function (x) { return x.id === choice.model; });
+  }
+
   function describe(choice) {
     var c = setup.connections.find(function (x) { return x.id === choice.connection_id; });
-    var m = c && c.models.find(function (x) { return x.id === choice.model; });
+    var m = modelOf(choice);
     return (c ? c.name : choice.connection_id) + " · " + (m ? m.name : choice.model);
   }
 
@@ -603,13 +616,15 @@
     var row = el("div", { "class": "ai-job", "data-job": job.id }, [
       el("div", {}, [el("h3", { text: job.name }), el("p", { "class": "ai-sub", text: job.about })]), pick,
       lost ? el("p", { "class": "ai-problem", text: lost }) : null,
-      job.id === "voice" ? voiceHelp(from) : job.id === "speech" ? speechHelp() : job.id === "decision" ? decisionHelp(!!choice) : null
+      job.id === "voice" ? voiceHelp(from) : job.id === "speech" ? speechHelp() : job.id === "decision" ? decisionHelp(choice) : null
     ]);
     var picker = window.PasuPicker.create({
       mount: pick, label: "Model for " + job.name,
       empty: follows || /^check_/.test(job.id) ? "Same as " + followed : "Choose a model",
       loading: "Loading models…",
-      none: job.id === "voice" ? "No connection here can type what you say yet. An OpenAI API key can." : hears(job) ? "No connection here can take recordings yet." : job.id === "decision" ? "No connection here has a decision model yet." : "Connect a provider first.",
+      none: job.id === "voice" ? "No connection here can type what you say yet. An OpenAI API key can." : hears(job) ? "No connection here can take recordings yet." : "Connect a provider first.",
+      lead: decides(job) ? "Made for decisions" : "",
+      rest: decides(job) ? "Other text models" : "",
       load: function () { return options(job); },
       onChange: function (sel) {
         if (sel) save(job, { connection_id: sel.connection_id, model: sel.model, effort: sel.effort || "" });
