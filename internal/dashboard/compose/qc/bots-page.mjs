@@ -107,6 +107,11 @@ try {
   await shows("[data-chat-greeting]", "What can Scout do for you?");
   check(!(await page.$("[data-chat-list] button[data-conversation-id]")), "a chat with one bot isn't among another's");
   check(!(await page.$("[data-bot-edit]")), "a firm bot can't be changed by staff");
+  await page.type(box, "For Scout alone");
+  await page.goto(plan.base + "/pasu?view=chat", { waitUntil: "networkidle0" });
+  check((await page.$eval(box, (n) => n.value)) === "", "words begun for one bot don't show up in another chat");
+  await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(bot("Scout"))]);
+  check((await page.$eval(box, (n) => n.value)) === "For Scout alone", "and they still wait where they were begun");
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(bot("Quill"))]);
   await shows(".pasu-chat-message", "Dear Ms. Example");
   check(true, "pressing a bot opens the last chat with it");
