@@ -70,7 +70,7 @@ func TestPGTemporaryPasswordForStaff(t *testing.T) {
 	}
 	d.staff.must(http.StatusOK, "GET", "/api/v1/me", nil) // nothing changed so far
 
-	issued := d.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "sam's agent", "user_id": d.staffID, "scopes": []string{"matters:read"}})
+	issued := d.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "sam's agent", "owner_user_id": d.staffID, "scopes": []string{"matters:read"}})
 	agent := newClient(t, base)
 	agent.bearer = str(t, issued.json, "secret")
 	agent.must(http.StatusOK, "GET", "/api/v1/matters", nil)
@@ -157,10 +157,15 @@ func TestPGTemporaryPasswordForStaff(t *testing.T) {
 	if mailedWith(d.smtp, samEmail, temp) != 0 {
 		t.Error("the mail holds the temporary password")
 	}
-	rows, err := d.app.Audit.Rows(context.Background(), audit.RowQuery{EntityID: domain.ID(d.staffID)})
+	rows, err := d.app.Audit.Rows(context.Background(), audit.RowQuery{Entity: "user", EntityID: domain.ID(d.staffID)})
 	if err != nil {
 		t.Fatal(err)
 	}
+	secrets, err := d.app.Audit.Rows(context.Background(), audit.RowQuery{Entity: "password"})
+	if err != nil || len(secrets) == 0 {
+		t.Fatalf("%d password rows, %v", len(secrets), err)
+	}
+	rows = append(rows, secrets...)
 	byAdmin := false
 	for _, row := range rows {
 		if strings.Contains(row.OldValue+row.NewValue+row.Reason, temp) {
