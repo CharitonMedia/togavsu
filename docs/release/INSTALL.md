@@ -86,7 +86,13 @@ Use `TOGAVSU_TRUSTED_PROXY=host` only with `TOGAVSU_BIND_ADDRESS=127.0.0.1`. On 
    docker compose exec -T core /usr/local/bin/core setup-link
    ```
 
-   On Linux you can run `sh deploy/install/preflight.sh` instead of `python3`. On Windows, `powershell -ExecutionPolicy Bypass -File deploy\install\preflight.ps1` does the same check. Preflight reads `.env`, refuses invalid values, and stops if the HTTP or HTTPS host port is already taken on that bind address. It does not edit `compose.yaml` or stop the other listener. Fix `.env` or free the port, then run preflight again.
+   On Linux you can run `sh deploy/install/preflight.sh` instead of `python3`. On Windows, `powershell -ExecutionPolicy Bypass -File deploy\install\preflight.ps1` does the same check. Preflight reads `.env`, refuses invalid values, and stops when something on this computer is in the way:
+
+   - The HTTP or HTTPS host port is taken on that bind address. Preflight names the program when it can and prints `.env` lines that work.
+   - Another Togavsu install here uses the same Docker Compose project name, so this one would take over its containers and data. For a second install, put the `COMPOSE_PROJECT_NAME` line it prints in `.env`.
+   - Docker has no address range left for Togavsu's three networks, which happens on a computer that runs many Docker projects. Run `python3 deploy/install/preflight.py --fix-networks`, and preflight saves free ranges in a new `compose.override.yaml`. Keep that file through upgrades.
+
+   Preflight never edits `compose.yaml`, stops another program, or touches another project's containers or networks. Fix what it names, then run it again until it passes.
 
    A source build takes about ten minutes the first time.
 6. Do this step on every install. On `localhost`, an IP address, a private name, or any address in internal mode (Certificates, below), trust the local certificate on this computer so the browser doesn't show Not secure. On a public certificate there is nothing to trust, and you go on to step 7.
@@ -380,6 +386,7 @@ The backup carries the key to the firm's saved secrets (the mail server password
 - **The browser warns about the certificate.** On a local certificate, that computer doesn't trust it yet; see Certificates, above. If it did before, Togavsu may have been reinstalled with new data, which makes a new certificate: run the trust script again. For a public domain, check DNS, inbound ports 80 and 443, and `docker compose logs caddy`. Public mode gets and renews the certificate on its own.
 - **Preflight or `docker compose up` says a host port is in use.** Leave the other listener running. Set `TOGAVSU_BIND_ADDRESS` to a free local address, or set `TOGAVSU_HTTP_PORT` and `TOGAVSU_HTTPS_PORT` to free ports, in `.env`. Run `python3 deploy/install/preflight.py` again, then start Togavsu. Do not edit `compose.yaml`. A public certificate still needs host ports 80 and 443 reachable from the internet. If the other listener is a web server you want to keep, see Behind a web server you already run, above.
 - **Links or redirects carry a port staff can't reach.** Togavsu is behind another web server and `TOGAVSU_PUBLIC_HTTPS_PORT` isn't set. Put `TOGAVSU_PUBLIC_HTTPS_PORT=443` in `.env` and run `docker compose up -d --wait`. If the nightly update has replaced the core since the install, wait for a maintenance window and follow Upgrade an older install, above.
+- **Startup fails with "all predefined address pools have been fully subnetted".** Docker has no address range left for Togavsu's networks. Run `python3 deploy/install/preflight.py --fix-networks`, then start Togavsu again. An install with older files has no such option: copy `deploy/install` from the new release's install zip first.
 - **Preflight says a bind address or port is invalid.** Use an IPv4 address for `TOGAVSU_BIND_ADDRESS` and whole numbers from 1 to 65535 for the two ports. HTTP and HTTPS must use different host ports.
 - **Startup fails with "domain file does not match TOGAVSU_DOMAIN".** It shows in `docker compose logs bootstrap`. You started with a different address than the first time. Put the original address back in `.env`.
 - **The core keeps restarting.** Run `docker compose logs core`. If it says "the append-only tables are not sealed", the `migrate` step didn't run or failed. Read `docker compose logs migrate`, fix what it reports, then run `docker compose up -d --wait` again.

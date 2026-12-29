@@ -1,18 +1,27 @@
 #!/usr/bin/env python3
-"""Validate installer bind address and host ports, then check they are free.
+"""Check that Togavsu can start here, before anything starts.
 
-Reads the same .env names Docker Compose uses. Does not edit compose.yaml or
-any other shipped file. Exit 0 when the stack can bind; exit 2 on bad input
-or a conflict.
+Validates the bind address and host ports and checks that they are free, that no other
+install on this computer uses the same Compose project, and that Docker can still hand
+out the networks the stack needs. A conflict names what is in the way and prints settings
+that work.
+
+Reads the same .env names Docker Compose uses. Does not edit compose.yaml or any other
+shipped file, and never touches another program or container. To test for free network
+ranges it creates empty networks named togavsu-preflight-* and removes them again.
+With --fix-networks it may write compose.override.yaml, when there is none.
+Exit 0 when the stack can start; exit 2 on bad input or a conflict.
 """
 from __future__ import annotations
 
 import errno
 import ipaddress
+import json
 import os
 from pathlib import Path
 import re
 import socket
+import subprocess
 import sys
 
 BIND = "TOGAVSU_BIND_ADDRESS"
@@ -20,10 +29,19 @@ HTTP = "TOGAVSU_HTTP_PORT"
 HTTPS = "TOGAVSU_HTTPS_PORT"
 PUBLIC_HTTPS = "TOGAVSU_PUBLIC_HTTPS_PORT"
 DOMAIN = "TOGAVSU_DOMAIN"
+PROJECT = "COMPOSE_PROJECT_NAME"
 DEFAULT_BIND = "0.0.0.0"
 DEFAULT_HTTP = "80"
 DEFAULT_HTTPS = "443"
 DEFAULT_DOMAIN = "localhost"
+# Tried in this order when a port is taken. Below 32768, where Linux starts handing out
+# ports for outgoing connections.
+SPARE_HTTP = (8080, 18080, 28080)
+SPARE_HTTPS = (8443, 18443, 28443)
+# Where --fix-networks looks for /24 ranges. Docker's own defaults are elsewhere.
+SPARE_RANGES = ("10.89.0.0/16", "10.213.0.0/16", "172.16.0.0/16")
+OVERRIDES = ("compose.override.yaml", "compose.override.yml")
+NO_RANGE = ("fully subnetted", "non-overlapping", "overlaps with other one", "invalid pool request")
 CANONICAL_PORT = re.compile(r"^[1-9][0-9]*$")
 EADDRNOTAVAIL = {errno.EADDRNOTAVAIL, 99, 10049}
 EADDRINUSE = {errno.EADDRINUSE, 98, 10048}
@@ -246,10 +264,8 @@ def privileged_unverified(address: str, port: int, name: str) -> str:
 
 def privileged_conflict(address: str, port: int, name: str, listener: str) -> str:
     return (
-        f"Port {port} on {address} conflicts with an existing listener on {listener}. "
-        f"{name} cannot bind there. Leave the existing listener alone. "
-        f"Set {BIND} to a free address, or set {HTTP} or {HTTPS} to a free port, in .env "
-        f"or the shell, then run this preflight again. Do not edit compose.yaml."
+        f"Port {port} on {address} conflicts with an existing listener on {listener}{port_holder(address, port)}. "
+        + ways_on(address, name)
     )
 
 
@@ -302,15 +318,226 @@ def probe(address: str, port: int, name: str) -> None:
 
 
 def port_conflict(address: str, port: int, name: str) -> str:
-    return (
-        f"Port {port} on {address} is in use. "
-        f"{name} cannot bind there. Leave the existing listener alone. "
-        f"Set {BIND} to a free address, or set {name} to a free port, in .env "
-        f"or the shell, then run this preflight again. Do not edit compose.yaml."
+    return f"Port {port} on {address} is in use{port_holder(address, port)}. " + ways_on(address, name)
+
+
+def command(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess | None:
+    try:
+        return subprocess.run(args, cwd=cwd, text=True, encoding="utf-8", errors="replace",
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def docker(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess | None:
+    return command(os.environ.get("DOCKER") or "docker", *args, cwd=cwd)
+
+
+def compose_containers() -> list[dict]:
+    """Every container, with its Compose labels and the IPv4 host ports it publishes."""
+    fields = ['{{.Names}}'] + ['{{.Label "com.docker.compose.%s"}}' % label
+                               for label in ("project", "project.working_dir", "service")] + ['{{.Ports}}']
+    listed = docker("ps", "--all", "--no-trunc", "--format", "\t".join(fields))
+    if listed is None or listed.returncode != 0:
+        return []
+    found = []
+    for line in listed.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 5:
+            continue
+        ports = [(host, int(first), int(last or first)) for host, first, last in
+                 re.findall(r"([0-9.]+):(\d+)(?:-(\d+))?->[0-9-]+/tcp", parts[4])]
+        found.append(dict(zip(("name", "project", "folder", "service"), parts), ports=ports))
+    return found
+
+
+def publishers(address: str, port: int) -> list[dict]:
+    return [c for c in compose_containers()
+            if any(first <= port <= last and listener_conflicts(address, "ipv4", host) for host, first, last in c["ports"])]
+
+
+def port_holder(address: str, port: int) -> str:
+    """What holds the port, as the end of a sentence, or "" when this account can't tell."""
+    held = publishers(address, port)
+    if held:
+        return f" by the Docker container {held[0]['name']}"
+    if os.name == "nt":
+        found = command("powershell", "-NoProfile", "-Command",
+                        f"Get-NetTCPConnection -State Listen -LocalPort {port} | ForEach-Object "
+                        "{ (Get-Process -Id $_.OwningProcess).ProcessName } | Select-Object -First 1")
+        name = found.stdout.strip() if found else ""
+    elif sys.platform == "darwin":
+        found = command("lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fc")
+        name = next((line[1:] for line in (found.stdout if found else "").splitlines() if line.startswith("c")), "")
+    else:
+        found = command("ss", "-Hltnp", f"sport = :{port}")
+        match = re.search(r'users:\(\("([^"]+)"', found.stdout if found else "")
+        name = match.group(1) if match else ""
+        if found and not name:
+            return f" (run \"sudo ss -ltnp 'sport = :{port}'\" to see by what)"
+    return f" by {name}" if name else ""
+
+
+def port_free(address: str, port: int) -> bool:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        sock.bind((address, port))
+    except OSError:
+        return False
+    finally:
+        sock.close()
+    # Docker can hold a published port with nothing listening on it.
+    return not publishers(address, port)
+
+
+def ways_on(address: str, name: str) -> str:
+    """Settings that work here, once a port is taken."""
+    domain = setting(DOMAIN, DEFAULT_DOMAIN, load_dotenv(install_dir()))
+    http_port, https_port = (
+        next((port for port in ports if port_free(address, port) and port_free("127.0.0.1", port)), None)
+        for ports in (SPARE_HTTP, SPARE_HTTPS))
+    message = f"{name} cannot bind there. Leave the existing listener alone. Do not edit compose.yaml.\n"
+    if http_port is None or https_port is None:
+        return message + (f"Set {HTTP} and {HTTPS} to free ports, or {BIND} to an address where they are free, "
+                          f"in .env or the shell, then run this preflight again.")
+    message += (
+        f"Put one of these in .env, then run this preflight again.\n"
+        f"\nOther ports. Staff type {public_url(domain, https_port)}\n"
+        f"  {HTTP}={http_port}\n  {HTTPS}={https_port}\n"
+    )
+    if not re.fullmatch(r"[0-9.]+", domain):
+        name_line = "" if domain != DEFAULT_DOMAIN else f"  {DOMAIN}=togavsu.yourfirm.com\n"
+        public = public_url(domain if domain != DEFAULT_DOMAIN else "togavsu.yourfirm.com", 443)
+        message += (
+            f"\nThe usual address, {public}, when the program on the port is a web server that can pass that "
+            f"name to Togavsu. That server's own settings are in the install guide, under Behind a web server you already run.\n"
+            f"{name_line}  {BIND}=127.0.0.1\n  {HTTP}={http_port}\n  {HTTPS}={https_port}\n"
+            f"  {PUBLIC_HTTPS}=443\n  TOGAVSU_TRUSTED_PROXY=host\n"
+        )
+    return message + (f"\nOr set {BIND} to one address of this computer where the port is free. "
+                      f"A public certificate from Togavsu itself needs ports 80 and 443.")
+
+
+def same_folder(left: str, right: Path) -> bool:
+    return os.path.normcase(os.path.realpath(left)) == os.path.normcase(os.path.realpath(right))
+
+
+def check_project(directory: Path, project: str, chosen: bool) -> None:
+    """Two installs with one project name share containers and volumes: the second start
+    would take over the first firm's."""
+    if chosen:
+        return
+    containers = compose_containers()
+    other = next((c["folder"] for c in containers
+                  if c["project"] == project and c["folder"] and not same_folder(c["folder"], directory)), None)
+    if other is None:
+        return
+    taken = {c["project"] for c in containers}
+    spare = next(f"{project}-{n}" for n in range(2, 1000) if f"{project}-{n}" not in taken)
+    fail(
+        f"Another install on this computer already uses the Docker Compose project name {project}, from {other}. "
+        f"Starting this one would replace its containers and use its data.\n"
+        f"For a second, separate install, put {PROJECT}={spare} in .env here.\n"
+        f"If that folder is this same install, moved or under another path, put {PROJECT}={project} in .env.\n"
+        f"Then run this preflight again."
     )
 
 
-def main() -> int:
+def used_ranges() -> list[ipaddress.IPv4Network]:
+    used = []
+    names = docker("network", "ls", "--quiet")
+    if names and names.returncode == 0 and names.stdout.split():
+        shown = docker("network", "inspect", "--format", "{{range .IPAM.Config}}{{println .Subnet}}{{end}}",
+                       *names.stdout.split())
+        for item in (shown.stdout if shown else "").split():
+            if ":" not in item:
+                used.append(ipaddress.ip_network(item, strict=False))
+    try:
+        for line in Path("/proc/net/route").read_text(encoding="utf-8").splitlines()[1:]:
+            parts = line.split()
+            mask = decode_proc_ipv4(parts[7])
+            if mask != "0.0.0.0":
+                used.append(ipaddress.ip_network(f"{decode_proc_ipv4(parts[1])}/{mask}", strict=False))
+    except (OSError, ValueError, IndexError):
+        pass
+    return used
+
+
+def try_networks(networks: dict[str, list[str]]) -> str:
+    """Create every network at once, the way the first start would, and remove them.
+    Returns Docker's complaint about address ranges, or ""."""
+    created = []
+    try:
+        for index, subnets in enumerate(networks.values()):
+            name = f"togavsu-preflight-{os.getpid()}-{index}"
+            result = docker("network", "create", "--internal", "--label", "togavsu.preflight=1",
+                            *[f"--subnet={subnet}" for subnet in subnets], name)
+            if result is None:
+                return ""
+            if result.returncode != 0:
+                error = result.stderr.strip()
+                return error if any(text in error.lower() for text in NO_RANGE) else ""
+            created.append(name)
+        return ""
+    finally:
+        if created:
+            docker("network", "rm", *created)
+
+
+def spare_ranges(networks: list[str]) -> dict[str, list[str]] | None:
+    used = used_ranges()
+    for block in SPARE_RANGES:
+        free = (str(net) for net in ipaddress.ip_network(block).subnets(new_prefix=24)
+                if not any(net.overlaps(other) for other in used))
+        found = {name: [subnet] for name, subnet in zip(networks, free)}
+        if len(found) == len(networks) and not try_networks(found):
+            return found
+    return None
+
+
+def check_networks(directory: Path, config: dict, fix: bool) -> None:
+    existing = docker("network", "ls", "--format", "{{.Name}}")
+    if existing is None or existing.returncode != 0:
+        return
+    have = set(existing.stdout.split())
+    wanted = {}
+    for key, network in (config.get("networks") or {}).items():
+        network = network or {}
+        if not network.get("external") and network.get("name") not in have:
+            wanted[key] = [item["subnet"] for item in (network.get("ipam") or {}).get("config") or [] if item.get("subnet")]
+    problem = try_networks(wanted)
+    if not problem:
+        print(f"preflight: Docker can create the {len(wanted)} networks Togavsu needs" if wanted
+              else "preflight: this install's Docker networks exist")
+        return
+    message = (f"Docker has no free address range for Togavsu's networks. It said: {problem}\n"
+               f"Each Docker project on this computer holds a range. Leave the others alone.\n")
+    spare = spare_ranges(list(wanted))
+    if spare is None:
+        fail(message + "Give the networks free ranges in compose.override.yaml, or remove Docker networks nothing "
+                       "uses with \"docker network prune\", then run this preflight again.")
+    block = "networks:\n" + "".join(
+        f"  {name}:\n    ipam:\n      config:\n        - subnet: {subnets[0]}\n" for name, subnets in spare.items())
+    present = next((name for name in OVERRIDES if (directory / name).exists()), None)
+    if present or os.environ.get("COMPOSE_FILE"):
+        fail(message + f"These ranges are free. Put them in {present or 'one of the files COMPOSE_FILE names'}, "
+                       f"then run this preflight again:\n\n{block}")
+    if not fix:
+        fail(message + "These ranges are free:\n\n" + block +
+             "\nRun this preflight again with --fix-networks to save them in compose.override.yaml, "
+             "which Docker Compose reads on its own. Do not edit compose.yaml.")
+    (directory / OVERRIDES[0]).write_text(
+        "# Docker on this computer had no free address range left for Togavsu's networks, so\n"
+        "# deploy/install/preflight.py --fix-networks gave them these. Keep this file: Docker\n"
+        "# Compose reads it beside compose.yaml every time, also after an upgrade.\n" + block, encoding="utf-8")
+    print(f"preflight: wrote {OVERRIDES[0]} with free address ranges for {len(spare)} Docker networks")
+
+
+def main(arguments: list[str] | tuple[str, ...] = ()) -> int:
+    if [item for item in arguments if item != "--fix-networks"]:
+        fail("usage: preflight.py [--fix-networks]")
     directory = install_dir()
     dotenv = load_dotenv(directory)
     bind = parse_bind(setting(BIND, DEFAULT_BIND, dotenv))
@@ -326,16 +553,33 @@ def main() -> int:
             f"Give HTTP and HTTPS different host ports in .env or the shell. "
             f"Do not edit compose.yaml."
         )
-    probe(bind, http_port, HTTP)
-    probe(bind, https_port, HTTPS)
-    url = public_url(domain, public_port)
+    # Compose resolves the project name, .env and any override file itself.
+    rendered = docker("compose", "config", "--format", "json", cwd=directory)
+    config = None
+    if rendered is not None and rendered.returncode == 0:
+        config = json.loads(rendered.stdout)
+        check_project(directory, config["name"], bool(setting(PROJECT, "", dotenv)))
+    for port, name in ((http_port, HTTP), (https_port, HTTPS)):
+        held = publishers(bind, port)
+        if config and any(c["project"] == config["name"] and c["service"] == "caddy" for c in held):
+            print(f"preflight: this install already answers on port {port}")
+        elif held:
+            fail(port_conflict(bind, port, name))
+        else:
+            probe(bind, port, name)
     print(f"bind address: {bind}")
     print(f"HTTP host port: {http_port}")
     print(f"HTTPS host port: {https_port}")
-    print(f"public URL: {url}")
+    print(f"public URL: {public_url(domain, public_port)}")
     print("preflight: bind address and host ports are free")
+    if config is None:
+        reason = rendered.stderr.strip().splitlines()[-1:] if rendered is not None else []
+        print("preflight: could not check Docker's networks or other installs. "
+              + (f"Docker Compose said: {reason[0]}" if reason else "Start Docker, then run this again."), file=sys.stderr)
+        return 0
+    check_networks(directory, config, bool(arguments))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

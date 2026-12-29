@@ -127,12 +127,12 @@ Source route, only when no release is published: `git clone https://github.com/C
 
 If the folder has no `.env`, write the settings later restarts must keep: `TOGAVSU_DOMAIN=<address>` when the address isn't `localhost`, plus `TOGAVSU_BIND_ADDRESS`, `TOGAVSU_HTTP_PORT`, and `TOGAVSU_HTTPS_PORT` when they are not the defaults. Behind another web server, add `TOGAVSU_PUBLIC_HTTPS_PORT` and `TOGAVSU_TRUSTED_PROXY`, and change that server's own settings only with the person's yes. If `.env` already exists, leave it alone and pass the same names on the command line each time.
 
-Run port preflight before the first start. It reads `.env`, refuses invalid bind or port values, and stops if a host port is already taken on that address. It does not edit shipped files or the other listener.
+Run port preflight before the first start. It reads `.env`, refuses invalid bind or port values, and stops if a host port is already taken on that address, if another install here uses the same `COMPOSE_PROJECT_NAME`, or if Docker has no address range left for Togavsu's networks. It does not edit shipped files or the other listener.
 
 - Linux: `python3 deploy/install/preflight.py` (or `sh deploy/install/preflight.sh`)
 - Windows PowerShell: `powershell -ExecutionPolicy Bypass -File deploy\install\preflight.ps1`
 
-If preflight fails, show the person the message, change only `.env` or the shell values, and run preflight again.
+If preflight fails, show the person the message, change only `.env` or the shell values, and run preflight again. For the network message, get the person's yes and run it once with `--fix-networks` (`preflight.ps1` takes it too); it saves free ranges in a new `compose.override.yaml`. Never remove another project's containers or networks to make room.
 
 Start it:
 
