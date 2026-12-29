@@ -218,7 +218,7 @@ try {
   await press(jobs, "Yes, save it");
   await shows(jobs + " .is-complete .bots-state", "Done");
   await page.click("[data-bot-about] > summary");
-  await shows("[data-bot-effective]", "It can save something in your notes, and only after you say yes.");
+  await shows("[data-bot-effective]", "It can save something in your notes and the matter's notes, and only after you say yes.");
   await shot("f-about");
   await tidy("[data-pasu-bots]", "what a bot knows");
 
