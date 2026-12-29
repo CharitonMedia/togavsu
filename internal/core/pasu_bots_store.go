@@ -52,10 +52,12 @@ func pasuBotIdemKey(actor, bot domain.ID, key string) string {
 	return pasuBotsIdemKeyPrefix + hex.EncodeToString(sum[:])
 }
 
-func pasuBotRunFingerprint(botID domain.ID, matterID, input, source, connID string, connRev int64, model, effort, reqAction, actionNS, actionPath string) string {
-	raw, _ := json.Marshal([]any{
-		string(botID), matterID, input, source, connID, connRev, model, effort, reqAction, actionNS, actionPath,
-	})
+func pasuBotRunFingerprint(botID domain.ID, matterID, input, source, connID string, connRev int64, model, effort, reqAction, actionNS, actionPath string, seesDays int) string {
+	fields := []any{string(botID), matterID, input, source, connID, connRev, model, effort, reqAction, actionNS, actionPath}
+	if seesDays > none { // left out otherwise, so that a request from before this field still matches
+		fields = append(fields, seesDays)
+	}
+	raw, _ := json.Marshal(fields)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -258,6 +260,9 @@ type pasuBotRunRecord struct {
 	RequestedAction        string                    `json:"requested_action,omitempty"`
 	ActionNamespace        string                    `json:"action_namespace,omitempty"`
 	ActionPath             string                    `json:"action_path,omitempty"`
+	SeesDays               int                       `json:"sees_days,omitempty"`
+	Shown                  string                    `json:"shown,omitempty"` // the tasks and dates that it saw
+	Quiet                  bool                      `json:"quiet,omitempty"` // it may answer that there is nothing to report
 	Stages                 []pasuBotStageRecord      `json:"stages,omitempty"`
 	Checkpoints            []pasuBotCheckpointRecord `json:"checkpoints,omitempty"`
 	PendingApproval        *pasuBotApprovalRecord    `json:"pending_approval,omitempty"`

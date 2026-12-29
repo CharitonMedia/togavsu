@@ -21,6 +21,8 @@
 .bots-job-row > p { margin: 0; flex-basis: 100%; font-size: .85rem; }
 .bots-start { min-block-size: 2.6rem; padding-inline: 1.3rem; margin-inline-start: auto; background: var(--text); color: var(--surface); border: 1px solid var(--text); border-radius: 1.4rem; font-weight: 600; }
 .bots-start:disabled { opacity: .45; }
+.bots-grant { color: var(--text); }
+.bots-job-card.is-paused { opacity: .75; }
 .bots-check { display: flex; align-items: center; gap: .45rem; }
 
 .bots-jobs { display: grid; gap: .6rem; }

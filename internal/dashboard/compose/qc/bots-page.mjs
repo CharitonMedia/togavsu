@@ -249,6 +249,37 @@ try {
   await page.waitForFunction((q) => { const n = document.querySelector(q + " li:first-child > .pasu-md"); return n && n.innerText.trim() === "Hearings are on Tuesdays."; }, {}, notes);
   check(true, "a note goes back to what it was");
 
+  // A regular job: allowed first, then set up, done now, paused, changed and deleted.
+  const regular = "[data-bots-regular]";
+  await page.type("[data-bot-run-input]", "Tell me what to get ready.");
+  await page.select("[data-bot-every]", "week");
+  await page.select("[data-bot-weekday]", "3");
+  await page.select("[data-bot-tell]", "needed");
+  await shows("[data-bot-grant]", "Quill may not work by itself yet.");
+  await tidy("[data-pasu-bots]", "a regular job being set up");
+  await press("[data-bot-grant]", "Allow it");
+  await page.waitForFunction(() => document.querySelector("[data-bot-grant]").hidden);
+  await shot("j-regular-new");
+  await page.click("[data-bot-run-submit]");
+  await shows(regular, "Every Wednesday at 7:30");
+  await shows("[data-bots-notice]", "Quill does this every Wednesday at 7:30");
+  await tidy("[data-pasu-bots]", "a regular job");
+  await shot("k-regular");
+  await press(regular, "Do it now");
+  await shows(jobs + " li:first-child", "Tell me what to get ready.");
+  await press(regular, "Pause");
+  await shows(regular + " .bots-state", "Paused");
+  await press(regular, "Change");
+  await shows("[data-bot-run-submit]", "Save");
+  check(await page.$eval("[data-bot-weekday]", (n) => n.value) === "3" && await page.$eval("[data-bot-run-input]", (n) => n.value) === "Tell me what to get ready.", "a regular job comes back into the form as it was");
+  await page.select("[data-bot-every]", "weekday");
+  await page.click("[data-bot-run-submit]");
+  await shows(regular + " .bots-state", "Every weekday at 7:30");
+  page.once("dialog", (d) => d.accept());
+  await press(regular, "Delete");
+  await page.waitForFunction((q) => document.querySelector(q).hidden, {}, regular);
+  check(true, "a regular job can be paused, changed and deleted");
+
   // A bot that is archived leaves the list and can come back.
   page.once("dialog", (d) => d.accept());
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(bot("Quill"))]);

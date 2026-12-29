@@ -127,6 +127,8 @@ type pasuBotRunView struct {
 	ActorID            domain.ID               `json:"actor_id"`
 	InitiatorSource    string                  `json:"initiator_source"`
 	MatterID           string                  `json:"matter_id,omitempty"`
+	SeesDays           int                     `json:"sees_days,omitempty"`
+	Shown              string                  `json:"shown,omitempty"`
 	State              string                  `json:"state"`
 	Input              string                  `json:"input"`
 	ConnectionID       string                  `json:"connection_id"`
@@ -202,7 +204,7 @@ func pasuBotRunViewOf(r pasuBotRunRecord) pasuBotRunView {
 	}
 	v := pasuBotRunView{
 		ID: r.ID, BotID: r.BotID, BotKind: r.BotKind, BotName: r.BotName,
-		ActorID: r.ActorID, InitiatorSource: r.InitiatorSource, MatterID: r.MatterID,
+		ActorID: r.ActorID, InitiatorSource: r.InitiatorSource, MatterID: r.MatterID, SeesDays: r.SeesDays,
 		State: r.State, Input: r.Input, ConnectionID: r.ConnectionID,
 		ConnectionRevision: r.ConnectionRevision, Model: r.Model, Effort: r.Effort,
 		Provider: r.Provider, Marker: r.Marker, AllowedTools: tools, AllowedScopes: scopes,
@@ -226,8 +228,14 @@ func pasuBotRunViewOf(r pasuBotRunRecord) pasuBotRunView {
 // approval payload fields when a write-only API token lacks pasu_bots:read.
 func pasuBotRunViewFor(p domain.Principal, r pasuBotRunRecord) pasuBotRunView {
 	v := pasuBotRunViewOf(r)
-	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_bots:read") {
+	if pasuBotRunOwn(p, r) {
+		v.Shown = r.Shown
+	}
+	wordless := p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_bots:read")
+	if wordless {
 		v.Input = ""
+	}
+	if wordless || r.SeesDays > none && !pasuBotRunOwn(p, r) {
 		v.Output = ""
 		for i := range v.Checkpoints {
 			v.Checkpoints[i].Output = ""
@@ -237,6 +245,12 @@ func pasuBotRunViewFor(p domain.Principal, r pasuBotRunRecord) pasuBotRunView {
 		}
 	}
 	return v
+}
+
+// pasuBotRunOwn is whether p is the person whose job it was, signed in. What a bot wrote from
+// somebody's own calendar is for that person alone, as the calendar is.
+func pasuBotRunOwn(p domain.Principal, r pasuBotRunRecord) bool {
+	return p.Source == domain.SourceUI && p.UserID == r.ActorID
 }
 
 func (a *App) pasuBotRunVisible(ctx context.Context, p domain.Principal, r pasuBotRunRecord) bool {
@@ -293,6 +307,12 @@ func (a *App) pasuBotCheckRoute(ctx context.Context, p domain.Principal, class i
 				return domain.Conflict("the selected model does not advertise that effort; choose a supported effort or model")
 			}
 			return nil
+		}
+	}
+	if class == inference.Protected {
+		if general, err := a.pasuApprovedModels(ctx, p, inference.BotStage, inference.General, pasuBotCatalogAllow); err == nil &&
+			slices.ContainsFunc(general, func(m pasuApprovedModel) bool { return m.Key == selected }) {
+			return domain.Conflict("this model's connection may not read client files, and this job shows it some. Pick another model")
 		}
 	}
 	return domain.Conflict("the selected model is no longer approved at that revision; choose a current option")
@@ -358,7 +378,7 @@ func (a *App) pasuBotRunsList(w http.ResponseWriter, r *http.Request) {
 			more = true
 			break
 		}
-		out = append(out, pasuBotRunViewOf(rec))
+		out = append(out, pasuBotRunViewFor(p, rec))
 	}
 	pasuResult(w, map[string]any{"runs": out, "more": more}, nil)
 }
@@ -378,7 +398,25 @@ func (a *App) pasuBotRunGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	pasuResult(w, pasuBotRunViewOf(rec), nil)
+	pasuResult(w, pasuBotRunViewFor(p, rec), nil)
+}
+
+// pasuBotAsk is a job for a bot, from a person who starts it now or from a schedule.
+type pasuBotAsk struct {
+	Input              string `json:"input"`
+	MatterID           string `json:"matter_id"`
+	InitiatorSource    string `json:"initiator_source"`
+	IdempotencyKey     string `json:"idempotency_key"`
+	ConnectionID       string `json:"connection_id"`
+	ConnectionRevision int64  `json:"connection_revision"`
+	Model              string `json:"model"`
+	Effort             string `json:"effort"`
+	RequestedAction    string `json:"requested_action"`
+	ActionNamespace    string `json:"action_namespace"`
+	ActionPath         string `json:"action_path"`
+	SeesDays           int    `json:"sees_days"`
+	quiet              bool   // it may find that there is nothing to report
+	regular            bool   // it was set up some time ago, so it follows its connection to a new key
 }
 
 func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
@@ -391,87 +429,109 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	var in struct {
-		Input              string `json:"input"`
-		MatterID           string `json:"matter_id"`
-		InitiatorSource    string `json:"initiator_source"`
-		IdempotencyKey     string `json:"idempotency_key"`
-		ConnectionID       string `json:"connection_id"`
-		ConnectionRevision int64  `json:"connection_revision"`
-		Model              string `json:"model"`
-		Effort             string `json:"effort"`
-		RequestedAction    string `json:"requested_action"`
-		ActionNamespace    string `json:"action_namespace"`
-		ActionPath         string `json:"action_path"`
-	}
+	var in pasuBotAsk
 	if _, err := decodePasu(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	if strings.TrimSpace(in.Input) == "" || len([]rune(in.Input)) > domain.PasuBotInputMaxChars {
-		writeErr(w, domain.Invalid("input", "supply a prompt up to 16000 characters"))
+	if key := strings.TrimSpace(r.Header.Get("Idempotency-Key")); key != "" {
+		in.IdempotencyKey = key
+	}
+	saved, replayed, err := a.startPasuBotRun(r.Context(), p, pasuID(r, "bot_id"), in)
+	if err != nil {
+		writeErr(w, err)
 		return
+	}
+	code := http.StatusCreated
+	if replayed {
+		code = http.StatusOK
+	}
+	writeJSON(w, code, pasuBotRunViewFor(p, saved))
+}
+
+// startPasuBotRun checks a job as p and puts it in the queue. It answers true for one that was
+// already there under the same key.
+func (a *App) startPasuBotRun(ctx context.Context, p domain.Principal, botID domain.ID, in pasuBotAsk) (pasuBotRunRecord, bool, error) {
+	rec, err := a.checkPasuBotRun(ctx, p, botID, in)
+	if err != nil {
+		return rec, false, err
+	}
+	rows, err := a.pasuBotRows()
+	if err != nil {
+		return rec, false, err
+	}
+	saved, replayed, err := rows.createRunWithIdem(ctx, p.UserID, rec)
+	if err != nil || replayed {
+		return saved, replayed, err
+	}
+	a.kickPasuBotQueue(ctx)
+	// Re-read so caller sees whether the run immediately entered running or queued.
+	if fresh, ok, err := rows.getRun(ctx, saved.ID); err == nil && ok {
+		saved = fresh
+	}
+	return saved, false, nil
+}
+
+// checkPasuBotRun makes the record of a job that p may start now, or says why it can't start.
+func (a *App) checkPasuBotRun(ctx context.Context, p domain.Principal, botID domain.ID, in pasuBotAsk) (pasuBotRunRecord, error) {
+	refused := func(err error) (pasuBotRunRecord, error) { return pasuBotRunRecord{}, err }
+	if strings.TrimSpace(in.Input) == "" || len([]rune(in.Input)) > domain.PasuBotInputMaxChars {
+		return refused(domain.Invalid("input", "supply a prompt up to 16000 characters"))
+	}
+	if in.SeesDays < none || in.SeesDays > domain.PasuBotSeesDaysMax {
+		return refused(domain.Invalid("sees_days", "choose how many days it may see, up to 31, or 0 for none"))
+	}
+	if in.SeesDays > none && p.Source != domain.SourceUI {
+		return refused(domain.Forbidden("only a person who is signed in can show a bot their tasks and dates"))
 	}
 	source := in.InitiatorSource
 	if source == "" {
 		source = "user"
 	}
 	if source != "user" && source != "background" {
-		writeErr(w, domain.Invalid("initiator_source", "choose user or background"))
-		return
+		return refused(domain.Invalid("initiator_source", "choose user or background"))
 	}
-	idemKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if idemKey == "" {
-		idemKey = strings.TrimSpace(in.IdempotencyKey)
-	}
+	idemKey := strings.TrimSpace(in.IdempotencyKey)
 	if len([]rune(idemKey)) > domain.IdempotencyKeyMaxChars {
-		writeErr(w, domain.Invalid("idempotency_key", "idempotency key is too long"))
-		return
+		return refused(domain.Invalid("idempotency_key", "idempotency key is too long"))
 	}
-	botID := pasuID(r, "bot_id")
 	rows, err := a.pasuBotRows()
 	if err != nil {
-		writeErr(w, err)
-		return
+		return refused(err)
 	}
-	pol, err := rows.getPolicy(r.Context())
+	pol, err := rows.getPolicy(ctx)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return refused(err)
 	}
-	bot, found, err := rows.getBot(r.Context(), botID)
+	bot, found, err := rows.getBot(ctx, botID)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return refused(err)
 	}
 	if !found || !a.pasuBotVisible(p, bot) {
-		writeErr(w, domain.NotFound("bot"))
-		return
+		return refused(domain.NotFound("bot"))
 	}
 	if bot.Archived || !bot.Enabled {
-		writeErr(w, domain.Conflict("this bot is disabled or archived and cannot accept new runs"))
-		return
+		return refused(domain.Conflict("this bot is disabled or archived and cannot accept new runs"))
 	}
 	if source == "background" && (!pol.AllowBackground || !bot.BackgroundGrant) {
-		writeErr(w, domain.Forbidden("background runs require an active revocable background grant"))
-		return
+		return refused(domain.Forbidden("this bot may not work by itself yet"))
+	}
+	if in.SeesDays > none && !slices.Contains(pasuBotEffectiveTools(bot, pol), "task.read") {
+		return refused(domain.Forbidden("this bot may not see tasks and dates"))
 	}
 	class := inference.General
 	matterID := strings.TrimSpace(in.MatterID)
 	if matterID != "" {
 		parsed, err := domain.ParseID(matterID)
 		if err != nil {
-			writeErr(w, domain.Invalid("matter_id", "supply a valid matter ID"))
-			return
+			return refused(domain.Invalid("matter_id", "supply a valid matter ID"))
 		}
 		gate := access.Gate{Policy: a.Practice.Policy}
-		if err := gate.VisibleMatter(r.Context(), p, parsed); err != nil {
-			writeErr(w, domain.NotFound("matter"))
-			return
+		if err := gate.VisibleMatter(ctx, p, parsed); err != nil {
+			return refused(domain.NotFound("matter"))
 		}
 		if !slices.Contains(bot.AllowedScopes, "matter") || !slices.Contains(pol.AllowedScopes, "matter") {
-			writeErr(w, domain.Forbidden("this bot is not granted matter scope"))
-			return
+			return refused(domain.Forbidden("this bot is not granted matter scope"))
 		}
 		matterID = string(parsed)
 		class = inference.Protected
@@ -480,18 +540,20 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 	// bot's admin/owner default. Never silently substitute another route.
 	connID, connRev, model, effort := in.ConnectionID, in.ConnectionRevision, in.Model, in.Effort
 	if connID == "" && model == "" {
-		saved, ok, err := rows.getUserSelection(r.Context(), p.UserID, bot.ID)
+		saved, ok, err := rows.getUserSelection(ctx, p.UserID, bot.ID)
 		if err != nil {
-			writeErr(w, err)
-			return
+			return refused(err)
 		}
 		if ok && saved.ConnectionID != "" {
 			connID, connRev, model, effort = saved.ConnectionID, saved.ConnectionRevision, saved.Model, saved.Effort
 		} else {
 			connID, connRev, model, effort = bot.DefaultConnectionID, bot.DefaultConnectionRevision, bot.DefaultModel, bot.DefaultEffort
 		}
-		pick := a.aiSelection(r.Context(), aiJobAssistant, pasuBotPickerSelection{ConnectionID: connID, ConnectionRevision: connRev, Model: model, Effort: effort})
+		pick := a.aiSelection(ctx, aiJobAssistant, pasuBotPickerSelection{ConnectionID: connID, ConnectionRevision: connRev, Model: model, Effort: effort})
 		connID, connRev, model, effort = pick.ConnectionID, pick.ConnectionRevision, pick.Model, pick.Effort
+	}
+	if in.regular {
+		connRev = a.aiSelection(ctx, aiJobAssistant, pasuBotPickerSelection{ConnectionID: connID, ConnectionRevision: connRev, Model: model, Effort: effort}).ConnectionRevision
 	}
 	// Effective grants/budgets captured at admission (re-intersected with live
 	// policy and bot grants on execution and resume).
@@ -505,27 +567,24 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 		AllowedTools:  effTools,
 		AllowedScopes: effScopes,
 	}
-	_, icmClass, err := a.pasuBotICMContext(r.Context(), p, bot, pol, probe)
+	_, icmClass, err := a.pasuBotICMContext(ctx, p, bot, pol, probe)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return refused(err)
 	}
-	if icmClass == inference.Protected {
+	// A person's tasks and calendar name their clients.
+	if icmClass == inference.Protected || in.SeesDays > none {
 		if !slices.Contains(effScopes, "matter") {
-			writeErr(w, domain.Forbidden("this bot is not granted matter scope"))
-			return
+			return refused(domain.Forbidden("this bot is not granted matter scope"))
 		}
 		class = inference.Protected
 	}
 	// Block unavailable/revoked/stale choices BEFORE enqueueing or calling any
 	// provider; preserve unsent input and never fall back.
-	if err := a.pasuBotCheckRoute(r.Context(), p, class, connID, connRev, model, effort); err != nil {
-		writeErr(w, err)
-		return
+	if err := a.pasuBotCheckRoute(ctx, p, class, connID, connRev, model, effort); err != nil {
+		return refused(err)
 	}
-	if _, err := a.pasuBotCheckResourceBudgets(r.Context(), pol, connID); err != nil {
-		writeErr(w, err)
-		return
+	if _, err := a.pasuBotCheckResourceBudgets(ctx, pol, connID); err != nil {
+		return refused(err)
 	}
 	// Validate optional consequential action request (always gated by human
 	// approval before executing any write effect).
@@ -534,12 +593,10 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 	actionPath := strings.TrimSpace(in.ActionPath)
 	if reqAction != "" {
 		if reqAction != "icm_write" {
-			writeErr(w, domain.Forbidden("unsupported or unauthorized bot action: "+reqAction))
-			return
+			return refused(domain.Forbidden("unsupported or unauthorized bot action: " + reqAction))
 		}
 		if !slices.Contains(bot.AllowedTools, "icm.write") || !slices.Contains(pol.AllowedTools, "icm.write") {
-			writeErr(w, domain.Forbidden("this bot does not hold the icm.write tool grant"))
-			return
+			return refused(domain.Forbidden("this bot does not hold the icm.write tool grant"))
 		}
 		if actionNS == "" {
 			actionNS = "user"
@@ -548,8 +605,7 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !slices.Contains(bot.AllowedScopes, actionNS) || !slices.Contains(pol.AllowedScopes, actionNS) {
-			writeErr(w, domain.Forbidden("this bot is not granted write scope for namespace "+actionNS))
-			return
+			return refused(domain.Forbidden("this bot is not granted write scope for namespace " + actionNS))
 		}
 		scopeID := ""
 		if actionNS == "matter" {
@@ -557,18 +613,15 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 		} else if actionNS == "user" {
 			scopeID = string(p.UserID)
 		}
-		if _, err := a.pasuBotICMScope(r.Context(), p, actionNS, scopeID, true); err != nil {
-			writeErr(w, err)
-			return
+		if _, err := a.pasuBotICMScope(ctx, p, actionNS, scopeID, true); err != nil {
+			return refused(err)
 		}
 		cleanPath, err := validatePasuICMPath(actionPath)
 		if err != nil {
-			writeErr(w, err)
-			return
+			return refused(err)
 		}
 		if actionNS == "firm" && strings.HasPrefix(cleanPath, "skills/") {
-			writeErr(w, domain.Forbidden("draft a skill in personal storage for administrator review"))
-			return
+			return refused(domain.Forbidden("draft a skill in personal storage for administrator review"))
 		}
 		actionPath = cleanPath
 	}
@@ -582,25 +635,22 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 	}
 	runID, err := domain.NewID()
 	if err != nil {
-		writeErr(w, err)
-		return
+		return refused(err)
 	}
 	stageInfID, err := domain.NewID()
 	if err != nil {
-		writeErr(w, err)
-		return
+		return refused(err)
 	}
 	stages := []pasuBotStageRecord{{ID: stageInfID, Name: "inference", Status: "queued"}}
 	if reqAction != "" {
 		stageEffID, err := domain.NewID()
 		if err != nil {
-			writeErr(w, err)
-			return
+			return refused(err)
 		}
 		stages = append(stages, pasuBotStageRecord{ID: stageEffID, Name: "approval_effect", Status: "pending"})
 	}
 	heapBytes, sysBytes, _ := a.pasuBotMemoryMetrics()
-	botEntries, _ := rows.getIndex(r.Context())
+	botEntries, _ := rows.getIndex(ctx)
 	activeBots := none
 	for _, b := range botEntries {
 		if !b.Archived {
@@ -611,8 +661,8 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 	at := domain.UnixMicroUTC(a.now())
 	// Fingerprint the submitted request fields rather than resolved picker/bot
 	// defaults so identical retries stay idempotent after picker changes.
-	idemFingerprint := pasuBotRunFingerprint(bot.ID, matterID, in.Input, source, in.ConnectionID, in.ConnectionRevision, in.Model, in.Effort, reqAction, actionNS, actionPath)
-	rec := pasuBotRunRecord{
+	idemFingerprint := pasuBotRunFingerprint(bot.ID, matterID, in.Input, source, in.ConnectionID, in.ConnectionRevision, in.Model, in.Effort, reqAction, actionNS, actionPath, in.SeesDays)
+	return pasuBotRunRecord{
 		ID:                     runID,
 		BotID:                  bot.ID,
 		BotKind:                bot.Kind,
@@ -641,6 +691,8 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 		RequestedAction:        reqAction,
 		ActionNamespace:        actionNS,
 		ActionPath:             actionPath,
+		SeesDays:               in.SeesDays,
+		Quiet:                  in.quiet,
 		Stages:                 stages,
 		Warnings:               warnings,
 		Metrics: pasuBotRunMetrics{
@@ -649,22 +701,7 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 		},
 		CreatedAt: at,
 		UpdatedAt: at,
-	}
-	saved, replayed, err := rows.createRunWithIdem(r.Context(), p.UserID, rec)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if replayed {
-		writeJSON(w, http.StatusOK, pasuBotRunViewFor(p, saved))
-		return
-	}
-	a.kickPasuBotQueue(r.Context())
-	// Re-read so caller sees whether the run immediately entered running or queued.
-	if fresh, ok, err := rows.getRun(r.Context(), saved.ID); err == nil && ok {
-		saved = fresh
-	}
-	writeJSON(w, http.StatusCreated, pasuBotRunViewFor(p, saved))
+	}, nil
 }
 
 func (a *App) pasuBotRunCancel(w http.ResponseWriter, r *http.Request) {
@@ -760,6 +797,10 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	if rec.ActorID != p.UserID && !(rec.BotKind == "firm" && pasuChatIsAdmin(p)) {
 		writeErr(w, domain.Forbidden("only the run actor or a firm administrator can decide this approval"))
+		return
+	}
+	if rec.SeesDays > none && !pasuBotRunOwn(p, rec) {
+		writeErr(w, domain.Forbidden("only the person whose tasks and dates it saw can answer this"))
 		return
 	}
 	if rec.State != "awaiting_approval" || rec.PendingApproval == nil || rec.PendingApproval.Status != "pending" {
@@ -1004,6 +1045,10 @@ func (a *App) pasuBotRunRecover(w http.ResponseWriter, r *http.Request, resume b
 	}
 	if rec.ActorID != p.UserID {
 		writeErr(w, domain.Forbidden("only the run actor can resume this run"))
+		return
+	}
+	if rec.SeesDays > none && p.Source != domain.SourceUI {
+		writeErr(w, domain.Forbidden("only a person who is signed in can show a bot their tasks and dates"))
 		return
 	}
 	if err := pasuBotCheckRecovery(&rec, resume); err != nil {
@@ -1504,6 +1549,7 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 	}
 
 	var resp doctender.Response
+	var day string
 	var attempts []inference.Attempt
 	var runErr error
 
@@ -1521,6 +1567,9 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 			runErr = budgetErr
 		} else {
 			icmContext, icmClass, icmErr := a.pasuBotICMContext(runCtx, actor, bot, pol, run)
+			if icmErr == nil && run.SeesDays > none {
+				day, icmErr = a.pasuBotDay(runCtx, actor, bot, pol, run)
+			}
 			if icmErr != nil {
 				runErr = icmErr
 			} else if icmClass == inference.Protected && !slices.Contains(pasuBotIntersect(pasuBotIntersect(run.AllowedScopes, bot.AllowedScopes), pol.AllowedScopes), "matter") {
@@ -1529,11 +1578,15 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 				if icmClass == inference.Protected {
 					class = inference.Protected
 				}
-				parts := make([]doctender.Part, none, len([]int{oneTask, oneTask}))
-				if icmContext != "" {
-					parts = append(parts, doctender.Part{Text: icmContext})
+				var parts []doctender.Part
+				for _, text := range []string{icmContext, day, run.Input} {
+					if text != "" {
+						parts = append(parts, doctender.Part{Text: text})
+					}
 				}
-				parts = append(parts, doctender.Part{Text: run.Input})
+				if run.Quiet {
+					parts = append(parts, doctender.Part{Text: pasuQuietAsk})
+				}
 				maxTokens := run.MaxTokens
 				if bot.MaxTokens > none && (maxTokens <= none || bot.MaxTokens < maxTokens) {
 					maxTokens = bot.MaxTokens
@@ -1547,6 +1600,10 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 					Parts:     parts,
 					Effort:    run.Effort,
 					MaxTokens: maxTokens,
+				}
+				if run.SeesDays > none {
+					exact := float64(none) // a freer model puts a time beside the wrong hearing now and then
+					prompt.Settings.Temperature = &exact
 				}
 				maxSeconds := pasuBotEffectiveRunSeconds(run.MaxRunSeconds, bot.MaxRunSeconds, pol.MaxRunSeconds)
 				callCtx, callCancel := context.WithTimeout(runCtx, time.Duration(maxSeconds)*domain.PasuBotSecond)
@@ -1633,6 +1690,9 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 			if class == inference.Protected {
 				cur.DataClass = string(inference.Protected)
 			}
+			if day != "" {
+				cur.Shown = day
+			}
 			cur.Provider = provider
 			cur.Marker = marker
 			cur.Metrics.DurationMs = elapsedMs
@@ -1689,7 +1749,7 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 					CreatedAt: at,
 				})
 			}
-			if cur.RequestedAction != "" {
+			if cur.RequestedAction != "" && !pasuNothingToReport(*cur) {
 				cur.State = "awaiting_approval"
 				if len(cur.Stages) > oneTask {
 					cur.Stages[oneTask].Status = "awaiting_approval"

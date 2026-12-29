@@ -13,6 +13,16 @@
       <label>About <select data-bot-run-matter><option value="">The office</option></select></label>
       <div class="bots-job-model"><span>Model</span><span data-bot-picker></span></div>
       <button type="submit" class="bots-start" data-bot-run-submit>Start</button>
+      <button type="button" data-bot-change-off hidden>Leave it as it was</button>
+    </div>
+    <div class="bots-job-row">
+      <label>It sees <select data-bot-sees><option value="0">Only what you write</option><option value="1">Tasks and dates for today</option><option value="3">Tasks and dates for 3 days</option><option value="7">Tasks and dates for 7 days</option><option value="14">Tasks and dates for 14 days</option></select></label>
+      <label>When <select data-bot-every><option value="">Now, once</option><option value="day">Every day</option><option value="weekday">Every weekday</option><option value="week">Every week</option><option value="month">Every month</option></select></label>
+      <label data-bot-on-week hidden>On <select data-bot-weekday><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>
+      <label data-bot-on-month hidden>On day <input type="number" min="1" max="31" value="1" data-bot-day></label>
+      <label data-bot-clock hidden>At <input type="time" value="07:30" data-bot-at></label>
+      <label data-bot-tell-offer hidden>Tell me <select data-bot-tell><option value="always">Each time</option><option value="needed">Only when I need to know or do something</option></select></label>
+      <p class="bots-grant" data-bot-grant hidden></p>
     </div>
     <label class="bots-check" data-bot-save-offer><input type="checkbox" data-bot-run-save> Save what it writes</label>
     <div class="bots-job-row" data-bot-save-where hidden>
@@ -23,6 +33,11 @@
     </div>
     <p class="bots-blocked" data-bot-blocked role="alert" hidden></p>
   </form>
+
+  <section class="bots-jobs" aria-labelledby="bots-regular-title" data-bots-regular hidden>
+    <h3 id="bots-regular-title">Regular jobs</h3>
+    <ol class="bots-list" data-bots-regular-list role="list"></ol>
+  </section>
 
   <section class="bots-jobs" aria-labelledby="bots-jobs-title">
     <div class="bots-head"><h3 id="bots-jobs-title">Jobs</h3>

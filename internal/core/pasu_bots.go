@@ -50,6 +50,11 @@ func (a *App) pasuBotRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/pasu/bots/pictures/{bot_id}", a.pasuBotPicture)
 	m.HandleFunc("PUT /api/v1/pasu/bots/{bot_id}/selection", a.pasuBotSelectionPut)
 	m.HandleFunc("POST /api/v1/pasu/bots/{bot_id}/runs", a.pasuBotRunStart)
+	m.HandleFunc("GET /api/v1/pasu/schedules", a.pasuScheduleList)
+	m.HandleFunc("POST /api/v1/pasu/schedules", a.pasuScheduleSave)
+	m.HandleFunc("PUT /api/v1/pasu/schedules/{schedule_id}", a.pasuScheduleSave)
+	m.HandleFunc("DELETE /api/v1/pasu/schedules/{schedule_id}", a.pasuScheduleDelete)
+	m.HandleFunc("POST /api/v1/pasu/schedules/{schedule_id}/run", a.pasuScheduleRun)
 }
 
 func (a *App) pasuBotGuard(ctx context.Context, p domain.Principal, write bool) error {
@@ -622,7 +627,7 @@ func (a *App) pasuBotCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.BackgroundGrant && !pol.AllowBackground {
-		writeErr(w, domain.Forbidden("background runs are disabled by firm bot policy"))
+		writeErr(w, domain.Forbidden("work on a schedule is turned off. An administrator turns it on under Administrative, AI and inference"))
 		return
 	}
 	maxTokens := in.MaxTokens
@@ -906,7 +911,7 @@ func (a *App) pasuBotUpdate(w http.ResponseWriter, r *http.Request) {
 				return domain.Invalid("background_grant", "supply true or false")
 			}
 			if v && !pol.AllowBackground {
-				return domain.Forbidden("background runs are disabled by firm bot policy")
+				return domain.Forbidden("work on a schedule is turned off. An administrator turns it on under Administrative, AI and inference")
 			}
 			rec.BackgroundGrant = v
 		}
@@ -1051,6 +1056,9 @@ func (a *App) pasuBotModels(w http.ResponseWriter, r *http.Request) {
 		}
 		matterID = string(parsed)
 		class = inference.Protected
+	}
+	if days := r.URL.Query().Get("sees_days"); days != "" && days != "0" {
+		class = inference.Protected // tasks and dates name clients
 	}
 	if raw := r.URL.Query().Get("bot_id"); raw != "" {
 		botID, err := domain.ParseID(raw)

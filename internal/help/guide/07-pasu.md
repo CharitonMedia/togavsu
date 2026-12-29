@@ -81,7 +81,7 @@ A bot reads the firm's notes, your own notes and, in a matter's chat, that matte
 An administrator switches **Bots** on in [AI and inference](/admin?tab=ai). Chats with them need **Chat** as well.
 
 ## Jobs for bots {#pasu-bot-jobs}
-<!-- template: pasu/bots.html | path: /pasu?view=bots | where: Pasu > Bots | keywords: bot job, run, approve, save a note, plan, steps, learned, archived bots -->
+<!-- template: pasu/bots.html | path: /pasu?view=bots | where: Pasu > Bots | keywords: bot job, run, approve, save a note, plan, steps, learned, archived bots, schedule, regular job, every day, morning -->
 A chat is for talking with a bot. A job is for work that it does by itself: you can leave the page and come back to the result.
 
 ### Steps
@@ -92,6 +92,23 @@ A chat is for talking with a bot. A job is for work that it does by itself: you 
 To keep what the bot writes, tick **Save what it writes**, pick where, and give it a name. The bot shows you the text first. It is saved only when you press **Yes, save it**. A job that waits for you stands first in the list, and the bot at the left says **Needs you**.
 
 A job that broke off has a button to try again or to carry on where it stopped. If a model that you picked can't be used any more, the page says so and starts nothing. No other model takes its place.
+
+### What a job sees
+A bot knows only what you write, its notes and, under **It sees**, as much of your work as you pick: your own open tasks, deadlines and calendar for today, or for 3, 7 or 14 days, with what is overdue. If the job is about a matter, it sees that matter's instead. Such a job runs only over a connection that may read client files.
+
+A model can still put a date beside the wrong thing. **Check it against your tasks and dates** under the result opens the list that the bot was given. Go by that list and your calendar.
+
+### Regular jobs
+A bot can do a job again and again, such as telling you each morning what is due.
+
+1. Write the job as usual and pick how often under **When**, with the day and the time. The time is the firm's.
+2. Under **Tell me**, pick **Each time**, or **Only when I need to know or do something** to hear nothing on a quiet day.
+3. If the bot may not work by itself yet, press **Allow it**. An administrator first ticks **Bots may do regular jobs** in [AI and inference](/admin?tab=ai).
+4. Press **Set it up**. It stands under **Regular jobs**, with its next time.
+
+The bell in Togavsu tells you when it is finished, when it needs your yes and when something went wrong. Anything that it would save still waits for your yes, and the next time is skipped while one waits. After three failures in a row it stops and says why. **Do it now** tries it at once. **Pause**, **Change** and **Delete** are beside it.
+
+A regular job works with your rights as they are at that moment, and only you see it. What a bot wrote from your tasks and dates is only for you too, even when the bot is the firm's.
 
 ### Jobs in steps
 Under **Jobs in steps**, say what you need and press **Show me the steps**. You get steps to look over: summing up a document, suggesting dates, or writing a draft. Press **Yes, use these steps**, then **Start the job**, and start each step when you are ready. A step that needs your check waits until you say that it is right.

@@ -142,6 +142,8 @@ _METRICS = _obj({
     "duration_ms": {"type": "integer", "minimum": 0},
 }, ["heap_alloc_bytes", "sys_bytes", "active_at_admission", "queued_at_admission"])
 
+_SEES = {"type": "integer", "minimum": 0, "maximum": 31, "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."}
+
 _RUN = _obj({
     "id": _ID,
     "bot_id": _ID,
@@ -150,6 +152,8 @@ _RUN = _obj({
     "actor_id": _ID,
     "initiator_source": {"type": "string", "enum": ["user", "background"]},
     "matter_id": _ID,
+    "sees_days": _SEES,
+    "shown": {"type": "string", "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."},
     "state": {"type": "string", "enum": ["queued", "running", "awaiting_approval", "complete", "cancelled", "failed"]},
     "input": {"type": "string", "maxLength": 16000},
     "connection_id": {"type": "string"},
@@ -175,6 +179,32 @@ _RUN = _obj({
     "updated_at": _STAMP,
     "completed_at": _STAMP,
 }, ["id", "bot_id", "bot_kind", "bot_name", "actor_id", "initiator_source", "state", "input", "connection_id", "connection_revision", "model", "allowed_tools", "allowed_scopes", "max_tokens", "max_run_seconds", "stages", "checkpoints", "warnings", "metrics", "effect_count", "created_at", "updated_at"])
+
+_SCHEDULE_SET = {
+    "bot_id": _ID,
+    "input": {"type": "string", "maxLength": 16000},
+    "matter_id": {"type": "string"},
+    "sees_days": _SEES,
+    "connection_id": {"type": "string"},
+    "connection_revision": {"type": "integer", "minimum": 1},
+    "model": {"type": "string"},
+    "effort": _EFFORT,
+    "requested_action": {"type": "string", "enum": ["", "icm_write"]},
+    "action_namespace": {"type": "string", "enum": ["", "firm", "user", "matter"]},
+    "action_path": {"type": "string", "maxLength": 180},
+    "every": {"type": "string", "enum": ["day", "weekday", "week", "month"]},
+    "weekday": {"type": "integer", "minimum": 0, "maximum": 6, "description": "With every week: 0 is Sunday."},
+    "day": {"type": "integer", "minimum": 0, "maximum": 31, "description": "With every month: the day, or the last one of a shorter month."},
+    "at": {"type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$", "description": "The firm's time, such as 07:30."},
+    "tell": {"type": "string", "enum": ["always", "needed"], "description": "Whether to notify each time, or only when there is something to know or do."},
+    "paused": {"type": "boolean"},
+}
+
+_SCHEDULE = _obj({
+    "id": _ID, "version": {"type": "integer", "minimum": 1}, **_SCHEDULE_SET,
+    "next_at": {**_STAMP, "description": "Left out while it is paused."}, "last_at": _STAMP, "last_run_id": _ID,
+    "problem": {"type": "string", "description": "Why the last time didn't work."},
+}, ["id", "version", "bot_id", "input", "every", "at", "tell", "paused"])
 
 _ICM_REF = _obj({
     "version": {"type": "integer", "minimum": 1},
@@ -305,6 +335,9 @@ def add_pasu_bots_routes(api) -> None:
                 "in": "query", "name": "bot_id", "required": False, "schema": _ID,
                 "description": "Ask for the effective classification of this bot (including any inherited protected ICM context) instead of general.",
             }, {
+                "in": "query", "name": "sees_days", "required": False, "schema": {"type": "integer", "minimum": 0, "maximum": 31},
+                "description": "More than 0 lists only models that may see the caller's tasks and dates.",
+            }, {
                 "in": "query", "name": "matter_id", "required": False, "schema": _ID,
                 "description": "Ask for the protected classification of this matter instead of general.",
             }], **read)
@@ -380,6 +413,7 @@ def add_pasu_bots_routes(api) -> None:
                 "requested_action": {"type": "string", "enum": ["", "icm_write"]},
                 "action_namespace": {"type": "string", "enum": ["", "firm", "user", "matter"]},
                 "action_path": {"type": "string", "maxLength": 180},
+                "sees_days": _SEES,
             }, ["input"]),
             response_schema=_RUN, success="201",
             extra_responses={"200": {"description": "Idempotent replay of an already admitted run.", "content": {"application/json": {"schema": _RUN}}}},
@@ -425,6 +459,34 @@ def add_pasu_bots_routes(api) -> None:
                 "effort": _EFFORT,
             }),
             response_schema=_RUN, **write)
+
+    api.add("get", "/api/v1/pasu/schedules", operation_id="listPasuSchedules",
+            summary="List the caller's regular jobs",
+            description="A regular job is one that a bot does every day, week or month. Each person sees only their own.",
+            response_schema=_obj({"schedules": {"type": "array", "items": _SCHEDULE}}, ["schedules"]), **read)
+
+    by_hand = "Only in a signed-in session: an API token is refused, because a regular job outlives whatever made it."
+    api.add("post", "/api/v1/pasu/schedules", operation_id="createPasuSchedule",
+            summary="Set up a regular job for a bot",
+            description=by_hand + " The firm's bot policy and the bot itself must allow work on a schedule. Each time is an ordinary run with the caller's rights at that moment, and anything that it would save still waits for a yes. After three failures in a row it is paused.",
+            body_schema=_obj(_SCHEDULE_SET, ["bot_id", "input", "connection_id", "connection_revision", "model", "every", "at"]),
+            response_schema=_SCHEDULE, success="201", **write)
+
+    api.add("put", "/api/v1/pasu/schedules/{schedule_id}", operation_id="updatePasuSchedule",
+            summary="Change, pause or start a regular job again",
+            description=by_hand + " Send the whole regular job with the version that was read; an older version answers 409.",
+            body_schema=_obj({**_SCHEDULE_SET, "version": {"type": "integer", "minimum": 1}}, ["version", "bot_id", "input", "connection_id", "connection_revision", "model", "every", "at"]),
+            response_schema=_SCHEDULE, **write)
+
+    api.add("delete", "/api/v1/pasu/schedules/{schedule_id}", operation_id="deletePasuSchedule",
+            summary="Delete a regular job",
+            description=by_hand + " What it did before stays in the list of runs.",
+            response_schema=_obj({"deleted": {"type": "boolean"}}, ["deleted"]), **write)
+
+    api.add("post", "/api/v1/pasu/schedules/{schedule_id}/run", operation_id="runPasuSchedule",
+            summary="Do a regular job once now",
+            description=by_hand + " When it is due next stays as it was.",
+            response_schema=_RUN, success="201", **write)
 
     learned = _obj({
         "namespace": {"type":"string","enum":["learned"]}, "scope_id": _ID,
