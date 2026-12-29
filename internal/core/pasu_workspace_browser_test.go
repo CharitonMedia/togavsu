@@ -77,8 +77,8 @@ func TestPasuWorkspaceBrowser(t *testing.T) {
 		}
 	}
 	row := d.staff.must(http.StatusOK, "GET", pasuTaskPath+"/"+task, nil).json
-	if row["state"] != "open" || num(t, row, "version") != 3 {
-		t.Fatalf("browser did not perform one keyboard and one touch mutation: %v", row)
+	if row["state"] != "open" || num(t, row, "version") != 4 {
+		t.Fatalf("browser did not perform one keyboard, one drag and one touch mutation: %v", row)
 	}
 	handoff := items(t, d.staff.must(http.StatusOK, "GET", pasuInboxPath, nil))
 	if len(handoff) != 1 || handoff[0]["id"] != receipt || handoff[0]["accepted_at"] != nil {

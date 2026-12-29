@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,7 +30,7 @@ type Service struct {
 }
 
 const (
-	taskColumns = `id,matter_id,assignee_id,created_by,created_at,updated_at,version,title,description,state,lane,priority,
+	taskColumns = `id,matter_id,assignee_id,created_by,created_at,updated_at,version,title,description,state,(state='open' AND in_progress),lane,priority,
 		COALESCE(to_char(due_on,'YYYY-MM-DD'),''),source,artifact_file_id,artifact_version_id,run_id,stage_id,checkpoint_id`
 	taskConflict = "task changed; read the current version and retry"
 )
@@ -136,7 +137,7 @@ func loadTask(row audit.RowScanner) (Task, error) {
 	var created, updated int64
 	var file, ver, run, stage, checkpoint *domain.ID
 	err := row.Scan(&t.ID, &t.MatterID, &t.AssigneeID, &t.CreatedBy, &created, &updated, &t.Version,
-		&t.Title, &t.Description, &t.State, &t.Lane, &t.Priority, &t.DueOn, &t.Source, &file, &ver, &run, &stage, &checkpoint)
+		&t.Title, &t.Description, &t.State, &t.InProgress, &t.Lane, &t.Priority, &t.DueOn, &t.Source, &file, &ver, &run, &stage, &checkpoint)
 	if err != nil {
 		return Task{}, err
 	}
@@ -345,8 +346,9 @@ func (s *Service) List(ctx context.Context, p domain.Principal, f TaskQuery) (Pa
 		  AND ($5='' OR assignee_id=$5) AND ($6='' OR ($6='assigned' AND assignee_id IS NOT NULL)
 		    OR ($6='unassigned' AND assignee_id IS NULL))
 		  AND ($7='' OR state=$7) AND ($8='' OR lane=$8) AND ($9='' OR priority=$9)
-		ORDER BY id DESC LIMIT $10`, cursor, exactID(matter), f.Mine, p.UserID, exactID(assignee),
-		f.Assignment, f.State, lane, f.Priority, limit+1)
+		  AND ($10::boolean IS NULL OR (state='open' AND in_progress)=$10)
+		ORDER BY id DESC LIMIT $11`, cursor, exactID(matter), f.Mine, p.UserID, exactID(assignee),
+		f.Assignment, f.State, lane, f.Priority, f.InProgress, limit+1)
 	if err != nil {
 		return Page[Task]{}, err
 	}
@@ -486,6 +488,7 @@ func (s *Service) event(ctx context.Context, p domain.Principal, recordType stri
 func (s *Service) auditTaskFields(ctx context.Context, p domain.Principal, old, t Task) error {
 	for _, field := range []struct{ name, before, after string }{
 		{"state", old.State, t.State},
+		{"in_progress", strconv.FormatBool(old.InProgress), strconv.FormatBool(t.InProgress)},
 		{"lane", old.Lane, t.Lane},
 		{"priority", old.Priority, t.Priority},
 		{"due_on", old.DueOn, t.DueOn},
@@ -622,13 +625,22 @@ func (s *Service) lockedChange(ctx context.Context, p domain.Principal, rawID do
 
 func (s *Service) Update(ctx context.Context, p domain.Principal, id domain.ID, e Edit) (Task, error) {
 	return s.lockedChange(ctx, p, id, e.Version, func(ctx context.Context, t *Task) error {
-		if e.Title == nil && e.Description == nil && e.State == nil && e.Lane == nil && e.Priority == nil && e.DueOn == nil {
+		if e.Title == nil && e.Description == nil && e.State == nil && e.InProgress == nil && e.Lane == nil && e.Priority == nil && e.DueOn == nil {
 			return domain.Invalid("body", "provide at least one task field to update")
 		}
 		old := *t
 		applyText(&t.Title, e.Title)
 		applyText(&t.Description, e.Description)
 		applyText(&t.State, e.State)
+		if e.InProgress != nil {
+			t.InProgress = *e.InProgress
+		}
+		if t.State != "open" {
+			if e.InProgress != nil && *e.InProgress {
+				return domain.Invalid("in_progress", "only an open task can be in progress")
+			}
+			t.InProgress = false
+		}
 		applyText(&t.Lane, e.Lane)
 		applyText(&t.Priority, e.Priority)
 		applyText(&t.DueOn, e.DueOn)
@@ -639,8 +651,8 @@ func (s *Service) Update(ctx context.Context, p domain.Principal, id domain.ID, 
 			return nil // no semantic edit, no new version, audit entry or event
 		}
 		_, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_tasks SET title=$1,description=$2,state=$3,lane=$4,priority=$5,
-			due_on=NULLIF($6,'')::date,updated_at=$7,version=version+1 WHERE id=$8`,
-			t.Title, t.Description, t.State, t.Lane, t.Priority, t.DueOn, s.Now().UnixMicro(), t.ID)
+			due_on=NULLIF($6,'')::date,updated_at=$7,in_progress=$8,version=version+1 WHERE id=$9`,
+			t.Title, t.Description, t.State, t.Lane, t.Priority, t.DueOn, s.Now().UnixMicro(), t.InProgress, t.ID)
 		if err != nil {
 			return err
 		}
