@@ -344,8 +344,8 @@
     return d.toLocaleDateString([], {timeZone: zone, month: "long", year: "numeric"});
   }
 
-  // setState says which of its forms the page has: "new" before a chat exists, "open", or
-  // "gone" when the open chat was taken away.
+  // setState says which of its forms the page has: "loading", "new" before a chat exists,
+  // "sending" while its first message makes it, "open", or "gone" when it was taken away.
   function setState(state) {
     root.setAttribute("data-chat-state", state);
     if (matterButton) matterButton.disabled = state !== "new";
@@ -1552,7 +1552,7 @@
     keep("sessionStorage", current ? unsavedKey(current.id) : newTextKey(), "");
     notice("");
     showSending(text, sel);
-    if (!current) setState("open");
+    if (!current) setState("sending");
     updateSendState();
     try {
       if (current) await sendTo(current.id, body);
