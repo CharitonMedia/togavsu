@@ -151,7 +151,7 @@ func TestPGPasuRegularJobs(t *testing.T) {
 	tick(id)
 	settled("complete")
 	asked := model.last()
-	for _, want := range []string{"File the PEACH answer | matter: Synthetic QUINCE matter", "(overdue) | Late PLUM reply", "Order the CHERRY copies", "Meet about GRAPE"} {
+	for _, want := range []string{"(in 3 days) | File the PEACH answer | matter: Synthetic QUINCE matter", "(overdue by 3 days) | Late PLUM reply", "Order the CHERRY copies", "Meet about GRAPE"} {
 		if !strings.Contains(asked, want) {
 			t.Errorf("the bot wasn't shown %q: %s", want, asked)
 		}

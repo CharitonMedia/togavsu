@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -572,6 +573,26 @@ func pasuNothingToReport(run pasuBotRunRecord) bool {
 
 // ---------------------------------------------------------------- what a job may see
 
+// pasuDaysAway counts the days for the model, which gets it wrong now and then.
+func pasuDaysAway(today string, day time.Time) string {
+	from, err := time.Parse(time.DateOnly, today)
+	if err != nil {
+		return "no date"
+	}
+	switch n := int(day.Sub(from) / (24 * time.Hour)); {
+	case n < -oneTask:
+		return "overdue by " + strconv.Itoa(-n) + " days"
+	case n < none:
+		return "overdue since yesterday"
+	case n == none:
+		return "today"
+	case n == oneTask:
+		return "tomorrow"
+	default:
+		return "in " + strconv.Itoa(n) + " days"
+	}
+}
+
 // pasuBotDay is the person's own work, or one matter's, over the next days: open tasks,
 // deadlines and the calendar, read with the person's own rights. What is overdue comes too.
 func (a *App) pasuBotDay(ctx context.Context, p domain.Principal, bot pasuBotRecord, pol pasuBotPolicy, run pasuBotRunRecord) (string, error) {
@@ -598,11 +619,7 @@ func (a *App) pasuBotDay(ctx context.Context, p domain.Principal, bot pasuBotRec
 		if err != nil {
 			return "no date"
 		}
-		out := at.Format("Monday, January 2")
-		if day < today {
-			out += " (overdue)"
-		}
-		return out
+		return at.Format("Monday, January 2") + " (" + pasuDaysAway(today, at) + ")"
 	}
 	var sb strings.Builder
 	sb.WriteString("Today is " + a.pasuToday(ctx) + ". Below is ")
@@ -651,9 +668,9 @@ func (a *App) pasuBotDay(ctx context.Context, p domain.Principal, bot pasuBotRec
 		lines = nil
 		for _, e := range events {
 			at := time.UnixMicro(e.StartsAt).In(now.Location())
-			line := at.Format("Monday, January 2, 3:04 PM")
+			line := when(at.Format(time.DateOnly)) + at.Format(", 3:04 PM")
 			if e.AllDay {
-				line = at.Format("Monday, January 2") + ", all day"
+				line = when(at.Format(time.DateOnly)) + ", all day"
 			}
 			line += " | " + e.Title
 			if e.Location != "" {
