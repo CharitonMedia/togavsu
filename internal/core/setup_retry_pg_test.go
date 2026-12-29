@@ -64,6 +64,16 @@ func TestSetupValidationRetry(t *testing.T) {
 				input[invalid.field] = old
 			}
 			if route == "/setup" {
+				// A refused code is dropped from the tab, so it can't come back on a reload.
+				form := url.Values{}
+				for k, v := range input {
+					form.Set(k, v)
+				}
+				form.Set("setup_code", "AAAA-AAAA-AAAA")
+				refused := c.do("POST", route, form)
+				if refused.code == http.StatusOK || !strings.Contains(refused.body, "sessionStorage.removeItem('togavsu-setup-code')") || strings.Contains(refused.body, "sessionStorage.getItem") {
+					t.Errorf("refused code: status %d, or the page still restores it", refused.code)
+				}
 				submit(http.StatusOK)
 			} else {
 				submit(http.StatusCreated)

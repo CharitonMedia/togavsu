@@ -62,6 +62,17 @@ if (setupAddress.searchParams.has('code')) {
 <p><label>Backup passphrase<br><input id="setup-backup-passphrase" name="backup_passphrase" type="password" required autocomplete="new-password" minlength="12"></label> <button type="button" hidden data-secret-toggle="setup-backup-passphrase" data-secret-name="backup passphrase" aria-controls="setup-backup-passphrase">Show backup passphrase</button></p>
 <p><button type="submit">Continue</button></p></form>
 <script>
+// The code leaves the address bar as soon as the page opens, so a reload, Back, or a phone
+// that dropped the tab while someone looked elsewhere would leave the box empty. This tab
+// keeps it until setup finishes or the server refuses it.
+try {
+  const code = document.querySelector('input[name="setup_code"]');
+  {{if .Form.code_refused}}sessionStorage.removeItem('togavsu-setup-code');
+  {{else}}code.value ||= sessionStorage.getItem('togavsu-setup-code') || '';
+  {{end}}const keep = () => sessionStorage.setItem('togavsu-setup-code', code.value);
+  if (code.value) keep();
+  code.addEventListener('input', keep);
+} catch { /* A browser that blocks storage still has the box. */ }
 for (const toggle of document.querySelectorAll('[data-secret-toggle]')) {
   const field = document.getElementById(toggle.dataset.secretToggle);
   toggle.hidden = false;
@@ -75,6 +86,7 @@ for (const toggle of document.querySelectorAll('[data-secret-toggle]')) {
 {{template "bottom" .}}{{end}}
 
 {{define "enroll"}}{{template "top" .}}
+<script>try { sessionStorage.removeItem('togavsu-setup-code'); } catch { /* nothing was kept */ }</script>
 <p>Scan this code with your authenticator app, then enter the six-digit code it shows.{{if .Enroll.Optional}} Two-factor is optional; you can skip it and sign in with your password.{{else}} Two-factor is required for this account.{{end}}</p>
 <div class="card qr">{{qr .Enroll.OTPAuthURI}}
 <p>Can't scan it? Enter this key in the app instead: <code>{{.Enroll.Secret}}</code></p></div>
@@ -289,6 +301,9 @@ func (a *App) setupPost(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &api) && api.Code == domain.CodeValidation {
 			form["setup_code"] = in.SetupCode
 			errText = api.Message
+		}
+		if errors.Is(err, errSetupCodeInvalid) {
+			form["code_refused"] = "true"
 		}
 		render(w, status(err), "setup", a.setupView(r, errText, form))
 		return
