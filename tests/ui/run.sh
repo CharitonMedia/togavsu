@@ -4,7 +4,8 @@
 # form (TestRestoreOutageInBrowser, qc/restore-outage.mjs), New matter's custom fields
 # (TestNewMatterFieldsInBrowser, qc/new-matter.mjs), connecting AI providers and choosing
 # models (TestAISetupInBrowser, qc/ai-setup.mjs), AI Chat (TestChatPageInBrowser,
-# qc/chat-page.mjs) and the module screens
+# qc/chat-page.mjs), the bots at the left of Pasu (TestBotsInBrowser, qc/bots-page.mjs)
+# and the module screens
 # (TestExtensionsScreens, scripts/ci/documents-qc.mjs) in headless Chrome on seeded
 # synthetic data. A page fails on an unexpected status, a console or page error, a failed
 # request or a CSP violation. The documents screens run in scripts/ci/test-core-image-cases.sh,
@@ -62,7 +63,7 @@ mkdir -p "$shell" "$modules" "$calendar" "$pasu"
 log=$work/ui-qc.log
 status=0
 TOGAVSU_UI_QC_OUT=$shell TOGAVSU_UI_QC_NODE_MODULES=$mods \
-  go test -count=1 -timeout 20m -v -run '^(TestUIVisualQC|TestRestoreOutageInBrowser|TestNewMatterFieldsInBrowser|TestAISetupInBrowser|TestChatPageInBrowser)$' ./internal/dashboard/compose/ >"$log" 2>&1 || status=1
+  go test -count=1 -timeout 20m -v -run '^(TestUIVisualQC|TestRestoreOutageInBrowser|TestNewMatterFieldsInBrowser|TestAISetupInBrowser|TestChatPageInBrowser|TestBotsInBrowser)$' ./internal/dashboard/compose/ >"$log" 2>&1 || status=1
 TOGAVSU_QC_DIR=$modules PUPPETEER_CORE=$mods/puppeteer-core \
   go test -count=1 -timeout 20m -v -run '^TestExtensionsScreens$' ./internal/core/ >>"$log" 2>&1 || status=1
 TOGAVSU_QC_DIR=$calendar PUPPETEER_CORE=$mods/puppeteer-core \
@@ -79,7 +80,7 @@ if grep -E -- '--- SKIP' "$log"; then
   echo "a UI QC case was skipped" >&2
   exit 1
 fi
-for name in TestUIVisualQC TestRestoreOutageInBrowser TestNewMatterFieldsInBrowser TestAISetupInBrowser TestChatPageInBrowser TestExtensionsScreens TestCalendarSyncSaveBrowser TestPasuWorkspaceBrowser; do
+for name in TestUIVisualQC TestRestoreOutageInBrowser TestNewMatterFieldsInBrowser TestAISetupInBrowser TestChatPageInBrowser TestBotsInBrowser TestExtensionsScreens TestCalendarSyncSaveBrowser TestPasuWorkspaceBrowser; do
   grep -q -- "--- PASS: $name " "$log" || { echo "$name did not pass" >&2; exit 1; }
 done
 n=$(find "$shell" -name '*.png' | wc -l)
