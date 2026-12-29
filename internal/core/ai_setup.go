@@ -1499,6 +1499,11 @@ func (c aiConnections) Call(ctx context.Context, to doctender.Assigned, req doct
 	case errors.Is(err, inference.ErrDenied):
 		return resp, errors.New(name + " may not read client files, or no longer offers " + to.Model + "; see the AI screen")
 	case errors.Is(err, inference.ErrProvider):
+		log.Printf("core: %s did not answer with %s: %s", name, to.Model, strings.ReplaceAll(err.Error(), "\n", "; "))
+		var why doctender.Refusal
+		if errors.As(err, &why) {
+			return resp, fmt.Errorf("%s did not answer. %w", name, why)
+		}
 		return resp, errors.New(cmp.Or(c.a.aiProblem(id), name+" did not answer"))
 	}
 	return resp, err
