@@ -38,6 +38,12 @@ async function whole(where) {
       const box = node.getBoundingClientRect();
       if (box.width && (box.right > innerWidth + 1 || box.left < -1) && !node.closest("svg, .pasu-toast, .visually-hidden")) over.push(node.className || node.tagName);
     }
+    for (const row of document.querySelectorAll(".pasu-card-facts")) {
+      const all = [...row.children].map(node => node.getBoundingClientRect()).filter(box => box.width);
+      all.forEach((a, i) => all.slice(i + 1).forEach(b => {
+        if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) over.push("overlap: " + row.textContent.trim().replace(/\s+/g, " "));
+      }));
+    }
     return {sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, over: over.slice(0, 6)};
   });
   assert.deepEqual(wide, {sideways: 0, over: []}, where + " is cut off");

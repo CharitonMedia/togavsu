@@ -459,9 +459,9 @@
         {{if and (not .Finished) (ne .Priority "normal")}}<span class="pasu-priority" data-priority="{{.Priority}}">{{if ne .Priority "low"}}<svg class="board-i" aria-hidden="true"><use href="#board-flag"/></svg>{{end}}{{$v.PriorityName .Priority}}</span>{{end}}
         {{if ne .Lane "todo"}}<span class="pasu-lane-tag">{{.Lane}}</span>{{end}}
         {{if .Comments}}<span class="pasu-notes" title="Comments"><svg class="board-i" aria-hidden="true"><use href="#board-note"/></svg>{{.Comments}}<span class="visually-hidden"> comments</span></span>{{end}}
+        <span class="pasu-card-who" title="{{if .AssigneeID}}{{.AssigneeName}}{{else}}Nobody yet{{end}}">{{template "pasu-who" .Person}}<span class="visually-hidden">{{.AssigneeName}}</span></span>
       </div>
     </div>
-    <span class="pasu-card-who" title="{{if .AssigneeID}}{{.AssigneeName}}{{else}}Nobody yet{{end}}">{{template "pasu-who" .Person}}<span class="visually-hidden">{{.AssigneeName}}</span></span>
   </article>
   {{else}}<p class="pasu-empty">{{if eq .State "in_progress"}}Drag a task here when you start on it.{{else}}Nothing here.{{end}}</p>{{end}}
   {{with .More}}<p class="pasu-older"><a href="{{.}}">Show older tasks</a></p>{{end}}

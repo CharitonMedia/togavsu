@@ -84,27 +84,26 @@
 .pasu-quick:not(:focus-within, :has(input[name="title"]:not(:placeholder-shown))) button { position: absolute; opacity: 0; pointer-events: none; }
 
 /* Cards */
-.pasu-board .pasu-card { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: .6rem; align-items: end; margin-block-end: .55rem; padding: .7rem .75rem; border: 1px solid var(--line); border-inline-start: 4px solid var(--line); border-radius: .65rem; background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(20 33 61 / .1); }
+.pasu-board .pasu-card { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .6rem; margin-block-end: .55rem; padding: .7rem .75rem; border: 1px solid var(--line); border-inline-start: 4px solid var(--line); border-radius: .65rem; background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(20 33 61 / .1); }
 .pasu-board .pasu-card[data-due="late"] { border-inline-start-color: var(--late); }
 .pasu-board .pasu-card[data-due="soon"] { border-inline-start-color: #e08a2c; }
 .pasu-board .pasu-card[draggable="true"] { cursor: grab; }
 .pasu-board .pasu-card:hover { box-shadow: 0 2px 8px rgb(20 33 61 / .2); }
 .pasu-board .pasu-card.is-dragging { opacity: .5; }
 .pasu-board .pasu-card[aria-current="true"] { outline: 3px solid var(--text); outline-offset: 1px; }
-.pasu-card-text { grid-column: 2 / -1; grid-row: 1; min-inline-size: 0; }
+.pasu-card-text { grid-column: 2; grid-row: 1; min-inline-size: 0; }
 .pasu-card h4 { margin: 0; font: 600 1rem/1.35 var(--font-body); }
 .pasu-card h4 a { text-decoration: none; }
 .pasu-card h4 a:hover { text-decoration: underline; }
 .pasu-card-matter { margin-block-start: .1rem !important; color: var(--muted); font-size: .85rem; }
 .pasu-card-matter a { text-decoration: none; }
 .pasu-card-matter a:hover { text-decoration: underline; }
-/* The last row of a card leaves room for the person at its end. */
-.pasu-card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; min-block-size: 1.75rem; margin-block-start: .4rem; padding-inline-end: 2.1rem; }
+.pasu-card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block-start: .4rem; }
 .pasu-lane-tag { white-space: normal; }
 /* With no facts to show, the person stands beside the matter. */
-.pasu-card-facts:not(:has(> *)) { display: none; }
-.pasu-card:not(:has(.pasu-card-facts > *)) .pasu-card-matter { min-block-size: 1.75rem; align-content: center; padding-inline-end: 2.1rem; }
-.pasu-card-who { grid-column: 3; grid-row: 1; }
+.pasu-card-text:has(.pasu-card-who:only-child) .pasu-card-matter { min-block-size: 1.75rem; align-content: center; padding-inline-end: 2.1rem; }
+.pasu-card-facts:has(.pasu-card-who:only-child) { margin-block-start: -1.75rem; pointer-events: none; }
+.pasu-card-who { margin-inline-start: auto; line-height: 0; }
 .pasu-card > .pasu-card-action { display: contents; }
 .pasu-column:is([data-state="done"], [data-state="waived"]) .pasu-card h4 { color: var(--muted); }
 .pasu-due, .pasu-priority, .pasu-lane-tag, .pasu-notes { display: inline-flex; align-items: center; gap: .3rem; padding: .1rem .5rem; border: 1px solid transparent; border-radius: .45rem; background: var(--soft); font-size: .8rem; line-height: 1.35rem; white-space: nowrap; }
@@ -216,10 +215,6 @@
 /* Fingers have no hover, so Move is always there, at the end of the card. */
 @media (hover: none), (max-width: 700px) {
   .pasu-board .pasu-move { position: static; grid-column: 2; grid-row: 2; justify-self: start; min-block-size: 2.75rem; margin-block-start: .5rem; padding-inline: .9rem; opacity: 1; }
-  .pasu-card-who { grid-row: 2; }
-  .pasu-card-facts { min-block-size: 0; margin-block-start: 0; padding-inline-end: 0; }
-  .pasu-card-facts:has(> *) { margin-block-start: .45rem; }
-  .pasu-card:not(:has(.pasu-card-facts > *)) .pasu-card-matter { min-block-size: 0; padding-inline-end: 0; }
   .pasu-board .pasu-quick button { min-block-size: 2.5rem; }
   .pasu-tick::after { inset: -.75rem; }
   .pasu-board .pasu-days button { min-block-size: 2.4rem; }

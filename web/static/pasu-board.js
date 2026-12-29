@@ -107,7 +107,7 @@
     var words = look.text.toLowerCase().split(/\s+/).filter(Boolean), any = words.length > 0 || look.who !== null || !!look.due;
     var left = 0;
     cards.forEach(function (card) {
-      var text = card.querySelector(".pasu-card-text").textContent.toLowerCase() + " " + card.querySelector(".pasu-card-who").textContent.toLowerCase();
+      var text = card.querySelector(".pasu-card-text").textContent.toLowerCase();
       var fits = words.every(function (w) { return text.indexOf(w) >= 0; }) &&
         (look.who === null || card.dataset.who === look.who) &&
         (!look.due || (look.due === "late" ? card.dataset.due === "late" : card.hasAttribute("data-week")));
