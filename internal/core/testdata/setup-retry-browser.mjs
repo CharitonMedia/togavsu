@@ -91,6 +91,14 @@ try {
   assert.equal(await field('setup_code').inputValue(), input.setup_code);
   assert.equal(await field('password').inputValue(), '');
   assert.equal(await field('backup_passphrase').inputValue(), '');
+  // The address no longer holds the code. Opening the page again, which is what a phone
+  // does with a tab it dropped, must bring it back.
+  for (const again of [() => page.goto(base + '/setup'), () => page.reload()]) {
+    await again();
+    assert.equal(await field('setup_code').inputValue(), input.setup_code);
+    assert.equal(await field('password').inputValue(), '');
+  }
+  for (const name of ['firm_name', 'time_zone', 'admin_name', 'admin_email']) await field(name).fill(input[name]);
   await field('setup_code').fill('');
   await field('setup_code').fill(input.setup_code);
   await field('password').fill(input.password);
@@ -99,6 +107,7 @@ try {
   await button('Continue').click();
   assert.equal((await finished).status(), 200);
   await page.getByRole('heading', {name: 'Turn on two-factor sign-in'}).waitFor();
+  assert.equal(await page.evaluate(() => sessionStorage.length), 0);
   assert.equal(posts, 2);
   assert.deepEqual(errors, []);
   assert.deepEqual(failedAssets, []);
