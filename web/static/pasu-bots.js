@@ -248,7 +248,7 @@
       return async function () {
         await api("POST", "/runs/" + encodeURIComponent(r.id) + path, body);
         notice(done);
-        await loadJobs();
+        await loadJobs(false, r.id);
         if (window.PasuRail) window.PasuRail.refresh();
       };
     };
@@ -295,15 +295,23 @@
   var jobs = [];
   var reading = 0;
 
-  async function loadJobs(older) {
+  // loadJobs reads the next older jobs, or the newest again. Those keep the older ones that
+  // were opened, and one of these that can have changed is read by itself.
+  async function loadJobs(older, touched) {
     var mine = ++reading;
     var out = await api("GET", "/runs?bot_id=" + encodeURIComponent(filterEl.value) + (older && jobs.length ? "&cursor=" + encodeURIComponent(jobs[jobs.length - 1].id) : ""));
     if (mine !== reading) return;
     var got = out.runs || [];
-    // Asking for the newest again keeps the older ones that were opened.
     var known = {};
     got.forEach(function (r) { known[r.id] = true; });
     var rest = jobs.filter(function (r) { return !known[r.id]; });
+    if (!older && out.more) {
+      rest = await Promise.all(rest.map(function (r) {
+        if (r.id !== touched && ["queued", "running", "awaiting_approval"].indexOf(r.state) < 0) return r;
+        return api("GET", "/runs/" + encodeURIComponent(r.id)).catch(function () { return r; });
+      }));
+      if (mine !== reading) return;
+    }
     if (older || !jobs.length || !out.more) moreBtn.hidden = !out.more;
     jobs = older ? rest.concat(got) : out.more ? got.concat(rest) : got;
     drawJobs();
@@ -682,7 +690,10 @@
   }
 
   if (notesEl) {
-    var read = function () { loadNotes().catch(function (e) { notice(e.message); }); };
+    var read = function () {
+      notesList.replaceChildren(); // what is on view belongs to the place that was picked
+      loadNotes().catch(function (e) { notice(e.message); });
+    };
     matters(notesMatter, "Pick a matter");
     notesEl.addEventListener("toggle", function () { if (notesEl.open) read(); });
     notesNs.addEventListener("change", read);
