@@ -70,7 +70,6 @@ In the box for a new bot, **Start from** offers bots for a law office. Picking o
 - **Letters** drafts letters to clients in plain words. **Second reader** lists what doesn't agree in a draft.
 - **Intake** sorts out the notes of a first call, with the names to check for a conflict.
 - **Estate planning** and **Family law** put the facts in order and list what to ask.
-- **Time notes** words your time entries.
 
 They mark what a lawyer has to confirm with [check]. Read their work before you use it, as you would a new assistant's.
 
