@@ -160,6 +160,36 @@ func TestPGPasuBotOffers(t *testing.T) {
 		t.Fatalf("the bot doesn't know what became of its offer, or remembers what was taken back: %s", asked)
 	}
 
+	// What stood in the notes before is still there after an undo.
+	m = say(next, "Again."+block+`{"do":"remember","text":"Letters are signed PLUM."}`+"\n```")
+	d.staff.must(http.StatusOK, "PUT", bots+"/icm", map[string]any{"namespace": "user", "path": "CONTEXT.md", "content": "- Letters are signed PLUM.\n"})
+	answer(d.staff, http.StatusOK, m, offers(m)[0], "yes")
+	answer(d.staff, http.StatusOK, m, offers(m)[0], "undo")
+	if notes := d.staff.must(http.StatusOK, "GET", bots+"/icm?namespace=user", nil).body; !strings.Contains(notes, `"content":"- Letters are signed PLUM.`) {
+		t.Fatalf("the undo took out a note that was there before: %s", notes)
+	}
+
+	// A block that fits nothing is answered in words, not with an empty bubble.
+	if m := say(next, block+`{"do":"change_task","task":"nothing","state":"done"}`+"\n```"); m["offers"] != nil || !strings.HasPrefix(str(t, m, "body"), "I couldn't match that") {
+		t.Fatalf("an offer that can't be made: %v", m)
+	}
+
+	// A connection that may not read client files isn't told the tasks, and an API token,
+	// which can't say yes, is offered nothing. Both still get an answer.
+	firm := str(t, d.admin.must(http.StatusCreated, "POST", bots, map[string]any{"name": "Ledger", "kind": "firm", "published": true}).json["bot"].(map[string]any), "id")
+	program = d.token(map[string]any{"name": "Asks", "scopes": []string{"pasu_chat:read", "pasu_chat:write", "pasu_bots:read", "pasu_bots:write"}})
+	for _, by := range []struct {
+		who          *client
+		conn, untold string
+	}{{d.staff, "files-no", "PEACH"}, {program, "files-yes", "you can offer to"}} {
+		at := base + "/" + str(t, by.who.must(http.StatusCreated, "POST", base, map[string]any{"bot_id": firm}).json, "id")
+		model.answer("Fine.")
+		id := str(t, by.who.must(http.StatusCreated, "POST", at+"/messages", map[string]any{"text": "Go on", "connection_id": by.conn, "connection_revision": 1, "model": "refresh-model"}).json["assistant"].(map[string]any), "id")
+		if m := pasuChatWaitMessage(t, by.who, at, id); m["body"] != "Fine." || strings.Contains(model.last(), by.untold) {
+			t.Fatalf("over %s: %v, %s", by.conn, m, model.last())
+		}
+	}
+
 	// In a matter's chat a task is the matter's. The matter's notes hold what is remembered.
 	matter, _ := d.matter("Synthetic offer matter", "", nil)
 	m = say(start(map[string]any{"bot_id": bot, "matter_id": matter}), "Both."+block+`[{"do":"add_task","title":"File the QUINCE notice"},{"do":"remember","text":"The hearing is about QUINCE."}]`+"\n```")
