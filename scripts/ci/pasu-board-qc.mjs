@@ -137,12 +137,11 @@ try {
   assert.equal(await said(), "Cleared off the board. Undo");
   await saved(() => page.click("[data-toast-undo]"));
   assert.ok((await seen()).includes("Holiday closing notice"), "Undo brings it back");
-  let question = "";
-  const answer = yes => page.once("dialog", dialog => { question = dialog.message(); return yes ? dialog.accept() : dialog.dismiss(); });
+  const answer = yes => new Promise(done => page.once("dialog", async dialog => { await (yes ? dialog.accept() : dialog.dismiss()); done(dialog.message()); }));
   const clearAll = '.pasu-column[data-state="done"] .pasu-clear-all button';
-  answer(false);
+  const question = answer(false);
   await page.click(clearAll);
-  assert.equal(question, "Clear 3 tasks from Done? They leave the board for everyone, stay on record, and can be put back.");
+  assert.equal(await question, "Clear 3 tasks from Done? They leave the board for everyone, stay on record, and can be put back.");
   assert.ok(await page.$(clearAll), "no means no");
   answer(true);
   await saved(() => page.click(clearAll));
