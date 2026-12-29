@@ -20,6 +20,7 @@ type Task struct {
 	Description string     `json:"description"`
 	State       string     `json:"state"`
 	InProgress  bool       `json:"in_progress"` // someone has started this open task
+	Cleared     bool       `json:"-"`           // finished and taken off the boards, which only the boards ask about
 	Lane        string     `json:"lane"`
 	Priority    string     `json:"priority"`
 	DueOn       string     `json:"due_on"`
@@ -99,6 +100,7 @@ type TaskQuery struct {
 	Assignment string // empty, assigned or unassigned
 	State      string
 	InProgress *bool // nil for either; true or false selects within open work
+	Cleared    *bool // nil for either; true for tasks cleared off the boards, false for the rest
 	Lane       string
 	Priority   string
 	Cursor     domain.ID

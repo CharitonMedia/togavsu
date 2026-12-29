@@ -1,7 +1,7 @@
 # Pasu
 
 ## Pasu boards and Inbox {#pasu}
-<!-- template: pasu/page.html | path: /pasu | where: Sidebar > Pasu (admins, attorneys, and staff) | roles: admin, attorney, staff | keywords: kanban, in progress, to-do list, todo, my board, firm board, inbox, office tasks, assign a task, assignment, delegate, handoff, presets, due date, overdue, late, priority, urgent, lane, colors, comment, find a task | summary: Your task boards and Inbox: make tasks, change them, move them, assign them, find them, and hand them to a colleague. -->
+<!-- template: pasu/page.html | path: /pasu | where: Sidebar > Pasu (admins, attorneys, and staff) | roles: admin, attorney, staff | keywords: kanban, in progress, to-do list, todo, my board, firm board, inbox, office tasks, assign a task, assignment, delegate, handoff, presets, due date, overdue, late, priority, urgent, lane, colors, comment, find a task, clear finished tasks | summary: Your task boards and Inbox: make tasks, change them, move them, assign them, find them, and hand them to a colleague. -->
 **My Board** shows tasks assigned to you. **Firm Board** shows shared work, including unassigned and general office tasks. Both boards show the same task record wherever it appears.
 
 A column's color says where a task stands: blue is **Open**, purple is **In progress**, green is **Done**, and gray is **Waived**. Red and orange only mean that something needs attention: it is late, due today or tomorrow, or urgent. Each person has initials in a color of their own. In every column, what is due first stands first.
@@ -15,12 +15,19 @@ A column's color says where a task stands: blue is **Open**, purple is **In prog
 ### Find a task on a board
 On My Board or Firm Board, type part of the task, the matter, or the person into **Find a task**. On the Firm Board, press somebody's initials to see only their tasks, or the question mark for tasks that nobody has. **Late** and **Due this week** show just those. **Show all** brings everything back.
 
-**Filter** narrows the board by matter, state, lane, priority, or assignment without changing your saved defaults. A lane is a label of your own, set in the task. Finished columns show the latest tasks, and **Show older tasks** goes further back. **Waived** is folded to a strip at the side. Press it to open it. On a phone, one column shows at a time, and the colored buttons switch between them.
+**Filter** narrows the board by matter, state, lane, priority, or assignment without changing your saved defaults. A lane is a label of your own, set in the task. Finished columns show the latest tasks, and **Show older tasks** goes further back. **Waived** is folded to a strip at the side. Press it to open it. A task that was cleared is on the page of cleared tasks. On a phone, one column shows at a time, and the colored buttons switch between them.
+
+### Clear finished tasks off the board
+1. To take one finished task off the board, press **Clear** on its card in Done or Waived.
+2. To empty a whole column, press **Clear all** at the top of Done or Waived. It takes everything that column shows, older tasks included, so with a filter on it takes only what the filter shows. It is hidden while you search or have a person picked.
+3. **Undo** in the message at the bottom brings back what you just cleared.
+
+Clearing takes a task off the board for everyone, because My Board and the Firm Board show the same task. Nothing is deleted: the task, its comments, and its history stay on record. To see cleared tasks, press **Show cleared** with its number at the bottom of the column. There you can search them, open them, and press **Put back** to return one to the board. A cleared task that is moved to another column comes back by itself. A task that isn't finished can't be cleared.
 
 ### Set up your board
-On **My Board** or **Firm Board**, press the gear at the top right, then click **Customize** to arrange the panels. In your **Inbox**, **Customize** is above the panels. Set their size and, on a board, choose default filters, column labels, and order. Click **Save panel preferences** for the panel you changed. Use **Save as** to name a setup and **Page setup** or **Reset** to reopen it. You can mark a setup as your default. Changes to your setup don't affect another user's screen.
+On **My Board** or **Firm Board**, press the button with two sliders at the top right, then click **Customize** to arrange the panels. In your **Inbox**, **Customize** is above the panels. Set their size and, on a board, choose default filters, column labels, and order. Click **Save panel preferences** for the panel you changed. Use **Save as** to name a setup and **Page setup** or **Reset** to reopen it. You can mark a setup as your default. Changes to your setup don't affect another user's screen.
 
-An admin can use **Set starting layout** while customizing to set a role's starting layout. For a read-only look at someone else's board or Inbox, press the gear on a board, select their name under **View a staff workspace** and click **View workspace**. This doesn't change that person's tasks, handoffs, or layout.
+An admin can use **Set starting layout** while customizing to set a role's starting layout. For a read-only look at someone else's board or Inbox, press the same button on a board, select their name under **View a staff workspace** and click **View workspace**. This doesn't change that person's tasks, handoffs, or layout.
 
 ### If a Pasu tab is missing
 An administrator turns each part of Pasu on or off in [Administrative > AI and inference](/admin?tab=ai). **Kanban & Inbox** is the boards and Inbox, **AI Assistants & Workers** is **Bots**, and **AI Chat** is **Chat**. Turning one off hides its tabs. It deletes no tasks, handoffs, chats, or saved setups. If all three are off, Pasu leaves the sidebar. Accountants and clients don't have Pasu.

@@ -83,6 +83,15 @@
 .pasu-quick button { border: 0; border-radius: .45rem; background: var(--col); color: #fff; font-weight: 600; }
 .pasu-quick:not(:focus-within, :has(input[name="title"]:not(:placeholder-shown))) button { position: absolute; opacity: 0; pointer-events: none; }
 
+/* Clearing: one card, or a whole finished column */
+.pasu-clear-all { display: flex; justify-content: flex-end; margin: 0 0 .5rem; }
+.pasu-board :is(.pasu-clear, .pasu-clear-all) button { display: inline-flex; align-items: center; gap: .35rem; min-block-size: 1.75rem; padding: 0 .6rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--surface); color: var(--ink); font-size: .8rem; font-weight: 600; white-space: nowrap; }
+.pasu-board .pasu-clear-all button { min-block-size: 2.1rem; font-size: .88rem; }
+.pasu-board :is(.pasu-clear, .pasu-clear-all) button:is(:hover, :focus-visible) { background: var(--col); border-color: var(--col); color: #fff; }
+.pasu-clear { position: relative; display: contents; }
+.pasu-cleared-note { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; margin-block-end: 1rem !important; }
+.pasu-undo { margin: 0 0 .75rem; }
+
 /* Cards */
 .pasu-board .pasu-card { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .6rem; margin-block-end: .55rem; padding: .7rem .75rem; border: 1px solid var(--line); border-inline-start: 4px solid var(--line); border-radius: .65rem; background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(20 33 61 / .1); }
 .pasu-board .pasu-card[data-due="late"] { border-inline-start-color: var(--late); }
@@ -125,6 +134,8 @@
 /* Move stays out of the way until the card is under the pointer or in reach of the keyboard. */
 .pasu-board .pasu-move { position: absolute; inset-block-end: .55rem; inset-inline-end: 2.9rem; white-space: nowrap; display: inline-flex; align-items: center; gap: .3rem; min-block-size: 2rem; padding: .15rem .6rem; border-radius: .5rem; font-size: .85rem; opacity: 0; }
 .pasu-card:is(:hover, :focus-within) .pasu-move { opacity: 1; }
+/* A finished card has Clear in its last row, so Move stands at the top. */
+.pasu-board .pasu-card:has(.pasu-clear) .pasu-move { inset-block: .4rem auto; inset-inline-end: .4rem; }
 .pasu-move .board-i { inline-size: .95rem; block-size: .95rem; }
 .pasu-move-to { inline-size: 15rem; margin: auto; padding: .8rem; border: 1px solid var(--line); border-radius: .9rem; background: var(--surface); color: var(--text); box-shadow: 0 .8rem 2rem rgb(0 0 0 / .28); }
 .pasu-move-to p { margin-block: .1rem .6rem; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
@@ -219,6 +230,7 @@
   .pasu-board .pasu-move { position: static; grid-column: 2; grid-row: 2; justify-self: start; min-block-size: 2.75rem; margin-block-start: .5rem; padding-inline: .9rem; opacity: 1; }
   .pasu-board .pasu-quick button { min-block-size: 2.5rem; }
   .pasu-tick::after { inset: -.75rem; }
+  .pasu-board :is(.pasu-clear, .pasu-clear-all) button { min-block-size: 2.5rem; padding-inline: .9rem; font-size: .88rem; }
   .pasu-board .pasu-days button { min-block-size: 2.4rem; }
 }
 @media (max-width: 700px) {

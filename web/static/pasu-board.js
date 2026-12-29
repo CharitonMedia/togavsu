@@ -96,8 +96,10 @@
     var now = card && columnOf(card);
     var went = now && now.dataset.state !== moved.from;
     notice.hidden = true;
+    var takeBack = one("[data-board-undo]");
+    if (takeBack) takeBack.hidden = true;
     say(went ? "Moved to " + now.querySelector(".pasu-column-name").textContent + "." : notice.textContent,
-      went ? function () { toast.hidePopover(); move(card, moved.from); } : null);
+      went ? function () { toast.hidePopover(); move(card, moved.from); } : takeBack && function () { toast.hidePopover(); takeBack.requestSubmit(); });
   }
 
   // ---------------------------------------------------------------- finding tasks
@@ -123,6 +125,8 @@
     });
     all("[data-board-who]").forEach(function (b) { b.setAttribute("aria-pressed", String(look.who === b.dataset.boardWho)); });
     all("[data-board-due]").forEach(function (b) { b.setAttribute("aria-pressed", String(look.due === b.dataset.boardDue)); });
+    // Clear all takes the whole column, so it waits until the whole column is on screen.
+    all(".pasu-clear-all").forEach(function (form) { form.hidden = any; });
     if (none) none.hidden = !any || left > 0;
     if (clear) clear.hidden = !any;
     keep("look", any ? look : null);
