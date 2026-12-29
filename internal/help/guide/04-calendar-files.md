@@ -17,7 +17,7 @@ Deadlines show with a flag beside the events. The matter list starts with the fi
 
 ### Add an event or appointment
 1. On Sidebar > Calendar, click **New event**.
-2. Type a **Title** and pick a **Kind**, such as court date or client meeting.
+2. Type a **Title** and pick a **Kind**, such as court date or client meeting. To block off time, for a vacation or a free afternoon, pick block.
 3. Set **Starts** and **Ends**, in the firm's time zone. For an all-day event, tick **All day**; **Ends** is then the last day.
 4. Pick a **Matter** if it belongs to one. Closed, archived, and conflict no-go matters aren't listed.
 5. Leave **I attend** ticked if you'll be there, and pick **Other attendees**. Hold Ctrl or Cmd to pick more than one.

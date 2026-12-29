@@ -173,7 +173,7 @@ Admins, attorneys, and staff can log and change time. Accountants can only read 
 On Money > Time Entries:
 
 1. Click **+ Log time**.
-2. Pick the matter, who the time is for, the date, and the activity.
+2. Pick the matter, who the time is for, the date, and the activity. The date can be an earlier day.
 3. Type the hours, such as 1.5, and a description. The client reads the description on the invoice.
 4. Leave **Billable** ticked, or untick it for time you won't charge.
 5. Click **Save entry**.
@@ -373,7 +373,7 @@ A pending payment's page has **Completed** and **Failed** buttons. Click **Compl
 
 ## Client payments online {#billing-online-payments}
 <!-- where: Client portal > Deposit to trust | roles: admin, attorney, staff | keywords: pay online, credit card, debit card, ach, echeck, bank account, lawpay, payment link, retainer, trust deposit, client can't pay, minimum deposit, card declined | summary: How clients pay by card or bank account in the portal, and what you do next. -->
-Clients pay online through the client portal, by card or bank account. The money goes into the matter's trust account. A client can't pay an invoice directly with a card there. They deposit to trust, and you apply that money to the invoice. A [payment plan](/help/topics/billing-plans) set to operating is the exception: its charges pay the invoice.
+Clients pay online through the client portal, by card or bank account. There's no payment link to send them: they sign in to the portal. The money goes into the matter's trust account. A client can't pay an invoice directly with a card there. They deposit to trust, and you apply that money to the invoice. A [payment plan](/help/topics/billing-plans) set to operating is the exception: its charges pay the invoice.
 
 This needs LawPay or a payment module set up in [Administrative > Payments](/admin?tab=payments), and a client who can sign in to the portal.
 
