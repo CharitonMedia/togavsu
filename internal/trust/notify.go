@@ -130,6 +130,14 @@ func (s *Service) flagAddresses(ctx context.Context, people []domain.User) []str
 	return order
 }
 
+// noticeWanted reads user's tick on My settings for one of trust's kinds.
+func (s *Service) noticeWanted(ctx context.Context, user domain.ID, kind, channel string) (bool, error) {
+	if s.NoticeWanted == nil {
+		return channel == "in_app", nil
+	}
+	return s.NoticeWanted(ctx, user, kind, channel)
+}
+
 func (s *Service) notify(ctx context.Context, who domain.Principal, user domain.ID, kind, title, link string, matter domain.ID) error {
 	id, err := s.newID()
 	if err != nil {

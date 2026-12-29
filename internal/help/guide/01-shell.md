@@ -147,7 +147,9 @@ Until you set your own, each box shows the firm's days and follows the firm's se
 ### Pick which notifications and emails you get
 In the Notifications panel on My settings, tick **In-app** for the bell and **Email** for mail, one row for each kind. Then click **Save notification preferences**.
 
-Not every row takes effect. Your ticks decide **Court dates to review**, **Pasu tasks** (in the app only), and **Module alerts**, plus the email side of notices from modules. To stop deadline and event reminders, use the Reminders panel instead. Trust flags, replenishment requests, and update failures come whatever you tick; the trust below-zero email can't be turned off at all. If no email comes at all, ask an admin to check the mail server on [Administrative > Notifications and mail](/admin?tab=notifications_mail).
+If you turn off both ticks for **Deadline reminders**, nobody is reminded of the deadlines you're responsible for, so leave one on. The Reminders panel sets how many days ahead they come. Event reminders have no row here: they follow that panel alone.
+
+Some ticks can't be changed or do less. The trust below-zero email always goes out. **Pasu tasks** show in the app only. For notices from modules, your ticks decide the email. **Matter assignment** has a row, but Togavsu doesn't send that notice yet. If no email comes at all, ask an admin to check the mail server on [Administrative > Notifications and mail](/admin?tab=notifications_mail).
 
 ### Sign out sooner when you're idle
 The Sign-out panel on My settings takes a number of minutes, up to the firm's limit printed beside it. Click **Save sign-out**. Togavsu then signs you out after that long with no mouse or keyboard use. You can't set a longer time than the firm allows; an admin changes that limit on [Administrative > Security](/admin?tab=security).

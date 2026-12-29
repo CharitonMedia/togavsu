@@ -41,14 +41,18 @@ const (
 
 // Flat-fee worklist statuses (PRD 8.15 Billing / Generate).
 const (
-	FeeNeedsAmount    = "needs_fee_amount"
-	FeeAwaitingFunds  = "awaiting_trust_funds"
-	FeeReadyToApply   = "ready_to_apply"
-	FeeCollected      = "collected"
-	FeeStatusNotFlat  = "not_flat_fee"
-	NotifyTrustFlag   = "trust_flag"
-	NotifyReplenish   = "replenishment_request"
-	NotifyReconcile   = "reconciliation_reminder"
+	FeeNeedsAmount   = "needs_fee_amount"
+	FeeAwaitingFunds = "awaiting_trust_funds"
+	FeeReadyToApply  = "ready_to_apply"
+	FeeCollected     = "collected"
+	FeeStatusNotFlat = "not_flat_fee"
+	NotifyTrustFlag  = "trust_flag"
+	NotifyReplenish  = "replenishment_request"
+	NotifyReconcile  = "reconciliation_reminder"
+
+	// tickReplenish is the My settings row for replenishment requests, which has a
+	// shorter name than their notices.
+	tickReplenish     = "replenishment"
 	MailKindTrustFlag = "trust_flag"
 )
 

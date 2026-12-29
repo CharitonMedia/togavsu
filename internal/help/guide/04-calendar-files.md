@@ -34,7 +34,7 @@ On the Calendar screen, New event refuses these:
 What you typed stays in the form.
 
 ### When event reminders go out
-Each person who attends a calendar event gets a reminder in Togavsu and by email, 1 day before by default. People who don't attend get none, so tick **I attend** or add them under **Other attendees**. An admin changes the day with **Event reminder** in [Administrative > Calendar](/admin?tab=calendar). Anyone can set their own reminder days in [My settings](/help/topics/my-settings).
+Each person who attends a calendar event gets a reminder in the bell and by email, 1 day before by default. People who don't attend get none, so tick **I attend** or add them under **Other attendees**. An admin changes the day with **Event reminder** in [Administrative > Calendar](/admin?tab=calendar). Anyone can set their own reminder days in [My settings](/help/topics/my-settings).
 
 An event of the kind deadline is still only an event. To track a due date with its own reminders and a done mark, add it on [Deadlines](/calendar/deadlines).
 
@@ -76,7 +76,7 @@ Blank reminder days use the responsible person's own days from [My settings](/he
 On the Deadlines screen, set **From** and **To** dates, a **Status** (open, done, or waived), or a **Matter**, and click **Filter**. Tick **Include overdue** to add open deadlines that were due before the **From** date; they sort to the top with an overdue tag. The Upcoming deadlines widget on Home opens this page on the same dates.
 
 ### When deadline reminders go out
-The person responsible for a deadline gets each reminder in Togavsu and by email. By default they go out 7 days and 1 day before the due date. An admin changes that with **Deadline reminders** in [Administrative > Calendar](/admin?tab=calendar). Reminders stop once the deadline is done, waived, or past due. After that, it stays in Overdue deadlines at the top of the calendar pages until someone marks it done or waives it.
+The person responsible for a deadline gets each reminder in the bell and by email, unless they turned one off with the **Deadline reminders** ticks on [My settings](/help/topics/my-settings). By default they go out 7 days and 1 day before the due date. An admin changes that with **Deadline reminders** in [Administrative > Calendar](/admin?tab=calendar). Reminders stop once the deadline is done, waived, or past due. After that, it stays in Overdue deadlines at the top of the calendar pages until someone marks it done or waives it.
 
 ## Deadline {#calendar-deadline}
 <!-- template: calendar/deadline.html | path: /calendar/deadlines/{id} | where: Deadlines > a deadline | roles: admin, attorney, staff | keywords: reminders, responsible, mark done, complete a deadline, waive, extension, move a deadline, delete a deadline, reassign, change due date | summary: One deadline, where you mark it done, waive it, change it, or delete it. -->

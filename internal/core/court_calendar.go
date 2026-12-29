@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"io"
 	"strconv"
 	"strings"
@@ -282,41 +281,10 @@ func courtNoticeReaders(people []person) []domain.Principal {
 }
 
 func courtWants(pool *sql.DB, reg *settings.Registry) func(context.Context, domain.ID, string) (bool, error) {
+	wants := noticeWants(pool, reg)
 	return func(ctx context.Context, user domain.ID, channel string) (bool, error) {
-		raw, err := reg.Get(ctx, "notifications.defaults")
-		if err != nil {
-			raw = domain.DefaultNotificationPrefs
-		}
-		var firm struct {
-			Email []string `json:"email"`
-			InApp []string `json:"in_app"`
-		}
-		_ = json.Unmarshal([]byte(raw), &firm)
-		var inApp, email int
-		err = pool.QueryRowContext(ctx, `SELECT in_app, email FROM notification_preferences WHERE user_id = $1 AND kind = 'court_calendar'`, string(user)).Scan(&inApp, &email)
-		if errors.Is(err, sql.ErrNoRows) {
-			if channel == "email" {
-				return containsStr(firm.Email, "court_calendar"), nil
-			}
-			return containsStr(firm.InApp, "court_calendar"), nil
-		}
-		if err != nil {
-			return false, err
-		}
-		if channel == "email" {
-			return email == 1, nil
-		}
-		return inApp == 1, nil
+		return wants(ctx, user, tickCourt, channel)
 	}
-}
-
-func containsStr(list []string, v string) bool {
-	for _, s := range list {
-		if s == v {
-			return true
-		}
-	}
-	return false
 }
 
 func courtNotify(pool *sql.DB, now func() time.Time) func(context.Context, courtcal.Notice) error {

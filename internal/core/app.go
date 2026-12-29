@@ -572,6 +572,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.Identity.AlsoEndAccess(app.Calendar.RevokeUserFeeds)
 	app.openPasuTasks()
 	app.openPasuAssistant()
+	app.Trust.NoticeWanted = noticeWants(pool, reg)
 	app.Trust.PasuNoticesVisible = app.pasuNoticesVisible
 	app.Trust.NoticeMatterViews = app.noticeMatterViews
 	app.Trust.NoticeRecipientRoles = app.noticeRecipientRoles

@@ -613,6 +613,11 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 	title := fmt.Sprintf("Trust below zero: %s %s", matter.Number, matter.Name)
 	link := "/trust/flags/" + string(flags[0].ID)
 	for _, u := range people {
+		if ok, err := s.noticeWanted(ctx, u.ID, NotifyTrustFlag, "in_app"); err != nil {
+			return nil, nil, err
+		} else if !ok {
+			continue // the email below still goes: nobody can turn that off
+		}
 		if err := s.notify(ctx, who, u.ID, NotifyTrustFlag, title, link, matter.ID); err != nil {
 			return nil, nil, err
 		}

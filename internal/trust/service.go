@@ -103,6 +103,9 @@ type Service struct {
 	// dashboard prefs are up. Nil skips the check (DeclaredKind) or email (EmailWanted).
 	DeclaredKind DeclaredModuleKind
 	EmailWanted  NotificationEmailWanted
+	// NoticeWanted reads a user's tick for one of trust's own kinds and a channel, "in_app"
+	// or "email". Nil sends in the app only; the below-zero email doesn't ask.
+	NoticeWanted func(ctx context.Context, user domain.ID, kind, channel string) (bool, error)
 	// PasuNoticesVisible prepares a canonical visibility checker per consumption.
 	// Mutations ask it to hold relevant source locks until the write commits.
 	// A nil factory or checker hides these core-only notices.

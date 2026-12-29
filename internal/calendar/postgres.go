@@ -134,6 +134,9 @@ func (p *Postgres) DeleteEvent(ctx context.Context, id domain.ID) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM calendar_event_attendees WHERE event_id = $1`, string(id)); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, dropBell, NoticeEvent, "/calendar/events/"+string(id)); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM calendar_events WHERE id = $1`, string(id))
 		if err != nil {
 			return err
@@ -288,16 +291,25 @@ reminder_offsets = EXCLUDED.reminder_offsets, done_by = EXCLUDED.done_by, done_a
 	return err
 }
 
+// dropBell takes a deleted record's reminders out of the bell, where they would open a page
+// that is gone.
+const dropBell = `DELETE FROM notifications WHERE kind = $1 AND link = $2`
+
 // DeleteDeadline removes a deadline.
 func (p *Postgres) DeleteDeadline(ctx context.Context, id domain.ID) error {
-	res, err := p.q(ctx).ExecContext(ctx, `DELETE FROM deadlines WHERE id = $1`, string(id))
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == int64(pgFalse) {
-		return repository.ErrNotFound
-	}
-	return nil
+	return p.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, dropBell, NoticeDeadline, "/calendar/deadlines/"+string(id)); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM deadlines WHERE id = $1`, string(id))
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == int64(pgFalse) {
+			return repository.ErrNotFound
+		}
+		return nil
+	})
 }
 
 func (p *Postgres) deadlines(ctx context.Context, where string, args ...any) ([]Deadline, error) {
@@ -508,7 +520,8 @@ func (p *Postgres) ReleaseReminder(ctx context.Context, key string) error {
 	return err
 }
 
-// PutNotice stores one in-app reminder.
+// PutNotice stores one in-app notice for the calendar's Reminders panel. A reminder also
+// goes in the bell, in the same statement, so the two never differ.
 func (p *Postgres) PutNotice(ctx context.Context, n Notice) error {
 	if n.ID.IsZero() {
 		id, err := domain.NewID()
@@ -517,9 +530,18 @@ func (p *Postgres) PutNotice(ctx context.Context, n Notice) error {
 		}
 		n.ID = id
 	}
-	_, err := p.q(ctx).ExecContext(ctx, `INSERT INTO calendar_notices (id, created_at, user_id, kind, title, body, path, matter_id, record_id, emailed)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, string(n.ID), domain.UnixMicroUTC(n.At), string(n.UserID), n.Kind, n.Title, n.Body, n.Path,
-		nullID(n.MatterID), nullID(n.RecordID), bit(n.Emailed))
+	put := `INSERT INTO calendar_notices (id, created_at, user_id, kind, title, body, path, matter_id, record_id, emailed)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`
+	args := []any{string(n.ID), domain.UnixMicroUTC(n.At), string(n.UserID), n.Kind, n.Title, n.Body, n.Path,
+		nullID(n.MatterID), nullID(n.RecordID), bit(n.Emailed)}
+	if n.Kind == NoticeDeadline || n.Kind == NoticeEvent {
+		// The bell shows one line, so it gets the sentence that has the date in it.
+		put = `WITH panel AS (` + put + ` RETURNING id, created_at, user_id, kind, body, path, matter_id)
+INSERT INTO notifications (id, created_at, updated_at, created_by, user_id, kind, title, link, matter_id, read_at)
+SELECT id, created_at, created_at, $11, user_id, kind, body, path, matter_id, 0 FROM panel`
+		args = append(args, string(domain.SystemUserID))
+	}
+	_, err := p.q(ctx).ExecContext(ctx, put, args...)
 	return err
 }
 

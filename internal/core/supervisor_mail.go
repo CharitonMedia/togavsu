@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/supervisor"
 	"github.com/CharitonMedia/togavsu/internal/trust"
@@ -32,21 +33,20 @@ func (a *App) drainSupervisorMail(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, finishDrain(box, notices, err)
 	}
-	var to []string
-	for _, u := range admins {
-		if u.Email != "" {
-			to = append(to, u.Email)
-		}
-	}
-	if len(to) == 0 {
-		return 0, finishDrain(box, notices, nil)
-	}
 	var failed []supervisor.Notice
 	var sent int
 	for _, n := range notices {
 		kind := "system"
 		if strings.Contains(strings.ToLower(n.Subject), "update") {
-			kind = "update_failure"
+			kind = tickUpdateFailure
+		}
+		to, err := a.supervisorReaders(ctx, admins, kind, &n)
+		if err != nil {
+			failed = append(failed, n) // not tried, so it stays as it was
+			continue
+		}
+		if len(to) == 0 && len(n.To) == 0 {
+			continue
 		}
 		id := n.ID
 		if id == "" {
@@ -90,6 +90,53 @@ func (a *App) drainSupervisorMail(ctx context.Context) (int, error) {
 		return sent, err
 	}
 	return sent, nil
+}
+
+// supervisorReaders is the admins to mail a notice to. An update failure asks each admin's
+// ticks on My settings, and shows in the bell of those who want it there, once.
+func (a *App) supervisorReaders(ctx context.Context, admins []person, kind string, n *supervisor.Notice) ([]string, error) {
+	wants := noticeWants(a.Pool, a.Settings)
+	var to []string
+	var bell []domain.ID
+	for _, u := range admins {
+		email, inApp := true, false
+		if kind == tickUpdateFailure {
+			var err error
+			if email, err = wants(ctx, u.ID, kind, channelEmail); err != nil {
+				return nil, err
+			}
+			if inApp, err = wants(ctx, u.ID, kind, channelInApp); err != nil {
+				return nil, err
+			}
+		}
+		if email && u.Email != "" {
+			to = append(to, u.Email)
+		}
+		if inApp && !n.Shown {
+			bell = append(bell, u.ID)
+		}
+	}
+	if len(bell) == 0 {
+		return to, nil
+	}
+	err := audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
+		for _, user := range bell {
+			id, err := domain.NewID()
+			if err != nil {
+				return err
+			}
+			if _, err := audit.Conn(ctx, a.Pool).ExecContext(ctx, `INSERT INTO notifications (id, created_at, updated_at, created_by, user_id, kind, title, link, matter_id, read_at)
+VALUES ($1,$2,$2,$3,$4,$5,$6,'/admin?tab=updates',NULL,0)`, string(id), domain.UnixMicroUTC(a.now()), string(domain.SystemUserID), string(user), kind, n.Subject); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	n.Shown = true
+	return to, nil
 }
 
 // finishDrain restores remaining notices then Acks the .draining file. When PutAll
