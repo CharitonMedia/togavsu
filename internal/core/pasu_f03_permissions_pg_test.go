@@ -3,7 +3,6 @@ package core
 import (
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 )
 
