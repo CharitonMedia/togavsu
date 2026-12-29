@@ -316,6 +316,31 @@ func TestHelpDeskFollowsAModulesScreenThatMoved(t *testing.T) {
 	}
 }
 
+// A bot that can offer to do a thing does so, and isn't told to recite the steps for it.
+func TestHelpDeskLeavesWhatABotCanDoToTheBot(t *testing.T) {
+	ctx := context.Background()
+	svc := newSvc(t, fakeSettings{})
+	for text, guide := range map[string]bool{
+		"Add a task to call the clerk tomorrow":         false,
+		"can you mark the task about the letter done?":  false,
+		"Remember that I like short letters":            false,
+		"Remind me to file the answer on Friday":        false,
+		"how do I add a task?":                          true,
+		"remind me how to void an invoice":              true,
+		"can you show me where to add a task?":          true,
+		"bank file keeps getting rejected":              true,
+		"what is the difference between a bot and chat": true,
+	} {
+		b, err := svc.Brief(ctx, staff, Question{Text: text, Offers: true})
+		if err != nil || (b.Prompt != "") != guide {
+			t.Errorf("%q: guide %v, want %v (%v)", text, b.Prompt != "", guide, err)
+		}
+	}
+	if b, err := svc.Brief(ctx, staff, Question{Text: "Add a task to a matter"}); err != nil || b.Prompt == "" {
+		t.Errorf("AI Chat can't add a task, so it has to say how (%v)", err)
+	}
+}
+
 func TestHelpDeskFollowsTheConversationAndTheScreen(t *testing.T) {
 	ctx := context.Background()
 	svc := newSvc(t, fakeSettings{})

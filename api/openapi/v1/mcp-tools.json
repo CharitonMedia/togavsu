@@ -26562,6 +26562,41 @@
       }
     },
     {
+      "name": "answerPasuChatOffer",
+      "method": "POST",
+      "path": "/api/v1/pasu/chat/messages/{message_id}/offers/{offer_id}",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
       "name": "listPasuBots",
       "method": "GET",
       "path": "/api/v1/pasu/bots",
@@ -27088,6 +27123,165 @@
           "query",
           "idempotency_key",
           "body"
+        ]
+      }
+    },
+    {
+      "name": "listPasuSchedules",
+      "method": "GET",
+      "path": "/api/v1/pasu/schedules",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "createPasuSchedule",
+      "method": "POST",
+      "path": "/api/v1/pasu/schedules",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "updatePasuSchedule",
+      "method": "PUT",
+      "path": "/api/v1/pasu/schedules/{schedule_id}",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "deletePasuSchedule",
+      "method": "DELETE",
+      "path": "/api/v1/pasu/schedules/{schedule_id}",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
+      "name": "runPasuSchedule",
+      "method": "POST",
+      "path": "/api/v1/pasu/schedules/{schedule_id}/run",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
         ]
       }
     },

@@ -43,6 +43,9 @@ type Question struct {
 	Before string
 	// Screen is the path of the screen they are on, when it is known.
 	Screen string
+	// Offers says that the bot can offer to do things itself, such as adding a task. "Add a
+	// task for Friday" is then a job for it and not a question.
+	Offers bool
 }
 
 var (
@@ -60,6 +63,13 @@ var (
 
 // asksWork finds an order to write or explain something, which is Pasu's other work.
 var asksWork = regexp.MustCompile(`(?i)^\W*(please |pasu,? |can you |could you )*(write( me)? (a|an|the|up|some|this|out|my)\b|draft|summari[sz]e|translate|rewrite|reword|proofread|explain|turn (this|these|my)|make (this|these) \w+ (sound|look|shorter|longer|less|more)|come up with|give me \w+ (questions|names|ideas|examples|reasons)|tell me an? (joke|story|\w+ joke)|compare|list (five|three|ten|\d+))\b`)
+
+// asksToDo finds something that a bot can offer to do: a task to add or change, or a thing
+// to remember. asksHowTo finds the words that make a question of it again.
+var (
+	asksToDo  = regexp.MustCompile(`(?i)^\W*(please |pasu,? |hey,? |can you |could you |will you |would you )*(add|put|mark|move|push|rename|remember|remind|note|don't forget|dont forget|keep in mind)\b`)
+	asksHowTo = regexp.MustCompile(`(?i)\b(how|where|why|steps?|show me)\b`)
+)
 
 // stopWords carry no subject. The rest of a question is what is looked up.
 var stopWords = func() map[string]bool {
@@ -453,6 +463,9 @@ func (s *Service) Brief(ctx context.Context, p domain.Principal, q Question) (Br
 	found, topics := r.found, r.topics
 	// Staff also type "add a court date", or "bank file keeps getting rejected", and nothing
 	// more. Such words count as a question when the guide has a section on enough of them.
+	if q.Offers && asksToDo.MatchString(q.Text) && !asksHowTo.MatchString(q.Text) {
+		return Briefing{}, nil
+	}
 	words := len(strings.Fields(q.Text))
 	follows := q.Before != "" && words <= fixed.AskFollowUp && asksHow.MatchString(q.Before)
 	plain := words <= fixed.AskShort && r.sure >= fixed.AskSure && !asksWork.MatchString(q.Text)
@@ -481,7 +494,7 @@ You are inside Togavsu, the office's practice management software, and you are i
 - The person's role: %s. When a step is for a role they don't have, say who has to do it.
 - Modules turned on here: %s. Any other module has to be added by an administrator first.
 - End with the link of the section you used, written exactly as its Link line gives it. Never make up a link.
-- You can't see their screen or records here, and you can't press anything for them.
+- You can't see their screen here, and you can't press anything for them. If they ask you to do something yourself, and other instructions here let you offer it, offer it instead of giving steps.
 `, strings.Join(roles, ", "), on)
 	if t := screenTopic(s.d.Guide, topics, q.Screen); t != "" {
 		for _, have := range topics {

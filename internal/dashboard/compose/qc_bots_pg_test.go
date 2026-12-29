@@ -45,6 +45,11 @@ func TestBotsInBrowser(t *testing.T) {
 			fmt.Fprintf(w, "data: %s\n\n", raw)
 			_ = http.NewResponseController(w).Flush()
 		}
+		if bytes.Contains(asked, []byte("Put the call on my list.")) {
+			say("I can put that on your list.\n\n```offer\n{\"do\": \"add_task\", \"title\": \"Call the client", "")
+			say(" about Tuesday\", \"due\": \"2027-01-15\"}\n```", "stop")
+			return
+		}
 		say("Here is a **short letter** about the hearing.\n\n", "")
 		time.Sleep(2 * time.Second) // long enough for the page to show the bot at work
 		say("Dear Ms. Example,\n\nThe hearing is on Tuesday at 9:00 in Courtroom B. Please bring the two forms we talked about.", "stop")
@@ -61,6 +66,11 @@ func TestBotsInBrowser(t *testing.T) {
 		"connections": []any{map[string]any{"id": "office", "revision": 1, "provider": "local", "endpoint_id": "office", "base_url": model.URL + "/v1", "account_id": "office", "mode": "local", "enabled": true, "has_credential": false}},
 		"approvals":   []any{approve("chat"), approve("bot_stage")}})
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
+	policy := e.admin.must(http.StatusOK, "GET", "/api/v1/pasu/bots/runtime", nil).json["policy"].(map[string]any)
+	policy["expected_version"], policy["allow_background"] = policy["version"], true
+	delete(policy, "version")
+	delete(policy, "updated_at")
+	e.admin.must(http.StatusOK, "PUT", "/api/v1/pasu/bots/policy", policy)
 	for _, b := range []struct{ name, role, shape, color string }{
 		{"Scout", "Deadlines and dates", "bell", "orange"},
 		{"Ledger", "Billing questions", "book", "green"},

@@ -1208,6 +1208,22 @@ EVENT_EXEMPTIONS = {
     "updatePasuBotPolicy": (
         "Firm bot runtime budget and grant ceiling updates land in sealed bot storage and the audit log only."
     ),
+    "createPasuSchedule": (
+        "A regular job is private to the person who set it up. It lands in sealed bot storage "
+        "without an activity-stream event."
+    ),
+    "updatePasuSchedule": (
+        "A changed or paused regular job is private to the person who set it up. It lands in sealed bot storage "
+        "without an activity-stream event."
+    ),
+    "deletePasuSchedule": (
+        "A deleted regular job was private to the person who set it up. It lands in sealed bot storage "
+        "without an activity-stream event."
+    ),
+    "runPasuSchedule": (
+        "A regular job done now is an ordinary private bot run. It lands in sealed bot storage "
+        "without an activity-stream event."
+    ),
     "startPasuBotRun": (
         "Bot runs may carry private personal or matter prompts; queue admission lands in sealed run storage and "
         "the audit log only without emitting an activity-stream event."

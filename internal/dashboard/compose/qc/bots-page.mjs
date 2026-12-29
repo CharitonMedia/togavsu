@@ -129,6 +129,21 @@ try {
   await shot("6-chat");
   await tidy("[data-pasu-chat]", "a chat with a bot");
 
+  // It offers a task. Nothing is on the board before the yes, and undo takes it back.
+  await page.type(box, "Put the call on my list.");
+  await page.keyboard.press("Enter");
+  await shows(".pasu-chat-offer.is-open", "Call the client about Tuesday");
+  check(!(await page.$eval("[data-chat-scroll]", (n) => n.innerText)).includes("add_task"), "what the model wrote for Togavsu isn't on the page");
+  await shot("h-offer");
+  await tidy("[data-pasu-chat]", "an offer");
+  await press(".pasu-chat-offer", "Yes, add it");
+  await shows(".pasu-chat-offer.is-done", "It is on your board.");
+  const tasks = () => page.evaluate(async () => (await (await fetch("/api/v1/pasu/tasks?scope=mine")).json()).data.filter((t) => t.title === "Call the client about Tuesday").map((t) => t.state + " " + t.due_on).join());
+  check((await tasks()) === "open 2027-01-15", "a yes puts the task on the board");
+  await press(".pasu-chat-offer", "Undo");
+  await shows(".pasu-chat-offer.is-undone", "Taken back.");
+  check((await tasks()) === "waived 2027-01-15", "undo takes the task back");
+
   // The other bots, and the chats without a bot, each keep their own.
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(bot("Scout"))]);
   await shows("[data-chat-greeting]", "What can Scout do for you?");
@@ -208,10 +223,59 @@ try {
   await press(jobs, "Yes, save it");
   await shows(jobs + " .is-complete .bots-state", "Done");
   await page.click("[data-bot-about] > summary");
-  await shows("[data-bot-icm-list]", "outputs/hearing-steps.md");
   await shows("[data-bot-effective]", "It can save something in your notes and the matter's notes, and only after you say yes.");
   await shot("f-about");
   await tidy("[data-pasu-bots]", "what a bot knows");
+
+  // Notes can be read, changed, and brought back.
+  const notes = "[data-bot-icm-list]";
+  await page.click("[data-bot-notes] > summary");
+  await shows(notes, "hearing steps");
+  await press(notes + " li:first-child", "Write it");
+  await page.type(notes + " textarea", "Hearings are on Tuesdays.");
+  await press(notes, "Save");
+  await shows(notes + " li:first-child .pasu-md", "Hearings are on Tuesdays.");
+  await press(notes + " li:first-child", "Change");
+  await page.type(notes + " textarea", " Always.");
+  await press(notes, "Save");
+  await shows(notes + " li:first-child .pasu-md", "Always.");
+  await page.click(notes + " li:first-child details > summary");
+  await shot("i-notes");
+  await tidy("[data-pasu-bots]", "the notes");
+  await press(notes + " li:first-child", "Go back to this");
+  await page.waitForFunction((q) => { const n = document.querySelector(q + " li:first-child > .pasu-md"); return n && n.innerText.trim() === "Hearings are on Tuesdays."; }, {}, notes);
+  check(true, "a note goes back to what it was");
+
+  // A regular job: allowed first, then set up, done now, paused, changed and deleted.
+  const regular = "[data-bots-regular]";
+  await page.type("[data-bot-run-input]", "Tell me what to get ready.");
+  await page.select("[data-bot-every]", "week");
+  await page.select("[data-bot-weekday]", "3");
+  await page.select("[data-bot-tell]", "needed");
+  await shows("[data-bot-grant]", "Quill may not work by itself yet.");
+  await tidy("[data-pasu-bots]", "a regular job being set up");
+  await press("[data-bot-grant]", "Allow it");
+  await page.waitForFunction(() => document.querySelector("[data-bot-grant]").hidden);
+  await shot("j-regular-new");
+  await page.click("[data-bot-run-submit]");
+  await shows(regular, "Every Wednesday at 7:30");
+  await shows("[data-bots-notice]", "Quill does this every Wednesday at 7:30");
+  await tidy("[data-pasu-bots]", "a regular job");
+  await shot("k-regular");
+  await press(regular, "Do it now");
+  await shows(jobs + " li:first-child", "Tell me what to get ready.");
+  await press(regular, "Pause");
+  await shows(regular + " .bots-state", "Paused");
+  await press(regular, "Change");
+  await shows("[data-bot-run-submit]", "Save");
+  check(await page.$eval("[data-bot-weekday]", (n) => n.value) === "3" && await page.$eval("[data-bot-run-input]", (n) => n.value) === "Tell me what to get ready.", "a regular job comes back into the form as it was");
+  await page.select("[data-bot-every]", "weekday");
+  await page.click("[data-bot-run-submit]");
+  await shows(regular + " .bots-state", "Every weekday at 7:30");
+  page.once("dialog", (d) => d.accept());
+  await press(regular, "Delete");
+  await page.waitForFunction((q) => document.querySelector(q).hidden, {}, regular);
+  check(true, "a regular job can be paused, changed and deleted");
 
   // A bot that is archived leaves the list and can come back.
   page.once("dialog", (d) => d.accept());
@@ -226,6 +290,21 @@ try {
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(bot("Quill"))]);
   await shows(".pasu-chat-message", "Dear Ms. Example");
   check(true, "a bot that is brought back has its chats");
+
+  // A ready-made bot fills the box, and one with a regular job goes on to set it up.
+  await page.click("[data-bot-new]");
+  await visible("[data-bot-dialog][open]");
+  await page.select("[data-bot-ready]", "estate");
+  check(await page.$eval('[data-bot-form] [name="name"]', (n) => n.value) === "Estate planning", "a ready-made bot fills the box");
+  await page.select("[data-bot-ready]", "planner");
+  await tidy("[data-bot-dialog]", "the box with a ready-made bot");
+  await shot("l-ready");
+  await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(".bot-dialog-save")]);
+  await visible(bot("Planner"));
+  await shows("[data-bots-notice]", "Planner is ready");
+  await shows("[data-bot-grant]", "Planner may not work by itself yet.");
+  check(await page.$eval("[data-bot-every]", (n) => n.value) === "weekday" && await page.$eval("[data-bot-sees]", (n) => n.value) === "7", "its regular job stands in the form");
+  await shot("m-ready-job");
 
   if (out) {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);

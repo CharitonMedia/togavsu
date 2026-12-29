@@ -421,6 +421,8 @@ Open **Other AI settings** on [Administrative > AI and inference](/admin?tab=ai)
 ### Set how many jobs bots do, and what they learn
 **Bots** on [Administrative > AI and inference](/admin?tab=ai) says how many bots and jobs there are now. Set **Jobs at the same time**, **Longest job, in seconds**, and **Longest answer, in tokens**, then click **Save**. **Learning** says whether bots learn from corrections by themselves, ask first, or don't. Learning takes extra model calls.
 
+To let bots work on a schedule, tick **Bots may do regular jobs, such as every morning** and click **Save**. Each bot is then allowed by itself, on Pasu's Bots page. See [Jobs for bots](/help/topics/pasu-bot-jobs).
+
 ### Give bots the firm's steps for a kind of work
 1. On [Administrative > AI and inference](/admin?tab=ai), find **Steps that bots follow**.
 2. Give the steps a **Name**, and type them under **The steps**, or pick a file at **Bring in a SKILL.md file**.

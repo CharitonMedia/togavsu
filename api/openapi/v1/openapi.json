@@ -95046,6 +95046,79 @@
                                   },
                                   "maxItems": 8
                                 },
+                                "offers": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "description": "UUIDv7."
+                                      },
+                                      "do": {
+                                        "type": "string",
+                                        "enum": [
+                                          "add_task",
+                                          "change_task",
+                                          "remember"
+                                        ]
+                                      },
+                                      "state": {
+                                        "type": "string",
+                                        "enum": [
+                                          "open",
+                                          "done",
+                                          "declined",
+                                          "undone"
+                                        ]
+                                      },
+                                      "title": {
+                                        "type": "string",
+                                        "description": "A new task's title, or the new title of a changed one."
+                                      },
+                                      "due": {
+                                        "type": "string",
+                                        "format": "date"
+                                      },
+                                      "details": {
+                                        "type": "string"
+                                      },
+                                      "text": {
+                                        "type": "string",
+                                        "description": "What the bot offers to remember."
+                                      },
+                                      "task_id": {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "description": "UUIDv7."
+                                      },
+                                      "task_title": {
+                                        "type": "string"
+                                      },
+                                      "task_due": {
+                                        "type": "string",
+                                        "format": "date"
+                                      },
+                                      "task_state": {
+                                        "type": "string",
+                                        "enum": [
+                                          "open",
+                                          "done",
+                                          "waived"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "do",
+                                      "state"
+                                    ]
+                                  },
+                                  "maxItems": 3,
+                                  "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                                },
                                 "replaced": {
                                   "type": "boolean",
                                   "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
@@ -95662,6 +95735,79 @@
                               ]
                             },
                             "maxItems": 8
+                          },
+                          "offers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                },
+                                "do": {
+                                  "type": "string",
+                                  "enum": [
+                                    "add_task",
+                                    "change_task",
+                                    "remember"
+                                  ]
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "done",
+                                    "declined",
+                                    "undone"
+                                  ]
+                                },
+                                "title": {
+                                  "type": "string",
+                                  "description": "A new task's title, or the new title of a changed one."
+                                },
+                                "due": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "details": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "description": "What the bot offers to remember."
+                                },
+                                "task_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                },
+                                "task_title": {
+                                  "type": "string"
+                                },
+                                "task_due": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "task_state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "done",
+                                    "waived"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "do",
+                                "state"
+                              ]
+                            },
+                            "maxItems": 3,
+                            "description": "What a bot offered to do. Nothing is done before the owner says yes."
                           },
                           "replaced": {
                             "type": "boolean",
@@ -96329,6 +96475,79 @@
                             },
                             "maxItems": 8
                           },
+                          "offers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                },
+                                "do": {
+                                  "type": "string",
+                                  "enum": [
+                                    "add_task",
+                                    "change_task",
+                                    "remember"
+                                  ]
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "done",
+                                    "declined",
+                                    "undone"
+                                  ]
+                                },
+                                "title": {
+                                  "type": "string",
+                                  "description": "A new task's title, or the new title of a changed one."
+                                },
+                                "due": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "details": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "description": "What the bot offers to remember."
+                                },
+                                "task_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                },
+                                "task_title": {
+                                  "type": "string"
+                                },
+                                "task_due": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "task_state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "done",
+                                    "waived"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "do",
+                                "state"
+                              ]
+                            },
+                            "maxItems": 3,
+                            "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                          },
                           "replaced": {
                             "type": "boolean",
                             "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
@@ -96900,6 +97119,79 @@
                               ]
                             },
                             "maxItems": 8
+                          },
+                          "offers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                },
+                                "do": {
+                                  "type": "string",
+                                  "enum": [
+                                    "add_task",
+                                    "change_task",
+                                    "remember"
+                                  ]
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "done",
+                                    "declined",
+                                    "undone"
+                                  ]
+                                },
+                                "title": {
+                                  "type": "string",
+                                  "description": "A new task's title, or the new title of a changed one."
+                                },
+                                "due": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "details": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "description": "What the bot offers to remember."
+                                },
+                                "task_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                },
+                                "task_title": {
+                                  "type": "string"
+                                },
+                                "task_due": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "task_state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "done",
+                                    "waived"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "do",
+                                "state"
+                              ]
+                            },
+                            "maxItems": 3,
+                            "description": "What a bot offered to do. Nothing is done before the owner says yes."
                           },
                           "replaced": {
                             "type": "boolean",
@@ -99073,6 +99365,79 @@
                           },
                           "maxItems": 8
                         },
+                        "offers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "do": {
+                                "type": "string",
+                                "enum": [
+                                  "add_task",
+                                  "change_task",
+                                  "remember"
+                                ]
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "done",
+                                  "declined",
+                                  "undone"
+                                ]
+                              },
+                              "title": {
+                                "type": "string",
+                                "description": "A new task's title, or the new title of a changed one."
+                              },
+                              "due": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "details": {
+                                "type": "string"
+                              },
+                              "text": {
+                                "type": "string",
+                                "description": "What the bot offers to remember."
+                              },
+                              "task_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "task_title": {
+                                "type": "string"
+                              },
+                              "task_due": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "task_state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "done",
+                                  "waived"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "do",
+                              "state"
+                            ]
+                          },
+                          "maxItems": 3,
+                          "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                        },
                         "replaced": {
                           "type": "boolean",
                           "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
@@ -99204,6 +99569,79 @@
                             ]
                           },
                           "maxItems": 8
+                        },
+                        "offers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "do": {
+                                "type": "string",
+                                "enum": [
+                                  "add_task",
+                                  "change_task",
+                                  "remember"
+                                ]
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "done",
+                                  "declined",
+                                  "undone"
+                                ]
+                              },
+                              "title": {
+                                "type": "string",
+                                "description": "A new task's title, or the new title of a changed one."
+                              },
+                              "due": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "details": {
+                                "type": "string"
+                              },
+                              "text": {
+                                "type": "string",
+                                "description": "What the bot offers to remember."
+                              },
+                              "task_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "task_title": {
+                                "type": "string"
+                              },
+                              "task_due": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "task_state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "done",
+                                  "waived"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "do",
+                              "state"
+                            ]
+                          },
+                          "maxItems": 3,
+                          "description": "What a bot offered to do. Nothing is done before the owner says yes."
                         },
                         "replaced": {
                           "type": "boolean",
@@ -101048,6 +101486,79 @@
                       },
                       "maxItems": 8
                     },
+                    "offers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "do": {
+                            "type": "string",
+                            "enum": [
+                              "add_task",
+                              "change_task",
+                              "remember"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "declined",
+                              "undone"
+                            ]
+                          },
+                          "title": {
+                            "type": "string",
+                            "description": "A new task's title, or the new title of a changed one."
+                          },
+                          "due": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "details": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string",
+                            "description": "What the bot offers to remember."
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "task_title": {
+                            "type": "string"
+                          },
+                          "task_due": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "task_state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "waived"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "do",
+                          "state"
+                        ]
+                      },
+                      "maxItems": 3,
+                      "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                    },
                     "replaced": {
                       "type": "boolean",
                       "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
@@ -101293,6 +101804,79 @@
                       },
                       "maxItems": 8
                     },
+                    "offers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "do": {
+                            "type": "string",
+                            "enum": [
+                              "add_task",
+                              "change_task",
+                              "remember"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "declined",
+                              "undone"
+                            ]
+                          },
+                          "title": {
+                            "type": "string",
+                            "description": "A new task's title, or the new title of a changed one."
+                          },
+                          "due": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "details": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string",
+                            "description": "What the bot offers to remember."
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "task_title": {
+                            "type": "string"
+                          },
+                          "task_due": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "task_state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "waived"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "do",
+                          "state"
+                        ]
+                      },
+                      "maxItems": 3,
+                      "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                    },
                     "replaced": {
                       "type": "boolean",
                       "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
@@ -101437,6 +102021,368 @@
                   "connection_id",
                   "connection_revision",
                   "model"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/chat/messages/{message_id}/offers/{offer_id}": {
+      "post": {
+        "operationId": "answerPasuChatOffer",
+        "summary": "Answer what a bot offered to do",
+        "description": "Owner only, and only in a signed-in session: an API token is refused, because a person has to answer. Yes does it as the caller, with the caller's own rights: it adds or changes a task, or adds a line to the notes that the caller's bots read. Undo takes it back after a yes, unless the task or note has changed since; a task that was added is waived, never deleted. Repeating an answer does nothing more.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter message_id."
+          },
+          {
+            "name": "offer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter offer_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "seq": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "assistant"
+                      ]
+                    },
+                    "body": {
+                      "type": "string",
+                      "maxLength": 16000
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "complete",
+                        "cancelled",
+                        "failed"
+                      ]
+                    },
+                    "retry_of": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "connection_id": {
+                      "type": "string"
+                    },
+                    "connection_revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "effort": {
+                      "type": "string",
+                      "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "marker": {
+                      "type": "string"
+                    },
+                    "connection_name": {
+                      "type": "string",
+                      "description": "The connection's name, for people."
+                    },
+                    "model_name": {
+                      "type": "string",
+                      "description": "The model's name, for people."
+                    },
+                    "attachments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "file_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "version_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "media_type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "file_id",
+                          "version_id"
+                        ]
+                      },
+                      "maxItems": 8
+                    },
+                    "offers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "do": {
+                            "type": "string",
+                            "enum": [
+                              "add_task",
+                              "change_task",
+                              "remember"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "declined",
+                              "undone"
+                            ]
+                          },
+                          "title": {
+                            "type": "string",
+                            "description": "A new task's title, or the new title of a changed one."
+                          },
+                          "due": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "details": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string",
+                            "description": "What the bot offers to remember."
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "task_title": {
+                            "type": "string"
+                          },
+                          "task_due": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "task_state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "waived"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "do",
+                          "state"
+                        ]
+                      },
+                      "maxItems": 3,
+                      "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                    },
+                    "replaced": {
+                      "type": "boolean",
+                      "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
+                    },
+                    "input_tokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "output_tokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "project_manifest": {
+                      "type": "object"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "seq",
+                    "role",
+                    "body",
+                    "state",
+                    "created_at",
+                    "updated_at"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "pasu_task.created",
+          "pasu_task.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "answerPasuChatOffer",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "yes",
+                      "no",
+                      "undo"
+                    ]
+                  }
+                },
+                "required": [
+                  "decision"
                 ]
               }
             }
@@ -103495,6 +104441,17 @@
           },
           {
             "in": "query",
+            "name": "sees_days",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 31
+            },
+            "description": "More than 0 lists only models that may see the caller's tasks and dates."
+          },
+          {
+            "in": "query",
             "name": "matter_id",
             "required": false,
             "schema": {
@@ -104433,6 +105390,16 @@
                             "format": "uuid",
                             "description": "UUIDv7."
                           },
+                          "sees_days": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 31,
+                            "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                          },
+                          "shown": {
+                            "type": "string",
+                            "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
+                          },
                           "state": {
                             "type": "string",
                             "enum": [
@@ -104905,6 +105872,16 @@
                       "format": "uuid",
                       "description": "UUIDv7."
                     },
+                    "sees_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31,
+                      "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
+                    },
                     "state": {
                       "type": "string",
                       "enum": [
@@ -105293,6 +106270,16 @@
                       "type": "string",
                       "format": "uuid",
                       "description": "UUIDv7."
+                    },
+                    "sees_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31,
+                      "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
                     },
                     "state": {
                       "type": "string",
@@ -105722,6 +106709,12 @@
                   "action_path": {
                     "type": "string",
                     "maxLength": 180
+                  },
+                  "sees_days": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 31,
+                    "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
                   }
                 },
                 "required": [
@@ -105802,6 +106795,16 @@
                       "type": "string",
                       "format": "uuid",
                       "description": "UUIDv7."
+                    },
+                    "sees_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31,
+                      "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
                     },
                     "state": {
                       "type": "string",
@@ -106261,6 +107264,16 @@
                       "type": "string",
                       "format": "uuid",
                       "description": "UUIDv7."
+                    },
+                    "sees_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31,
+                      "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
                     },
                     "state": {
                       "type": "string",
@@ -106729,6 +107742,16 @@
                       "type": "string",
                       "format": "uuid",
                       "description": "UUIDv7."
+                    },
+                    "sees_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31,
+                      "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
                     },
                     "state": {
                       "type": "string",
@@ -107230,6 +108253,16 @@
                       "format": "uuid",
                       "description": "UUIDv7."
                     },
+                    "sees_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31,
+                      "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
+                    },
                     "state": {
                       "type": "string",
                       "enum": [
@@ -107730,6 +108763,16 @@
                       "format": "uuid",
                       "description": "UUIDv7."
                     },
+                    "sees_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31,
+                      "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
+                    },
                     "state": {
                       "type": "string",
                       "enum": [
@@ -108154,6 +109197,1560 @@
         }
       }
     },
+    "/api/v1/pasu/schedules": {
+      "get": {
+        "operationId": "listPasuSchedules",
+        "summary": "List the caller's regular jobs",
+        "description": "A regular job is one that a bot does every day, week or month. Each person sees only their own.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "schedules": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "version": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "bot_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "input": {
+                            "type": "string",
+                            "maxLength": 16000
+                          },
+                          "matter_id": {
+                            "type": "string"
+                          },
+                          "sees_days": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 31,
+                            "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                          },
+                          "connection_id": {
+                            "type": "string"
+                          },
+                          "connection_revision": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "effort": {
+                            "type": "string",
+                            "description": "Provider-advertised effort option, or empty to omit the effort override."
+                          },
+                          "requested_action": {
+                            "type": "string",
+                            "enum": [
+                              "",
+                              "icm_write"
+                            ]
+                          },
+                          "action_namespace": {
+                            "type": "string",
+                            "enum": [
+                              "",
+                              "firm",
+                              "user",
+                              "matter"
+                            ]
+                          },
+                          "action_path": {
+                            "type": "string",
+                            "maxLength": 180
+                          },
+                          "every": {
+                            "type": "string",
+                            "enum": [
+                              "day",
+                              "weekday",
+                              "week",
+                              "month"
+                            ]
+                          },
+                          "weekday": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 6,
+                            "description": "With every week: 0 is Sunday."
+                          },
+                          "day": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 31,
+                            "description": "With every month: the day, or the last one of a shorter month."
+                          },
+                          "at": {
+                            "type": "string",
+                            "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+                            "description": "The firm's time, such as 07:30."
+                          },
+                          "tell": {
+                            "type": "string",
+                            "enum": [
+                              "always",
+                              "needed"
+                            ],
+                            "description": "Whether to notify each time, or only when there is something to know or do."
+                          },
+                          "paused": {
+                            "type": "boolean"
+                          },
+                          "next_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "Left out while it is paused."
+                          },
+                          "last_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "UTC timestamp."
+                          },
+                          "last_run_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "problem": {
+                            "type": "string",
+                            "description": "Why the last time didn't work."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "version",
+                          "bot_id",
+                          "input",
+                          "every",
+                          "at",
+                          "tell",
+                          "paused"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "schedules"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listPasuSchedules",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createPasuSchedule",
+        "summary": "Set up a regular job for a bot",
+        "description": "Only in a signed-in session: an API token is refused, because a regular job outlives whatever made it. The firm's bot policy and the bot itself must allow work on a schedule. Each time is an ordinary run with the caller's rights at that moment, and anything that it would save still waits for a yes. After three failures in a row it is paused.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "bot_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "input": {
+                      "type": "string",
+                      "maxLength": 16000
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "sees_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31,
+                      "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "connection_id": {
+                      "type": "string"
+                    },
+                    "connection_revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "effort": {
+                      "type": "string",
+                      "description": "Provider-advertised effort option, or empty to omit the effort override."
+                    },
+                    "requested_action": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "icm_write"
+                      ]
+                    },
+                    "action_namespace": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "firm",
+                        "user",
+                        "matter"
+                      ]
+                    },
+                    "action_path": {
+                      "type": "string",
+                      "maxLength": 180
+                    },
+                    "every": {
+                      "type": "string",
+                      "enum": [
+                        "day",
+                        "weekday",
+                        "week",
+                        "month"
+                      ]
+                    },
+                    "weekday": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 6,
+                      "description": "With every week: 0 is Sunday."
+                    },
+                    "day": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31,
+                      "description": "With every month: the day, or the last one of a shorter month."
+                    },
+                    "at": {
+                      "type": "string",
+                      "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+                      "description": "The firm's time, such as 07:30."
+                    },
+                    "tell": {
+                      "type": "string",
+                      "enum": [
+                        "always",
+                        "needed"
+                      ],
+                      "description": "Whether to notify each time, or only when there is something to know or do."
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "next_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Left out while it is paused."
+                    },
+                    "last_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "last_run_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "Why the last time didn't work."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "version",
+                    "bot_id",
+                    "input",
+                    "every",
+                    "at",
+                    "tell",
+                    "paused"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "A regular job is private to the person who set it up. It lands in sealed bot storage without an activity-stream event.",
+          "events_on_failure": "none",
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "createPasuSchedule",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "bot_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "UUIDv7."
+                  },
+                  "input": {
+                    "type": "string",
+                    "maxLength": 16000
+                  },
+                  "matter_id": {
+                    "type": "string"
+                  },
+                  "sees_days": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 31,
+                    "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                  },
+                  "connection_id": {
+                    "type": "string"
+                  },
+                  "connection_revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "effort": {
+                    "type": "string",
+                    "description": "Provider-advertised effort option, or empty to omit the effort override."
+                  },
+                  "requested_action": {
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "icm_write"
+                    ]
+                  },
+                  "action_namespace": {
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "firm",
+                      "user",
+                      "matter"
+                    ]
+                  },
+                  "action_path": {
+                    "type": "string",
+                    "maxLength": 180
+                  },
+                  "every": {
+                    "type": "string",
+                    "enum": [
+                      "day",
+                      "weekday",
+                      "week",
+                      "month"
+                    ]
+                  },
+                  "weekday": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6,
+                    "description": "With every week: 0 is Sunday."
+                  },
+                  "day": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 31,
+                    "description": "With every month: the day, or the last one of a shorter month."
+                  },
+                  "at": {
+                    "type": "string",
+                    "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+                    "description": "The firm's time, such as 07:30."
+                  },
+                  "tell": {
+                    "type": "string",
+                    "enum": [
+                      "always",
+                      "needed"
+                    ],
+                    "description": "Whether to notify each time, or only when there is something to know or do."
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "bot_id",
+                  "input",
+                  "connection_id",
+                  "connection_revision",
+                  "model",
+                  "every",
+                  "at"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/schedules/{schedule_id}": {
+      "put": {
+        "operationId": "updatePasuSchedule",
+        "summary": "Change, pause or start a regular job again",
+        "description": "Only in a signed-in session: an API token is refused, because a regular job outlives whatever made it. Send the whole regular job with the version that was read; an older version answers 409.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter schedule_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "bot_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "input": {
+                      "type": "string",
+                      "maxLength": 16000
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "sees_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31,
+                      "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "connection_id": {
+                      "type": "string"
+                    },
+                    "connection_revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "effort": {
+                      "type": "string",
+                      "description": "Provider-advertised effort option, or empty to omit the effort override."
+                    },
+                    "requested_action": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "icm_write"
+                      ]
+                    },
+                    "action_namespace": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "firm",
+                        "user",
+                        "matter"
+                      ]
+                    },
+                    "action_path": {
+                      "type": "string",
+                      "maxLength": 180
+                    },
+                    "every": {
+                      "type": "string",
+                      "enum": [
+                        "day",
+                        "weekday",
+                        "week",
+                        "month"
+                      ]
+                    },
+                    "weekday": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 6,
+                      "description": "With every week: 0 is Sunday."
+                    },
+                    "day": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31,
+                      "description": "With every month: the day, or the last one of a shorter month."
+                    },
+                    "at": {
+                      "type": "string",
+                      "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+                      "description": "The firm's time, such as 07:30."
+                    },
+                    "tell": {
+                      "type": "string",
+                      "enum": [
+                        "always",
+                        "needed"
+                      ],
+                      "description": "Whether to notify each time, or only when there is something to know or do."
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "next_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Left out while it is paused."
+                    },
+                    "last_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "last_run_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "Why the last time didn't work."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "version",
+                    "bot_id",
+                    "input",
+                    "every",
+                    "at",
+                    "tell",
+                    "paused"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "A changed or paused regular job is private to the person who set it up. It lands in sealed bot storage without an activity-stream event.",
+          "events_on_failure": "none",
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "updatePasuSchedule",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "bot_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "UUIDv7."
+                  },
+                  "input": {
+                    "type": "string",
+                    "maxLength": 16000
+                  },
+                  "matter_id": {
+                    "type": "string"
+                  },
+                  "sees_days": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 31,
+                    "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                  },
+                  "connection_id": {
+                    "type": "string"
+                  },
+                  "connection_revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "effort": {
+                    "type": "string",
+                    "description": "Provider-advertised effort option, or empty to omit the effort override."
+                  },
+                  "requested_action": {
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "icm_write"
+                    ]
+                  },
+                  "action_namespace": {
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "firm",
+                      "user",
+                      "matter"
+                    ]
+                  },
+                  "action_path": {
+                    "type": "string",
+                    "maxLength": 180
+                  },
+                  "every": {
+                    "type": "string",
+                    "enum": [
+                      "day",
+                      "weekday",
+                      "week",
+                      "month"
+                    ]
+                  },
+                  "weekday": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6,
+                    "description": "With every week: 0 is Sunday."
+                  },
+                  "day": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 31,
+                    "description": "With every month: the day, or the last one of a shorter month."
+                  },
+                  "at": {
+                    "type": "string",
+                    "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+                    "description": "The firm's time, such as 07:30."
+                  },
+                  "tell": {
+                    "type": "string",
+                    "enum": [
+                      "always",
+                      "needed"
+                    ],
+                    "description": "Whether to notify each time, or only when there is something to know or do."
+                  },
+                  "paused": {
+                    "type": "boolean"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "version",
+                  "bot_id",
+                  "input",
+                  "connection_id",
+                  "connection_revision",
+                  "model",
+                  "every",
+                  "at"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deletePasuSchedule",
+        "summary": "Delete a regular job",
+        "description": "Only in a signed-in session: an API token is refused, because a regular job outlives whatever made it. What it did before stays in the list of runs.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter schedule_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "deleted"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "A deleted regular job was private to the person who set it up. It lands in sealed bot storage without an activity-stream event.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "deletePasuSchedule",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pasu/schedules/{schedule_id}/run": {
+      "post": {
+        "operationId": "runPasuSchedule",
+        "summary": "Do a regular job once now",
+        "description": "Only in a signed-in session: an API token is refused, because a regular job outlives whatever made it. When it is due next stays as it was.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter schedule_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "bot_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "bot_kind": {
+                      "type": "string",
+                      "enum": [
+                        "personal",
+                        "firm"
+                      ]
+                    },
+                    "bot_name": {
+                      "type": "string"
+                    },
+                    "actor_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "initiator_source": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "background"
+                      ]
+                    },
+                    "matter_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "sees_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31,
+                      "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "running",
+                        "awaiting_approval",
+                        "complete",
+                        "cancelled",
+                        "failed"
+                      ]
+                    },
+                    "input": {
+                      "type": "string",
+                      "maxLength": 16000
+                    },
+                    "connection_id": {
+                      "type": "string"
+                    },
+                    "connection_revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "effort": {
+                      "type": "string",
+                      "description": "Provider-advertised effort option, or empty to omit the effort override."
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "marker": {
+                      "type": "string"
+                    },
+                    "allowed_tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "allowed_scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "max_tokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "max_run_seconds": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "stages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "checkpoint_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "started_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "UTC timestamp."
+                          },
+                          "completed_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "UTC timestamp."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "status"
+                        ]
+                      }
+                    },
+                    "checkpoints": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "stage_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "stage_name": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "output": {
+                            "type": "string"
+                          },
+                          "effect_applied": {
+                            "type": "boolean"
+                          },
+                          "effect_key": {
+                            "type": "string"
+                          },
+                          "connection_id": {
+                            "type": "string"
+                          },
+                          "connection_revision": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "effort": {
+                            "type": "string",
+                            "description": "Provider-advertised effort option, or empty to omit the effort override."
+                          },
+                          "provider": {
+                            "type": "string"
+                          },
+                          "marker": {
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "UTC timestamp."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "seq",
+                          "stage_id",
+                          "stage_name",
+                          "status",
+                          "effect_applied",
+                          "created_at"
+                        ]
+                      }
+                    },
+                    "pending_approval": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "action": {
+                          "type": "string"
+                        },
+                        "summary": {
+                          "type": "string"
+                        },
+                        "target_namespace": {
+                          "type": "string"
+                        },
+                        "target_path": {
+                          "type": "string"
+                        },
+                        "payload": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "approved",
+                            "denied"
+                          ]
+                        },
+                        "decided_by": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "decided_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "UTC timestamp."
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "action",
+                        "summary",
+                        "status"
+                      ]
+                    },
+                    "output": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "warnings": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "metrics": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "heap_alloc_bytes": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "sys_bytes": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "active_at_admission": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "queued_at_admission": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "duration_ms": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "heap_alloc_bytes",
+                        "sys_bytes",
+                        "active_at_admission",
+                        "queued_at_admission"
+                      ]
+                    },
+                    "effect_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "started_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "completed_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "bot_id",
+                    "bot_kind",
+                    "bot_name",
+                    "actor_id",
+                    "initiator_source",
+                    "state",
+                    "input",
+                    "connection_id",
+                    "connection_revision",
+                    "model",
+                    "allowed_tools",
+                    "allowed_scopes",
+                    "max_tokens",
+                    "max_run_seconds",
+                    "stages",
+                    "checkpoints",
+                    "warnings",
+                    "metrics",
+                    "effect_count",
+                    "created_at",
+                    "updated_at"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "A regular job done now is an ordinary private bot run. It lands in sealed bot storage without an activity-stream event.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "runPasuSchedule",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/pasu/bots/icm": {
       "get": {
         "operationId": "listPasuBotICM",
@@ -108316,6 +110913,11 @@
                                     "updated_at": {
                                       "type": "integer",
                                       "minimum": 0
+                                    },
+                                    "content": {
+                                      "type": "string",
+                                      "maxLength": 32000,
+                                      "description": "What it said then. Kept for the five newest earlier versions, and given in a list only."
                                     }
                                   },
                                   "required": [
@@ -108471,6 +111073,11 @@
                                     "updated_at": {
                                       "type": "integer",
                                       "minimum": 0
+                                    },
+                                    "content": {
+                                      "type": "string",
+                                      "maxLength": 32000,
+                                      "description": "What it said then. Kept for the five newest earlier versions, and given in a list only."
                                     }
                                   },
                                   "required": [
@@ -108685,6 +111292,11 @@
                                     "updated_at": {
                                       "type": "integer",
                                       "minimum": 0
+                                    },
+                                    "content": {
+                                      "type": "string",
+                                      "maxLength": 32000,
+                                      "description": "What it said then. Kept for the five newest earlier versions, and given in a list only."
                                     }
                                   },
                                   "required": [
@@ -108821,6 +111433,11 @@
                               "updated_at": {
                                 "type": "integer",
                                 "minimum": 0
+                              },
+                              "content": {
+                                "type": "string",
+                                "maxLength": 32000,
+                                "description": "What it said then. Kept for the five newest earlier versions, and given in a list only."
                               }
                             },
                             "required": [

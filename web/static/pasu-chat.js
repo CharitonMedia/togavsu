@@ -568,6 +568,81 @@
     };
   }
 
+  function fmtDay(day) {
+    var d = new Date(day + "T12:00:00Z");
+    return Number.isFinite(d.getTime()) ? d.toLocaleDateString([], {timeZone: "UTC", weekday: "short", month: "short", day: "numeric", year: "numeric"}) : day;
+  }
+
+  // offerNode is one thing that a bot offered to do: what it is, whole, with yes and no, and
+  // afterwards what became of it.
+  function offerNode(m, o) {
+    var card = document.createElement("section");
+    card.className = "pasu-chat-offer is-" + o.state;
+    var line = function (tag, text, className) {
+      var el = document.createElement(tag);
+      if (className) el.className = className;
+      el.textContent = text;
+      card.appendChild(el);
+      return el;
+    };
+    var states = {open: "to do again", done: "done", waived: "waived"};
+    if (o.do === "add_task") {
+      line("p", current && current.matter_id ? "A new task on this matter, for you" : "A new task for you", "muted");
+      line("b", o.title);
+      if (o.due) line("p", "Due " + fmtDay(o.due));
+      if (o.details) line("p", o.details);
+    } else if (o.do === "change_task") {
+      line("p", "A change to your task", "muted");
+      line("b", o.task_title);
+      if (o.task_state) line("p", "Mark it as " + states[o.task_state]);
+      if (o.title) line("p", "Call it: " + o.title);
+      if (o.due) line("p", "Due " + fmtDay(o.due) + (o.task_due ? ", not " + fmtDay(o.task_due) : ""));
+    } else {
+      line("p", current && current.matter_id ? "Remember this about the matter" : "Remember this in every chat with your bots", "muted");
+      line("b", o.text);
+    }
+    var foot = document.createElement("p");
+    foot.className = "pasu-chat-offer-foot";
+    var say = function (label, decision, className) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      if (className) b.className = className;
+      b.addEventListener("click", async function () {
+        foot.querySelectorAll("button").forEach(function (x) { x.disabled = true; });
+        try {
+          await api("POST", "/messages/" + encodeURIComponent(m.id) + "/offers/" + encodeURIComponent(o.id), {decision: decision});
+          notice("");
+          await refreshThread();
+        } catch (e) {
+          notice(e.message);
+          foot.querySelectorAll("button").forEach(function (x) { x.disabled = false; });
+        }
+      });
+      foot.appendChild(b);
+    };
+    var words = document.createElement("span");
+    if (o.state === "open" && isOwner && !m.replaced) {
+      say(o.do === "add_task" ? "Yes, add it" : o.do === "remember" ? "Yes, remember it" : "Yes, change it", "yes", "pasu-chat-yes");
+      say("No", "no");
+    } else {
+      words.textContent = {open: "Not answered.", done: o.do === "add_task" ? "It is on your board." : o.do === "remember" ? "Your bots know it now." : "Changed.",
+        declined: "You said no.", undone: o.do === "add_task" ? "Taken back. The task is marked as waived." : "Taken back."}[o.state];
+      foot.appendChild(words);
+    }
+    if (o.state === "done" && isOwner) {
+      if (o.task_id) {
+        var see = document.createElement("a");
+        see.href = "/pasu?view=" + (current && current.matter_id ? "firm" : "my") + "&card=" + encodeURIComponent(o.task_id);
+        see.textContent = "See it";
+        foot.appendChild(see);
+      }
+      say("Undo", "undo");
+    }
+    card.appendChild(foot);
+    return card;
+  }
+
   function plainBody(text) {
     var body = document.createElement("p");
     body.className = "pasu-chat-body";
@@ -576,6 +651,7 @@
   }
 
   function replyBody(text) {
+    text = text.replace(/(^|\n)[ \t]*```offer[\s\S]*$/, ""); // an offer shows as a card once the answer is whole
     if (!window.PasuMarkdown) return plainBody(text);
     var body = window.PasuMarkdown.render(text);
     body.className += " pasu-chat-body";
@@ -739,6 +815,7 @@
       att.appendChild(file);
       li.appendChild(att);
     });
+    (m.offers || []).forEach(function (o) { li.appendChild(offerNode(m, o)); });
     var note = document.createElement("p");
     note.className = "pasu-chat-state muted";
     if (m.state === "pending") note.textContent = "Thinking…";

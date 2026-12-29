@@ -195,6 +195,7 @@ const (
 	PasuBotICMPathMaxChars       = 180
 	PasuBotICMContentMaxChars    = 32000
 	PasuBotICMHistoryMax         = 25
+	PasuBotICMKeptVersions       = 5 // how many earlier versions of a note can be read and brought back
 	PasuBotDefaultConcurrentJobs = 2
 	PasuBotMaxConcurrentJobs     = 16
 	PasuBotMinConcurrentJobs     = 1
@@ -226,6 +227,30 @@ const (
 	// PasuBotWritesFor is how long an unsettled reply shows its bot at work. One that a restart
 	// cut off would otherwise show it forever.
 	PasuBotWritesFor = 30 * time.Minute
+	// PasuOffersMax is how many things a bot may offer in one answer, PasuOfferTasks how many
+	// tasks it is shown, PasuOfferTaskRefChars how much of a task's ID names it there, and
+	// PasuOfferTextChars how long a note or a task's details may be.
+	PasuOffersMax         = 3
+	PasuOfferTasks        = 40
+	PasuOfferTaskRefChars = 8
+	PasuOfferTextChars    = 500
+	// PasuBotSeesDaysMax is how many days of tasks and dates a job may see, and PasuBotSeesLines
+	// how many lines of each kind.
+	PasuBotSeesDaysMax = 31
+	PasuBotSeesLines   = 100
+	PasuBotDay         = 24 * time.Hour
+	// PasuSchedulesMax is how many regular jobs one person may have, and PasuScheduleFails after
+	// how many failures in a row one stops.
+	PasuSchedulesMax  = 40
+	PasuScheduleFails = 3
+	// PasuScheduleMonthDays is the last day of the month that a regular job may name, and
+	// PasuScheduleLook how many days ahead its next time is looked for: over a month's end.
+	PasuScheduleMonthDays = 31
+	PasuScheduleLook      = 62
+	// PasuReadyPlansDays and PasuReadyWatchesDays are the days that the ready-made day planner
+	// and deadline watcher see.
+	PasuReadyPlansDays   = 7
+	PasuReadyWatchesDays = 3
 )
 
 // Pasu shared project workspace bounds (PASU-10).

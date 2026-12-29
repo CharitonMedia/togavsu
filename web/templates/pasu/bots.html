@@ -13,6 +13,16 @@
       <label>About <select data-bot-run-matter><option value="">The office</option></select></label>
       <div class="bots-job-model"><span>Model</span><span data-bot-picker></span></div>
       <button type="submit" class="bots-start" data-bot-run-submit>Start</button>
+      <button type="button" data-bot-change-off hidden>Leave it as it was</button>
+    </div>
+    <div class="bots-job-row">
+      <label>It sees <select data-bot-sees><option value="0">Only what you write</option><option value="1">Tasks and dates for today</option><option value="3">Tasks and dates for 3 days</option><option value="7">Tasks and dates for 7 days</option><option value="14">Tasks and dates for 14 days</option></select></label>
+      <label>When <select data-bot-every><option value="">Now, once</option><option value="day">Every day</option><option value="weekday">Every weekday</option><option value="week">Every week</option><option value="month">Every month</option></select></label>
+      <label data-bot-on-week hidden>On <select data-bot-weekday><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select></label>
+      <label data-bot-on-month hidden>On day <input type="number" min="1" max="31" value="1" data-bot-day></label>
+      <label data-bot-clock hidden>At <input type="time" value="07:30" data-bot-at></label>
+      <label data-bot-tell-offer hidden>Tell me <select data-bot-tell><option value="always">Each time</option><option value="needed">Only when I need to know or do something</option></select></label>
+      <p class="bots-grant" data-bot-grant hidden></p>
     </div>
     <label class="bots-check" data-bot-save-offer><input type="checkbox" data-bot-run-save> Save what it writes</label>
     <div class="bots-job-row" data-bot-save-where hidden>
@@ -23,6 +33,11 @@
     </div>
     <p class="bots-blocked" data-bot-blocked role="alert" hidden></p>
   </form>
+
+  <section class="bots-jobs" aria-labelledby="bots-regular-title" data-bots-regular hidden>
+    <h3 id="bots-regular-title">Regular jobs</h3>
+    <ol class="bots-list" data-bots-regular-list role="list"></ol>
+  </section>
 
   <section class="bots-jobs" aria-labelledby="bots-jobs-title">
     <div class="bots-head"><h3 id="bots-jobs-title">Jobs</h3>
@@ -43,17 +58,16 @@
       <p data-learned-status role="status"></p>
       <div class="bots-learned" data-learned-items></div>
     </section>
-    <section data-bot-icm>
-      <h4>Notes that it reads</h4>
-      <label>Whose <select data-bot-icm-ns>
-        <option value="user">Yours</option><option value="firm">The firm's</option><option value="matter">The matter's, picked under About</option></select></label>
-      <ul class="bots-notes" data-bot-icm-list role="list"></ul>
-      <form class="bots-note-form" data-bot-icm-form>
-        <label>Name <input name="path" value="CONTEXT.md" maxlength="180" required></label>
-        <label>What it says <textarea name="content" rows="5" maxlength="32000"></textarea></label>
-        <button type="submit">Save the note</button>
-      </form>
-    </section>
+  </details>
+
+  <details class="bots-about" id="bot-notes" data-bot-notes>
+    <summary>Notes</summary>
+    <div class="bots-job-row">
+      <label>Whose <select data-bot-icm-ns><option value="user">Mine</option><option value="firm">The firm's</option><option value="matter">A matter's</option></select></label>
+      <label data-bot-icm-about hidden>Which matter <select data-bot-icm-matter><option value="">Pick a matter</option></select></label>
+    </div>
+    <p class="muted" data-bot-icm-says></p>
+    <ul class="bots-notes" data-bot-icm-list role="list"></ul>
   </details>
 
   <details class="bots-archived" data-bots-archived hidden>

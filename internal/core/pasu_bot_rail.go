@@ -42,6 +42,7 @@ type pasuRail struct {
 	Bot          *pasuRailBot // the one whose chat is open
 	Shapes       []string
 	Colors       []string
+	Ready        []pasuReadyBot
 	Query        string // what the page asks for the list again with
 	FirmEditor   bool
 	conversation domain.ID
@@ -50,7 +51,7 @@ type pasuRail struct {
 // pasuRailFor draws the list for a page. A list that can't be read is left out, because the
 // page works without it.
 func (a *App) pasuRailFor(r *http.Request, p domain.Principal, sw pasu.Surfaces, sel pasuSelection) pasuRail {
-	rail := pasuRail{On: sw.Bots, Chat: sw.Chat, Shapes: pasuBotShapes, Colors: pasuBotColors, FirmEditor: pasuChatIsAdmin(p)}
+	rail := pasuRail{On: sw.Bots, Chat: sw.Chat, Shapes: pasuBotShapes, Colors: pasuBotColors, Ready: pasuReadyBots, FirmEditor: pasuChatIsAdmin(p)}
 	if !sw.Bots {
 		return rail
 	}

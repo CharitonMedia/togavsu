@@ -77,14 +77,33 @@ On any Pasu page, press the plus sign over the list of bots. Give the bot a name
 
 **Pause** keeps a bot from answering until you start it again, and **Archive** takes it off the list. Its chats stay either way. Only an administrator can make or change a bot for the whole firm. The button beside the plus sign shows only the faces, for more room.
 
+### Start from a ready-made bot
+Press the plus sign over the list of bots. In the box for a new bot, **Start from** offers bots for a law office. Picking one fills in its name, its face and how it works. Change what you like, then press **Save**.
+
+- **Planner** plans your day, and **Lookout** speaks up only when a deadline or a hearing is close. Each comes with a regular job that you still set up yourself, on the page that opens.
+- **Letters** drafts letters to clients in plain words. **Second reader** lists what doesn't agree in a draft.
+- **Intake** sorts out the notes of a first call, with the names to check for a conflict.
+- **Estate planning** and **Family law** put the facts in order and list what to ask.
+
+They mark what a lawyer has to confirm with [check]. Read their work before you use it, as you would a new assistant's.
+
+### When a bot offers to do something
+Ask a bot to put something on your list, to mark a task as done, or to remember how you like things, and it answers with a card. The card shows exactly what would happen. **Yes** does it, **No** leaves everything as it is, and nothing happens without your answer.
+
+- A task goes on your board. In a matter's chat it is on that matter.
+- A change marks a task as done, moves its due date or renames it.
+- Something to remember goes in your own notes, which all your bots read. In a matter's chat it goes in the matter's notes instead. A chat with a client's file in it, outside a matter, makes no such offer.
+
+**Undo** takes it back. A task that was added is then marked as waived, because tasks are never deleted. If somebody changed the task in the meantime, change it on the board instead.
+
 ### What a bot can see and do
-A bot reads the firm's notes, your own notes and, in a matter's chat, that matter's notes. It sees nothing that you couldn't open yourself. In a chat it only writes to you: it can't change a task, a file or a record. Work about a matter goes only to connections that may read client files, which an administrator sets in [AI and inference](/admin?tab=ai).
+A bot reads the firm's notes, your own notes and, in a matter's chat, that matter's notes. In a matter's chat it also sees that matter's open tasks. In an office chat it sees your own open office tasks, if the model that you picked may read client files. It sees nothing that you couldn't open yourself. Work about a matter goes only to connections that may read client files, which an administrator sets in [AI and inference](/admin?tab=ai).
 
 ### If there are no bots
 An administrator switches **Bots** on in [AI and inference](/admin?tab=ai). Chats with them need **Chat** as well.
 
 ## Jobs for bots {#pasu-bot-jobs}
-<!-- template: pasu/bots.html | path: /pasu?view=bots | where: Pasu > Bots | roles: admin, attorney, staff | keywords: bot job, run, approve, save a note, plan, steps, learned, archived bots, automation, background | summary: Give a bot a piece of work that it does by itself, and approve what it wants to save. -->
+<!-- template: pasu/bots.html | path: /pasu?view=bots | where: Pasu > Bots | roles: admin, attorney, staff | keywords: bot job, run, approve, save a note, plan, steps, learned, archived bots, automation, background, schedule, regular job, every day, morning | summary: Give a bot a piece of work that it does by itself, once or on a schedule, and approve what it wants to save. -->
 A chat is for talking with a bot. A job is for work that it does by itself: you can leave the page and come back to the result.
 
 ### Give a bot a job
@@ -98,13 +117,36 @@ On Pasu's Bots page, tick **Save what it writes** when you give the job, pick wh
 ### If a bot's job broke off
 On Pasu's Bots page, a job that broke off has a button to try again or to carry on where it stopped. If a model that you picked can't be used any more, the page says so and starts nothing. No other model takes its place.
 
+### What a job sees
+In a job, a bot knows only what you write, its notes and, under **It sees**, as much of your work as you pick: your own open tasks, deadlines and calendar for today, or for 3, 7 or 14 days, with what is overdue. If the job is about a matter, it sees that matter's instead. Such a job runs only over a connection that may read client files.
+
+A model can still put a date beside the wrong thing. **Check it against your tasks and dates** under the result opens the list that the bot was given. Go by that list and your calendar.
+
+### Give a bot a regular job
+A bot can do a job again and again by itself, such as telling you each morning what is due. You set it up on Pasu's Bots page.
+
+1. Write the job as usual and pick how often under **When**, with the day and the time. The time is the firm's.
+2. Under **Tell me**, pick **Each time**, or **Only when I need to know or do something** to hear nothing on a quiet day.
+3. If the bot may not work by itself yet, press **Allow it**. An administrator first ticks **Bots may do regular jobs** in [AI and inference](/admin?tab=ai).
+4. Press **Set it up**. It stands under **Regular jobs**, with its next time.
+
+The bell in Togavsu tells you when it is finished, when it needs your yes and when something went wrong. Anything that it would save still waits for your yes, and the next time is skipped while one waits. After three failures in a row it stops and says why. **Do it now** tries it at once. **Pause**, **Change** and **Delete** are beside it.
+
+A regular job works with your rights as they are at that moment, and only you see it. What a bot wrote from your tasks and dates is only for you too, even when the bot is the firm's.
+
 ### Jobs in steps
 On Pasu's Bots page, under **Jobs in steps**, say what you need and press **Show me the steps**. You get steps to look over: summing up a document, suggesting dates, or writing a draft. Press **Yes, use these steps**, then **Start the job**, and start each step when you are ready. A step that needs your check waits until you say that it is right.
 
 ### What a bot knows and learned
-The last part of Pasu's Bots page says what the bot in **Who** reads, where it can save, and what it learned from your corrections. You can make it forget a lesson or go back to an earlier one. The notes that it reads are there too, and you can change them.
+The last part of Pasu's Bots page says what the bot in **Who** reads, where it can save, and what it learned from your corrections. You can make it forget a lesson or go back to an earlier one.
 
-**Archived bots** lists the bots that were taken off the list. **Bring back** returns one with its history.
+### The notes that bots go by
+On Pasu's Bots page, **Notes** holds what bots go by. Pick whose: yours, the firm's, or one matter's. Bots read two of them before every answer: **What to know** is for facts and wishes, and **How to work** is for ways of doing things. The others are what jobs saved, for you to read.
+
+Press **Change** to correct a note and **Take it out** to empty it. **How it was before** shows the last five versions, and **Go back to this** brings one back. Only an administrator changes the firm's notes.
+
+### Bring back an archived bot
+At the end of Pasu's Bots page, **Archived bots** lists the bots that were taken off the list. **Bring back** returns one with its history.
 
 ## Pasu notice history {#pasu-notice-history}
 <!-- template: trust/pasu-history.html | path: /pasu/notices, /pasu/notices/{notification_id} | where: Notifications > My Pasu notice history | roles: admin, attorney, staff, accountant | keywords: historical notices, old notifications, dismissed, audit, archive | summary: Find a Pasu notice after it leaves your bell. -->

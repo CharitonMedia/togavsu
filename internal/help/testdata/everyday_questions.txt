@@ -240,3 +240,9 @@ attorney | ask the ai to sum up one of my cases | pasu-chat
 attorney | can i have the assistant do something by itself every morning | pasu-bot-chats pasu-bot-jobs
 staff | i dismissed an alert from pasu and now i need it back | pasu-notice-history notifications
 staff | what the heck does evergreen mean | words
+staff | is there some premade bot i can just pick instead of writing my own | pasu-bot-chats
+attorney | the bot put a to do on my list that i didn't want, take it back | pasu-bot-chats
+attorney | make the assistant report to me weekly on what's coming up | pasu-bot-jobs
+staff | the bot keeps getting a fact about me wrong, where do i fix that | pasu-bot-jobs
+attorney | can the bot look at my calendar and tell me what's late | pasu-bot-jobs pasu-bot-chats
+admin | allow bots to run on their own for the office | admin-ai pasu-bot-jobs

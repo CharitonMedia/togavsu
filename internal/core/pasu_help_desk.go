@@ -13,13 +13,12 @@ import (
 // answer from. It works with every model, since it asks for no tools, and sends only the
 // guide's own text, the names of the modules turned on and the person's roles.
 //
-// before is the person's question before this one. screen is the path of the page they are
-// on, when the caller knows it. A guide that can't be read never stops a reply.
-func (a *App) pasuHelpDesk(ctx context.Context, p domain.Principal, text, before, screen string) help.Briefing {
+// A guide that can't be read never stops a reply.
+func (a *App) pasuHelpDesk(ctx context.Context, p domain.Principal, q help.Question) help.Briefing {
 	if a.UI == nil || a.UI.Help == nil {
 		return help.Briefing{}
 	}
-	b, err := a.UI.Help.Brief(ctx, p, help.Question{Text: text, Before: before, Screen: screen})
+	b, err := a.UI.Help.Brief(ctx, p, q)
 	if err != nil {
 		log.Printf("core: the guide could not be read for a question to Pasu: %v", err)
 		return help.Briefing{}
