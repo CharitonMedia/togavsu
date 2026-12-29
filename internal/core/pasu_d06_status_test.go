@@ -18,7 +18,7 @@ func TestPasuStageRowRecoveryControls(t *testing.T) {
 		State: "failed", Attempt: 1,
 		Checkpoint: &pasuassist.Checkpoint{Outcome: "failed"},
 	}}
-	if failed.StateLabel() != "failed" || !failed.CanRetry() || failed.CanResume() || failed.CanStart() {
+	if failed.StateLabel() != "didn't finish" || !failed.CanRetry() || failed.CanResume() || failed.CanStart() {
 		t.Fatalf("failed stage controls: %+v label=%s", failed, failed.StateLabel())
 	}
 
