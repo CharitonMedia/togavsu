@@ -95,7 +95,7 @@ Use `TOGAVSU_TRUSTED_PROXY=host` only with `TOGAVSU_BIND_ADDRESS=127.0.0.1`. On 
    Preflight never edits `compose.yaml`, stops another program, or touches another project's containers or networks. Fix what it names, then run it again until it passes.
 
    A source build takes about ten minutes the first time.
-6. Do this step on every install. On `localhost`, an IP address, a private name, or any address in internal mode (Certificates, below), trust the local certificate on this computer so the browser doesn't show Not secure. On a public certificate there is nothing to trust, and you go on to step 7.
+6. Do this step on every install, except one behind a web server you already run: browsers see that server's certificate, so go on to step 7. On `localhost`, an IP address, a private name, or any address in internal mode (Certificates, below), trust the local certificate on this computer so the browser doesn't show Not secure. On a public certificate there is nothing to trust, and you go on to step 7.
 
    On Linux, run `sh deploy/trust/trust-local-certificate.sh` the way you ran `docker compose up`: without `sudo` if you started Togavsu without it. The script asks the running Togavsu which certificate it uses; on a public certificate it says so and trusts nothing. It asks Docker as you, so it reaches the same Togavsu, and uses `sudo` only to add the certificate, which can ask for your password. It prints the certificate's SHA-256 fingerprint and SHA-1 thumbprint; keep both for staff computers.
 
