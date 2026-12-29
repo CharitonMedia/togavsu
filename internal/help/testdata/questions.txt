@@ -73,7 +73,7 @@ how do i change my password | profile
 how long can a client's pay session last | admin-payments
 what is the late interest rate setting | admin-time_billing
 how do I share a chat with somebody | pasu-chat
-how do i make a bot | pasu-bots
+how do i make a bot | pasu-bot-chats pasu-bot-jobs
 what does replenishment mean | words trust-replenishment
 how do I print an invoice | common-jobs billing-invoice
 how do i void an invioce | billing-invoice

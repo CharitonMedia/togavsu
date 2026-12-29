@@ -237,6 +237,6 @@ admin | teach the sorter our own categories so it guesses better | doc-tender-ca
 admin | which company sees our documents when it reads them, and can i try it on fake ones first | doc-tender-cloud
 staff | assign a to do to Megan | pasu
 attorney | ask the ai to sum up one of my cases | pasu-chat
-attorney | can i have the assistant do something by itself every morning | pasu-bots
+attorney | can i have the assistant do something by itself every morning | pasu-bot-chats pasu-bot-jobs
 staff | i dismissed an alert from pasu and now i need it back | pasu-notice-history notifications
 staff | what the heck does evergreen mean | words

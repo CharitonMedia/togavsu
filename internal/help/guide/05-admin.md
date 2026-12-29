@@ -326,7 +326,7 @@ Pick a **Preset** (Navy and gold, Charcoal and copper, Forest and cream, or Maxi
 **Staff portal label** on [Administrative > Appearance](/admin?tab=appearance) sits under the firm's short name in the sidebar and reads Staff portal by default. **Client portal label** names the client portal. Both are in the settings under the colors; click **Save changes** for them.
 
 ## AI and inference {#admin-ai}
-<!-- tab: ai | template: admin/ai_setup.html | path: /admin?tab=ai | where: Administrative > AI and inference | roles: admin | keywords: api keys, gemini, claude, chatgpt, openai, anthropic, grok, opencode, openrouter, nvidia, copilot, local model, sign in, fallback, timeout, change the ai model, client files, ai privacy, ai cost, llm | summary: Connect AI providers, and choose which model does each job. -->
+<!-- tab: ai | template: admin/ai_setup.html, admin/bots.html | path: /admin?tab=ai | where: Administrative > AI and inference | roles: admin | keywords: api keys, gemini, claude, chatgpt, openai, anthropic, grok, opencode, openrouter, nvidia, copilot, local model, sign in, fallback, timeout, change the ai model, client files, ai privacy, ai cost, llm | summary: Connect AI providers, and choose which model does each job. -->
 Only admins open this tab. Connect a provider once, under **AI connections**. Then choose which of its models does each job, under **Which model does what**. Below those, **Other AI settings** holds the wait, the model prices, and the Pasu switches, and the **AI call log** lists every call. Until a provider is connected and **Everyday work** has a model, Doc Tender stores files and waits.
 
 ### Connect Gemini, Claude, ChatGPT, or Grok by signing in
@@ -417,6 +417,16 @@ If a whole connection is down or signed out, Doc Tender doesn't use the backup. 
 
 ### Turn off AI Chat, assistants, or the Kanban board
 Open **Other AI settings** on [Administrative > AI and inference](/admin?tab=ai) and find the Pasu group. **AI Chat**, **AI Assistants & Workers**, and **Kanban & Inbox** are each on by default. Pick **Off** and click **Save changes**. Turning one off keeps its chats, bots, history, and boards. Turning on assistants doesn't start any work.
+
+### Set how many jobs bots do, and what they learn
+**Bots** on [Administrative > AI and inference](/admin?tab=ai) says how many bots and jobs there are now. Set **Jobs at the same time**, **Longest job, in seconds**, and **Longest answer, in tokens**, then click **Save**. **Learning** says whether bots learn from corrections by themselves, ask first, or don't. Learning takes extra model calls.
+
+### Give bots the firm's steps for a kind of work
+1. On [Administrative > AI and inference](/admin?tab=ai), find **Steps that bots follow**.
+2. Give the steps a **Name**, and type them under **The steps**, or pick a file at **Bring in a SKILL.md file**.
+3. Under **Who follows them**, tick the bots. Click **Save**.
+
+Keep client information out of them: every bot you tick reads them in every job. A change counts from the next answer on. With no bot ticked, nobody follows them.
 
 ### Older AI settings and model prices
 **Other AI settings** on [Administrative > AI and inference](/admin?tab=ai) still holds the older provider keys and models, such as **Primary AI provider**. They choose models only until **Everyday work** has one. **AI wait before fallback** and **Model prices** always apply. Enter prices under **Advanced**, per million tokens in and out. A model with no price shows as unpriced, not as zero. A price of zero shows as free. **Effective Doc Tender models** lists the model each step uses now.
