@@ -527,7 +527,10 @@
   }
 
   if (notesEl) {
-    var read = function () { loadNotes().catch(function (e) { notice(e.message); }); };
+    var read = function () {
+      notesList.replaceChildren(); // what is on view belongs to the place that was picked
+      loadNotes().catch(function (e) { notice(e.message); });
+    };
     matters(notesMatter, "Pick a matter");
     notesEl.addEventListener("toggle", function () { if (notesEl.open) read(); });
     notesNs.addEventListener("change", read);
