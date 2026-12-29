@@ -1,17 +1,17 @@
 === RUN   TestChatPageInBrowser
-2026/12/29 02:55:53 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+2026/12/29 02:58:49 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
 ok   the page opens with the box ready to type in
 ok   a new chat fits the window: {"wide":0,"bottom":342,"top":454}
 ok   Shift and Enter start a new line
 ok   Enter sends, and the box is empty at once
 ok   the reply shows as it is written
-2026/12/29 02:56:07 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+2026/12/29 02:58:55 core: a chat reply from office-model: first words after 0.1 s, all of it after 2.1 s
 ok   the reply's table and list are drawn
 ok   the address keeps the open chat
-2026/12/29 02:56:07 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+2026/12/29 02:58:55 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
 ok   the newest reply is in view
 ok   a long chat fits the window: {"wide":0,"bottom":16,"top":780}
-2026/12/29 02:56:07 core: a chat reply from office-model failed after 0.1 s: context canceled
+2026/12/29 02:58:55 core: a chat reply from office-model failed after 0.1 s: context canceled
 ok   the next message is still in the box
 ok   a reload comes back to the chat and its draft
 ok   sharing, filing and task links open from the menu
@@ -19,13 +19,15 @@ ok   New chat is empty and ready to type in
 ok   a search finds a chat by what was said in it
 ok   a deleted chat leaves the list
 ok   Undo brings the chat back
-2026/12/29 02:56:10 modules: check relink settlement: context canceled
+ok   the slider follows the number
+2026/12/29 02:58:59 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+ok   a chat beside its controls fits the window: {"wide":0,"bottom":342,"top":454}
 ok   a new chat on a phone fits the window: {"wide":0,"bottom":241,"top":447}
 ok   a chat on a phone fits the window: {"wide":0,"bottom":21,"top":667}
 ok   every control is big enough for a finger: []
 ok   Enter starts a line on a phone
-2026/12/29 02:56:12 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+2026/12/29 02:59:01 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
 ok   the button sends on a phone
---- PASS: TestChatPageInBrowser (19.91s)
+--- PASS: TestChatPageInBrowser (13.70s)
 PASS
-ok  	github.com/CharitonMedia/togavsu/internal/dashboard/compose	19.944s
+ok  	github.com/CharitonMedia/togavsu/internal/dashboard/compose	13.740s
