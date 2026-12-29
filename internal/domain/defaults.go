@@ -247,6 +247,10 @@ const (
 	// PasuScheduleLook how many days ahead its next time is looked for: over a month's end.
 	PasuScheduleMonthDays = 31
 	PasuScheduleLook      = 62
+	// PasuReadyPlansDays and PasuReadyWatchesDays are the days that the ready-made day planner
+	// and deadline watcher see.
+	PasuReadyPlansDays   = 7
+	PasuReadyWatchesDays = 3
 )
 
 // Pasu shared project workspace bounds (PASU-10).

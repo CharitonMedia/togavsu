@@ -140,6 +140,8 @@
       at("published").hidden = !of || of.kind !== "firm";
       f.published.checked = !!of && of.published;
     }
+    at("ready").value = "";
+    at("ready-made").hidden = !!of;
     at("pause").hidden = at("archive-it").hidden = !of || of.archived;
     at("pause").textContent = of && !of.enabled ? "Start again" : "Pause";
     draw();
@@ -154,6 +156,16 @@
     b.disabled = true;
     try { open(await api("GET", "/" + b.getAttribute("data-bot-edit"))); } catch (err) { window.alert(err.message); }
     b.disabled = false;
+  });
+
+  // A ready-made bot fills the box, and all of it can be changed before it is saved.
+  at("ready").addEventListener("change", function () {
+    var from = this.selectedOptions[0].dataset;
+    f.name.value = from.name || "";
+    f.role.value = from.role || "";
+    f.instructions.value = from.instructions || "";
+    if (from.shape) { pick("shape", from.shape); pick("color", from.color); }
+    noPicture();
   });
 
   form.addEventListener("input", draw);
@@ -223,7 +235,10 @@
       if (!fields.picture) delete fields.picture;
       if (f.kind && f.kind.value === "firm") { fields.kind = "firm"; fields.published = true; }
       var made = (await api("POST", "", fields)).bot;
-      window.location.assign("/pasu?view=chat&bot=" + encodeURIComponent(made.id));
+      var ready = at("ready").selectedOptions[0];
+      // One that comes with a regular job goes to the page where that is set up.
+      window.location.assign(ready.dataset.job ? "/pasu?view=bots&bot=" + encodeURIComponent(made.id) + "&ready=" + ready.value :
+        "/pasu?view=chat&bot=" + encodeURIComponent(made.id));
     });
   });
   at("pause").addEventListener("click", function () {
