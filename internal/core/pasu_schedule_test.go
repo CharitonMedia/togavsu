@@ -148,6 +148,7 @@ func TestPGPasuRegularJobs(t *testing.T) {
 	}
 	d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/tasks", map[string]any{"title": "Order the CHERRY copies", "assignee_id": d.staffID, "due_on": day(2)})
 	d.staff.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "Meet about GRAPE", "kind": "other", "starts_at": time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339), "ends_at": time.Now().Add(49 * time.Hour).UTC().Format(time.RFC3339), "attendee_user_ids": []any{d.staffID}})
+	d.staff.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "The KIWI trial", "kind": "other", "all_day": true, "starts_at": day(-2) + "T00:00:00Z", "ends_at": day(2) + "T00:00:00Z", "attendee_user_ids": []any{d.staffID}})
 	model.answer("One answer is due.")
 	tick(id)
 	done := settled("complete")
@@ -155,7 +156,7 @@ func TestPGPasuRegularJobs(t *testing.T) {
 	if shown, _ := done["shown"].(string); !strings.Contains(shown, "File the PEACH answer") || !strings.Contains(asked, `"temperature":0`) {
 		t.Errorf("the person can't check the answer: %q, %s", shown, asked)
 	}
-	for _, want := range []string{"(in 3 days) | File the PEACH answer | matter: Synthetic QUINCE matter", "(overdue by 3 days) | Late PLUM reply", "Order the CHERRY copies", "Meet about GRAPE"} {
+	for _, want := range []string{"(in 3 days) | File the PEACH answer | matter: Synthetic QUINCE matter", "(overdue by 3 days) | Late PLUM reply", "Order the CHERRY copies", "Meet about GRAPE", "going on now, up to and with "} {
 		if !strings.Contains(asked, want) {
 			t.Errorf("the bot wasn't shown %q: %s", want, asked)
 		}
