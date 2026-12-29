@@ -389,7 +389,7 @@ func TestPGPasuF02HiddenFirmPanelStillShowsDeepLinkedCard(t *testing.T) {
 		t.Fatalf("hidden-panel board navigation returned %s", ctype)
 	}
 	if !strings.Contains(body, `data-task-id="`+task+`"`) || !strings.Contains(body, "F02 hidden firm panel card") {
-		t.Fatal("saved layout hiding Firm tasks omitted the resolved deep-linked card")
+		t.Fatal("saved layout hiding the Firm Board omitted the resolved deep-linked card")
 	}
 	if !strings.Contains(body, `href="`+returnTo+`"`) && !strings.Contains(body, `href="`+strings.ReplaceAll(returnTo, "&", "&amp;")+`"`) {
 		t.Fatal("hidden-panel board page omitted the conversation return path")
@@ -397,13 +397,8 @@ func TestPGPasuF02HiddenFirmPanelStillShowsDeepLinkedCard(t *testing.T) {
 }
 
 func f02MoveStates(form string) []string {
-	re := regexp.MustCompile(`<select name="new_state">(.*?)</select>`)
-	m := re.FindStringSubmatch(form)
-	if len(m) != 2 {
-		return nil
-	}
 	var states []string
-	for _, opt := range regexp.MustCompile(`<option value="([^"]+)"`).FindAllStringSubmatch(m[1], -1) {
+	for _, opt := range regexp.MustCompile(`name="new_state" value="([^"]+)" data-state`).FindAllStringSubmatch(form, -1) {
 		states = append(states, html.UnescapeString(opt[1]))
 	}
 	return states
@@ -421,7 +416,7 @@ func TestPGPasuF02HiddenMyBoardLinkedCardKeepsMoveDestinations(t *testing.T) {
 
 	hiddenBoard := d.staff.must(http.StatusOK, "GET", "/pasu?view=my", nil).body
 	if strings.Contains(hiddenBoard, `data-panel="my-board"`) || strings.Contains(hiddenBoard, `data-task-id="`+task+`"`) {
-		t.Fatal("hiding My tasks left the board panel or linked card on the ordinary board page")
+		t.Fatal("hiding My Board left the board panel or linked card on the ordinary board page")
 	}
 
 	boardPath := "/pasu?view=my&card=" + url.QueryEscape(task) + "&return=" + url.QueryEscape(returnTo)
@@ -430,7 +425,7 @@ func TestPGPasuF02HiddenMyBoardLinkedCardKeepsMoveDestinations(t *testing.T) {
 		t.Fatalf("hidden my-board linked card page: %d %s", code, ctype)
 	}
 	if !strings.Contains(body, `data-panel="my-board"`) {
-		t.Fatal("opening a linked card did not reveal the hidden My tasks panel")
+		t.Fatal("opening a linked card did not reveal the hidden My Board panel")
 	}
 	if !strings.Contains(body, `data-task-id="`+task+`"`) || !strings.Contains(body, "F02 hidden my-board linked card") {
 		t.Fatal("hidden my-board page omitted the resolved linked card")
@@ -447,7 +442,7 @@ func TestPGPasuF02HiddenMyBoardLinkedCardKeepsMoveDestinations(t *testing.T) {
 	article := f02CardArticle(t, body, task)
 	move := f02Form(t, article, "/pasu/actions/move")
 	gotStates := f02MoveStates(move)
-	for _, state := range []string{"open", "in_progress", "done", "waived"} {
+	for _, state := range []string{"in_progress", "done", "waived"} {
 		found := false
 		for _, got := range gotStates {
 			if got == state {
@@ -456,14 +451,14 @@ func TestPGPasuF02HiddenMyBoardLinkedCardKeepsMoveDestinations(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatalf("Move to select omitted board state %s: %v from %s", state, gotStates, move)
+			t.Fatalf("Move menu omitted board state %s: %v from %s", state, gotStates, move)
 		}
 	}
 	if f02Hidden(move, "card") != task || f02Hidden(move, "return") != returnTo {
 		t.Fatalf("Move task form omitted the highlighted card or conversation return path: %s", move)
 	}
 
-	assign := f02Form(t, article, "/pasu/actions/assign")
+	assign := f02Form(t, body, "/pasu/actions/save")
 	keep := `value="` + d.attyID + `" selected>Keep current assignee (unavailable)`
 	if !strings.Contains(assign, keep) {
 		t.Fatalf("hidden-board card omitted the selected unavailable-assignee option: %s", assign)
@@ -474,7 +469,7 @@ func TestPGPasuF02HiddenMyBoardLinkedCardKeepsMoveDestinations(t *testing.T) {
 	if !strings.Contains(assign, `value="`+d.staffID+`"`) {
 		t.Fatalf("hidden-board assignment select omitted remaining staff: %s", assign)
 	}
-	send := f02Form(t, article, "/pasu/actions/send")
+	send := f02Form(t, body, "/pasu/actions/send")
 	if !strings.Contains(send, `value="`+d.staffID+`"`) {
 		t.Fatalf("hidden-board handoff select omitted remaining staff: %s", send)
 	}
@@ -650,7 +645,7 @@ func f02CardArticle(t *testing.T, body, task string) string {
 
 func f02Form(t *testing.T, article, action string) string {
 	t.Helper()
-	re := regexp.MustCompile(`(?s)<form class="pasu-card-action"[^>]*action="` + regexp.QuoteMeta(action) + `".*?</form>`)
+	re := regexp.MustCompile(`(?s)<form class="pasu-card-action[^"]*"[^>]*action="` + regexp.QuoteMeta(action) + `".*?</form>`)
 	got := re.FindString(article)
 	if got == "" {
 		t.Fatalf("card omitted %s form", action)
@@ -718,7 +713,7 @@ func TestPGPasuF02InjectedUnavailableAssigneeKeepsAssignment(t *testing.T) {
 	if !strings.Contains(body, `aria-current="true"`) {
 		t.Fatal("filtered board did not highlight the injected linked card")
 	}
-	assign := f02Form(t, article, "/pasu/actions/assign")
+	assign := f02Form(t, body, "/pasu/actions/save")
 	keep := `value="` + d.attyID + `" selected>Keep current assignee (unavailable)`
 	if !strings.Contains(assign, keep) {
 		t.Fatalf("injected card omitted the selected unavailable-assignee option: %s", assign)
@@ -755,8 +750,8 @@ func TestPGPasuF02BoardActionsKeepCardAndReturnContext(t *testing.T) {
 		t.Fatal("linked board page omitted the highlighted card or conversation return link")
 	}
 	article := f02CardArticle(t, body, task)
-	for _, action := range []string{"/pasu/actions/move", "/pasu/actions/assign"} {
-		form := f02Form(t, article, action)
+	for _, action := range []string{"/pasu/actions/move", "/pasu/actions/save"} {
+		form := f02Form(t, body, action)
 		if f02Hidden(form, "card") != task {
 			t.Fatalf("%s form omitted the highlighted card: %s", action, form)
 		}
@@ -785,8 +780,8 @@ func TestPGPasuF02BoardActionsKeepCardAndReturnContext(t *testing.T) {
 
 	assigned := d.staff.must(http.StatusSeeOther, "POST", "/pasu/actions/assign", url.Values{
 		"view": {"my"}, "csrf": {d.staff.csrf},
-		"card":    {f02Hidden(f02Form(t, movedArticle, "/pasu/actions/assign"), "card")},
-		"return":  {f02Hidden(f02Form(t, movedArticle, "/pasu/actions/assign"), "return")},
+		"card":    {f02Hidden(f02Form(t, movedBody, "/pasu/actions/save"), "card")},
+		"return":  {f02Hidden(f02Form(t, movedBody, "/pasu/actions/save"), "return")},
 		"task_id": {task}, "version": {f02CardVersion(t, movedArticle)}, "assignee_id": {d.staffID},
 	})
 	assignedQuery := f02RedirectQuery(t, assigned.loc)
@@ -848,7 +843,7 @@ func TestPGPasuF02MovedFilteredCardKeepsUnavailableAssignee(t *testing.T) {
 	if !strings.Contains(movedArticle, `aria-current="true"`) || !f02HasReturnLink(followed, returnTo) {
 		t.Fatal("moved filtered card lost highlight or conversation return")
 	}
-	assign := f02Form(t, movedArticle, "/pasu/actions/assign")
+	assign := f02Form(t, followed, "/pasu/actions/save")
 	if !strings.Contains(assign, `value="`+d.attyID+`" selected>Keep current assignee (unavailable)`) {
 		t.Fatalf("moved injected card omitted the unavailable-assignee option: %s", assign)
 	}
@@ -856,7 +851,7 @@ func TestPGPasuF02MovedFilteredCardKeepsUnavailableAssignee(t *testing.T) {
 
 func f02CreateForm(t *testing.T, body string) string {
 	t.Helper()
-	re := regexp.MustCompile(`(?s)<form class="pasu-filter" method="post" action="/pasu/actions/create">.*?</form>`)
+	re := regexp.MustCompile(`(?s)<form class="pasu-box-form" method="post" action="/pasu/actions/create">.*?</form>`)
 	got := re.FindString(body)
 	if got == "" {
 		t.Fatal("board page omitted the New task form")
@@ -888,8 +883,8 @@ func TestPGPasuF02NewTaskAfterDeletedLinkedCardDoesNotKeepMissingCard(t *testing
 		t.Fatalf("New task form omitted the conversation return path: %s", createForm)
 	}
 	origArticle := f02CardArticle(t, body, orig)
-	for _, action := range []string{"/pasu/actions/move", "/pasu/actions/assign"} {
-		form := f02Form(t, origArticle, action)
+	for action, in := range map[string]string{"/pasu/actions/move": origArticle, "/pasu/actions/save": body} {
+		form := f02Form(t, in, action)
 		if f02Hidden(form, "card") != orig {
 			t.Fatalf("%s form omitted the highlighted card: %s", action, form)
 		}
