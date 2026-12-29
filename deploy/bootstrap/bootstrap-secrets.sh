@@ -51,8 +51,16 @@ if [ ! -s /appsecrets/domain ]; then
 else
   existing=$(tr -d ' \n\r' < /appsecrets/domain)
   if [ "$existing" != "$domain" ]; then
-    echo "domain file does not match TOGAVSU_DOMAIN" >&2
-    exit 1
+    # A first start that stops before Postgres runs, on a busy port for example, leaves
+    # this file and nothing else. No firm exists yet, so the corrected address wins.
+    # No /pgdata means a compose.yaml from before this check: keep refusing.
+    if [ -d /pgdata ] && [ ! -e /pgdata/PG_VERSION ]; then
+      printf '%s\n' "$domain" > /appsecrets/domain
+      echo "No database yet: the address is now $domain (was $existing)."
+    else
+      echo "domain file does not match TOGAVSU_DOMAIN: this install was first started as $existing" >&2
+      exit 1
+    fi
   fi
 fi
 
