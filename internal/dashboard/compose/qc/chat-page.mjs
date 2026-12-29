@@ -30,7 +30,25 @@ try {
   await page.setViewport({ width: 1366, height: 900 });
   page.on("pageerror", (e) => check(false, "page error: " + e.message));
   page.on("console", (m) => { if (m.type() === "error") check(false, "console error: " + m.text()); });
+  const from = Date.now();
+  await page.evaluateOnNewDocument(() => {
+    window.seen = [];
+    let was = "";
+    const look = () => {
+      const now = [...document.querySelectorAll(".pasu-chat-message, .pasu-chat-old")].map((n) => (n.dataset.messageId || "old").slice(-4) + n.className.replace(/pasu-chat-|message|is-reply|is-user| /g, "")).join(" ");
+      if (now !== was) window.seen.push(Date.now() + " " + now);
+      was = now;
+    };
+    new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true });
+  });
+  page.on("request", (r) => { if (/conversations|messages/.test(r.url())) console.log("     > " + (Date.now() - from) + " " + r.method() + " " + new URL(r.url()).pathname.slice(-60)); });
   page.on("response", async (r) => {
+    if (/conversations\/[^/?]+$/.test(r.url())) {
+      try {
+        const v = await r.json();
+        console.log("     < " + (Date.now() - from) + " " + r.request().method() + " v" + v.version + " " + (v.messages || []).map((m) => m.id.slice(-4) + ":" + m.state + (m.replaced ? "!" : "")).join(" "));
+      } catch (e) { /* gone */ }
+    }
     if (r.status() < 400) return;
     let said = "";
     try { said = (await r.text()).slice(0, 300); } catch (e) { said = String(e); }
@@ -243,6 +261,8 @@ try {
           look();
         }));
         if (!ready) throw new Error("the button was detached or never stood still");
+        console.log("     seen " + (await page.evaluate(() => window.seen.splice(0).slice(-9).join("\n          "))));
+        console.log("     now " + (Date.now()) + " start " + from);
         console.log("     press " + label + " of " + await button.evaluate((b) => b.closest("li").dataset.messageId + " at " + Math.round(b.getBoundingClientRect().top)));
         await button.click();
         return;

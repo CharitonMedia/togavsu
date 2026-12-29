@@ -27,7 +27,7 @@ jobs:
           docker exec "$(docker ps -q --filter ancestor=postgres:17-alpine)" psql -U togavsu -c "alter system set max_prepared_transactions=100" && docker restart "$(docker ps -q --filter ancestor=postgres:17-alpine)" && sleep 4
           CHROME=$(command -v google-chrome) CI=1 TOGAVSU_UI_QC_OUT="$RUNNER_TEMP/shots" TOGAVSU_UI_QC_NODE_MODULES="$RUNNER_TEMP/e2e/node_modules" \
           TOGAVSU_TEST_DATABASE_URL="postgres://togavsu:synthetic@127.0.0.1:5432/togavsu?sslmode=disable" \
-          go test -count=6 -timeout 10m -v -run '^TestChatPageInBrowser$' ./internal/dashboard/compose/ | tee "$RUNNER_TEMP/shots/log.txt"
+          go test -count=8 -timeout 10m -v -run '^TestChatPageInBrowser$' ./internal/dashboard/compose/ | tee "$RUNNER_TEMP/shots/log.txt"
       - if: always()
         run: |
           mkdir -p shots && cp "$RUNNER_TEMP"/shots/* shots/ 2>/dev/null || true
