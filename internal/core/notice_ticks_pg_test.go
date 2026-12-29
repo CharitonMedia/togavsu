@@ -13,8 +13,8 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/trust"
 )
 
-// tick saves c's own choice for one row of the Notifications panel on My settings.
-func tick(c *client, kind string, inApp, email bool) {
+// setTick saves c's own choice for one row of the Notifications panel on My settings.
+func setTick(c *client, kind string, inApp, email bool) {
 	c.t.Helper()
 	c.must(http.StatusOK, "PUT", "/api/v1/me/notification-preferences", map[string]any{
 		"items": []map[string]any{{"kind": kind, "in_app": inApp, "email": email}}})
@@ -72,17 +72,17 @@ func TestPGDeadlineReminderTicks(t *testing.T) {
 	run()
 	check("Answer", 1, 1)
 
-	tick(d.staff, "deadline_reminder", true, false)
+	setTick(d.staff, "deadline_reminder", true, false)
 	deadline("Bell only", d.staffID)
 	run()
 	check("Bell only", 1, 0)
 
-	tick(d.staff, "deadline_reminder", false, true)
+	setTick(d.staff, "deadline_reminder", false, true)
 	deadline("Mail only", d.staffID)
 	run()
 	check("Mail only", 0, 1)
 
-	tick(d.staff, "deadline_reminder", false, false)
+	setTick(d.staff, "deadline_reminder", false, false)
 	deadline("Neither", d.staffID)
 	run()
 	check("Neither", 0, 0)
@@ -98,7 +98,7 @@ func TestPGDeadlineReminderTicks(t *testing.T) {
 
 	// Ticked again while it is still due, the reminder comes, once, and nothing that went
 	// before is sent a second time.
-	tick(d.staff, "deadline_reminder", true, true)
+	setTick(d.staff, "deadline_reminder", true, true)
 	run()
 	run()
 	check("Neither", 1, 1)
@@ -146,7 +146,7 @@ func TestPGReplenishmentTicks(t *testing.T) {
 		bell, mail        int
 	}{{bell: 1}, {set: true, email: true, bell: 1, mail: 1}, {set: true, bell: 1, mail: 1}, {set: true, inApp: true, bell: 2, mail: 1}} {
 		if c.set {
-			tick(d.atty, "replenishment", c.inApp, c.email)
+			setTick(d.atty, "replenishment", c.inApp, c.email)
 		}
 		ask()
 		if bell, mail := bellHas(d.atty, "Replenishment requested"), queued(); bell != c.bell || mail != c.mail {
@@ -184,17 +184,17 @@ func TestPGUpdateFailureTicks(t *testing.T) {
 	drain()
 	check("Update stopped: one", 1, 1)
 
-	tick(d.admin, "update_failure", false, true)
+	setTick(d.admin, "update_failure", false, true)
 	say("Update stopped: two")
 	drain()
 	check("Update stopped: two", 0, 1)
 
-	tick(d.admin, "update_failure", true, false)
+	setTick(d.admin, "update_failure", true, false)
 	say("Update stopped: three")
 	drain()
 	check("Update stopped: three", 1, 0)
 
-	tick(d.admin, "update_failure", false, false)
+	setTick(d.admin, "update_failure", false, false)
 	say("Update stopped: four")
 	say("Restore needs attention: five")
 	drain()
@@ -204,7 +204,7 @@ func TestPGUpdateFailureTicks(t *testing.T) {
 		t.Fatalf("notices left: %+v %v", left, err)
 	}
 
-	tick(d.admin, "update_failure", true, true)
+	setTick(d.admin, "update_failure", true, true)
 	port := d.smtp.port()
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.smtp_port", map[string]any{"value": 1})
 	say("Update stopped: six")
