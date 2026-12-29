@@ -7,7 +7,8 @@
 //     load: function () {...},     // async () => options, or what pages() returns; called on every open
 //     value: null,                 // initial selection object or null
 //     onChange: function (sel) {}, // fired on explicit model or effort change
-//     onRefresh: function (sel) {} // fired after open-time catalog refresh reconciles state
+//     onRefresh: function (sel) {}, // fired after open-time catalog refresh reconciles state
+//     onClose: function () {}      // the list closed, with or without a choice
 //   });
 //   picker.getValue()              // current model option object or null
 //   picker.getSelection()          // {connection_id, connection_revision, model, effort, provider, availability, blocked, blocked_reason} or null
@@ -533,6 +534,7 @@ window.PasuPicker = (function () {
       popup.hidden = true;
       trigger.setAttribute("aria-expanded", "false");
       if (refocus) trigger.focus();
+      if (opts.onClose) opts.onClose();
     }
 
     function setValue(o) {
