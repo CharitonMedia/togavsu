@@ -146,10 +146,12 @@ func pasuChatFileModels(t *testing.T, d *docs, server *httptest.Server) pasuConn
 	var approvals []inference.Approval
 	for _, id := range []string{"files-no", "files-yes"} {
 		conns = append(conns, pasuConnectionView{ID: id, Revision: 1, Provider: inference.Local, EndpointID: id, BaseURL: server.URL + "/v1", AccountID: id, Mode: "local", Enabled: true})
-		route := inference.Key{ConnectionID: id, ConnectionRevision: 1, Model: "refresh-model", Operation: inference.Chat}
-		approvals = append(approvals, inference.Approval{Revision: 1, Approved: true, AllowGeneral: true, AllowProtected: id == "files-yes", Route: route,
-			Evidence: &inference.Evidence{Route: route, EndpointID: id, AccountID: id, Revision: 1, ReferenceID: "private", EffectiveAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(24 * time.Hour),
-				Conditions: inference.Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}}})
+		for _, operation := range []inference.Operation{inference.Chat, inference.BotStage} {
+			route := inference.Key{ConnectionID: id, ConnectionRevision: 1, Model: "refresh-model", Operation: operation}
+			approvals = append(approvals, inference.Approval{Revision: 1, Approved: true, AllowGeneral: true, AllowProtected: id == "files-yes", Route: route,
+				Evidence: &inference.Evidence{Route: route, EndpointID: id, AccountID: id, Revision: 1, ReferenceID: "private", EffectiveAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(24 * time.Hour),
+					Conditions: inference.Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}}})
+		}
 	}
 	d.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": 1, "revision": 2, "connections": conns, "approvals": approvals})
 	d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/chat/models", nil)

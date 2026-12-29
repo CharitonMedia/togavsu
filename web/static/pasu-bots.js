@@ -38,6 +38,9 @@
   var notesList = at("bot-icm-list");
   var notesMatter = at("bot-icm-matter");
   var archivedEl = at("bots-archived");
+  var seesEl = at("bot-sees");
+  var everyEl = at("bot-every"); // a job that a bot does again and again
+  var regularEl = at("bots-regular");
 
   var me = null;
   var bots = []; // the ones that can be given a job, or were once
@@ -179,6 +182,7 @@
     bot = next;
     pickEl.value = bot.id;
     drawSave();
+    drawEvery();
     drawAbout();
     picker.reset();
     hold("");
@@ -334,7 +338,8 @@
     var body = {
       input: inputEl.value, matter_id: matterEl.value || "",
       connection_id: sel.connection_id, connection_revision: sel.connection_revision, model: sel.model, effort: sel.effort,
-      requested_action: "", action_namespace: "", action_path: ""
+      requested_action: "", action_namespace: "", action_path: "",
+      sees_days: seesEl ? Number(seesEl.value) : 0
     };
     if (saveEl.checked) {
       var slug = saveName.value.trim().toLowerCase().replace(/\.md$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -351,11 +356,9 @@
     }
     startBtn.disabled = true;
     try {
+      if (everyEl && everyEl.value) { await setUp(body); return; }
       var run = await api("POST", "/" + encodeURIComponent(bot.id) + "/runs", body);
-      inputEl.value = "";
-      saveEl.checked = false;
-      saveName.value = "";
-      drawSave();
+      empty();
       notice((run.state === "queued" ? bot.name + " starts as soon as it is its turn." : bot.name + " is working on it.") + (run.warnings && run.warnings.length ? " " + run.warnings.join(" ") : ""));
       if (filterEl.value && filterEl.value !== bot.id) filterEl.value = "";
       await loadJobs();
@@ -368,9 +371,150 @@
     }
   });
 
-  // matters fills a list of matters when somebody goes to it.
+  // empty makes the form ready for another job.
+  function empty() {
+    changing = null;
+    inputEl.value = "";
+    saveEl.checked = false;
+    saveName.value = "";
+    if (everyEl) everyEl.value = "";
+    drawSave();
+    drawEvery();
+  }
+
+  // ---------------------------------------------------------------- regular jobs
+
+  var schedules = "/api/v1/pasu/schedules";
+  var changing = null; // the regular job that the form changes
+
+  function drawEvery() {
+    if (!everyEl) return;
+    var every = everyEl.value;
+    at("bot-on-week").hidden = every !== "week";
+    at("bot-on-month").hidden = every !== "month";
+    at("bot-clock").hidden = at("bot-tell-offer").hidden = !every;
+    at("bot-change-off").hidden = !changing;
+    startBtn.textContent = changing ? "Save" : every ? "Set it up" : "Start";
+    var grant = at("bot-grant"); // a bot works by itself only when that is allowed
+    grant.hidden = !every || !bot || bot.background_grant;
+    grant.replaceChildren();
+    if (grant.hidden) return;
+    grant.append(bot.name + " may not work by itself yet. ");
+    if (mayEdit(bot)) grant.append(button("Allow it", async function () {
+      bot = await api("PATCH", "/" + encodeURIComponent(bot.id), {version: bot.version, background_grant: true});
+      drawEvery();
+      notice(bot.name + " may do regular jobs now.");
+    }));
+    else grant.append("An administrator can allow it.");
+  }
+
+  function clock(at) {
+    var p = at.split(":");
+    return new Date(Date.UTC(2026, 1, 1, p[0], p[1])).toLocaleTimeString([], {timeZone: "UTC", hour: "numeric", minute: "2-digit"});
+  }
+
+  function often(s) {
+    var day = new Date(Date.UTC(2026, 1, 1 + s.weekday)).toLocaleDateString([], {timeZone: "UTC", weekday: "long"}); // a Sunday, and on
+    return {day: "Every day", weekday: "Every weekday", week: "Every " + day, month: "Every month on day " + s.day}[s.every] + " at " + clock(s.at);
+  }
+
+  function setOf(s) {
+    var set = {};
+    ["bot_id", "input", "matter_id", "sees_days", "connection_id", "connection_revision", "model", "effort", "requested_action", "action_namespace", "action_path",
+      "every", "weekday", "day", "at", "tell", "paused"].forEach(function (k) { if (s[k] !== undefined) set[k] = s[k]; });
+    return set;
+  }
+
+  async function setUp(job) {
+    var set = Object.assign(job, {
+      bot_id: bot.id, every: everyEl.value, weekday: Number(at("bot-weekday").value), day: Number(at("bot-day").value),
+      at: at("bot-at").value, tell: at("bot-tell").value, paused: false
+    });
+    var saved = changing ? await api("PUT", "/" + encodeURIComponent(changing.id), Object.assign({version: changing.version}, set), schedules) :
+      await api("POST", "", set, schedules);
+    empty();
+    notice(bot.name + " does this " + often(saved).replace("Every", "every") + ". Next: " + when(saved.next_at) + ".");
+    await loadRegular();
+  }
+
+  async function loadRegular() {
+    if (!regularEl) return;
+    var all = (await api("GET", "", undefined, schedules)).schedules;
+    var list = at("bots-regular-list");
+    regularEl.hidden = !all.length;
+    list.replaceChildren();
+    all.forEach(function (s) { list.appendChild(regular(s)); });
+  }
+
+  function regular(s) {
+    var li = make("li", "bots-job-card" + (s.paused ? " is-paused" : ""));
+    var of = bots.find(function (b) { return b.id === s.bot_id; });
+    var head = make("p", "bots-job-head");
+    if (of && of.face && window.PasuRail) head.appendChild(window.PasuRail.face(of.face, "idle"));
+    head.appendChild(make("b", "", (of && of.name) || "A bot that is gone"));
+    head.appendChild(make("span", "bots-state", s.paused ? "Paused" : often(s)));
+    if (s.next_at) head.appendChild(make("time", "muted", "Next: " + when(s.next_at)));
+    li.appendChild(head);
+    li.appendChild(make("p", "bots-asked", s.input));
+    if (s.problem) li.appendChild(make("p", "bots-why", "Last time: " + s.problem));
+    var acts = make("div", "bots-acts");
+    var route = "/" + encodeURIComponent(s.id);
+    acts.appendChild(button("Do it now", async function () {
+      await api("POST", route + "/run", undefined, schedules);
+      notice("It is under Jobs.");
+      await loadJobs();
+    }));
+    acts.appendChild(button(s.paused ? "Start again" : "Pause", async function () {
+      await api("PUT", route, Object.assign(setOf(s), {version: s.version, paused: !s.paused}), schedules);
+      notice(s.paused ? "It goes on as before." : "It is paused.");
+      await loadRegular();
+    }));
+    if (of) acts.appendChild(button("Change", function () { return change(s); }));
+    acts.appendChild(button("Delete", async function () {
+      if (!window.confirm("Delete this regular job? What it did stays under Jobs.")) return;
+      await api("DELETE", route, undefined, schedules);
+      if (changing && changing.id === s.id) empty();
+      notice("It is deleted.");
+      await loadRegular();
+    }));
+    li.appendChild(acts);
+    return li;
+  }
+
+  // change puts a regular job back in the form.
+  async function change(s) {
+    await openBot(s.bot_id);
+    if (s.matter_id) await fillMatters();
+    changing = s;
+    matterEl.value = s.matter_id || "";
+    seesEl.value = String(s.sees_days || 0);
+    everyEl.value = s.every;
+    at("bot-weekday").value = String(s.weekday);
+    at("bot-day").value = String(s.day || 1);
+    at("bot-at").value = s.at;
+    at("bot-tell").value = s.tell;
+    var skill = /\/SKILL\.md$/.test(s.action_path || "");
+    inputEl.value = skill ? s.input.replace(/^Write only reusable SKILL\.md[^\n]*\n/, "") : s.input;
+    saveEl.checked = !!s.requested_action;
+    saveKind.value = skill ? "skill" : "note";
+    saveName.value = (s.action_path || "").replace(/\/SKILL\.md$/, "").replace(/\.md$/, "").replace(/^.*\//, "").replace(/-/g, " ");
+    drawSave();
+    if (s.action_namespace) namespaceEl.value = s.action_namespace;
+    picker.setSavedSelection({connection_id: s.connection_id, connection_revision: s.connection_revision, model: s.model, effort: s.effort || ""}, null);
+    drawEvery();
+    ready();
+    form.scrollIntoView({block: "center"});
+    inputEl.focus();
+  }
+
+  if (everyEl) {
+    everyEl.addEventListener("change", drawEvery);
+    at("bot-change-off").addEventListener("click", empty);
+  }
+
+  // matters fills a list of matters when somebody goes to it, or when it is called.
   function matters(select, first) {
-    select.addEventListener("focus", async function fill() {
+    async function fill() {
       select.removeEventListener("focus", fill);
       try {
         var page = await api("GET", "/matters", undefined, "/api/v1");
@@ -379,9 +523,11 @@
         (page.data || []).forEach(function (m) { select.appendChild(new Option(m.name || m.number || m.id, m.id)); });
         select.value = was;
       } catch (e) { notice(e.message); select.addEventListener("focus", fill); }
-    });
+    }
+    select.addEventListener("focus", fill);
+    return fill;
   }
-  matters(matterEl, "The office");
+  var fillMatters = matters(matterEl, "The office");
   matterEl.addEventListener("change", function () {
     if (bot) drawSave();
   });
@@ -542,6 +688,7 @@
       var q = [];
       if (bot) q.push("bot_id=" + encodeURIComponent(bot.id));
       if (matterEl.value) q.push("matter_id=" + encodeURIComponent(matterEl.value));
+      if (seesEl && seesEl.value !== "0") q.push("sees_days=" + seesEl.value);
       return window.PasuPicker.pages(function (cursor) {
         return api("GET", "/models?" + q.concat(cursor ? ["cursor=" + encodeURIComponent(cursor)] : []).join("&"));
       });
@@ -568,7 +715,7 @@
       var named = bots.find(function (b) { return b.id === wanted; });
       if (named) filterEl.value = named.id;
       if (bots.length) await openBot((named || bots.find(function (b) { return b.enabled; }) || bots[0]).id);
-      await loadJobs();
+      await Promise.all([loadJobs(), loadRegular()]);
     } catch (e) { notice(e.message); }
   })();
 })();

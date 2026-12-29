@@ -234,6 +234,18 @@ const (
 	PasuOfferTasks        = 40
 	PasuOfferTaskRefChars = 8
 	PasuOfferTextChars    = 500
+	// PasuBotSeesDaysMax is how many days of tasks and dates a job may see, and PasuBotSeesLines
+	// how many lines of each kind.
+	PasuBotSeesDaysMax = 31
+	PasuBotSeesLines   = 100
+	// PasuSchedulesMax is how many regular jobs one person may have, and PasuScheduleFails after
+	// how many failures in a row one stops.
+	PasuSchedulesMax  = 40
+	PasuScheduleFails = 3
+	// PasuScheduleMonthDays is the last day of the month that a regular job may name, and
+	// PasuScheduleLook how many days ahead its next time is looked for: over a month's end.
+	PasuScheduleMonthDays = 31
+	PasuScheduleLook      = 62
 )
 
 // Pasu shared project workspace bounds (PASU-10).

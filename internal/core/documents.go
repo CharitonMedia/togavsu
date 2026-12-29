@@ -489,6 +489,7 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery, sweepEve
 			a.runPlanPoll(ctx)
 		})
 	})
+	spawn(&wg, func() { tick(ctx, remindEvery, func() { a.runPasuSchedules(ctx) }) })
 	// Calendar sync pulls every calendar.sync_poll_minutes (batch 3 PRD 6.2).
 	spawn(&wg, func() { d.CalSync.Run(ctx, log.Printf) })
 	// Unfinished backup uploads and copies kept for an older supervisor are
