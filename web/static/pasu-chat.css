@@ -2,7 +2,7 @@
    at a width that reads well, and the box to write in is at the bottom. The page fills the
    window under the top bar, and only its lists and messages scroll. */
 .area-pasu:has([data-pasu-chat]) {
-  display: flex; flex-direction: column; padding: 0; overflow: hidden;
+  display: flex; flex-direction: column; padding: 0; overflow: hidden; overflow: clip;
   position: sticky; inset-block-start: 56px; align-self: start;
   block-size: calc(100vh - 56px); block-size: calc(100dvh - 56px);
   background: var(--surface); color: var(--text);
@@ -42,7 +42,7 @@
 .pasu-chat-search:focus-within { background: var(--surface); outline: 2px solid var(--accent); }
 .pasu-chat-search input { flex: 1; min-inline-size: 0; min-block-size: 2.25rem; padding: 0; border: 0; background: transparent; outline: 0; }
 .pasu-chat .pasu-chat-search input:focus-visible { outline: 0; }
-.pasu-chat-side-list { flex: 1; min-block-size: 0; overflow-y: auto; padding: .25rem .5rem .75rem; overscroll-behavior: contain; scrollbar-width: thin; }
+.pasu-chat-side-list { position: relative; flex: 1; min-block-size: 0; overflow-y: auto; padding: .25rem .5rem .75rem; overscroll-behavior: contain; scrollbar-width: thin; }
 .pasu-chat-side-list > p { padding-inline: .6rem; }
 .pasu-chat-trash-title { font: 600 1rem/1.4 var(--font-body); margin: .5rem .6rem 0; }
 .pasu-chat-list { list-style: none; margin: 0; padding: 0; }
@@ -83,7 +83,8 @@
 .pasu-chat-toast:has(> [data-chat-notice][hidden]) { display: none; }
 .pasu-chat-toast p { margin: 0; overflow-wrap: anywhere; }
 .pasu-chat-toast [data-chat-notice-action] { flex: none; border: 0; background: transparent; font-weight: 600; text-decoration: underline; }
-.pasu-chat-scroll { flex: 1; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; scrollbar-width: thin; }
+/* Positioned, so that the names only a screen reader hears stay inside and don't stretch the page. */
+.pasu-chat-scroll { position: relative; flex: 1; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; scrollbar-width: thin; }
 .pasu-chat-thread { max-inline-size: var(--chat-column); margin-inline: auto; padding: 1rem 1rem 2rem; }
 .pasu-chat .pasu-chat-down { position: absolute; z-index: 4; inline-size: 2.25rem; padding: 0; inset-inline: 0; margin-inline: auto; inset-block-end: 8.5rem; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); box-shadow: 0 .2rem .8rem rgb(0 0 0 / .15); }
 
