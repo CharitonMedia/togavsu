@@ -153,6 +153,7 @@ _RUN = _obj({
     "initiator_source": {"type": "string", "enum": ["user", "background"]},
     "matter_id": _ID,
     "sees_days": _SEES,
+    "shown": {"type": "string", "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."},
     "state": {"type": "string", "enum": ["queued", "running", "awaiting_approval", "complete", "cancelled", "failed"]},
     "input": {"type": "string", "maxLength": 16000},
     "connection_id": {"type": "string"},

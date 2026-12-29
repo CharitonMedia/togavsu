@@ -128,6 +128,7 @@ type pasuBotRunView struct {
 	InitiatorSource    string                  `json:"initiator_source"`
 	MatterID           string                  `json:"matter_id,omitempty"`
 	SeesDays           int                     `json:"sees_days,omitempty"`
+	Shown              string                  `json:"shown,omitempty"`
 	State              string                  `json:"state"`
 	Input              string                  `json:"input"`
 	ConnectionID       string                  `json:"connection_id"`
@@ -227,6 +228,9 @@ func pasuBotRunViewOf(r pasuBotRunRecord) pasuBotRunView {
 // approval payload fields when a write-only API token lacks pasu_bots:read.
 func pasuBotRunViewFor(p domain.Principal, r pasuBotRunRecord) pasuBotRunView {
 	v := pasuBotRunViewOf(r)
+	if p.Source == domain.SourceUI && p.UserID == r.ActorID {
+		v.Shown = r.Shown // a person's own calendar, for that person
+	}
 	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_bots:read") {
 		v.Input = ""
 		v.Output = ""
@@ -1524,6 +1528,7 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 	}
 
 	var resp doctender.Response
+	var day string
 	var attempts []inference.Attempt
 	var runErr error
 
@@ -1541,7 +1546,6 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 			runErr = budgetErr
 		} else {
 			icmContext, icmClass, icmErr := a.pasuBotICMContext(runCtx, actor, bot, pol, run)
-			day := ""
 			if icmErr == nil && run.SeesDays > none {
 				day, icmErr = a.pasuBotDay(runCtx, actor, bot, pol, run)
 			}
@@ -1575,6 +1579,10 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 					Parts:     parts,
 					Effort:    run.Effort,
 					MaxTokens: maxTokens,
+				}
+				if run.SeesDays > none {
+					exact := float64(none) // a freer model puts a time beside the wrong hearing now and then
+					prompt.Settings.Temperature = &exact
 				}
 				maxSeconds := pasuBotEffectiveRunSeconds(run.MaxRunSeconds, bot.MaxRunSeconds, pol.MaxRunSeconds)
 				callCtx, callCancel := context.WithTimeout(runCtx, time.Duration(maxSeconds)*domain.PasuBotSecond)
@@ -1660,6 +1668,9 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 			at := domain.UnixMicroUTC(a.now())
 			if class == inference.Protected {
 				cur.DataClass = string(inference.Protected)
+			}
+			if day != "" {
+				cur.Shown = day
 			}
 			cur.Provider = provider
 			cur.Marker = marker

@@ -105030,6 +105030,10 @@
                             "maximum": 31,
                             "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
                           },
+                          "shown": {
+                            "type": "string",
+                            "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
+                          },
                           "state": {
                             "type": "string",
                             "enum": [
@@ -105508,6 +105512,10 @@
                       "maximum": 31,
                       "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
                     },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
+                    },
                     "state": {
                       "type": "string",
                       "enum": [
@@ -105902,6 +105910,10 @@
                       "minimum": 0,
                       "maximum": 31,
                       "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
                     },
                     "state": {
                       "type": "string",
@@ -106424,6 +106436,10 @@
                       "maximum": 31,
                       "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
                     },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
+                    },
                     "state": {
                       "type": "string",
                       "enum": [
@@ -106888,6 +106904,10 @@
                       "minimum": 0,
                       "maximum": 31,
                       "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
                     },
                     "state": {
                       "type": "string",
@@ -107362,6 +107382,10 @@
                       "minimum": 0,
                       "maximum": 31,
                       "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
                     },
                     "state": {
                       "type": "string",
@@ -107869,6 +107893,10 @@
                       "maximum": 31,
                       "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
                     },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
+                    },
                     "state": {
                       "type": "string",
                       "enum": [
@@ -108374,6 +108402,10 @@
                       "minimum": 0,
                       "maximum": 31,
                       "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
                     },
                     "state": {
                       "type": "string",
@@ -109956,6 +109988,10 @@
                       "minimum": 0,
                       "maximum": 31,
                       "description": "How many days of the caller's open tasks, deadlines and calendar the bot sees, or of the matter's. It then runs only over a connection that may read client files, and an API token can't ask for it. 0 for none."
+                    },
+                    "shown": {
+                      "type": "string",
+                      "description": "The tasks and dates that the bot saw. Only for the person whose job it was, in a signed-in session."
                     },
                     "state": {
                       "type": "string",
