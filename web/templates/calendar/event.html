@@ -44,7 +44,7 @@
     <button type="submit">Save changes</button>
   </form>
 </details>{{end}}
-{{if .Mine}}<form method="post" action="/calendar/events/{{.ID}}/delete">
+{{if .Mine}}<form method="post" action="/calendar/events/{{.ID}}/delete" data-confirm="Delete {{.Title}}? You can't undo this. It also comes off any connected calendar, and attendees aren't told.">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <button type="submit" class="danger">Delete event</button>
 </form>{{end}}

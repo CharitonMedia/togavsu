@@ -209,10 +209,14 @@
     });
   }, 1000);
 
-  // A plain form with data-confirm asks first (htmx forms use hx-confirm).
+  // A plain form with data-confirm asks first (htmx forms use hx-confirm). A form where only
+  // one choice needs the question carries it on that option, in data-confirm-choice.
   document.addEventListener("submit", function (e) {
     var f = e.target;
-    if (f && f.getAttribute && f.getAttribute("data-confirm") && !f.hasAttribute("hx-post") && !window.confirm(f.getAttribute("data-confirm"))) e.preventDefault();
+    if (!f || !f.getAttribute || f.hasAttribute("hx-post")) return;
+    var picked = f.querySelector("option[data-confirm-choice]:checked");
+    var ask = picked ? picked.getAttribute("data-confirm-choice") : f.getAttribute("data-confirm");
+    if (ask && !window.confirm(ask)) e.preventDefault();
   });
 })();
 

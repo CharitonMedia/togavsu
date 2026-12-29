@@ -165,10 +165,10 @@ On the matter's Conflicts tab, each hit has a decision list: clear, escalate, or
 2. Type a reason if you want. Clients never see it.
 3. Click **Record decision**.
 
-Clear and Escalate only record what you decided. Escalate doesn't message anyone, so tell the attorney yourself. No-go does much more: it can refund the consultation fee, emails the client, erases intake details, and ends the matter. It can't be undone, and Togavsu doesn't ask you to confirm. Read the next part of this topic, about No-go, before you pick it.
+Clear and Escalate only record what you decided. Escalate doesn't message anyone, so tell the attorney yourself. No-go does much more: it can refund the consultation fee, emails the client, erases intake details, and ends the matter. It can't be undone, so Togavsu asks you to confirm before it starts. Read the next part of this topic, about No-go, before you pick it.
 
 ### What a No-go decision does
-Recording No-go on a matter's Conflicts tab turns the client away. It can't be undone. As soon as you click **Record decision**, Togavsu:
+Recording No-go on a matter's Conflicts tab turns the client away. It can't be undone. When you click **Record decision** and confirm, Togavsu:
 1. Refunds the latest completed payment in full, if it was a consultation fee paid by card through LawPay to the operating account. Any other payment isn't refunded, and the record says why.
 2. Emails the client that the firm can't represent them.
 3. Erases the birth date given at intake, the opposing party, and the matter's description.

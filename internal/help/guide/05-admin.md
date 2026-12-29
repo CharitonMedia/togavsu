@@ -452,7 +452,7 @@ Your firm's own help shows under the guides on [Help & Training](/help), where e
 An uploaded video plays right on the help page. A linked one opens in a new tab. Someone who can't open the file sees a line saying it isn't available to them.
 
 ### Change or remove firm help
-On [Administrative > Help](/admin?tab=help), click **Remove** beside an item. **Remove section** deletes the section and every item in it, with no second question. There's no edit button; remove an item and add it again.
+On [Administrative > Help](/admin?tab=help), click **Remove** beside an item. **Remove section** deletes the section and every item in it. Togavsu asks you to confirm either one, and there's no undo. There's no edit button; remove an item and add it again.
 
 ## Modules and marketplace {#admin-modules}
 <!-- tab: modules | path: /admin?tab=modules | where: Administrative > Modules and marketplace | roles: admin | keywords: install, enable, disable, signing keys, marketplace, add-on, plugin, app, extension, integration, zoom, phone, email module, uninstall, permissions, not linked | summary: Install, update, link, switch off, and remove modules. -->
