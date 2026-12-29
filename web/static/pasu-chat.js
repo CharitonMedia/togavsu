@@ -115,6 +115,12 @@
   var listEpoch = 0;
   var usersCache = null;
   var picker = null;
+  var controls = null; // the panel of pasu-chat-controls.js
+  var controlsBtn = root.querySelector("[data-chat-controls-open]");
+  var tuning = {}; // what a new chat has set in it: {system_prompt, settings}
+  var tuneWaits = {}; // what the open chat has set in it that isn't saved yet
+  var tuneTimer = null;
+  var tuneSave = null;
   var live = null; // the reply being written: {id, source, text, open, due}
   var saving = 0; // changes to the open chat on their way to the server
   var sending = null; // the message on its way: {id: the chat it goes to, text: ...}
@@ -125,6 +131,7 @@
   var listedAt = 0;
   var lastDay = "";
   var renaming = "";
+  var narrow = "(max-width: 55rem)";
   var zone = document.documentElement.getAttribute("data-time-zone") || undefined; // the firm's
 
   function store(kind) {
@@ -351,6 +358,8 @@
     if (matterButton) matterButton.disabled = state !== "new";
     if (menuBtn) menuBtn.hidden = state !== "open" || !isOwner;
     if (readonlyEl) readonlyEl.hidden = state !== "open" || isOwner;
+    if (controlsBtn) controlsBtn.hidden = !(state === "new" || state === "open" && isOwner);
+    if (controls && controlsBtn.hidden) showControls(false);
     closeMenu();
     openMatters(false);
   }
@@ -448,9 +457,10 @@
     if (current && current.id) params.push("conversation_id=" + encodeURIComponent(current.id));
     else if (!current && newMatterEl.value) params.push("matter_id=" + encodeURIComponent(newMatterEl.value));
     var q = params.length ? "?" + params.join("&") : "";
-    return window.PasuPicker.pages(function (cursor) {
+    var out = await window.PasuPicker.pages(function (cursor) {
       return api("GET", "/models" + q + (cursor ? (q ? "&" : "?") + "cursor=" + encodeURIComponent(cursor) : ""));
     });
+    return out;
   }
 
   // ---------------------------------------------------------------- messages
@@ -930,6 +940,9 @@
 
   // leaveThread takes the open chat off the page.
   function leaveThread() {
+    if (tuneTimer) { clearTimeout(tuneTimer); tuneTimer = null; }
+    tuneWaits = {};
+    tuning = {};
     openSequence++;
     stopLive();
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
@@ -1014,6 +1027,7 @@
     setText(kept("sessionStorage", newTextKey()) || typed);
     composerEl.hidden = false;
     setState("new");
+    if (controls) controls.show(tuning);
     notice("");
     showSide(false, true);
     updateSendState();
@@ -1161,6 +1175,7 @@
 
   async function saveDraft(forceVersion) {
     if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
+    if (tuneSave) await tuneSave.catch(function () {}); // two saves at once would look like two tabs
     if (draftSave) return draftSave;
     if (!isOwner || !current) return true;
     if (draftConflict && forceVersion == null) return false;
@@ -1217,7 +1232,56 @@
     finally { draftSave = null; }
   }
 
+  // tune takes a change from the controls. A new chat keeps it here until it is made.
+  function tune(part) {
+    if (!current) { Object.assign(tuning, part); return; }
+    Object.assign(tuneWaits, part);
+    if (tuneTimer) clearTimeout(tuneTimer);
+    tuneTimer = setTimeout(function () { saveTuning().catch(function () {}); }, 600);
+  }
+
+  // saveTuning sends what the controls changed, before the next message goes out with it.
+  async function saveTuning() {
+    if (tuneTimer) { clearTimeout(tuneTimer); tuneTimer = null; }
+    if (tuneSave) await tuneSave.catch(function () {});
+    if (!current || !isOwner || !Object.keys(tuneWaits).length) return;
+    var id = current.id;
+    var path = "/conversations/" + encodeURIComponent(id);
+    var part = tuneWaits;
+    tuneWaits = {};
+    saving++;
+    tuneSave = (async function () {
+      try {
+        if (draftSave) await draftSave;
+        for (var again = true; ; again = false) {
+          var version = current && current.id === id && again ? (draftVersion != null ? draftVersion : current.version) : (await api("GET", path)).version;
+          try {
+            var updated = await api("PATCH", path, Object.assign({version: version}, part));
+            if (current && current.id === id && updated.version >= current.version) {
+              // Another tab's draft, if it is what moved the version, still has to be settled.
+              if (again) draftVersion = updated.version;
+              current = updated;
+            }
+            if (controls) controls.say("Saved.");
+            return;
+          } catch (e) {
+            if (e.status !== 409 || !again) throw e;
+          }
+        }
+      } catch (e) {
+        if (current && current.id === id) tuneWaits = Object.assign({}, part, tuneWaits);
+        if (controls) controls.say("Not saved: " + e.message);
+        throw e;
+      } finally {
+        saving--;
+        tuneSave = null;
+      }
+    })();
+    return tuneSave;
+  }
+
   async function flushDraft() {
+    if (current && isOwner) await saveTuning();
     if (draftConflict) {
       throw new Error("Resolve the draft conflict before continuing; both your local draft and the newer saved draft are preserved.");
     }
@@ -1233,6 +1297,7 @@
     // Hydrate from server-computed stored metadata only; provider catalog
     // refresh is reserved strictly for opening the Model·Effort picker (P05-02).
     picker.setSavedSelection(draft, null);
+    if (controls) controls.model();
     var reason = picker.blockedReason();
     if (draft.blocked) {
       showBlocked(reason || "The saved model or effort choice is no longer approved or available at the revision it was saved with. Choose a current option to send; your draft text is kept.");
@@ -1326,6 +1391,8 @@
       }
       threadEl.hidden = false;
       setState("open");
+      tuneWaits = {};
+      if (controls) controls.show(view);
       composerEl.hidden = !isOwner;
       shareForm.hidden = !isOwner;
       filingForm.hidden = !isOwner;
@@ -1572,6 +1639,7 @@
   async function sendTo(threadID, body) {
     var endpoint = "/conversations/" + encodeURIComponent(threadID);
     if (draftSave) await draftSave;
+    await saveTuning();
     var sel = selection();
     var out = await api("POST", endpoint + "/messages", body);
     var still = function () { return current && current.id === threadID; };
@@ -1612,10 +1680,10 @@
   async function sendFirst(body) {
     var nav = navSequence;
     var matter = newMatterEl.value;
-    if (!unsent || unsent.matter !== matter) {
-      var made = await api("POST", "/conversations", matter ? {matter_id: matter} : {});
-      unsent = {id: made.id, matter: matter};
-    }
+    var begin = Object.assign({}, tuning);
+    if (matter) begin.matter_id = matter;
+    var like = JSON.stringify(begin);
+    if (!unsent || unsent.like !== like) unsent = {id: (await api("POST", "/conversations", begin)).id, like: like};
     var id = unsent.id;
     await api("POST", "/conversations/" + encodeURIComponent(id) + "/messages", body);
     unsent = null;
@@ -1781,6 +1849,7 @@
       if (!current) pickedModel = true;
       markDraftDirty();
       updateSendState();
+      if (controls) controls.model();
     },
     onRefresh: function (sel) {
       var reason = sel ? sel.blocked_reason : "";
@@ -1792,6 +1861,31 @@
       updateSendState();
     }
   });
+
+  // ---------------------------------------------------------------- controls
+
+  function showControls(show) {
+    controls.open(show);
+    controlsBtn.setAttribute("aria-expanded", String(show));
+    if (!matches(narrow)) keep("localStorage", "togavsu-chat-controls", show ? "open" : "");
+  }
+
+  if (window.PasuChatControls && controlsBtn) {
+    controls = window.PasuChatControls.create({
+      root: root.querySelector("[data-chat-controls]"),
+      defaults: function () { return api("GET", "/defaults"); },
+      models: async function () { return (await loadModels()).options; },
+      selection: selection,
+      change: tune,
+      saveMine: function (all) { return api("PUT", "/defaults", all); },
+      saveFirm: function (text) { return api("PUT", "/defaults/firm", {system_prompt: text}); }
+    });
+    controlsBtn.addEventListener("click", function () { showControls(!controls.isOpen()); });
+    root.querySelector("[data-chat-controls-close]").addEventListener("click", function () {
+      showControls(false);
+      controlsBtn.focus();
+    });
+  }
 
   // ---------------------------------------------------------------- menus and dialogs
 
@@ -1969,7 +2063,6 @@
 
   // The list stands beside the chat on a wide screen and slides over it on a narrow one,
   // where it closes again once something in it was chosen.
-  var narrow = "(max-width: 55rem)";
   function showSide(show, chosen) {
     if (chosen && !matches(narrow)) return;
     if (matches(narrow)) {
@@ -2024,6 +2117,8 @@
   document.addEventListener("visibilitychange", function () {
     if (!document.hidden && Date.now() - listedAt > 15000) loadList(true, false);
   });
+
+  if (controls && !matches("(max-width: 75rem)") && kept("localStorage", "togavsu-chat-controls") === "open") showControls(true);
 
   (async function init() {
     var wanted = new URLSearchParams(window.location.search).get("conversation");

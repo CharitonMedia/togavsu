@@ -233,6 +233,7 @@
     <symbol id="chat-i-share" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M19 8v6M16 11h6"/></symbol>
     <symbol id="chat-i-file" viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></symbol>
     <symbol id="chat-i-task" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12.5l3 3 5.5-6"/></symbol>
+    <symbol id="chat-i-controls" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></symbol>
     <symbol id="chat-i-down" viewBox="0 0 24 24"><path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/></symbol>
   </svg>
 
@@ -262,6 +263,7 @@
       <span class="pasu-chat-picker" data-chat-picker></span>
       <h2 class="visually-hidden" data-chat-thread-title>New chat</h2>
       <span class="pasu-chat-meta muted" data-chat-thread-meta></span>
+      <button type="button" class="pasu-chat-tool" data-chat-controls-open aria-controls="chat-controls" aria-expanded="false" aria-label="System prompt and controls" title="System prompt and controls"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-controls"/></svg></button>
       <button type="button" class="pasu-chat-tool" data-chat-menu aria-haspopup="menu" aria-expanded="false" aria-label="More for this chat" title="More" hidden><svg class="chat-i" aria-hidden="true"><use href="#chat-i-more"/></svg></button>
     </header>
     <div class="pasu-chat-toast">
@@ -308,6 +310,37 @@
       </form>
     </div>
   </section>
+
+  <aside class="pasu-controls" id="chat-controls" data-chat-controls aria-label="System prompt and controls" hidden>
+    <div class="pasu-controls-head">
+      <h2>Controls</h2>
+      <button type="button" class="pasu-chat-tool" data-chat-controls-close aria-label="Close the controls" title="Close"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-close"/></svg></button>
+    </div>
+    <section aria-labelledby="controls-prompt-title">
+      <h3 id="controls-prompt-title">System prompt</h3>
+      <textarea data-controls-prompt rows="6" maxlength="20000" aria-labelledby="controls-prompt-title" aria-describedby="controls-says"></textarea>
+      <p class="muted" id="controls-says" data-controls-says></p>
+      <details><summary>What the model is told</summary><p class="pasu-controls-finished" data-controls-finished></p></details>
+    </section>
+    <section aria-labelledby="controls-settings-title">
+      <h3 id="controls-settings-title">Settings</h3>
+      <ul class="pasu-controls-rows" data-controls-settings role="list"></ul>
+      <div class="muted" data-controls-missing></div>
+    </section>
+    <section aria-labelledby="controls-mine-title">
+      <h3 id="controls-mine-title">My default</h3>
+      <p class="muted" data-controls-mine-says></p>
+      <button type="button" data-controls-mine>Use this for all my chats</button>
+      <button type="button" data-controls-mine-clear hidden>Clear my default</button>
+    </section>
+    <section data-controls-firm aria-labelledby="controls-firm-title" hidden>
+      <h3 id="controls-firm-title">The firm's system prompt</h3>
+      <textarea data-controls-firm-text rows="5" maxlength="20000" aria-labelledby="controls-firm-title" aria-describedby="controls-firm-says"></textarea>
+      <p class="muted" id="controls-firm-says">Goes first in everyone's chats. Only an administrator can change it.</p>
+      <button type="button" data-controls-firm-save>Save for the firm</button>
+    </section>
+    <p class="pasu-controls-status" data-controls-status role="status"></p>
+  </aside>
 
   <dialog class="pasu-chat-dialog" data-chat-dialog="rename" aria-labelledby="chat-rename-title">
     <h2 id="chat-rename-title">Rename chat</h2>
@@ -367,6 +400,7 @@
 </div>
 <script defer src="/ui/static/pasu-picker.js"></script>
 <script defer src="/ui/static/pasu-markdown.js"></script>
+<script defer src="/ui/static/pasu-chat-controls.js"></script>
 <script defer src="/ui/static/pasu-chat.js"></script>
 {{end}}
 
