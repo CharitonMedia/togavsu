@@ -1,0 +1,35 @@
+# Temporary: takes the boards' pictures (made-up data) and keeps them on this branch.
+name: Board pictures (temporary)
+on:
+  push:
+    branches: [board-shots-temp]
+permissions:
+  contents: write
+jobs:
+  shots:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: togavsu, POSTGRES_PASSWORD: synthetic, POSTGRES_DB: togavsu }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U togavsu -d togavsu" --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with: { go-version: "1.27" }
+      - run: npm install --prefix "$RUNNER_TEMP/e2e" --no-audit --no-fund --silent puppeteer-core@23.11.1
+      - run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          docker exec "$(docker ps -q --filter ancestor=postgres:17-alpine)" psql -U togavsu -c "alter system set max_prepared_transactions=100" && docker restart "$(docker ps -q --filter ancestor=postgres:17-alpine)" && sleep 4
+          CHROME=$(command -v google-chrome) CI=1 TOGAVSU_QC_DIR="$RUNNER_TEMP/shots" PUPPETEER_CORE="$RUNNER_TEMP/e2e/node_modules/puppeteer-core" \
+          TOGAVSU_TEST_DATABASE_URL="postgres://togavsu:synthetic@127.0.0.1:5432/togavsu?sslmode=disable" \
+          go test -count=1 -timeout 12m -v -run '^(TestPasuBoardInBrowser|TestPasuWorkspaceBrowser)$' ./internal/core/ | tee "$RUNNER_TEMP/shots/log.txt"
+      - if: always()
+        run: |
+          mkdir -p shots && cp "$RUNNER_TEMP"/shots/* shots/ 2>/dev/null || true
+          git config user.name shots && git config user.email noreply@anthropic.com
+          git add -f shots && git commit -qm "Temporary board pictures" && git push -q
