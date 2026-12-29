@@ -79,6 +79,7 @@ try {
   await page.click('[data-bot-form] label:has([name=color][value="teal"])');
   check((await page.$eval("[data-bot-look] .bot-face", (f) => f.dataset.shape + " " + f.dataset.color)) === "inkwell teal", "the face shows as it is picked");
   check((await page.$$("[data-bot-form] [name=kind]")).length === 0, "only an administrator is offered a bot for the firm");
+  check(!(await page.$$eval("[data-bot-dialog] [hidden]", (all) => all.filter((n) => n.getClientRects().length).length)), "what the box hides is out of sight");
   await shot("3-new");
   await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(".bot-dialog-save")]);
   await visible(`${rail} a[aria-current]`);
