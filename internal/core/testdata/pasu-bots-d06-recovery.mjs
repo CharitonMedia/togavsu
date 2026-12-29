@@ -140,6 +140,7 @@ const document = {
 };
 
 const posts = [];
+let arrive; // answers the question for the slow bot
 function jsonResponse(body, ok = true, status = 200) {
   return {
     ok,
@@ -159,6 +160,7 @@ async function fetchImpl(url, options = {}) {
     return jsonResponse({ bots: [fixture.bot] });
   }
   if (path === "/api/v1/pasu/bots/" + fixture.bot.id) return jsonResponse(fixture.bot);
+  if (path === "/api/v1/pasu/bots/slow" || path === "/api/v1/pasu/bots/gone") return new Promise((resolve) => { arrive = resolve; });
   if (path.startsWith("/api/v1/pasu/bots/runs?")) return jsonResponse({ runs: fixture.runs, more: !!fixture.more });
   if (method === "GET" && path.startsWith("/api/v1/pasu/bots/runs/")) return jsonResponse(fixture.now);
   if (path.startsWith("/api/v1/pasu/bots/icm")) return jsonResponse({ documents: [] });
@@ -285,5 +287,31 @@ await yes[0].dispatch("click");
 await wait();
 assert.equal(nodes.runs.children.length, 2, "the older job stays in the list");
 assert.ok(!collectText(nodes.runs).includes("Needs you"), "an older job that was answered no longer asks");
+
+// A job goes to the bot that is picked, and none starts before that bot is here.
+nodes.runInput.value = "Write a letter";
+nodes.pick.value = "slow";
+const picked = nodes.pick.dispatch("change");
+await wait();
+assert.ok(nodes.runSubmit.disabled, "Start waits for the bot that was picked");
+posts.length = 0;
+await nodes.runForm.dispatch("submit");
+assert.equal(posts.length, 0, "nothing goes to the bot that was picked before");
+arrive(jsonResponse({ ...fixture.bot, id: "slow", name: "Slow", enabled: true, archived: false }));
+await picked;
+await wait();
+assert.ok(!nodes.runSubmit.disabled, "Start is ready once the bot is here");
+await nodes.runForm.dispatch("submit");
+assert.deepEqual(posts.map((p) => p.path), ["/api/v1/pasu/bots/slow/runs"], "the job goes to the bot that was picked");
+
+// When it can't be read, the page shows the one that a job still goes to.
+nodes.pick.value = "gone";
+const failed = nodes.pick.dispatch("change");
+await wait();
+arrive(jsonResponse({ message: "Not just now." }, false, 503));
+await failed;
+await wait();
+assert.equal(nodes.pick.value, "slow");
+assert.ok(!nodes.runSubmit.disabled && nodes.notice.textContent === "Not just now.", "the page says why");
 
 console.log("pasu-bots paused recovery controls ok");

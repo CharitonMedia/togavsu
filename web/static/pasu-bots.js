@@ -45,6 +45,7 @@
   var picker = null;
   var poll = null;
   var opening = 0;
+  var coming = false; // another bot was picked and isn't here yet, so nothing starts
 
   async function api(method, path, body, from) {
     var options = {method: method, credentials: "same-origin", headers: {Accept: "application/json"}};
@@ -124,7 +125,7 @@
   }
 
   function ready() {
-    startBtn.disabled = !bot || !bot.enabled || bot.archived || !picker || !picker.getSelection() || held();
+    startBtn.disabled = coming || !bot || !bot.enabled || bot.archived || !picker || !picker.getSelection() || held();
   }
 
   function when(value) {
@@ -173,9 +174,22 @@
   }
 
   async function openBot(id) {
-    var mine = ++opening;
-    var next = await api("GET", "/" + encodeURIComponent(id));
+    var mine = ++opening, next;
+    coming = true;
+    pickEl.value = id;
+    ready();
+    try {
+      next = await api("GET", "/" + encodeURIComponent(id));
+    } catch (e) {
+      if (mine === opening) {
+        coming = false;
+        pickEl.value = bot ? bot.id : ""; // the one that a job still goes to
+        ready();
+      }
+      throw e;
+    }
     if (mine !== opening) return;
+    coming = false;
     bot = next;
     pickEl.value = bot.id;
     drawSave();
@@ -265,7 +279,10 @@
     if (!denied && (r.state === "failed" || r.state === "paused" || r.state === "cancelled")) {
       var midway = r.state !== "cancelled" && (r.checkpoints || []).some(function (c) { return c && c.status === "started"; });
       acts.appendChild(button(midway ? "Carry on where it stopped" : "Try again", async function () {
-        if (bot && r.bot_id && r.bot_id !== bot.id) await openBot(r.bot_id);
+        if (r.bot_id && (coming || !bot || r.bot_id !== bot.id)) {
+          await openBot(r.bot_id);
+          if (!bot || bot.id !== r.bot_id) return; // somebody picked another one meanwhile
+        }
         if (held()) { notice(blockedEl.textContent || "Pick a model first."); return; }
         var sel = picker.getSelection();
         await act(midway ? "/resume" : "/retry", sel && sel.connection_id && sel.model ? {
@@ -335,7 +352,8 @@
 
   form.addEventListener("submit", async function (e) {
     e.preventDefault();
-    if (!bot) return;
+    if (!bot || coming) return;
+    var who = bot; // another one may be picked while this job is sent
     var sel = picker.getSelection();
     if (!sel) { notice("Pick a model first."); return; }
     if (sel.blocked) { hold(sel.blocked_reason); return; }
@@ -359,18 +377,18 @@
     }
     startBtn.disabled = true;
     try {
-      var run = await api("POST", "/" + encodeURIComponent(bot.id) + "/runs", body);
+      var run = await api("POST", "/" + encodeURIComponent(who.id) + "/runs", body);
       inputEl.value = "";
       saveEl.checked = false;
       saveName.value = "";
       drawSave();
-      notice((run.state === "queued" ? bot.name + " starts as soon as it is its turn." : bot.name + " is working on it.") + (run.warnings && run.warnings.length ? " " + run.warnings.join(" ") : ""));
-      if (filterEl.value && filterEl.value !== bot.id) filterEl.value = "";
+      notice((run.state === "queued" ? who.name + " starts as soon as it is its turn." : who.name + " is working on it.") + (run.warnings && run.warnings.length ? " " + run.warnings.join(" ") : ""));
+      if (filterEl.value && filterEl.value !== who.id) filterEl.value = "";
       await loadJobs();
       if (window.PasuRail) window.PasuRail.refresh();
     } catch (err) {
       notice(err.message); // what was written stays, and nothing else is tried
-      if (err.status === 409) hold(err.message);
+      if (err.status === 409 && bot === who) hold(err.message);
     } finally {
       ready();
     }
@@ -559,7 +577,7 @@
     },
     onChange: async function (sel) {
       picked(sel);
-      if (!bot || !sel) return;
+      if (!bot || coming || !sel) return;
       try {
         await api("PUT", "/" + encodeURIComponent(bot.id) + "/selection", {
           connection_id: sel.connection_id, connection_revision: sel.connection_revision, model: sel.model, effort: sel.effort});
