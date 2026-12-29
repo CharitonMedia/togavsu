@@ -384,11 +384,12 @@ def port_free(address: str, port: int) -> bool:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         sock.bind((address, port))
-        return True
     except OSError:
         return False
     finally:
         sock.close()
+    # Docker can hold a published port with nothing listening on it.
+    return not publishers(address, port)
 
 
 def ways_on(address: str, name: str) -> str:

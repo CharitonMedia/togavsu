@@ -119,6 +119,13 @@ class ConflictTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIn("blog-web-1", result.stderr)
 
+    def test_it_does_not_offer_a_port_docker_published(self):
+        self.state["containers"] = [["blog-web-1", "blog", "/srv/blog", "web",
+                                     f"0.0.0.0:{self.http}->80/tcp, 0.0.0.0:8080->81/tcp, 127.0.0.1:8443->443/tcp"]]
+        result = self.preflight()
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertNotRegex(result.stderr, r"PORT=(8080|8443)\n")
+
     def test_a_port_on_another_address_is_no_conflict(self):
         self.state["containers"] = [["blog-web-1", "blog", "/srv/blog", "web", f"192.0.2.10:{self.http}->80/tcp"]]
         self.assertEqual(self.preflight().returncode, 0)
