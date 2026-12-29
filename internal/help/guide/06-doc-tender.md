@@ -79,7 +79,7 @@ Admins see AI spend by day, matter, and file type at the bottom of [Doc Tender s
 
 ## Doc Tender review item {#doc-tender-item}
 <!-- template: doctender/item.html | path: /doc-tender/review/{exception_id} | where: Sidebar > Documents > Doc Tender > Review | roles: admin, attorney, staff | keywords: accept, correct, assign matter, retry, keep as is, best answer, prompt injection, file has no matter, wrong matter, move a file to a matter, clear the queue, needs attention, unreadable file, password protected pdf | summary: Decide what to do with one file that Doc Tender couldn't finish. -->
-This page shows one item from the review queue: the file, what's wrong, any other flags on it, and Doc Tender's best answer. You can download the file from here the whole time. **Customize** moves or hides the panels.
+This page shows one item from the [Doc Tender](/help/topics/doc-tender) review queue: the file, what's wrong, any other flags on it, and Doc Tender's best answer. You can download the file from here the whole time. **Customize** moves or hides the panels.
 
 ### Clear a review item
 Open Documents > Doc Tender and click **Review** beside the file. Pick one of these, add a note if you want one, and click **Save decision**:

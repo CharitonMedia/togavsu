@@ -101,6 +101,9 @@ Each field saves by itself and goes in the edit history. If Togavsu refuses a va
 
 The date in **Statute of limitations** is a note on the matter. To get reminders for it, add a [deadline](/calendar/deadlines) too.
 
+### Record who referred the client
+On the matter's Overview tab, find Matter in Details and click **Edit** beside **Referral source**. Pick one and click **Save**. No screen adds a new source to that list: an admin adds it through the API (`/api/v1/referral-sources`). Until then, write it in **Description**.
+
 ### Set the lead attorney or assigned staff
 On the matter's Overview tab, find Team in Details and click **Edit** beside **Lead attorney** or **Assigned staff**. The lead attorney list has the firm's active attorneys. Assigned staff lists every active attorney, staff member, and admin; tick everyone who works on the matter. Click **Save**.
 

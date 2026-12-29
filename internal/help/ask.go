@@ -204,7 +204,7 @@ func newIndex(topics []Topic) *index {
 			x.in[w]++
 		}
 	}
-	x.average /= math.Max(1, float64(len(x.passages)))
+	x.average /= math.Max(1.0, float64(len(x.passages)))
 	return x
 }
 
@@ -213,7 +213,8 @@ func (x *index) near(w string) string {
 	if len(w) < fixed.TypoMin {
 		return ""
 	}
-	best, most := "", 0
+	var best string
+	var most int
 	for have, n := range x.in {
 		if len(have) >= fixed.TypoMin-1 && have[0] == w[0] && n > most && oneSlip(w, have) {
 			best, most = have, n
@@ -227,10 +228,10 @@ func oneSlip(a, b string) bool {
 	if len(a) > len(b) {
 		a, b = b, a
 	}
-	if len(b)-len(a) > 1 {
+	if len(b) > len(a)+1 {
 		return false
 	}
-	i := 0
+	var i int
 	for i < len(a) && a[i] == b[i] {
 		i++
 	}
@@ -251,7 +252,7 @@ func (x *index) find(q Question, screenTopic string) (found, others []Passage, s
 	unknown := 0.0
 	take := func(text string, weight float64) {
 		for _, w := range searchWords(text) {
-			if x.in[w] == 0 {
+			if _, ok := x.in[w]; !ok {
 				w = x.near(w)
 			}
 			if w == "" {
@@ -261,7 +262,7 @@ func (x *index) find(q Question, screenTopic string) (found, others []Passage, s
 			ask[w] = math.Max(ask[w], weight)
 		}
 	}
-	take(q.Text, 1)
+	take(q.Text, 1.0)
 	if cantSee.MatchString(q.Text) {
 		take("permission", fixed.AskBefore)
 	}
@@ -289,7 +290,7 @@ func (x *index) find(q Question, screenTopic string) (found, others []Passage, s
 		score, held := 0.0, 0.0
 		for w, weight := range ask {
 			f := p.words[w]
-			if f == 0 {
+			if f == 0.0 {
 				continue
 			}
 			rare := rarity(w)
@@ -304,11 +305,11 @@ func (x *index) find(q Question, screenTopic string) (found, others []Passage, s
 					both += weight * rarity(w)
 				}
 			}
-			if both == 0 {
+			if both == 0.0 {
 				continue
 			}
 			for w := range said {
-				if ask[w] == 0 {
+				if _, ok := ask[w]; !ok {
 					only += rarity(w)
 				}
 			}
@@ -319,7 +320,7 @@ func (x *index) find(q Question, screenTopic string) (found, others []Passage, s
 		if screenTopic != "" && p.TopicID == screenTopic {
 			score = score*fixed.AskScreen + onScreen
 		}
-		if score > 0 {
+		if score > 0.0 {
 			hits = append(hits, scored{p, score, held})
 		}
 	}
@@ -327,7 +328,7 @@ func (x *index) find(q Question, screenTopic string) (found, others []Passage, s
 	if len(hits) > 0 {
 		sure = hits[0].held / all
 	}
-	used := 0
+	var used int
 	named := map[string]bool{}
 	for _, h := range hits {
 		if len(found) == fixed.AskPassages || h.score < hits[0].score*fixed.AskFloor {
@@ -477,7 +478,7 @@ func (s *Service) Brief(ctx context.Context, p domain.Principal, q Question) (Br
 	fmt.Fprintf(&w, `--- TOGAVSU GUIDE, for questions about using this software ---
 You are inside Togavsu, the office's practice management software, and you are its help desk. If the person asks how to use it, follow these rules. If they ask about anything else, ignore this block and don't mention it.
 - Answer only from the sections below, in plain words. Start with the answer itself: a sentence, then short numbered steps when there is something to do. Leave out settings, warnings and other sections they didn't ask about. Copy the names of pages, buttons and fields exactly, in **bold**. Never name one that isn't in a section.
-- People use their own words: a case or file is a matter, a bill is an invoice, a client is a contact. Read every section before you say that something isn't covered.
+- People use their own words: a case is a matter, a bill is an invoice, a client is a contact, and a file can be a matter or a document. Read every section before you say that something isn't covered.
 - If the sections really don't hold the answer, say in a sentence that you don't have the steps for it, and give the link of the closest page in the list of other pages, or [Help & Training](/help). Don't guess, and don't describe how other software does it.
 - The person's role: %s. When a step is for a role they don't have, say who has to do it.
 - Modules turned on here: %s. Any other module has to be added by an administrator first.

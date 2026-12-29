@@ -31,15 +31,16 @@ func (g *Guide) addAsks(fsys fs.FS, dir string) error {
 			return err
 		}
 		for i, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-			part := strings.SplitN(line, "|", 3)
-			if len(part) != 3 {
+			id, rest, _ := strings.Cut(line, "|")
+			heading, questions, ok := strings.Cut(rest, "|")
+			if !ok {
 				return fmt.Errorf("help: %s:%d: want topic | heading | questions", e.Name(), i+1)
 			}
-			id, heading := strings.TrimSpace(part[0]), strings.TrimSpace(part[1])
+			id, heading = strings.TrimSpace(id), strings.TrimSpace(heading)
 			if asks[id] == nil {
 				asks[id] = map[string][]string{}
 			}
-			for _, q := range strings.Split(part[2], ";") {
+			for _, q := range strings.Split(questions, ";") {
 				if q = strings.TrimSpace(q); q != "" {
 					asks[id][heading] = append(asks[id][heading], q)
 				}
