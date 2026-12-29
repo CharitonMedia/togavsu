@@ -36,6 +36,10 @@ type IdentityAPI interface {
 	GetToken(ctx context.Context, caller identity.Caller, id domain.ID) (identity.TokenView, error)
 	RevokeToken(ctx context.Context, caller identity.Caller, id domain.ID) error
 	EndAccess(ctx context.Context, actor domain.Principal, userID domain.ID) error
+	SignInState(ctx context.Context, caller identity.Caller, userID domain.ID) (identity.SignInState, error)
+	UnlockSignIn(ctx context.Context, caller identity.Caller, confirm string, userID domain.ID, also func(context.Context, domain.User) error) error
+	GiveTemporaryPassword(ctx context.Context, caller identity.Caller, confirm string, userID domain.ID, also func(context.Context, domain.User) error) (string, error)
+	RemoveTwoFactor(ctx context.Context, caller identity.Caller, confirm string, userID domain.ID, also func(context.Context, domain.User) error) error
 }
 
 // UserWriter is the identity user repository: read one user, write one back.
@@ -95,6 +99,9 @@ type Accounts struct {
 	Publish func(ctx context.Context, p domain.Principal, action string, id domain.ID, summary string) error
 	// RevokeDevices ends a user's connected module devices. Repeating it is safe.
 	RevokeDevices func(ctx context.Context, p domain.Principal, id domain.ID) error
+	// Tell emails a user about something done to their account. It answers at once: the
+	// mail goes out in the background, and one that can't be sent changes nothing.
+	Tell func(to domain.User, subject, text string)
 
 	// mu serializes this process's users-row writes (admin edits, deactivation and the
 	// My profile name save), so two admins cannot each remove the other as the last

@@ -353,6 +353,9 @@ func (s *Service) ChangePassword(ctx context.Context, caller Caller, current, ne
 		if err := s.passwordGate(ctx, user, roles, ok); err != nil {
 			return err
 		}
+		if user.MustChangePassword && next == current {
+			return domain.Invalid("new_password", "choose a new password, not the temporary one")
+		}
 		if err := s.setPassword(ctx, user, caller.Principal.Roles, next, previous); err != nil {
 			return err
 		}
@@ -431,6 +434,11 @@ func (s *Service) setPassword(ctx context.Context, user domain.User, roles []dom
 }
 
 func (s *Service) storePassword(ctx context.Context, user domain.User, roles []domain.Role, hash, previous string) error {
+	return s.storePasswordAs(ctx, principalOf(user, roles), user, hash, previous, "user.password_changed")
+}
+
+// storePasswordAs stores the hash with who as the audit row's actor.
+func (s *Service) storePasswordAs(ctx context.Context, who domain.Principal, user domain.User, hash, previous, reason string) error {
 	existing, err := s.passwords.GetByUser(ctx, user.ID)
 	if errors.Is(err, repository.ErrNotFound) {
 		meta, err := s.meta(user.ID)
@@ -450,9 +458,9 @@ func (s *Service) storePassword(ctx context.Context, user domain.User, roles []d
 			return err
 		}
 	}
-	return s.record(ctx, principalOf(user, roles), audit.Change{
+	return s.record(ctx, who, audit.Change{
 		Entity: "password", EntityID: existing.ID, Field: "argon2_hash",
-		Old: previous, New: hash, Secret: true, Reason: "user.password_changed",
+		Old: previous, New: hash, Secret: true, Reason: reason,
 	})
 }
 

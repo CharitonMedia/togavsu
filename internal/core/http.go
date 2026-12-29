@@ -97,6 +97,8 @@ func (a *App) routes() {
 	m.HandleFunc("POST /recover", a.recoverPost)
 	m.HandleFunc("GET /recover/confirm", a.recoverConfirmPage)
 	m.HandleFunc("POST /recover/confirm", a.recoverConfirmPost)
+	m.HandleFunc("GET "+changePasswordPath, a.changePasswordPage)
+	m.HandleFunc("POST "+changePasswordPath, a.changePasswordPost)
 	m.HandleFunc("GET /logout", a.logoutPage)
 	m.HandleFunc("POST /logout", a.logoutPost)
 	m.HandleFunc("GET /admin/settings", a.settingsPage)

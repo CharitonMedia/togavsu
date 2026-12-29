@@ -27,7 +27,17 @@ func (a *App) clientAccessRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/client-access/{user_id}/reactivate", a.reactivateClientAccessJSON)
 }
 
-// passwordChangeGate forces clients with must_change_password onto /portal/security
+// changePasswordPath is where the firm's people replace a temporary password an admin
+// gave them. Clients do it at /portal/security.
+const changePasswordPath = "/change-password"
+
+const codePasswordChange = "password_change_required"
+
+func errPasswordChange() error {
+	return &domain.APIError{Code: codePasswordChange, Message: "change your password before continuing"}
+}
+
+// passwordChangeGate holds a user with must_change_password at the page that changes it
 // and answers 403 password_change_required on every other API or /mcp call (CORE-14).
 // Static assets stay open so the security page can load; every other page redirects.
 func (a *App) passwordChangeGate(next http.Handler) http.Handler {
@@ -41,25 +51,25 @@ func (a *App) passwordChangeGate(next http.Handler) http.Handler {
 }
 
 // holdPasswordChange writes the password-change answer and reports true when a
-// client signed in with a temporary password may not continue. Callers use it
+// user signed in with a temporary password may not continue. Callers use it
 // before a staff-screen 404 or a replacement module sees the request.
 func (a *App) holdPasswordChange(w http.ResponseWriter, r *http.Request) bool {
 	path := r.URL.Path
 	if path == "/api/v1/me/password" || path == "/api/v1/auth/logout" ||
 		path == "/portal/security" || path == "/portal/security/totp" || path == "/portal/security/totp/confirm" ||
-		path == "/portal/sign-out" || path == "/recover" || path == "/recover/confirm" || passwordChangeStatic(path) ||
+		path == "/portal/sign-out" || path == changePasswordPath || path == "/logout" || path == "/recover" || path == "/recover/confirm" || passwordChangeStatic(path) ||
 		(r.Method == http.MethodGet && passivePath(path)) {
 		return false
 	}
 	c, err := a.caller(r)
-	if err != nil || !c.Principal.MustChangePassword || !modules.ClientOnly(c.Principal) {
+	if err != nil || !c.Principal.MustChangePassword {
 		return false
 	}
 	if strings.HasPrefix(path, "/api/") || path == "/mcp" {
-		writeErr(w, &domain.APIError{Code: "password_change_required", Message: "change your password before continuing"})
+		writeErr(w, errPasswordChange())
 		return true
 	}
-	http.Redirect(w, r, "/portal/security", http.StatusSeeOther)
+	http.Redirect(w, r, afterSignInPath(c.Principal), http.StatusSeeOther)
 	return true
 }
 
