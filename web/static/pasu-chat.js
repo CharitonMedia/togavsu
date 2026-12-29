@@ -374,6 +374,20 @@
   // newTextKey is empty until the page knows whose words these are.
   function newTextKey() { return me && me.id ? "togavsu-chat-new " + me.id : ""; }
 
+  // unsavedKey is where words wait that a closed or reloaded page had no time to save.
+  function unsavedKey(id) { return "togavsu-chat-unsaved " + id; }
+
+  // takeUnsaved puts them back, on the version that they were written on, so that a draft
+  // saved in another tab since then is not overwritten.
+  function takeUnsaved() {
+    var held = null;
+    try { held = JSON.parse(kept("sessionStorage", unsavedKey(current.id)) || "null"); } catch (e) { held = null; }
+    if (!held || held.text === textEl.value) return;
+    setText(held.text);
+    if (held.version != null) draftVersion = held.version;
+    markDraftDirty();
+  }
+
   function atEnd() {
     return !scrollEl || scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 80;
   }
@@ -1154,6 +1168,7 @@
       return;
     }
     draftDirty = true;
+    keep("sessionStorage", unsavedKey(current.id), JSON.stringify({version: draftVersion, text: textEl.value}));
     if (draftConflict) return;
     if (draftTimer) clearTimeout(draftTimer);
     draftTimer = setTimeout(function () { saveDraft(); }, 1200);
@@ -1189,7 +1204,10 @@
             draftVersion = view.version;
             clearDraftConflict();
           }
-          if (draftSnapshot() === snap) draftDirty = false;
+          if (draftSnapshot() === snap) {
+            draftDirty = false;
+            keep("sessionStorage", unsavedKey(id), "");
+          }
         }
         return true;
       } catch (err) {
@@ -1264,6 +1282,7 @@
       clearDraftConflict();
       current = fresh;
       draftVersion = fresh.version;
+      keep("sessionStorage", unsavedKey(fresh.id), "");
       isOwner = viewIsOwner(fresh);
       draftDirty = false;
       needsPick = false;
@@ -1347,6 +1366,8 @@
           saveDraft();
         } else {
           await applyDraftSelection(view.draft || {}, opening, id);
+          if (opening !== openSequence || !current || current.id !== id) return;
+          takeUnsaved();
         }
         searchTaskCards();
       }
@@ -1528,7 +1549,7 @@
     if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
     draftDirty = false;
     setText("");
-    if (!current) keep("sessionStorage", newTextKey(), "");
+    keep("sessionStorage", current ? unsavedKey(current.id) : newTextKey(), "");
     notice("");
     showSending(text, sel);
     if (!current) setState("open");
