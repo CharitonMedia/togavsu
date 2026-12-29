@@ -321,6 +321,7 @@
   }
 
   function again() {
+    if (root.isConnected === false) return; // the page was drawn anew
     if (document.hidden) { poll = setTimeout(again, 2500); return; }
     loadJobs().catch(function () { poll = setTimeout(again, 10000); });
   }
