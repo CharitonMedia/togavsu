@@ -110,8 +110,8 @@ func TestPGPasuVoiceTyping(t *testing.T) {
 		t.Fatalf("%d %s, heard %d", got.code, got.body, heard)
 	}
 	// Nothing of it stays: no chat was made, and neither the audit log nor the settings hold it.
-	if n := len(items(t, map[string]any{"data": d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/chat/conversations", nil).json["conversations"]})); n != 0 {
-		t.Fatalf("%d chats", n)
+	if chats := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/chat/conversations", nil).json["conversations"].([]any); len(chats) != 0 {
+		t.Fatalf("%v", chats)
 	}
 	if n := d.count("SELECT count(*) FROM audit_log WHERE new_value LIKE '%PLUM%'"); n != 0 {
 		t.Fatalf("the audit log holds what was said %d times", n)
