@@ -19,8 +19,12 @@
 .pasu-plan-stages { display: grid; gap: .65rem; margin-block: .5rem; padding: .65rem; border: 1px solid currentColor; }
 .pasu-plan-stage { display: flex; flex-wrap: wrap; gap: .65rem; }
 /* A desktop board can be narrow too: users can resize it or move it to the side. */
-.pasu-panel,.area-pasu > section.card { container: pasu-board / inline-size; }
+.pasu-panel,.pasu-body > section.card { container: pasu-board / inline-size; }
 .pasu-columns { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .75rem; }
+/* With the bots beside it, the page can lack the room for a side column. */
+@container pasu-body (max-width: 56rem) {
+  .pasu-panels.with-side { grid-template-columns: minmax(0,1fr); }
+}
 @container pasu-board (max-width: 36rem) {
   .pasu-columns { grid-template-columns: minmax(0,1fr); }
 }

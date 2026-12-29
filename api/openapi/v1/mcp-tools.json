@@ -25911,6 +25911,36 @@
       }
     },
     {
+      "name": "seePasuChatConversation",
+      "method": "POST",
+      "path": "/api/v1/pasu/chat/conversations/{conversation_id}/seen",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
       "name": "startPasuChat",
       "method": "GET",
       "path": "/api/v1/pasu/chat/start",
@@ -26574,6 +26604,36 @@
           "query",
           "idempotency_key",
           "body"
+        ]
+      }
+    },
+    {
+      "name": "getPasuBotPicture",
+      "method": "GET",
+      "path": "/api/v1/pasu/bots/pictures/{bot_id}",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "base64",
+          "media_type": "image/png",
+          "max_bytes": 16777216
+        },
+        "arguments": [
+          "path",
+          "query"
         ]
       }
     },

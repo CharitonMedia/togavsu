@@ -116,49 +116,52 @@ func defaultPasuBotPolicy() pasuBotPolicy {
 
 // pasuBotRecord is one logical assistant or worker identity.
 type pasuBotRecord struct {
-	ID                        domain.ID `json:"id"`
-	Version                   int64     `json:"version"`
-	Kind                      string    `json:"kind"`
-	IsDefault                 bool      `json:"is_default,omitempty"`
-	OwnerID                   domain.ID `json:"owner_id"`
-	Name                      string    `json:"name"`
-	Role                      string    `json:"role,omitempty"`
-	Description               string    `json:"description,omitempty"`
-	Instructions              string    `json:"instructions,omitempty"`
-	Published                 bool      `json:"published"`
-	Enabled                   bool      `json:"enabled"`
-	Archived                  bool      `json:"archived"`
-	ArchivedAt                int64     `json:"archived_at,omitempty"`
-	DefaultConnectionID       string    `json:"default_connection_id,omitempty"`
-	DefaultConnectionRevision int64     `json:"default_connection_revision,omitempty"`
-	DefaultModel              string    `json:"default_model,omitempty"`
-	DefaultEffort             string    `json:"default_effort,omitempty"`
-	AllowedTools              []string  `json:"allowed_tools,omitempty"`
-	AllowedScopes             []string  `json:"allowed_scopes,omitempty"`
-	BackgroundGrant           bool      `json:"background_grant"`
-	MaxTokens                 int       `json:"max_tokens,omitempty"`
-	MaxRunSeconds             int       `json:"max_run_seconds,omitempty"`
-	CreatedBy                 domain.ID `json:"created_by"`
-	CreatedAt                 int64     `json:"created_at"`
-	UpdatedAt                 int64     `json:"updated_at"`
+	ID                        domain.ID   `json:"id"`
+	Version                   int64       `json:"version"`
+	Kind                      string      `json:"kind"`
+	IsDefault                 bool        `json:"is_default,omitempty"`
+	OwnerID                   domain.ID   `json:"owner_id"`
+	Name                      string      `json:"name"`
+	Role                      string      `json:"role,omitempty"`
+	Description               string      `json:"description,omitempty"`
+	Instructions              string      `json:"instructions,omitempty"`
+	Face                      pasuBotFace `json:"face,omitzero"`
+	Published                 bool        `json:"published"`
+	Enabled                   bool        `json:"enabled"`
+	Archived                  bool        `json:"archived"`
+	ArchivedAt                int64       `json:"archived_at,omitempty"`
+	DefaultConnectionID       string      `json:"default_connection_id,omitempty"`
+	DefaultConnectionRevision int64       `json:"default_connection_revision,omitempty"`
+	DefaultModel              string      `json:"default_model,omitempty"`
+	DefaultEffort             string      `json:"default_effort,omitempty"`
+	AllowedTools              []string    `json:"allowed_tools,omitempty"`
+	AllowedScopes             []string    `json:"allowed_scopes,omitempty"`
+	BackgroundGrant           bool        `json:"background_grant"`
+	MaxTokens                 int         `json:"max_tokens,omitempty"`
+	MaxRunSeconds             int         `json:"max_run_seconds,omitempty"`
+	CreatedBy                 domain.ID   `json:"created_by"`
+	CreatedAt                 int64       `json:"created_at"`
+	UpdatedAt                 int64       `json:"updated_at"`
 }
 
 type pasuBotIndexEntry struct {
-	ID        domain.ID `json:"id"`
-	Kind      string    `json:"kind"`
-	IsDefault bool      `json:"is_default,omitempty"`
-	OwnerID   domain.ID `json:"owner_id"`
-	Name      string    `json:"name"`
-	Published bool      `json:"published"`
-	Enabled   bool      `json:"enabled"`
-	Archived  bool      `json:"archived"`
-	CreatedAt int64     `json:"created_at"`
-	UpdatedAt int64     `json:"updated_at"`
+	ID        domain.ID   `json:"id"`
+	Kind      string      `json:"kind"`
+	IsDefault bool        `json:"is_default,omitempty"`
+	OwnerID   domain.ID   `json:"owner_id"`
+	Name      string      `json:"name"`
+	Role      string      `json:"role,omitempty"`
+	Face      pasuBotFace `json:"face,omitzero"`
+	Published bool        `json:"published"`
+	Enabled   bool        `json:"enabled"`
+	Archived  bool        `json:"archived"`
+	CreatedAt int64       `json:"created_at"`
+	UpdatedAt int64       `json:"updated_at"`
 }
 
 func pasuBotIndexEntryOf(b *pasuBotRecord) pasuBotIndexEntry {
 	return pasuBotIndexEntry{
-		ID: b.ID, Kind: b.Kind, IsDefault: b.IsDefault, OwnerID: b.OwnerID, Name: b.Name,
+		ID: b.ID, Kind: b.Kind, IsDefault: b.IsDefault, OwnerID: b.OwnerID, Name: b.Name, Role: b.Role, Face: b.Face,
 		Published: b.Published, Enabled: b.Enabled, Archived: b.Archived,
 		CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
 	}
@@ -484,6 +487,7 @@ func (s *pasuBotStore) ensureDefaultPersonal(ctx context.Context, ownerID domain
 			CreatedAt:     at,
 			UpdatedAt:     at,
 		}
+		pasuBotFaceInput{}.dress(id, &rec.Face, nil)
 		doc, err := json.Marshal(&rec)
 		if err != nil {
 			return err
@@ -500,7 +504,7 @@ func (s *pasuBotStore) ensureDefaultPersonal(ctx context.Context, ownerID domain
 	return out, err
 }
 
-func (s *pasuBotStore) createBot(ctx context.Context, actor domain.ID, rec pasuBotRecord) (int, error) {
+func (s *pasuBotStore) createBot(ctx context.Context, actor domain.ID, rec pasuBotRecord, picture *string) (int, error) {
 	var activeCount int
 	err := s.rows.Transact(ctx, func(tx settings.Store) error {
 		entries, err := pasuBotReadIndexTx(ctx, tx)
@@ -512,6 +516,9 @@ func (s *pasuBotStore) createBot(ctx context.Context, actor domain.ID, rec pasuB
 			return err
 		}
 		if err := tx.Put(ctx, pasuBotKey(rec.ID), string(doc), s.now(), actor); err != nil {
+			return err
+		}
+		if err := s.putPicture(ctx, tx, actor, rec.ID, picture); err != nil {
 			return err
 		}
 		entries = append(entries, pasuBotIndexEntryOf(&rec))
@@ -529,7 +536,7 @@ func (s *pasuBotStore) createBot(ctx context.Context, actor domain.ID, rec pasuB
 	return activeCount, err
 }
 
-func (s *pasuBotStore) mutateBot(ctx context.Context, actor, id domain.ID, fn func(*pasuBotRecord) error) (*pasuBotRecord, error) {
+func (s *pasuBotStore) mutateBot(ctx context.Context, actor, id domain.ID, picture *string, fn func(*pasuBotRecord) error) (*pasuBotRecord, error) {
 	var out *pasuBotRecord
 	err := s.rows.Transact(ctx, func(tx settings.Store) error {
 		entries, err := pasuBotReadIndexTx(ctx, tx)
@@ -559,6 +566,9 @@ func (s *pasuBotStore) mutateBot(ctx context.Context, actor, id domain.ID, fn fu
 			return err
 		}
 		if err := tx.Put(ctx, pasuBotKey(id), string(doc), s.now(), actor); err != nil {
+			return err
+		}
+		if err := s.putPicture(ctx, tx, actor, id, picture); err != nil {
 			return err
 		}
 		if err := pasuBotPutIndexEntryTx(ctx, tx, s, entries, pasuBotIndexEntryOf(&rec), actor); err != nil {

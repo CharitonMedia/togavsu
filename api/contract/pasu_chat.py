@@ -1,5 +1,6 @@
 """PASU-06 native chat routes: conversations, sharing, oversight, filing, and the Model·Effort picker."""
 
+from contract.pasu_bots import FACE
 from contract.schemas import _dt, _null, _obj, _uuid
 
 _ID = _uuid()
@@ -55,6 +56,10 @@ _CONVERSATION = _obj({
     "id": _ID, "owner_id": _ID,
     "title": {"type": "string", "maxLength": 120, "description": "The start of the first message until the owner renames it; empty while nothing has been sent."},
     "matter_id": _ID, "matter_name": {"type": "string"}, "project_id": _ID,
+    "bot_id": {**_ID, "description": "The bot that answers. Left out in a plain conversation."},
+    "bot": {**_obj({"id": _ID, "name": {"type": "string"}, "role": {"type": "string"}, "face": FACE,
+                    "away": {"type": "string", "description": "Why it can't answer the owner now. The conversation can still be read."}},
+                   ["id", "name", "face"]), "description": "Only when one conversation is read."},
     "visibility": {"type": "string", "enum": ["private", "shared"]},
     "message_count": {"type": "integer", "minimum": 0},
     "pinned": {"type": "boolean", "description": "Owner only."},
@@ -139,11 +144,14 @@ def add_pasu_chat_routes(api) -> None:
             }, {
                 "in": "query", "name": "folder", "required": False, "schema": {"type": "string", "maxLength": 60},
                 "description": "Only the caller's conversations in this folder.",
+            }, {
+                "in": "query", "name": "bot_id", "required": False, "schema": {"type": "string"},
+                "description": "Only the caller's conversations with this bot. none: everything but the caller's conversations with a bot that they still have.",
             }], **read)
     api.add("post", "/api/v1/pasu/chat/conversations", operation_id="createPasuChatConversation",
             summary="Start a private chat conversation",
-            description="Creates a conversation, private by default. A matter_id binds it to a matter the caller can already see and moves it to protected classification.",
-            body_schema=_obj({"matter_id": _null(_ID), "system_prompt": _PROMPT, "settings": _SETTINGS}),
+            description="Creates a conversation, private by default. A matter_id binds it to a matter the caller can already see and moves it to protected classification. A bot_id makes one of the caller's bots answer in it, with its instructions, notes and skills; an API token then also needs pasu_bots:write, here and to send.",
+            body_schema=_obj({"matter_id": _null(_ID), "bot_id": _ID, "system_prompt": _PROMPT, "settings": _SETTINGS}),
             response_schema=_CONVERSATION, success="201", **write)
     api.add("get", "/api/v1/pasu/chat/conversations/{conversation_id}", operation_id="getPasuChatConversation",
             summary="Read one conversation",
@@ -195,12 +203,19 @@ def add_pasu_chat_routes(api) -> None:
             summary="Restore a conversation from the trash",
             description="Owner only. Brings back the messages, shares, filing and task links as they were.",
             response_schema=trashed, **write)
+    api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/seen", operation_id="seePasuChatConversation",
+            summary="Mark a conversation as read",
+            description="Owner only. The answers so far no longer count as new beside the bot. The conversation's version and place in the list stay as they are.",
+            response_schema=_obj({"seen": {"type": "boolean"}}, ["seen"]), **write)
     api.add("get", "/api/v1/pasu/chat/start", operation_id="startPasuChat",
             summary="Read what a new conversation begins with",
             description="The model the administrator chose for chat, before a conversation exists. Blocked says that this work may not use it. Nothing is created and no provider is asked.",
             response_schema=_DRAFT, extra_parameters=[{
                 "in": "query", "name": "matter_id", "required": False, "schema": _ID,
                 "description": "The matter the conversation will be bound to.",
+            }, {
+                "in": "query", "name": "bot_id", "required": False, "schema": _ID,
+                "description": "The bot that will answer. Then the model is the caller's choice for that bot, or the bot's own, or the one set for assistants.",
             }], **read)
     prompts = {"type": "array", "maxItems": 50, "items": _obj({
         "title": {"type": "string", "minLength": 1, "maxLength": 80}, "text": {"type": "string", "minLength": 1, "maxLength": 16000},
@@ -249,7 +264,9 @@ def add_pasu_chat_routes(api) -> None:
                {"in": "query", "name": "matter_id", "required": False, "schema": _ID,
                 "description": "Ask for the protected classification of this matter instead of general."},
                {"in": "query", "name": "files", "required": False, "schema": {"type": "boolean", "default": False},
-                "description": "The next message has files. Every file counts as a client's, so this asks for the protected classification."}],
+                "description": "The next message has files. Every file counts as a client's, so this asks for the protected classification."},
+               {"in": "query", "name": "bot_id", "required": False, "schema": _ID,
+                "description": "The bot that a new conversation is with. Its notes can call for the protected classification."}],
             **read)
     api.add("get", "/api/v1/pasu/chat/oversight", operation_id="listPasuChatOversight",
             summary="List shared conversations for oversight",

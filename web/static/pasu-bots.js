@@ -177,7 +177,9 @@
       bots = out.bots || [];
       renderBotList();
       if (!keepSelection && bots.length && !currentBot) {
-        await openBot(bots[0].id);
+        var wanted = new URLSearchParams((window.location || {}).search || "").get("bot");
+        var named = bots.find(function (b) { return b.id === wanted; });
+        await openBot((named || bots[0]).id);
       } else if (keepSelection && currentBot) {
         var stillThere = bots.find(function (b) { return b.id === currentBot.id; });
         if (stillThere) {

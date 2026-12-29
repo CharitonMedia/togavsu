@@ -218,6 +218,14 @@ const (
 	PasuBotBytesPerMiB           = 1024 * 1024
 	PasuBotVersionInitial        = 1
 	PasuBotSecond                = time.Second
+	// PasuBotPictureMaxBytes and PasuBotPictureMaxSide bound the picture that a bot has as its face.
+	PasuBotPictureMaxBytes = 256 << 10
+	PasuBotPictureMaxSide  = 512
+	// PasuChatSnippetChars is how much of the last message shows beside a bot.
+	PasuChatSnippetChars = 120
+	// PasuBotWritesFor is how long an unsettled reply shows its bot at work. One that a restart
+	// cut off would otherwise show it forever.
+	PasuBotWritesFor = 30 * time.Minute
 )
 
 // Pasu shared project workspace bounds (PASU-10).

@@ -193,6 +193,7 @@ const sandbox = {
     option.value = value;
     return option;
   },
+  URLSearchParams,
   setInterval() { return 1; },
   clearInterval() {},
   console,
