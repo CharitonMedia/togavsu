@@ -361,6 +361,9 @@ type Publish struct {
 	Summary                 string  `json:"summary,omitempty"`
 	SourceStatus            string  `json:"source_status,omitempty"`
 	SourceUnavailableReason string  `json:"source_unavailable_reason,omitempty"`
+	// ForPasuChat keeps a library file to the audience of one Pasu conversation. The chat
+	// sets it and binds the file in the same transaction; no request can.
+	ForPasuChat bool `json:"-"`
 }
 
 // AddVersion is addFileVersion: it attaches a finished upload as a new version on an
@@ -461,6 +464,9 @@ func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publ
 		Category: imeta.category, Imported: imeta.imported, SourceDate: imeta.sourceDate,
 		DocumentType: imeta.documentType, ImportSummary: imeta.summary,
 		SourceStatus: imeta.sourceStatus, SourceUnavailableReason: imeta.sourceUnavailableReason,
+	}
+	if in.ForPasuChat && library {
+		nf.Source = "pasu"
 	}
 	if origin == "" && grant.ID != "" && grant.Source != "importer" {
 		nf.Origin = "received"

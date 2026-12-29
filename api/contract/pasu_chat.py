@@ -9,6 +9,7 @@ _AVAILABILITY = {"type": "string", "enum": ["available", "unavailable", "unknown
 _EFFORT = {"type": "string", "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."}
 
 _ATTACHMENT = _obj({"file_id": _ID, "version_id": _ID}, ["file_id", "version_id"])
+_ATTACHED = _obj({"file_id": _ID, "version_id": _ID, "name": {"type": "string"}, "media_type": {"type": "string"}}, ["file_id", "version_id"])
 _MESSAGE = _obj({
     "id": _ID, "seq": {"type": "integer", "minimum": 1},
     "role": {"type": "string", "enum": ["user", "assistant"]},
@@ -20,7 +21,9 @@ _MESSAGE = _obj({
     "provider": {"type": "string"}, "marker": {"type": "string"},
     "connection_name": {"type": "string", "description": "The connection's name, for people."},
     "model_name": {"type": "string", "description": "The model's name, for people."},
-    "attachments": {"type": "array", "items": _ATTACHMENT, "maxItems": 8},
+    "attachments": {"type": "array", "items": _ATTACHED, "maxItems": 8},
+    "replaced": {"type": "boolean", "description": "An edit or another answer took its place. It stays on record and is never given to a model again."},
+    "input_tokens": {"type": "integer", "minimum": 0}, "output_tokens": {"type": "integer", "minimum": 0},
     "project_manifest": {"type": "object"},
     "created_at": _STAMP, "updated_at": _STAMP,
 }, ["id", "seq", "role", "body", "state", "created_at", "updated_at"])
@@ -54,6 +57,8 @@ _CONVERSATION = _obj({
     "matter_id": _ID, "matter_name": {"type": "string"}, "project_id": _ID,
     "visibility": {"type": "string", "enum": ["private", "shared"]},
     "message_count": {"type": "integer", "minimum": 0},
+    "pinned": {"type": "boolean", "description": "Owner only."},
+    "folder": {"type": "string", "maxLength": 60, "description": "The owner's folder it is in. Owner only."},
     "trashed_at": {**_STAMP, "description": "When the owner deleted it. Only in the trash."},
     "version": {"type": "integer", "minimum": 1},
     "created_at": _STAMP, "updated_at": _STAMP,
@@ -116,7 +121,9 @@ def add_pasu_chat_routes(api) -> None:
     api.add("get", "/api/v1/pasu/chat/conversations", operation_id="listPasuChatConversations",
             summary="List the chat conversations the caller can see",
             description=_ACCESS + " Newest activity first.",
-            response_schema=_obj({"conversations": {"type": "array", "items": _CONVERSATION}, "page": _KEYSET_PAGE}, ["conversations", "page"]),
+            response_schema=_obj({"conversations": {"type": "array", "items": _CONVERSATION},
+                                  "folders": {"type": "array", "items": {"type": "string"}, "description": "The caller's folders that hold a conversation."},
+                                  "page": _KEYSET_PAGE}, ["conversations", "folders", "page"]),
             query=["limit"], extra_parameters=[_KEYSET, _CURSOR, {
                 "in": "query", "name": "matter_id", "required": False, "schema": _ID,
                 "description": "Only conversations bound to this matter.",
@@ -126,6 +133,12 @@ def add_pasu_chat_routes(api) -> None:
             }, {
                 "in": "query", "name": "trashed", "required": False, "schema": {"type": "boolean", "default": False},
                 "description": "The caller's own deleted conversations instead of the current ones.",
+            }, {
+                "in": "query", "name": "place", "required": False, "schema": {"type": "string", "enum": ["pinned", "loose"]},
+                "description": "pinned: only what the caller pinned. loose: only what is neither pinned nor in a folder.",
+            }, {
+                "in": "query", "name": "folder", "required": False, "schema": {"type": "string", "maxLength": 60},
+                "description": "Only the caller's conversations in this folder.",
             }], **read)
     api.add("post", "/api/v1/pasu/chat/conversations", operation_id="createPasuChatConversation",
             summary="Start a private chat conversation",
@@ -151,6 +164,8 @@ def add_pasu_chat_routes(api) -> None:
                 "draft_effort": _null(_EFFORT),
                 "system_prompt": {**_PROMPT, "description": "Empty goes back to the owner's default."},
                 "settings": {**_SETTINGS, "description": "Takes the place of all the conversation's settings."},
+                "pinned": {"type": "boolean"},
+                "folder": {"type": "string", "maxLength": 60, "description": "A folder is made by its first conversation and goes with its last. Empty takes the conversation out."},
             }, ["version"]),
             response_schema=_CONVERSATION, **write)
     api.add("get", "/api/v1/pasu/chat/defaults", operation_id="getPasuChatDefaults",
@@ -187,9 +202,29 @@ def add_pasu_chat_routes(api) -> None:
                 "in": "query", "name": "matter_id", "required": False, "schema": _ID,
                 "description": "The matter the conversation will be bound to.",
             }], **read)
+    prompts = {"type": "array", "maxItems": 50, "items": _obj({
+        "title": {"type": "string", "minLength": 1, "maxLength": 80}, "text": {"type": "string", "minLength": 1, "maxLength": 16000},
+    }, ["title", "text"])}
+    api.add("get", "/api/v1/pasu/chat/prompts", operation_id="getPasuChatPrompts",
+            summary="List the saved prompts",
+            description="The caller's own, and the ones an administrator saved for everyone in the firm.",
+            response_schema=_obj({"prompts": prompts, "firm": prompts, "can_edit_firm": {"type": "boolean"}}, ["prompts", "firm", "can_edit_firm"]), **read)
+    api.add("put", "/api/v1/pasu/chat/prompts", operation_id="setPasuChatPrompts",
+            summary="Save the caller's own prompts",
+            description="Takes the place of the whole list.",
+            body_schema=_obj({"prompts": prompts}, ["prompts"]), response_schema=saved, **write)
+    api.add("put", "/api/v1/pasu/chat/prompts/firm", operation_id="setPasuChatFirmPrompts",
+            summary="Save the firm's prompts",
+            description="Administrators only. Takes the place of the whole list, for everyone who can use chat.",
+            body_schema=_obj({"prompts": prompts}, ["prompts"]), response_schema=saved, **{**write, "roles": ["admin"]})
+    api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/files", operation_id="addPasuChatFile",
+            summary="Keep an upload for a conversation",
+            description="Owner only, and an API token also needs files:write. Takes a completed file upload. In a matter's conversation it becomes one of the matter's files, under the matter's access rules, and the matter must be open. In an office conversation only the conversation's readers can open it. Send its file_id and version_id as an attachment of a message.",
+            body_schema=_obj({"upload_id": _ID}, ["upload_id"]),
+            response_schema=_ATTACHED, success="201", **{**write, "scopes": ["pasu_chat:write", "files:write"]})
     api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/messages", operation_id="sendPasuChatMessage",
             summary="Send a message to the firm's Pasu assistant",
-            description="Owner only. The selection must be an approved catalog key at the revision the picker showed; a blocked or stale choice is a conflict before anything is stored and the draft stays intact. There is no fallback route. The exact route, provider and privacy marker are recorded on the message. Attachments are validated under the caller's own file access.",
+            description="Owner only. The selection must be an approved catalog key at the revision the picker showed; a blocked or stale choice is a conflict before anything is stored and the draft stays intact. There is no fallback route. The exact route, provider and privacy marker are recorded on the message. Attachments are validated under the caller's own file access: a picture goes to the model as it is, and a PDF, Word file, spreadsheet or text as its words. The files of earlier messages go along again, as far as eight files and the size limit allow.",
             body_schema=_obj({
                 "text": {"type": "string", "maxLength": 16000},
                 "connection_id": {"type": "string"},
@@ -197,6 +232,7 @@ def add_pasu_chat_routes(api) -> None:
                 "model": {"type": "string"},
                 "effort": _EFFORT,
                 "attachments": {"type": "array", "items": _ATTACHMENT, "maxItems": 8},
+                "replaces": {**_ID, "description": "The caller's own earlier message that this one is an edit of. That message and everything after it are marked as replaced."},
             }, ["text", "connection_id", "connection_revision", "model"]),
             response_schema=_obj({"user": _MESSAGE, "assistant": _MESSAGE}, ["user", "assistant"]),
             success="201", **write)
@@ -281,6 +317,11 @@ def add_pasu_chat_routes(api) -> None:
             description="Owner only. Cancels a reply that has not settled; a reply that finished first makes the cancel a conflict. A cancelled reply can be retried with its recorded selection.",
             response_schema=_MESSAGE, **write)
     api.add("post", "/api/v1/pasu/chat/messages/{message_id}/retry", operation_id="retryPasuChatMessage",
-            summary="Retry a failed or cancelled reply",
-            description="Owner only. Re-runs the recorded connection, revision, model and effort exactly: a stale revision is a conflict, never a silent re-route. The new reply carries retry_of the original message.",
+            summary="Ask for another answer in place of a reply",
+            description="Owner only. Without a body it re-runs the recorded connection, revision, model and effort exactly: a stale revision is a conflict, never a silent re-route. With a body, the model it names answers instead. The new reply carries retry_of the original message, which is marked as replaced. Replacing a complete reply also marks everything after it.",
+            body_schema=_obj({
+                "connection_id": {"type": "string"}, "connection_revision": {"type": "integer", "minimum": 1},
+                "model": {"type": "string"}, "effort": _EFFORT,
+            }, ["connection_id", "connection_revision", "model"]),
             response_schema=_MESSAGE, success="201", **write)
+    api.spec["paths"]["/api/v1/pasu/chat/messages/{message_id}/retry"]["post"]["requestBody"]["required"] = False

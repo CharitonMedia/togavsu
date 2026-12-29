@@ -689,7 +689,7 @@ func TestChatPageInBrowser(t *testing.T) {
 
 ` + "```text\nI give the rest of my estate to the trustee of the trust named above.\n```"
 	var mu sync.Mutex
-	asked, told := 0, ""
+	asked, told, read := 0, "", ""
 	wait := make(chan struct{})
 	model := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
@@ -702,6 +702,9 @@ func TestChatPageInBrowser(t *testing.T) {
 		n := asked
 		if n == 4 { // the first one after the controls were set
 			told = string(body)
+		}
+		if n == 5 { // the one with a file
+			read = string(body)
 		}
 		mu.Unlock()
 		say := func(words, finish string) {
@@ -758,5 +761,8 @@ func TestChatPageInBrowser(t *testing.T) {
 	defer mu.Unlock()
 	if !strings.Contains(told, "Answer for a Missouri estate lawyer.") || !strings.Contains(told, `"temperature":0.2`) {
 		t.Fatalf("the model was asked without the chat's controls: %s", told)
+	}
+	if !strings.Contains(read, "912 dollars") || !strings.Contains(read, "Lease.txt") {
+		t.Fatalf("the model was asked without the file: %s", read)
 	}
 }

@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/access"
@@ -80,6 +82,63 @@ func (s pasuChatSearch) found(in ...string) bool {
 		}
 	}
 	return true
+}
+
+// pasuChatQuietFields change a conversation without being activity in it.
+var pasuChatQuietFields = []string{"version", "title", "system_prompt", "settings", "pinned", "folder"}
+
+func pasuChatFolderName(raw string) (string, error) {
+	name := strings.Join(strings.Fields(raw), " ")
+	if len([]rune(name)) > domain.PasuChatFolderMaxChars {
+		return "", domain.Invalid("folder", "supply a shorter folder name")
+	}
+	return name, nil
+}
+
+// pasuChatPlace is the part of the caller's list that is asked for: what they pinned, one of
+// their folders, or loose, which is all the rest. Without one it is everything.
+type pasuChatPlace struct{ kind, folder string }
+
+func pasuChatPlaceOf(q url.Values) (pasuChatPlace, error) {
+	place := pasuChatPlace{kind: q.Get("place"), folder: q.Get("folder")}
+	if place.folder != "" {
+		if place.kind != "" {
+			return place, domain.Invalid("place", "ask for a place or a folder")
+		}
+		place.kind = "folder"
+		return place, nil
+	}
+	if !slices.Contains([]string{"", "pinned", "loose"}, place.kind) {
+		return place, domain.Invalid("place", "choose pinned or loose")
+	}
+	return place, nil
+}
+
+// holds says whether a conversation is in the place. What a colleague shared is loose, however
+// its owner keeps it.
+func (place pasuChatPlace) holds(e pasuChatIndexEntry, caller domain.ID) bool {
+	mine := e.OwnerID == caller
+	switch place.kind {
+	case "pinned":
+		return mine && e.Pinned
+	case "folder":
+		return mine && e.Folder == place.folder
+	case "loose":
+		return !mine || !e.Pinned && e.Folder == ""
+	}
+	return true
+}
+
+// pasuChatFolders names the caller's folders. A folder is there as long as a chat is in it.
+func pasuChatFolders(entries []pasuChatIndexEntry, caller domain.ID) []string {
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.OwnerID == caller && e.Folder != "" && !e.trashed() && !slices.Contains(out, e.Folder) {
+			out = append(out, e.Folder)
+		}
+	}
+	slices.SortFunc(out, func(x, y string) int { return strings.Compare(strings.ToLower(x), strings.ToLower(y)) })
+	return out
 }
 
 func pasuChatBodies(rec pasuChatRecord) []string {
