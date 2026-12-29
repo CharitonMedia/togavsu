@@ -18,7 +18,7 @@ const document = {
   getElementById: () => null,
   addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
 };
-const window = { confirm: (words) => { asked.push(words); return answer; }, location: { pathname: "/" }, addEventListener() {} };
+const window = { matchMedia: () => ({ matches: false, addEventListener() {} }), confirm: (words) => { asked.push(words); return answer; }, location: { pathname: "/" }, addEventListener() {} };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, "app.js"), "utf8"), { document, window, setInterval() {}, setTimeout() {}, clearTimeout() {}, fetch() {}, console });
 
 // form is a form with its attributes and, when set, the question on its picked option.
