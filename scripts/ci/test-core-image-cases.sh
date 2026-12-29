@@ -1,8 +1,10 @@
 #!/bin/sh
-# Phase 4 cases inside the core image (deploy/core-test.Dockerfile adds Go, Chromium and
-# puppeteer-core), so CI runs them on what ships: the image's wordcraft-cli and browser
-# editor (lawcraft-editor, AC-041/AC-042, with the browser round trip and visual QC) and
-# its pinned Tesseract as Doc Tender's second reader (doctender-corpus, AC-043..AC-052).
+# Phase 4 cases inside the core image (deploy/core-test.Dockerfile adds Go, Chromium,
+# puppeteer-core and playwright-core), so CI runs them on what ships: the image's
+# wordcraft-cli and browser editor (lawcraft-editor, AC-041/AC-042, with the browser round
+# trip and visual QC) and its pinned Tesseract as Doc Tender's second reader
+# (doctender-corpus, AC-043..AC-052). The setup retry and the shared chat refresh run here
+# too: they need a browser, so the strict database run leaves them to this script.
 # Every named test must pass; any skip fails. Needs Docker and TOGAVSU_TEST_DATABASE_URL
 # reachable from the host network. Synthetic data only.
 set -eu
@@ -32,10 +34,12 @@ run() {
     -e DOCTENDER_REQUIRE_TESSERACT=1 \
     -e TOGAVSU_BROWSER_E2E=1 -e CHROME=/usr/bin/chromium -e PUPPETEER_CORE=/opt/e2e/node_modules/puppeteer-core \
     -e TOGAVSU_UI_QC_NODE_MODULES=/opt/e2e/node_modules \
+    -e PLAYWRIGHT_MODULE=/opt/e2e/node_modules/playwright-core \
+    -e TOGAVSU_SETUP_PLAYWRIGHT=/opt/e2e/node_modules/playwright-core \
     -e TOGAVSU_QC_DIR=/qc -e DOCTENDER_CORPUS_DIR=/tmp/corpus \
     "$test_image" "$@"
 }
-cases='^(TestDocumentsLawCraftEditor|TestDocumentsDocTenderCorpus|TestDocumentsDocTenderTokensAndMCP|TestDocumentsScreens|TestModuleCardAccessAndBrowser)$'
+cases='^(TestDocumentsLawCraftEditor|TestDocumentsDocTenderCorpus|TestDocumentsDocTenderTokensAndMCP|TestDocumentsScreens|TestModuleCardAccessAndBrowser|TestPGPasuChatRefreshBrowserClearsRevokedConversation|TestSetupRetryBrowser)$'
 if ! run go test -count=1 -timeout 0 -v -run "$cases" ./internal/core/ >"$log" 2>&1 \
   || ! run go test -count=1 -timeout 0 -v ./internal/editor/ ./internal/doctender/ >>"$log" 2>&1; then
   cat "$log"
@@ -47,7 +51,8 @@ if grep -E -- '--- SKIP' "$log"; then
   echo "a core image case was skipped" >&2
   exit 1
 fi
-for name in TestDocumentsLawCraftEditor TestDocumentsDocTenderCorpus TestDocumentsDocTenderTokensAndMCP TestDocumentsScreens TestBrowserEditPageE2E TestModuleCardAccessAndBrowser; do
+for name in TestDocumentsLawCraftEditor TestDocumentsDocTenderCorpus TestDocumentsDocTenderTokensAndMCP TestDocumentsScreens TestBrowserEditPageE2E TestModuleCardAccessAndBrowser \
+  TestPGPasuChatRefreshBrowserClearsRevokedConversation TestSetupRetryBrowser; do
   grep -q -- "--- PASS: $name " "$log" || { echo "$name did not pass" >&2; exit 1; }
 done
 test -s "$qc/qc.json" || { echo "visual QC wrote no qc.json" >&2; exit 1; }

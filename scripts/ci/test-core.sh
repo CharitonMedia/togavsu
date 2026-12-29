@@ -91,9 +91,12 @@ full() {
 # A skipped Postgres test is a failure here: CI must exercise the database paths.
 # Every phase 4 documents case and every integrate-extensions case is in this strict run, the editor case with the image's
 # wordcraft-cli (TOGAVSU_REQUIRE_WORDCRAFT_CLI makes a missing CLI a failure, not a skip).
+# The two browser cases need Chromium and Playwright, which this job doesn't have. They run in the core
+# image cases (scripts/ci/test-core-image-cases.sh), where each one must pass.
+browser_cases='^(TestPGPasuChatRefreshBrowserClearsRevokedConversation|TestSetupRetryBrowser)$'
 strict() {
   log=$work/strict.log
-  go test -count=1 -timeout 0 -v -run 'PG|Postgres|Durable|Core|FirstRun|Contract|Roles|Bearer|Practice|Fresh|Setup|Finance|Trust|Billing|DocumentsCalendar|DocumentsStorage|DocumentsLawCraft|DocumentsDocTender|PurgedFile|DTCorpus|ExtensionsModule|ExtensionsMarketplace|ExtensionsAI|ExtensionsUI' ./internal/core/ ./internal/practice/ ./internal/identity/ ./internal/audit/ ./internal/db/ ./internal/ledgerseal/ ./internal/modules/ ./internal/trust/ ./internal/billing/ ./internal/calendar/ ./internal/doctender/ >"$log" 2>&1 || { cat "$log"; exit 1; }
+  go test -count=1 -timeout 0 -v -skip "$browser_cases" -run 'PG|Postgres|Durable|Core|FirstRun|Contract|Roles|Bearer|Practice|Fresh|Setup|Finance|Trust|Billing|DocumentsCalendar|DocumentsStorage|DocumentsLawCraft|DocumentsDocTender|PurgedFile|DTCorpus|ExtensionsModule|ExtensionsMarketplace|ExtensionsAI|ExtensionsUI' ./internal/core/ ./internal/practice/ ./internal/identity/ ./internal/audit/ ./internal/db/ ./internal/ledgerseal/ ./internal/modules/ ./internal/trust/ ./internal/billing/ ./internal/calendar/ ./internal/doctender/ >"$log" 2>&1 || { cat "$log"; exit 1; }
   if grep -E -- '--- SKIP' "$log"; then
     echo "a database test was skipped" >&2
     exit 1
