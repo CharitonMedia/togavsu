@@ -238,6 +238,7 @@ const (
 	// how many lines of each kind.
 	PasuBotSeesDaysMax = 31
 	PasuBotSeesLines   = 100
+	PasuBotDay         = 24 * time.Hour
 	// PasuSchedulesMax is how many regular jobs one person may have, and PasuScheduleFails after
 	// how many failures in a row one stops.
 	PasuSchedulesMax  = 40
