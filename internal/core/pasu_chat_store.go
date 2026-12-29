@@ -91,11 +91,11 @@ type pasuChatMessageRecord struct {
 	DataClass          string                      `json:"data_class,omitempty"`
 	// ReplacedAt is set once the owner edited the message, or asked again, from here on. The
 	// words stay on record, and no model is given them again.
-	ReplacedAt         int64                       `json:"replaced_at,omitempty"`
-	InputTokens        int                         `json:"input_tokens,omitempty"`
-	OutputTokens       int                         `json:"output_tokens,omitempty"`
-	CreatedAt          int64                       `json:"created_at"`
-	UpdatedAt          int64                       `json:"updated_at"`
+	ReplacedAt   int64 `json:"replaced_at,omitempty"`
+	InputTokens  int   `json:"input_tokens,omitempty"`
+	OutputTokens int   `json:"output_tokens,omitempty"`
+	CreatedAt    int64 `json:"created_at"`
+	UpdatedAt    int64 `json:"updated_at"`
 }
 
 type pasuChatShareRecord struct {

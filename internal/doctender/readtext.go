@@ -24,7 +24,7 @@ func Readable(name, mediaType string) bool {
 // anything. Pages that are only pictures are named in the text; a document of nothing else is
 // ErrNoWords.
 func (s *Service) ReadText(ctx context.Context, name, mediaType string, data []byte) (string, error) {
-	w := &work{job: &Job{}, file: files.FileView{Name: name, MediaType: mediaType}, data: data, kind: fileKind(name, mediaType)}
+	w := &work{job: &Job{}, file: files.FileView{Name: name}, data: data, kind: fileKind(name, mediaType)}
 	defer w.cleanup()
 	if !Readable(name, mediaType) {
 		return "", errors.New("chat does not read this kind of file")

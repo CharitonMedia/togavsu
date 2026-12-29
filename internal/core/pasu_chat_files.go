@@ -188,14 +188,20 @@ func (a *App) pasuChatFileAdd(w http.ResponseWriter, r *http.Request) {
 		if f.CurrentVersionID == nil {
 			return domain.Conflict("the file has no version to attach")
 		}
-		if !pasuChatReadable(f.Name, f.MediaType) {
+		if matter == "" {
+			if err := rows.bindFile(ctx, p.UserID, f.ID, id); err != nil {
+				return err
+			}
+		}
+		v, err := a.Files.Version(ctx, p, f.ID, *f.CurrentVersionID)
+		if err != nil {
+			return err
+		}
+		if !pasuChatReadable(f.Name, v.MediaType) {
 			return domain.Invalid("upload_id", f.Name+" can't be read in chat. Attach a picture, a PDF, a Word file, a spreadsheet or text")
 		}
-		out = pasuChatAttachmentView{pasuChatAttachmentRef: pasuChatAttachmentRef{FileID: f.ID, VersionID: *f.CurrentVersionID}, Name: f.Name, MediaType: f.MediaType}
-		if matter != "" {
-			return nil
-		}
-		return rows.bindFile(ctx, p.UserID, f.ID, id)
+		out = pasuChatAttachmentView{pasuChatAttachmentRef: pasuChatAttachmentRef{FileID: f.ID, VersionID: v.ID}, Name: f.Name, MediaType: v.MediaType}
+		return nil
 	})
 	finish(err)
 	if err != nil {
