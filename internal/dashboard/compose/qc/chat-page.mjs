@@ -30,6 +30,13 @@ try {
   await page.setViewport({ width: 1366, height: 900 });
   page.on("pageerror", (e) => check(false, "page error: " + e.message));
   page.on("console", (m) => { if (m.type() === "error") check(false, "console error: " + m.text()); });
+  page.on("response", async (r) => {
+    if (r.status() < 400) return;
+    let said = "";
+    try { said = (await r.text()).slice(0, 300); } catch (e) { said = String(e); }
+    console.log("     " + r.status() + " " + r.request().method() + " " + new URL(r.url()).pathname + " " + (r.request().postData() || "") + " -> " + said);
+    console.log("     page: " + (await page.evaluate(() => [...document.querySelectorAll(".pasu-chat-message")].map((n) => n.className.replace("pasu-chat-message ", "") + ":" + n.getAttribute("data-message-id")).join(" ") + " | " + document.querySelector("[data-chat-notice]").textContent)));
+  });
   await page.setCookie(...plan.cookies.map((c) => ({ name: c.name, value: c.value, domain: base.hostname, path: "/", httpOnly: true })));
   const shot = async (name) => { if (out) await page.screenshot({ path: path.join(out, "chat-page-" + name + ".png") }); };
   const visible = (s) => page.waitForSelector(s, { visible: true });
