@@ -740,9 +740,31 @@ func TestChatPageInBrowser(t *testing.T) {
 	}))
 	defer model.Close()
 	defer close(wait)
+	heard := 0 // recordings that came from the page's microphone
+	ears := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `{"data":[{"id":"whisper-office"}]}`)
+			return
+		}
+		_, file, err := r.FormFile("file")
+		mu.Lock()
+		heard++
+		n := heard
+		mu.Unlock()
+		if err != nil || file.Size < 1000 || r.FormValue("response_format") != "json" {
+			t.Errorf("recording %d: %v %v", n, err, r.Form)
+		}
+		if n == 2 { // the page keeps the recording and tries again
+			http.Error(w, `{}`, http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, []string{`{"text":"Call the clerk about the Miller hearing, order two certified copies of the deed, and remind me to send Mrs. Avery her engagement letter by Friday."}`, "", `{"text":"And book the conference room for Thursday."}`}[min(n, 3)-1])
+	}))
+	defer ears.Close()
 	e := newEnvConfig(t, Options{}, func(c *core.Config) {
 		c.PasuTLSRoots = x509.NewCertPool()
 		c.PasuTLSRoots.AddCert(model.Certificate())
+		c.PasuTLSRoots.AddCert(ears.Certificate())
 	})
 	matter, _, _ := e.matter("Estate of Browser", nil)
 	route := map[string]any{"connection_id": "office", "connection_revision": 1, "model": "office-model", "operation": "chat"}
@@ -752,9 +774,13 @@ func TestChatPageInBrowser(t *testing.T) {
 		"conditions": map[string]any{"private_processing": true, "training": "unknown", "retention": "unknown", "retention_days": 0, "exclusion": false}}
 	e.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": 1, "revision": 2,
 		"connections": []any{map[string]any{"id": "office", "revision": 1, "provider": "local", "endpoint_id": "office", "base_url": model.URL + "/v1", "account_id": "office", "mode": "local", "enabled": true, "has_credential": false},
-			map[string]any{"id": "clients", "revision": 1, "provider": "local", "endpoint_id": "clients", "base_url": model.URL + "/v1", "account_id": "clients", "mode": "local", "enabled": true, "has_credential": false}},
+			map[string]any{"id": "clients", "revision": 1, "provider": "local", "endpoint_id": "clients", "base_url": model.URL + "/v1", "account_id": "clients", "mode": "local", "enabled": true, "has_credential": false},
+			map[string]any{"id": "ears", "revision": 1, "provider": "local", "endpoint_id": "ears", "base_url": ears.URL + "/v1", "account_id": "ears", "mode": "local", "enabled": true, "has_credential": false}},
 		"approvals": []any{map[string]any{"route": route, "revision": 1, "approved": true, "allow_general": true, "allow_protected": false},
 			map[string]any{"route": cleared, "revision": 1, "approved": true, "allow_general": true, "allow_protected": true, "evidence": private}}})
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/ai/setup/connections/ears", map[string]any{"name": "Office speech"})
+	e.admin.must(http.StatusOK, "POST", "/api/v1/ai/setup/connections/ears/refresh", map[string]any{})
+	e.admin.must(http.StatusOK, "PUT", "/api/v1/ai/setup/jobs", map[string]any{"choices": map[string]any{"voice": map[string]any{"connection_id": "ears", "model": "whisper-office", "effort": ""}}})
 	target, _ := url.Parse(e.srv.URL)
 	var cookies []map[string]string
 	for _, ck := range e.staff.http.Jar.Cookies(target) {
@@ -777,6 +803,9 @@ func TestChatPageInBrowser(t *testing.T) {
 	defer mu.Unlock()
 	if !strings.Contains(told, "Answer for a Missouri estate lawyer.") || !strings.Contains(told, `"temperature":0.2`) {
 		t.Fatalf("the model was asked without the chat's controls: %s", told)
+	}
+	if heard != 3 {
+		t.Fatalf("%d recordings were sent, not 3", heard)
 	}
 	if !strings.Contains(read, "912 dollars") || !strings.Contains(read, "Lease.txt") {
 		t.Fatalf("the model was asked without the file: %s", read)

@@ -149,6 +149,11 @@ const (
 const (
 	// PasuChatTextMaxChars bounds one message body and the saved draft.
 	PasuChatTextMaxChars = 16000
+	// PasuVoiceMaxSeconds is how long a person can talk into the chat box in one go, about as
+	// much as one message holds. PasuVoiceMaxBytes is the sound of that at the most that a
+	// browser records, and under what every provider takes at once.
+	PasuVoiceMaxSeconds = 15 * 60
+	PasuVoiceMaxBytes   = 16 << 20
 	// PasuChatAttachmentsMax caps the file references one message may carry.
 	PasuChatAttachmentsMax = 8
 	// PasuChatAttachmentMaxBytes is the largest file that chat reads for a model.
@@ -231,10 +236,11 @@ const (
 	// PasuBotWritesFor is how long an unsettled reply shows its bot at work. One that a restart
 	// cut off would otherwise show it forever.
 	PasuBotWritesFor = 30 * time.Minute
-	// PasuOffersMax is how many things a bot may offer in one answer, PasuOfferTasks how many
-	// tasks it is shown, PasuOfferTaskRefChars how much of a task's ID names it there, and
-	// PasuOfferTextChars how long a note or a task's details may be.
-	PasuOffersMax         = 3
+	// PasuOffersMax is how many things a bot may offer in one answer, enough for a list that
+	// somebody talked through. PasuOfferTasks is how many tasks it is shown,
+	// PasuOfferTaskRefChars how much of a task's ID names it there, and PasuOfferTextChars how
+	// long a note or a task's details may be.
+	PasuOffersMax         = 25
 	PasuOfferTasks        = 40
 	PasuOfferTaskRefChars = 8
 	PasuOfferTextChars    = 500

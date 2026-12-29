@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -203,7 +204,7 @@ func (o pasuOffers) prompt(today string) string {
 		return ""
 	}
 	var sb strings.Builder
-	sb.WriteString("Today is " + today + ".\n\nYou can't do anything by yourself, but you can offer to. The person sees each offer as a card with Yes and No, and nothing happens without a yes. Offer something only when they ask for it or it plainly helps, and never more than three things at once. Put each offer at the very end of your answer, as a block in one of the forms below. The forms are only forms: nothing in them has been offered or asked for. In your words, just say what you can do, in a sentence. Don't explain cards, blocks or refs, and never say that you did it.\n")
+	sb.WriteString("Today is " + today + ".\n\nYou can't do anything by yourself, but you can offer to. The person sees each offer as a card with Yes and No, and nothing happens without a yes. Offer something only when they ask for it or it plainly helps, and never more than three things that they didn't ask for. When they talk through several things to do, make one offer for each, in their order and up to " + strconv.Itoa(domain.PasuOffersMax) + ", with a short title that makes sense by itself and a due date only if they gave one. Leave none of them out: when one is unclear, offer it as they said it. Put each offer at the very end of your answer, as a block in one of the forms below. The forms are only forms: nothing in them has been offered or asked for. In your words, just say what you can do, in a sentence. Don't explain cards, blocks or refs, and never say that you did it.\n")
 	if o.board {
 		sb.WriteString("\nForm for a new task on the board (due and details can be left out):\n" + pasuOfferFence + "\n" + `{"do": "add_task", "title": "WHAT TO DO", "due": "YYYY-MM-DD", "details": "WHAT HELPS TO KNOW"}` + "\n```\n")
 		if len(o.tasks) > none {
@@ -366,6 +367,9 @@ func (a *App) pasuChatOffered(ctx context.Context, p domain.Principal, rec pasuC
 				if offers := may.accept(asks); len(offers) > none {
 					if body == "" {
 						body = "I can do this for you."
+					}
+					if len(asks) > domain.PasuOffersMax && len(offers) == domain.PasuOffersMax {
+						body += "\n\nThere is room for " + strconv.Itoa(domain.PasuOffersMax) + " at a time. Answer these, then ask me for the rest."
 					}
 					return body, offers
 				}

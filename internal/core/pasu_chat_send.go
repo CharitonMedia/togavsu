@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -58,6 +59,44 @@ func pasuChatCatalogAllow(_ context.Context, k inference.Key, class inference.Da
 	return nil
 }
 
+// pasuChatPlace reads from an address which chat the page shows, open or new, and whether
+// what is said there counts as a client's.
+func (a *App) pasuChatPlace(ctx context.Context, p domain.Principal, q url.Values) (pasuChatRecord, inference.DataClass, error) {
+	class, rec := inference.General, pasuChatRecord{OwnerID: p.UserID, BotID: domain.ID(q.Get("bot_id"))}
+	if raw := q.Get("conversation_id"); raw != "" {
+		convID, err := domain.ParseID(raw)
+		if err != nil {
+			return rec, "", domain.NotFound("conversation")
+		}
+		if rec, _, err = a.pasuChatLoadRecord(ctx, p, convID); err != nil {
+			return rec, "", err
+		}
+		if class, err = a.pasuChatEffectiveClass(ctx, p, rec, int64(none)); err != nil {
+			return rec, "", err
+		}
+	}
+	if raw := q.Get("matter_id"); raw != "" {
+		gate := access.Gate{Policy: a.Practice.Policy}
+		if err := gate.VisibleMatter(ctx, p, domain.ID(raw)); err != nil {
+			return rec, "", domain.NotFound("matter")
+		}
+		class = inference.Protected
+	}
+	if rec.BotID != "" && rec.ID == "" {
+		_, noted, err := a.pasuChatBotNotes(ctx, p, rec)
+		if err != nil {
+			return rec, "", err
+		}
+		if noted == inference.Protected {
+			class = inference.Protected
+		}
+	}
+	if q.Get("files") == "true" {
+		class = inference.Protected
+	}
+	return rec, class, nil
+}
+
 // pasuChatModels is the picker projection: the current approved catalog for
 // this actor and classification, with provider labels only: no send-time health
 // check, and no base URL, account ID or credential anywhere.
@@ -87,54 +126,18 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	class := inference.General
-	last, tuned := "", pasuChatRecord{OwnerID: p.UserID, BotID: domain.ID(r.URL.Query().Get("bot_id"))}
-	if raw := r.URL.Query().Get("conversation_id"); raw != "" {
-		convID, err := domain.ParseID(raw)
-		if err != nil {
-			writeErr(w, domain.NotFound("conversation"))
-			return
-		}
-		rec, _, err := a.pasuChatLoadRecord(r.Context(), p, convID)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		last, tuned = rec.DraftConnectionID, rec
-		for _, m := range rec.Messages {
-			last = cmp.Or(m.ConnectionID, last)
-		}
-		class, err = a.pasuChatEffectiveClass(r.Context(), p, rec, int64(none))
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
+	tuned, class, err := a.pasuChatPlace(r.Context(), p, r.URL.Query())
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
-	if raw := r.URL.Query().Get("matter_id"); raw != "" {
-		matterID := domain.ID(raw)
-		gate := access.Gate{Policy: a.Practice.Policy}
-		if err := gate.VisibleMatter(r.Context(), p, matterID); err != nil {
-			writeErr(w, domain.NotFound("matter"))
-			return
-		}
-		class = inference.Protected
-	}
-	if tuned.BotID != "" && tuned.ID == "" {
-		_, noted, err := a.pasuChatBotNotes(r.Context(), p, tuned)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		if noted == inference.Protected {
-			class = inference.Protected
-		}
+	last := tuned.DraftConnectionID
+	for _, m := range tuned.Messages {
+		last = cmp.Or(m.ConnectionID, last)
 	}
 	job := aiJobChat
 	if tuned.BotID != "" {
 		job = aiJobAssistant
-	}
-	if r.URL.Query().Get("files") == "true" {
-		class = inference.Protected
 	}
 	if cursor == "" {
 		if last == "" {

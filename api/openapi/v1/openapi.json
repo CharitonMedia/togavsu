@@ -92493,6 +92493,10 @@
                                   "type": "boolean",
                                   "description": "This model picks one of the choices it is given and says how sure it is."
                                 },
+                                "voice": {
+                                  "type": "boolean",
+                                  "description": "This model can type what a person says into the chat box."
+                                },
                                 "writes": {
                                   "type": "boolean",
                                   "description": "This model writes text, so it can do the other jobs."
@@ -92504,6 +92508,7 @@
                                 "efforts",
                                 "speech",
                                 "decision",
+                                "voice",
                                 "writes"
                               ]
                             }
@@ -95163,7 +95168,7 @@
                                       "state"
                                     ]
                                   },
-                                  "maxItems": 3,
+                                  "maxItems": 25,
                                   "description": "What a bot offered to do. Nothing is done before the owner says yes."
                                 },
                                 "replaced": {
@@ -95853,7 +95858,7 @@
                                 "state"
                               ]
                             },
-                            "maxItems": 3,
+                            "maxItems": 25,
                             "description": "What a bot offered to do. Nothing is done before the owner says yes."
                           },
                           "replaced": {
@@ -96592,7 +96597,7 @@
                                 "state"
                               ]
                             },
-                            "maxItems": 3,
+                            "maxItems": 25,
                             "description": "What a bot offered to do. Nothing is done before the owner says yes."
                           },
                           "replaced": {
@@ -97237,7 +97242,7 @@
                                 "state"
                               ]
                             },
-                            "maxItems": 3,
+                            "maxItems": 25,
                             "description": "What a bot offered to do. Nothing is done before the owner says yes."
                           },
                           "replaced": {
@@ -99482,7 +99487,7 @@
                               "state"
                             ]
                           },
-                          "maxItems": 3,
+                          "maxItems": 25,
                           "description": "What a bot offered to do. Nothing is done before the owner says yes."
                         },
                         "replaced": {
@@ -99687,7 +99692,7 @@
                               "state"
                             ]
                           },
-                          "maxItems": 3,
+                          "maxItems": 25,
                           "description": "What a bot offered to do. Nothing is done before the owner says yes."
                         },
                         "replaced": {
@@ -100189,6 +100194,370 @@
             "bearerAuth": []
           }
         ]
+      }
+    },
+    "/api/v1/pasu/chat/voice": {
+      "get": {
+        "operationId": "getPasuChatVoice",
+        "summary": "Read whether voice typing works in a conversation",
+        "description": "Voice typing uses the model that an administrator chose for it. In a conversation that counts as a client's, that model's connection must be allowed to read client files. Nothing is sent to a provider.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "The conversation that the words are for."
+          },
+          {
+            "in": "query",
+            "name": "matter_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "The matter that a new conversation will be bound to."
+          },
+          {
+            "in": "query",
+            "name": "bot_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "The bot that a new conversation is with."
+          },
+          {
+            "in": "query",
+            "name": "files",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "The next message has files, and every file counts as a client's."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "ready": {
+                      "type": "boolean"
+                    },
+                    "why": {
+                      "type": "string",
+                      "description": "Why it doesn't work here; empty when it does."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "The connection that hears the recording; empty when none was chosen."
+                    },
+                    "max_seconds": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "How long one recording may be."
+                    }
+                  },
+                  "required": [
+                    "ready",
+                    "why",
+                    "name",
+                    "max_seconds"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPasuChatVoice",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "typePasuChatVoice",
+        "summary": "Turn a recording into words for the message box",
+        "description": "The body is one recording of at most 16 MB: audio/webm, audio/mp4, audio/x-m4a, audio/ogg, audio/mpeg or audio/wav. The words come back and go nowhere else: no message is sent, and the recording is not kept. The text is empty when nothing was said.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          },
+          {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "The conversation that the words are for."
+          },
+          {
+            "in": "query",
+            "name": "matter_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "The matter that a new conversation will be bound to."
+          },
+          {
+            "in": "query",
+            "name": "bot_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "The bot that a new conversation is with."
+          },
+          {
+            "in": "query",
+            "name": "files",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "The next message has files, and every file counts as a client's."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "No event: the words go back to the caller's own message box and nothing is stored.",
+          "events_on_failure": "none",
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "typePasuChatVoice",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "base64",
+              "media_type": "audio/webm"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body_base64"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "audio/webm": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "audio/webm"
+              }
+            },
+            "audio/mp4": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "audio/mp4"
+              }
+            },
+            "audio/x-m4a": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "audio/x-m4a"
+              }
+            },
+            "audio/ogg": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "audio/ogg"
+              }
+            },
+            "audio/mpeg": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "audio/mpeg"
+              }
+            },
+            "audio/wav": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "audio/wav"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/pasu/chat/oversight": {
@@ -101603,7 +101972,7 @@
                           "state"
                         ]
                       },
-                      "maxItems": 3,
+                      "maxItems": 25,
                       "description": "What a bot offered to do. Nothing is done before the owner says yes."
                     },
                     "replaced": {
@@ -101921,7 +102290,7 @@
                           "state"
                         ]
                       },
-                      "maxItems": 3,
+                      "maxItems": 25,
                       "description": "What a bot offered to do. Nothing is done before the owner says yes."
                     },
                     "replaced": {
@@ -102285,7 +102654,7 @@
                           "state"
                         ]
                       },
-                      "maxItems": 3,
+                      "maxItems": 25,
                       "description": "What a bot offered to do. Nothing is done before the owner says yes."
                     },
                     "replaced": {

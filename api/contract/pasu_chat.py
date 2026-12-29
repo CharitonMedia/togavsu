@@ -32,7 +32,7 @@ _MESSAGE = _obj({
     "connection_name": {"type": "string", "description": "The connection's name, for people."},
     "model_name": {"type": "string", "description": "The model's name, for people."},
     "attachments": {"type": "array", "items": _ATTACHED, "maxItems": 8},
-    "offers": {"type": "array", "items": _OFFER, "maxItems": 3, "description": "What a bot offered to do. Nothing is done before the owner says yes."},
+    "offers": {"type": "array", "items": _OFFER, "maxItems": 25, "description": "What a bot offered to do. Nothing is done before the owner says yes."},
     "replaced": {"type": "boolean", "description": "An edit or another answer took its place. It stays on record and is never given to a model again."},
     "input_tokens": {"type": "integer", "minimum": 0}, "output_tokens": {"type": "integer", "minimum": 0},
     "project_manifest": {"type": "object"},
@@ -278,6 +278,28 @@ def add_pasu_chat_routes(api) -> None:
                {"in": "query", "name": "bot_id", "required": False, "schema": _ID,
                 "description": "The bot that a new conversation is with. Its notes can call for the protected classification."}],
             **read)
+    place = [
+        {"in": "query", "name": "conversation_id", "required": False, "schema": _ID, "description": "The conversation that the words are for."},
+        {"in": "query", "name": "matter_id", "required": False, "schema": _ID, "description": "The matter that a new conversation will be bound to."},
+        {"in": "query", "name": "bot_id", "required": False, "schema": _ID, "description": "The bot that a new conversation is with."},
+        {"in": "query", "name": "files", "required": False, "schema": {"type": "boolean", "default": False},
+         "description": "The next message has files, and every file counts as a client's."},
+    ]
+    api.add("get", "/api/v1/pasu/chat/voice", operation_id="getPasuChatVoice",
+            summary="Read whether voice typing works in a conversation",
+            description="Voice typing uses the model that an administrator chose for it. In a conversation that counts as a client's, that model's connection must be allowed to read client files. Nothing is sent to a provider.",
+            response_schema=_obj({
+                "ready": {"type": "boolean"},
+                "why": {"type": "string", "description": "Why it doesn't work here; empty when it does."},
+                "name": {"type": "string", "description": "The connection that hears the recording; empty when none was chosen."},
+                "max_seconds": {"type": "integer", "minimum": 1, "description": "How long one recording may be."},
+            }, ["ready", "why", "name", "max_seconds"]), extra_parameters=place, **read)
+    api.add("post", "/api/v1/pasu/chat/voice", operation_id="typePasuChatVoice",
+            summary="Turn a recording into words for the message box",
+            description="The body is one recording of at most 16 MB: audio/webm, audio/mp4, audio/x-m4a, audio/ogg, audio/mpeg or audio/wav. The words come back and go nowhere else: no message is sent, and the recording is not kept. The text is empty when nothing was said.",
+            request_content={kind: {"schema": {"type": "string", "contentMediaType": kind}} for kind in
+                             ["audio/webm", "audio/mp4", "audio/x-m4a", "audio/ogg", "audio/mpeg", "audio/wav"]},
+            response_schema=_obj({"text": {"type": "string"}}, ["text"]), extra_parameters=place, **write)
     api.add("get", "/api/v1/pasu/chat/oversight", operation_id="listPasuChatOversight",
             summary="List shared conversations for oversight",
             description="Administrator only: metadata and message counts of shared conversations, never message bodies. An admin reads one shared conversation's content through the detail route; private conversations never appear here.",

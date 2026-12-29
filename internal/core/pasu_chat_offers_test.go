@@ -53,10 +53,20 @@ func TestPasuOffersThatABotMayMake(t *testing.T) {
 		{Do: "add_task", Title: " Call\nthe clerk ", Due: "someday", Details: "Ask for the time"},
 		{Do: "change_task", Task: "1234abcd", State: "done", Due: "2027-01-09"},
 		{Do: "remember", Text: "Mornings are best"},
-		{Do: "remember", Text: "One too many"},
 	})
-	if len(got) != domain.PasuOffersMax || got[0].Title != "Call the clerk" || got[0].Due != "" || got[1].TaskID != task.ID || got[1].TaskState != "done" || got[1].Due != "2027-01-09" || got[2].Text != "Mornings are best" {
+	if len(got) != 3 || got[0].Title != "Call the clerk" || got[0].Due != "" || got[1].TaskID != task.ID || got[1].TaskState != "done" || got[1].Due != "2027-01-09" || got[2].Text != "Mornings are best" {
 		t.Fatalf("%+v", got)
+	}
+	// A list that somebody talked through comes whole, up to a limit.
+	var many []pasuOfferAsk
+	for range domain.PasuOffersMax + 1 {
+		many = append(many, pasuOfferAsk{Do: "add_task", Title: "Call the clerk"})
+	}
+	if got := may.accept(many); len(got) != domain.PasuOffersMax {
+		t.Fatalf("%d offers", len(got))
+	}
+	if says := may.prompt("today"); !strings.Contains(says, "in their order and up to 25") || !strings.Contains(says, "Leave none of them out") {
+		t.Fatal(says)
 	}
 	if (pasuOffers{}).accept([]pasuOfferAsk{{Do: "add_task", Title: "x"}, {Do: "remember", Text: "y"}}) != nil || (pasuOffers{}).prompt("today") != "" {
 		t.Fatal("a bot that may offer nothing offered something")

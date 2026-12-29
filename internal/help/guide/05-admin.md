@@ -339,7 +339,7 @@ Pick a **Preset** (Navy and gold, Charcoal and copper, Forest and cream, or Maxi
 **Staff portal label** on [Administrative > Appearance](/admin?tab=appearance) sits under the firm's short name in the sidebar and reads Staff portal by default. **Client portal label** names the client portal. Both are in the settings under the colors; click **Save changes** for them.
 
 ## AI and inference {#admin-ai}
-<!-- tab: ai | template: admin/ai_setup.html, admin/bots.html | path: /admin?tab=ai | where: Administrative > AI and inference | roles: admin | keywords: api keys, gemini, claude, chatgpt, openai, anthropic, grok, opencode, openrouter, nvidia, copilot, local model, sign in, fallback, timeout, change the ai model, client files, ai privacy, ai cost, llm | summary: Connect AI providers, and choose which model does each job. -->
+<!-- tab: ai | template: admin/ai_setup.html, admin/bots.html | path: /admin?tab=ai | where: Administrative > AI and inference | roles: admin | keywords: api keys, gemini, claude, chatgpt, openai, anthropic, grok, opencode, openrouter, nvidia, copilot, local model, sign in, fallback, timeout, change the ai model, client files, ai privacy, ai cost, llm, voice typing, microphone, speech to text, transcription model | summary: Connect AI providers, and choose which model does each job. -->
 Only admins open this tab. Connect a provider once, under **AI connections**. Then choose which of its models does each job, under **Which model does what**. Below those, **Other AI settings** holds the wait, the model prices, and the Pasu switches, and the **AI call log** lists every call. Until a provider is connected and **Everyday work** has a model, Doc Tender stores files and waits.
 
 ### Connect Gemini, Claude, ChatGPT, or Grok by signing in
@@ -382,6 +382,7 @@ On [Administrative > AI and inference](/admin?tab=ai), go to **Which model does 
 - **Backup** takes over when a call to the everyday model fails.
 - **AI Chat** is the model a new chat starts with. Each person can pick another.
 - **Assistants and workers** is the model a new assistant starts with.
+- **Voice typing** types what people say into the microphone in AI Chat.
 - **Recordings** and **Decision model** need models made for those jobs.
 
 **More jobs** holds one row each for reading scans, describing photos, grouping photos, naming documents, sorting documents, a second listen for recordings, and modules. It also holds **Second opinions, job by job**, to pick one for a single job.
@@ -390,6 +391,11 @@ On [Administrative > AI and inference](/admin?tab=ai), go to **Which model does 
 **Recordings** on [Administrative > AI and inference](/admin?tab=ai) needs a model that transcribes with times. It uses nothing else, so audio and video wait until you pick one. Grok is listed first: it hears a whole recording at once and tells the speakers apart. If xAI doesn't let your Grok sign-in transcribe, click **Add an xAI key** in that row. OpenRouter, an OpenAI key, and your own speech server work too. Gemini, Claude, and ChatGPT sign-ins, and NVIDIA, can't take recordings. **Connections that can't take recordings** in the same row says why for each of yours.
 
 The backup model never transcribes. **Recordings, second listen**, under **More jobs**, hears a recording again when the first transcript has a gap. If it can't answer, recordings don't wait for it: the first model hears the recording once more, and a transcript that still has a gap goes to Doc Tender's review queue.
+
+### Set up voice typing for the microphone in AI Chat
+In the **Voice typing** row on [Administrative > AI and inference](/admin?tab=ai), pick a model that turns speech into words. With an OpenAI API key, **gpt-transcribe** is listed first. A ChatGPT sign-in can't do it. Any model that can take recordings works too, such as Grok's. Until you pick one, the microphone in AI Chat says that it has no model.
+
+What people say in a chat about a matter, or in a chat with a file, counts as a client file. If the connection may not read client files, the microphone works in office chats only, and the row says so. To use it everywhere, tick client files for that connection.
 
 ### Use a decision model such as Gemini Decision 2
 A decision model picks a document's category before any language model is asked, and says how sure it is. In the **Decision model** row on [Administrative > AI and inference](/admin?tab=ai), pick one from your connections. Gemini Decision 2 comes with an OpenCode account, an OpenRouter key, or a Gemini key from a paid plan; a Gemini sign-in doesn't have it.

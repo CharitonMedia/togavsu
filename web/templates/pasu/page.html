@@ -92,6 +92,7 @@
     <symbol id="chat-i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15M20 20v-5h-5"/></symbol>
     <symbol id="chat-i-matter" viewBox="0 0 24 24"><path d="M3 8h18v11H3zM9 8V5h6v3M3 13h18"/></symbol>
     <symbol id="chat-i-send" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></symbol>
+    <symbol id="chat-i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
     <symbol id="chat-i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/></symbol>
     <symbol id="chat-i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></symbol>
     <symbol id="chat-i-done" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
@@ -174,6 +175,14 @@
           <p class="muted" data-files-note></p>
           <input type="file" data-files-input multiple hidden tabindex="-1" aria-label="Files to attach">
         </div>
+        <div class="pasu-chat-voice" data-chat-voice hidden>
+          <span class="pasu-chat-voice-dot" aria-hidden="true"></span>
+          <span class="pasu-chat-voice-level" data-voice-level aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <span class="pasu-chat-voice-words" data-voice-words role="status"></span>
+          <span class="pasu-chat-voice-time" data-voice-time aria-hidden="true"></span>
+          <button type="button" data-voice-drop>Cancel</button>
+          <button type="button" class="pasu-chat-yes" data-voice-go>Done</button>
+        </div>
         <textarea data-chat-text name="text" rows="1" maxlength="16000" placeholder="{{with .Rail.Bot}}Message {{.Name}}{{else}}Send a message{{end}}" aria-label="Message" autofocus></textarea>
         <div class="pasu-chat-picker-row">
           <button type="button" class="pasu-chat-tool" data-chat-add aria-haspopup="menu" aria-expanded="false" aria-label="Add a file or a saved prompt" title="Add"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-plus"/></svg></button>
@@ -186,6 +195,7 @@
               <span class="muted" data-chat-matter-status role="status"></span>
             </span>
           </span>
+          <button type="button" class="pasu-chat-tool pasu-chat-mic" data-chat-mic aria-label="Talk instead of typing" title="Voice typing" aria-pressed="false"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-mic"/></svg></button>
           <button type="button" class="pasu-chat-send" data-chat-stop aria-label="Stop the reply" title="Stop" hidden><svg class="chat-i" aria-hidden="true"><use href="#chat-i-stop"/></svg></button>
           <button type="submit" class="pasu-chat-send" data-chat-send aria-label="Send" title="Send"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-send"/></svg></button>
         </div>
@@ -317,6 +327,7 @@
 <script defer src="/ui/static/pasu-chat-controls.js"></script>
 <script defer src="/ui/static/pasu-chat-files.js"></script>
 <script defer src="/ui/static/pasu-chat-prompts.js"></script>
+<script defer src="/ui/static/pasu-chat-voice.js"></script>
 <script defer src="/ui/static/pasu-chat.js"></script>
 {{end}}
 

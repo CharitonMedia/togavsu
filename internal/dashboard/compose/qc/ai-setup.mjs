@@ -235,7 +235,7 @@ try {
   const guide = await page.$eval(decision + " .ai-job-help a", (a) => a.href);
 
   // Every job of the older settings has a place, a second opinion of its own included.
-  for (const job of ["speech_again", "check_ocr", "check_photo_description", "check_photo_grouping", "check_labeling", "check_categorizing"]) check(!!(await page.$(`[data-job="${job}"]`)), job + " can be chosen");
+  for (const job of ["voice", "speech_again", "check_ocr", "check_photo_description", "check_photo_grouping", "check_labeling", "check_categorizing"]) check(!!(await page.$(`[data-job="${job}"]`)), job + " can be chosen");
   await page.evaluate(() => document.querySelectorAll("#ai-jobs details").forEach((d) => { d.open = true; }));
   await shows('[data-job="check_ocr"] .pasu-picker-trigger', "Same as Second opinion");
   await shot("7-all-jobs");

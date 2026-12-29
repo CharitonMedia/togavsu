@@ -26261,6 +26261,70 @@
       }
     },
     {
+      "name": "getPasuChatVoice",
+      "method": "GET",
+      "path": "/api/v1/pasu/chat/voice",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "typePasuChatVoice",
+      "method": "POST",
+      "path": "/api/v1/pasu/chat/voice",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "base64",
+          "media_type": "audio/webm"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body_base64"
+        ]
+      }
+    },
+    {
       "name": "listPasuChatOversight",
       "method": "GET",
       "path": "/api/v1/pasu/chat/oversight",

@@ -50,6 +50,14 @@ func TestBotsInBrowser(t *testing.T) {
 			say(" about Tuesday\", \"due\": \"2027-01-15\"}\n```", "stop")
 			return
 		}
+		if bytes.Contains(asked, []byte("Everything on my mind")) {
+			said := "That makes five things. I put each on a card, so you can say yes or no.\n\n```offer\n"
+			for _, title := range []string{"Call the clerk about the Miller hearing", "Order two certified copies of the deed", "Send Mrs. Avery her engagement letter", "Book the conference room", "Ask about the thing with the roof"} {
+				said += `{"do": "add_task", "title": "` + title + "\"}\n"
+			}
+			say(said+"```", "stop")
+			return
+		}
 		say("Here is a **short letter** about the hearing.\n\n", "")
 		time.Sleep(2 * time.Second) // long enough for the page to show the bot at work
 		say("Dear Ms. Example,\n\nThe hearing is on Tuesday at 9:00 in Courtroom B. Please bring the two forms we talked about.", "stop")

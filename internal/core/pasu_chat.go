@@ -54,6 +54,8 @@ func (a *App) pasuChatRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/files", a.pasuChatFileAdd)
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/messages", a.pasuChatMessageSend)
 	m.HandleFunc("GET /api/v1/pasu/chat/models", a.pasuChatModels)
+	m.HandleFunc("GET /api/v1/pasu/chat/voice", a.pasuChatVoiceGet)
+	m.HandleFunc("POST /api/v1/pasu/chat/voice", a.pasuChatVoiceType)
 	m.HandleFunc("GET /api/v1/pasu/chat/oversight", a.pasuChatOversight)
 	m.HandleFunc("POST /api/v1/pasu/chat/conversations/{conversation_id}/shares", a.pasuChatShare)
 	m.HandleFunc("DELETE /api/v1/pasu/chat/shares/{share_id}", a.pasuChatShareRevoke)
