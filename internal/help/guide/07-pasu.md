@@ -94,7 +94,7 @@ To keep what the bot writes, tick **Save what it writes**, pick where, and give 
 A job that broke off has a button to try again or to carry on where it stopped. If a model that you picked can't be used any more, the page says so and starts nothing. No other model takes its place.
 
 ### What a job sees
-A bot knows only what you write, its notes and, under **It sees**, as much of your work as you pick: your own open tasks, deadlines and calendar for today, 7 days or 14 days, with what is overdue. If the job is about a matter, it sees that matter's instead. Such a job runs only over a connection that may read client files.
+A bot knows only what you write, its notes and, under **It sees**, as much of your work as you pick: your own open tasks, deadlines and calendar for today, or for 3, 7 or 14 days, with what is overdue. If the job is about a matter, it sees that matter's instead. Such a job runs only over a connection that may read client files.
 
 ### Regular jobs
 A bot can do a job again and again, such as telling you each morning what is due.
