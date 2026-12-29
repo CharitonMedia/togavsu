@@ -26474,6 +26474,41 @@
       }
     },
     {
+      "name": "answerPasuChatOffer",
+      "method": "POST",
+      "path": "/api/v1/pasu/chat/messages/{message_id}/offers/{offer_id}",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
       "name": "listPasuBots",
       "method": "GET",
       "path": "/api/v1/pasu/bots",

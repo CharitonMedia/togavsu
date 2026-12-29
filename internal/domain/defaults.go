@@ -226,6 +226,13 @@ const (
 	// PasuBotWritesFor is how long an unsettled reply shows its bot at work. One that a restart
 	// cut off would otherwise show it forever.
 	PasuBotWritesFor = 30 * time.Minute
+	// PasuOffersMax is how many things a bot may offer in one answer, PasuOfferTasks how many
+	// tasks it is shown, PasuOfferTaskRefChars how much of a task's ID names it there, and
+	// PasuOfferTextChars how long a note or a task's details may be.
+	PasuOffersMax         = 3
+	PasuOfferTasks        = 40
+	PasuOfferTaskRefChars = 8
+	PasuOfferTextChars    = 500
 )
 
 // Pasu shared project workspace bounds (PASU-10).

@@ -391,7 +391,11 @@ func pasuChatHistory(rec pasuChatRecord, beforeSeq int64) []pasuChatMessageView 
 		if m.Seq >= beforeSeq || m.State != "complete" || m.replaced() {
 			continue
 		}
-		out = append(out, pasuChatMessageViewOf(m))
+		v := pasuChatMessageViewOf(m)
+		for _, o := range v.Offers {
+			v.Body += "\n\n[" + o.words() + "]" // so that a bot knows what became of its offers
+		}
+		out = append(out, v)
 	}
 	return out
 }
@@ -832,6 +836,9 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 				if notes, noted, err = a.pasuChatBotNotes(runCtx, actor, rec); noted == inference.Protected && class != inference.Protected {
 					err = inference.ErrDenied // a note became a client's since the message was let through
 				}
+				if err == nil {
+					notes, err = a.pasuChatMayOffer(runCtx, actor, rec, class, notes)
+				}
 			}
 			var prompt doctender.Request
 			if err == nil {
@@ -874,11 +881,16 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 			}
 		}
 		state, body := "failed", ""
+		var offers []pasuChatOffer
 		switch {
 		case err == nil:
 			state, body = "complete", resp.Text
+			if rec, _, err := a.pasuChatLoadRecord(runCtx, actor, convID); err == nil && rec.BotID != "" {
+				body, offers = a.pasuChatOffered(runCtx, actor, rec, class, resp.Text)
+			}
 		case errors.Is(err, context.Canceled):
-			state, body = "cancelled", reply.written()
+			state = "cancelled"
+			body, _, _ = strings.Cut(reply.written(), pasuOfferFence)
 		}
 		a.notePasuChatReply(selected, reply, err)
 		provider, marker := "", ""
@@ -919,7 +931,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 							return nil, errPasuChatSkip
 						}
 						c.Messages[i].State = state
-						c.Messages[i].Body = body
+						c.Messages[i].Body, c.Messages[i].Offers = body, offers
 						c.Messages[i].Provider = provider
 						c.Messages[i].Marker = marker
 						c.Messages[i].ProjectManifest = projectManifest

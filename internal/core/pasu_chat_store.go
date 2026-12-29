@@ -90,6 +90,7 @@ type pasuChatMessageRecord struct {
 	Provider           string                      `json:"provider,omitempty"`
 	Marker             string                      `json:"marker,omitempty"`
 	Attachments        []pasuChatAttachmentRef     `json:"attachments,omitempty"`
+	Offers             []pasuChatOffer             `json:"offers,omitempty"` // what a bot offered to do
 	ProjectManifest    *pasuProjectContextManifest `json:"project_manifest,omitempty"`
 	DataClass          string                      `json:"data_class,omitempty"`
 	// ReplacedAt is set once the owner edited the message, or asked again, from here on. The

@@ -14,6 +14,7 @@
     "addPasuChatFile",
     "addPasuProjectEntity",
     "adoptIntakeWorkflow",
+    "answerPasuChatOffer",
     "applyFlatFee",
     "applyLayout",
     "applyTrustToInvoice",
