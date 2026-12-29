@@ -17,7 +17,9 @@ const (
 	// JobDecision picks a document's folder before a language model is asked.
 	JobDecision = "decision"
 	// JobVoice types what a person says into the chat box.
-	JobVoice   = "voice"
+	JobVoice = "voice"
+	// JobMeeting finds the assignments in what is said in a staff meeting.
+	JobMeeting = "meeting"
 	JobModules = "modules"
 )
 
@@ -86,7 +88,7 @@ func jobFor(jobs map[string]Assigned, task string, check bool) string {
 		return JobSpeech
 	case has(task):
 		return task
-	case !slices.Contains(Tasks(), task) && has(JobModules):
+	case task != JobMeeting && !slices.Contains(Tasks(), task) && has(JobModules):
 		return JobModules
 	}
 	return JobEveryday

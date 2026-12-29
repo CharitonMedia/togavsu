@@ -111,6 +111,7 @@ func aiJobs() []aiJobInfo {
 		{ID: doctender.JobSpeech, Name: "Recordings", About: "Turns recordings and the sound of videos into text, with who spoke and when.", ClientFiles: true},
 		{ID: doctender.JobSpeechAgain, Name: "Recordings, second listen", About: "Hears a recording again when the first transcript has a gap. A different model catches more.", ClientFiles: true},
 		{ID: doctender.JobVoice, Name: "Voice typing", About: "Types what people say into the microphone in AI Chat. Each person reads and fixes the words before sending them."},
+		{ID: doctender.JobMeeting, Name: "Staff meetings", About: "Finds the assignments in what is said in a staff meeting. The model for recordings hears it.", Follows: doctender.JobEveryday, ClientFiles: true},
 		{ID: doctender.JobDecision, Name: "Decision model", About: "Picks a document's folder first. When it isn't sure enough, the model for sorting documents decides.", ClientFiles: true},
 		{ID: doctender.JobModules, Name: "Modules", About: "Work that your modules ask for.", Follows: doctender.JobEveryday, ClientFiles: true},
 	}

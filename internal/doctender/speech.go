@@ -202,7 +202,7 @@ func (r *Router) transcribe(ctx context.Context, base, key string, rt Route, req
 	var hreq *http.Request
 	var err error
 	if grokBase(base) {
-		hreq, err = harness.GrokSpeechRequest(ctx, base, rt.Model, harness.Part{Name: audio.Name, MediaType: audio.MediaType, Data: audio.Data})
+		hreq, err = harness.GrokSpeechRequest(ctx, base, rt.Model, harness.Part{Name: audio.Name, MediaType: audio.MediaType, Data: audio.Data}, req.Terms...)
 	} else {
 		hreq, err = openAISpeechRequest(ctx, base, rt.Model, audio, req.WordsOnly)
 	}

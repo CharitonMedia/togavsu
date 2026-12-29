@@ -9,6 +9,7 @@ from contract.ai_setup import add_ai_setup_routes
 from contract.pasu_inference import add_pasu_inference_routes
 from contract.pasu_chat import add_pasu_chat_routes
 from contract.pasu_bots import add_pasu_bots_routes
+from contract.pasu_meetings import add_pasu_meetings_routes
 from contract.pasu_projects import add_pasu_projects_routes
 from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, TRUSTED_KEY_DESCRIPTION, finalize, version_publication
 
@@ -239,6 +240,7 @@ def add_routes(api: Contract) -> None:
     add_ai_setup_routes(api)
     add_pasu_chat_routes(api)
     add_pasu_bots_routes(api)
+    add_pasu_meetings_routes(api)
     add_pasu_projects_routes(api)
     finalize(api.spec)
 

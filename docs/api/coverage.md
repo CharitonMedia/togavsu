@@ -672,6 +672,14 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-bots | `POST` | `/api/v1/pasu/schedules/{schedule_id}/run` | `runPasuSchedule` | required:runPasuSchedule | admin, attorney, staff | pasu_bots:write |
 | pasu-bots | `GET` | `/api/v1/pasu/bots/icm` | `listPasuBotICM` | required:listPasuBotICM | admin, attorney, staff | pasu_bots:read |
 | pasu-bots | `PUT` | `/api/v1/pasu/bots/icm` | `putPasuBotICM` | required:putPasuBotICM | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `GET` | `/api/v1/pasu/meetings` | `listPasuMeetings` | required:listPasuMeetings | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `POST` | `/api/v1/pasu/meetings` | `startPasuMeeting` | required:startPasuMeeting | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `GET` | `/api/v1/pasu/meetings/{meeting_id}` | `getPasuMeeting` | required:getPasuMeeting | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `DELETE` | `/api/v1/pasu/meetings/{meeting_id}` | `deletePasuMeeting` | required:deletePasuMeeting | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `PUT` | `/api/v1/pasu/meetings/{meeting_id}/pieces/{piece}` | `hearPasuMeetingPiece` | required:hearPasuMeetingPiece | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `POST` | `/api/v1/pasu/meetings/{meeting_id}/voices` | `namePasuMeetingVoice` | required:namePasuMeetingVoice | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `POST` | `/api/v1/pasu/meetings/{meeting_id}/end` | `endPasuMeeting` | required:endPasuMeeting | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `POST` | `/api/v1/pasu/meetings/{meeting_id}/cards` | `decidePasuMeetingCards` | required:decidePasuMeetingCards | admin, attorney, staff | pasu_bots:write |
 | pasu-projects | `GET` | `/api/v1/pasu/projects` | `listPasuProjects` | required:listPasuProjects | admin, attorney, staff | pasu_projects:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects` | `createPasuProject` | required:createPasuProject | admin, attorney, staff | pasu_projects:write |
 | pasu-projects | `GET` | `/api/v1/pasu/projects/{project_id}` | `getPasuProject` | required:getPasuProject | admin, attorney, staff | pasu_projects:read |
@@ -691,4 +699,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 685.
+Operations: 693.

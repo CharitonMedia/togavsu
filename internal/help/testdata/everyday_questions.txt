@@ -246,3 +246,6 @@ attorney | make the assistant report to me weekly on what's coming up | pasu-bot
 staff | the bot keeps getting a fact about me wrong, where do i fix that | pasu-bot-jobs
 attorney | can the bot look at my calendar and tell me what's late | pasu-bot-jobs pasu-bot-chats
 admin | allow bots to run on their own for the office | admin-ai pasu-bot-jobs
+attorney | we're about to have a staff meeting, can the bot take notes | pasu-meetings pasu-bot-chats
+staff | read what was said in monday's meeting | pasu-meetings
+admin | the meeting put a task on the wrong person's list | pasu-meetings

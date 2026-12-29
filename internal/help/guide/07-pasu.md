@@ -120,6 +120,8 @@ Ask a bot to put something on your list, to mark a task as done, or to remember 
 - A change marks a task as done, moves its due date or renames it.
 - Something to remember goes in your own notes, which all your bots read. In a matter's chat it goes in the matter's notes instead. A chat with a client's file in it, outside a matter, makes no such offer.
 
+A bot can also listen to a staff meeting. See [Staff meetings](/help/topics/pasu-meetings).
+
 Tell it several things at once, typed or [spoken](/help/topics/pasu-chat), and each one gets its own card, up to 25. Press **No** on the ones you don't want, then **Yes to all** for the rest.
 
 **Undo** takes it back. A task that was added is then marked as waived, because tasks are never deleted. If somebody changed the task in the meantime, change it on the board instead.
@@ -175,6 +177,40 @@ Press **Change** to correct a note and **Take it out** to empty it. **How it was
 
 ### Bring back an archived bot
 At the end of Pasu's Bots page, **Archived bots** lists the bots that were taken off the list. **Bring back** returns one with its history.
+
+## Staff meetings {#pasu-meetings}
+<!-- template: pasu/meeting.html | path: /pasu/meetings, /pasu/meetings/{meeting_id} | where: Pasu > My Board or Firm Board > Staff meeting | roles: admin, attorney, staff | keywords: meeting, meeting mode, staff meeting, listen, minutes, action items, assignments, who has what, meeting notes, transcript, record a meeting, microphone, voices, speaker | summary: Have a bot listen to a staff meeting in the room and put each assignment on the board for whoever has to do it. -->
+A bot can listen to a staff meeting through a phone or a computer in the room. While you talk, it puts each assignment on the board for whoever has to do it. At the end you see who has what.
+
+### Have a bot listen to a meeting
+1. Tell a bot in a chat that a staff meeting is starting, and press **Start listening** on its card. Or press **Staff meeting** on a board and choose who should listen. The menu with the plus sign in a bot's chat also has **Start a staff meeting**.
+2. Put the phone or computer in the middle of the table and keep the page open. The first time, your browser asks whether the page may use the microphone. Say yes.
+3. Go around the table once. Each person says "I'm" and their name, so that the bot knows the voices. Then press **That's everyone**. **Skip** works too, but then the bot goes only by the names that are said aloud.
+4. Talk as you always do. About a minute after an assignment is said, its card is on the page and on the board.
+5. Press **End meeting**. The bot reads all of it once more, adds what it missed, and writes down what was said and decided. Everybody who got a task is told once.
+
+A meeting can be up to 5 hours long.
+
+### Who gets a task from a meeting
+A name that is said counts first: "Dana, please call the clerk" goes to Dana. If somebody says "I'll do it", it goes to whoever's voice that was. When the bot isn't sure, the card still goes on the board, marked **Maybe**, and says what isn't clear. It never guesses a person.
+
+- Under **Who said**, choose whose voice it is. What that voice took on goes to that person.
+- On a card, choose who does it, press **It's right** to take the mark away, or press **Not a task** to take it off the board. **Put it back** brings it back.
+- **Take all off the board** takes back everything that the meeting put there.
+- Something that was on the board before gets a comment and no second card. If the meeting changes or calls off a task, its card follows. If a person changed the task since, it only gets a comment.
+
+Each card on the board has a link, **Read what was said in the meeting**, that opens the place it came from.
+
+### If the phone sleeps or the connection drops
+The page keeps the sound on the phone or computer until Togavsu has it. Without a connection the bot goes on listening, and sends the rest when the connection is back. After a crash, open the meeting again on the same device: the rest is sent, and **Go on listening** picks it up. Sound that comes up to two days after the end is still written up.
+
+A phone that is locked can't hear, so leave the page open and in front. When you unlock it, the bot listens again by itself and says how long it heard nothing. The page keeps the screen on by itself where the browser allows it. A meeting that nothing is heard from for 45 minutes ends by itself.
+
+### Read or delete a meeting
+**Staff meeting** on a board lists the meetings so far. The person who started one, administrators, and everybody who was heard in it or got a task from it can read it. Only the person who started it and administrators can change it. Togavsu deletes the sound as soon as it is words. **Delete what was said** deletes the words too, and the tasks stay on the board.
+
+### If a meeting can't start
+A meeting needs two models: the one for **Recordings** hears it, and the one for **Staff meetings** finds the assignments. If you choose none for **Staff meetings**, the model for everyday work does it. An administrator picks them in [AI and inference](/admin?tab=ai), and both connections must be allowed to read client files. Grok is the best choice for recordings here, because it tells voices apart. With a model that doesn't, only names that are said aloud count.
 
 ## Pasu notice history {#pasu-notice-history}
 <!-- template: trust/pasu-history.html | path: /pasu/notices, /pasu/notices/{notification_id} | where: Notifications > My Pasu notice history | roles: admin, attorney, staff, accountant | keywords: historical notices, old notifications, dismissed, audit, archive | summary: Find a Pasu notice after it leaves your bell. -->

@@ -95114,7 +95114,8 @@
                                         "enum": [
                                           "add_task",
                                           "change_task",
-                                          "remember"
+                                          "remember",
+                                          "start_meeting"
                                         ]
                                       },
                                       "state": {
@@ -95160,6 +95161,11 @@
                                           "done",
                                           "waived"
                                         ]
+                                      },
+                                      "meeting_id": {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "description": "UUIDv7."
                                       }
                                     },
                                     "required": [
@@ -95804,7 +95810,8 @@
                                   "enum": [
                                     "add_task",
                                     "change_task",
-                                    "remember"
+                                    "remember",
+                                    "start_meeting"
                                   ]
                                 },
                                 "state": {
@@ -95850,6 +95857,11 @@
                                     "done",
                                     "waived"
                                   ]
+                                },
+                                "meeting_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
                                 }
                               },
                               "required": [
@@ -96543,7 +96555,8 @@
                                   "enum": [
                                     "add_task",
                                     "change_task",
-                                    "remember"
+                                    "remember",
+                                    "start_meeting"
                                   ]
                                 },
                                 "state": {
@@ -96589,6 +96602,11 @@
                                     "done",
                                     "waived"
                                   ]
+                                },
+                                "meeting_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
                                 }
                               },
                               "required": [
@@ -97188,7 +97206,8 @@
                                   "enum": [
                                     "add_task",
                                     "change_task",
-                                    "remember"
+                                    "remember",
+                                    "start_meeting"
                                   ]
                                 },
                                 "state": {
@@ -97234,6 +97253,11 @@
                                     "done",
                                     "waived"
                                   ]
+                                },
+                                "meeting_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
                                 }
                               },
                               "required": [
@@ -99433,7 +99457,8 @@
                                 "enum": [
                                   "add_task",
                                   "change_task",
-                                  "remember"
+                                  "remember",
+                                  "start_meeting"
                                 ]
                               },
                               "state": {
@@ -99479,6 +99504,11 @@
                                   "done",
                                   "waived"
                                 ]
+                              },
+                              "meeting_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
                               }
                             },
                             "required": [
@@ -99638,7 +99668,8 @@
                                 "enum": [
                                   "add_task",
                                   "change_task",
-                                  "remember"
+                                  "remember",
+                                  "start_meeting"
                                 ]
                               },
                               "state": {
@@ -99684,6 +99715,11 @@
                                   "done",
                                   "waived"
                                 ]
+                              },
+                              "meeting_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
                               }
                             },
                             "required": [
@@ -101918,7 +101954,8 @@
                             "enum": [
                               "add_task",
                               "change_task",
-                              "remember"
+                              "remember",
+                              "start_meeting"
                             ]
                           },
                           "state": {
@@ -101964,6 +102001,11 @@
                               "done",
                               "waived"
                             ]
+                          },
+                          "meeting_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
                           }
                         },
                         "required": [
@@ -102236,7 +102278,8 @@
                             "enum": [
                               "add_task",
                               "change_task",
-                              "remember"
+                              "remember",
+                              "start_meeting"
                             ]
                           },
                           "state": {
@@ -102282,6 +102325,11 @@
                               "done",
                               "waived"
                             ]
+                          },
+                          "meeting_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
                           }
                         },
                         "required": [
@@ -102448,7 +102496,7 @@
       "post": {
         "operationId": "answerPasuChatOffer",
         "summary": "Answer what a bot offered to do",
-        "description": "Owner only, and only in a signed-in session: an API token is refused, because a person has to answer. Yes does it as the caller, with the caller's own rights: it adds or changes a task, or adds a line to the notes that the caller's bots read. Undo takes it back after a yes, unless the task or note has changed since; a task that was added is waived, never deleted. Repeating an answer does nothing more.",
+        "description": "Owner only, and only in a signed-in session: an API token is refused, because a person has to answer. Yes does it as the caller, with the caller's own rights: it adds or changes a task, adds a line to the notes that the caller's bots read, or it starts a staff meeting, whose ID comes back as meeting_id. Undo takes it back after a yes, unless the task or note has changed since; a task that was added is waived, never deleted, and a meeting that started can't be undone, only ended. Repeating an answer does nothing more.",
         "tags": [
           "Pasu"
         ],
@@ -102600,7 +102648,8 @@
                             "enum": [
                               "add_task",
                               "change_task",
-                              "remember"
+                              "remember",
+                              "start_meeting"
                             ]
                           },
                           "state": {
@@ -102646,6 +102695,11 @@
                               "done",
                               "waived"
                             ]
+                          },
+                          "meeting_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
                           }
                         },
                         "required": [
@@ -112005,6 +112059,2544 @@
                   "namespace",
                   "path",
                   "content"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/meetings": {
+      "get": {
+        "operationId": "listPasuMeetings",
+        "summary": "List staff meetings that a bot listened to",
+        "description": "Whoever started the meeting, administrators, and the staff who were heard in it or got a task from it. Newest first.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "meetings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "on",
+                              "ending",
+                              "done"
+                            ]
+                          },
+                          "started_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "UTC timestamp."
+                          },
+                          "mine": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title",
+                          "state",
+                          "started_at",
+                          "mine"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "meetings"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listPasuMeetings",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "startPasuMeeting",
+        "summary": "Start a staff meeting",
+        "description": "Only in a signed-in session. Starting it is the caller's yes to the tasks that the bot puts on the board from it, for this one meeting. It is refused, in words for people, while no model can hear or read a meeting.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "on",
+                        "ending",
+                        "done"
+                      ]
+                    },
+                    "version": {
+                      "type": "integer"
+                    },
+                    "bot_id": {
+                      "type": "string"
+                    },
+                    "bot_name": {
+                      "type": "string"
+                    },
+                    "started_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "ended_at": {
+                      "type": "string",
+                      "description": "Empty while the meeting goes on."
+                    },
+                    "elapsed": {
+                      "type": "number",
+                      "description": "How many seconds ago it started, by the server's clock."
+                    },
+                    "runs": {
+                      "type": "boolean",
+                      "description": "The caller may change it."
+                    },
+                    "pieces": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "description": "The pieces of sound that are here."
+                    },
+                    "waiting": {
+                      "type": "integer",
+                      "description": "How many of them aren't words yet."
+                    },
+                    "missing": {
+                      "type": "integer",
+                      "description": "After the end: how many the page that listened still has."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "What the bot waits for, in words for people; empty when nothing."
+                    },
+                    "round_done": {
+                      "type": "boolean",
+                      "description": "The round in which everybody says their name is words."
+                    },
+                    "voices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "voice": {
+                            "type": "string"
+                          },
+                          "user_id": {
+                            "type": "string",
+                            "description": "A user's ID; empty when it is nobody."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "said": {
+                            "type": "string",
+                            "description": "What the voice said in the round, to know it by."
+                          }
+                        },
+                        "required": [
+                          "voice",
+                          "user_id",
+                          "name",
+                          "said"
+                        ]
+                      }
+                    },
+                    "line_count": {
+                      "type": "integer"
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "at": {
+                            "type": "number",
+                            "description": "Seconds since the start."
+                          },
+                          "voice": {
+                            "type": "string"
+                          },
+                          "who": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "voice",
+                          "who",
+                          "text"
+                        ]
+                      }
+                    },
+                    "cards": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "who": {
+                            "type": "string",
+                            "description": "A user's ID; empty when it is nobody."
+                          },
+                          "who_name": {
+                            "type": "string"
+                          },
+                          "due": {
+                            "type": "string",
+                            "description": "YYYY-MM-DD, or empty."
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "waived"
+                            ]
+                          },
+                          "quote": {
+                            "type": "string",
+                            "description": "The words that it comes from."
+                          },
+                          "by": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "number"
+                          },
+                          "maybe": {
+                            "type": "boolean",
+                            "description": "A person should look at it."
+                          },
+                          "why": {
+                            "type": "string",
+                            "description": "What isn't clear about it."
+                          },
+                          "again": {
+                            "type": "boolean",
+                            "description": "The task was on the board before the meeting."
+                          },
+                          "off": {
+                            "type": "boolean",
+                            "description": "It was taken off the board."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "task_id",
+                          "title",
+                          "who",
+                          "who_name",
+                          "due",
+                          "state",
+                          "quote",
+                          "by",
+                          "at",
+                          "maybe",
+                          "why",
+                          "again",
+                          "off"
+                        ]
+                      }
+                    },
+                    "summary": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "What was reported and decided, once it is written up."
+                    },
+                    "staff": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "initials": {
+                            "type": "string"
+                          },
+                          "tint": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "initials",
+                          "tint"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "state",
+                    "version",
+                    "bot_id",
+                    "bot_name",
+                    "started_at",
+                    "ended_at",
+                    "elapsed",
+                    "runs",
+                    "pieces",
+                    "waiting",
+                    "missing",
+                    "problem",
+                    "round_done",
+                    "voices",
+                    "line_count",
+                    "lines",
+                    "cards",
+                    "summary",
+                    "staff"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "A meeting is kept sealed for the people who were in it; the tasks that come from it emit their own events.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "startPasuMeeting",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "bot_id": {
+                    "type": "string",
+                    "description": "The bot that listens; empty for none."
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 120
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/meetings/{meeting_id}": {
+      "get": {
+        "operationId": "getPasuMeeting",
+        "summary": "Read a staff meeting",
+        "description": "Whoever started the meeting, administrators, and the staff who were heard in it or got a task from it. Each card shows its task as it stands on the board now.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "meeting_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter meeting_id."
+          },
+          {
+            "in": "query",
+            "name": "from_line",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Leave out this many lines, because the caller has them."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "on",
+                        "ending",
+                        "done"
+                      ]
+                    },
+                    "version": {
+                      "type": "integer"
+                    },
+                    "bot_id": {
+                      "type": "string"
+                    },
+                    "bot_name": {
+                      "type": "string"
+                    },
+                    "started_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "ended_at": {
+                      "type": "string",
+                      "description": "Empty while the meeting goes on."
+                    },
+                    "elapsed": {
+                      "type": "number",
+                      "description": "How many seconds ago it started, by the server's clock."
+                    },
+                    "runs": {
+                      "type": "boolean",
+                      "description": "The caller may change it."
+                    },
+                    "pieces": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "description": "The pieces of sound that are here."
+                    },
+                    "waiting": {
+                      "type": "integer",
+                      "description": "How many of them aren't words yet."
+                    },
+                    "missing": {
+                      "type": "integer",
+                      "description": "After the end: how many the page that listened still has."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "What the bot waits for, in words for people; empty when nothing."
+                    },
+                    "round_done": {
+                      "type": "boolean",
+                      "description": "The round in which everybody says their name is words."
+                    },
+                    "voices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "voice": {
+                            "type": "string"
+                          },
+                          "user_id": {
+                            "type": "string",
+                            "description": "A user's ID; empty when it is nobody."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "said": {
+                            "type": "string",
+                            "description": "What the voice said in the round, to know it by."
+                          }
+                        },
+                        "required": [
+                          "voice",
+                          "user_id",
+                          "name",
+                          "said"
+                        ]
+                      }
+                    },
+                    "line_count": {
+                      "type": "integer"
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "at": {
+                            "type": "number",
+                            "description": "Seconds since the start."
+                          },
+                          "voice": {
+                            "type": "string"
+                          },
+                          "who": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "voice",
+                          "who",
+                          "text"
+                        ]
+                      }
+                    },
+                    "cards": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "who": {
+                            "type": "string",
+                            "description": "A user's ID; empty when it is nobody."
+                          },
+                          "who_name": {
+                            "type": "string"
+                          },
+                          "due": {
+                            "type": "string",
+                            "description": "YYYY-MM-DD, or empty."
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "waived"
+                            ]
+                          },
+                          "quote": {
+                            "type": "string",
+                            "description": "The words that it comes from."
+                          },
+                          "by": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "number"
+                          },
+                          "maybe": {
+                            "type": "boolean",
+                            "description": "A person should look at it."
+                          },
+                          "why": {
+                            "type": "string",
+                            "description": "What isn't clear about it."
+                          },
+                          "again": {
+                            "type": "boolean",
+                            "description": "The task was on the board before the meeting."
+                          },
+                          "off": {
+                            "type": "boolean",
+                            "description": "It was taken off the board."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "task_id",
+                          "title",
+                          "who",
+                          "who_name",
+                          "due",
+                          "state",
+                          "quote",
+                          "by",
+                          "at",
+                          "maybe",
+                          "why",
+                          "again",
+                          "off"
+                        ]
+                      }
+                    },
+                    "summary": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "What was reported and decided, once it is written up."
+                    },
+                    "staff": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "initials": {
+                            "type": "string"
+                          },
+                          "tint": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "initials",
+                          "tint"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "state",
+                    "version",
+                    "bot_id",
+                    "bot_name",
+                    "started_at",
+                    "ended_at",
+                    "elapsed",
+                    "runs",
+                    "pieces",
+                    "waiting",
+                    "missing",
+                    "problem",
+                    "round_done",
+                    "voices",
+                    "line_count",
+                    "lines",
+                    "cards",
+                    "summary",
+                    "staff"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPasuMeeting",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deletePasuMeeting",
+        "summary": "Delete what was said in a meeting",
+        "description": "Only whoever started the meeting or an administrator, and only in a signed-in session: an API token is refused. The words are gone for good, and the tasks stay on the board. The meeting has to be over.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "meeting_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter meeting_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "deleted"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "The words of a meeting are gone for good and the tasks stay as they are, so nothing that emits events changes.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "deletePasuMeeting",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pasu/meetings/{meeting_id}/pieces/{piece}": {
+      "put": {
+        "operationId": "hearPasuMeetingPiece",
+        "summary": "Send a piece of a meeting's sound",
+        "description": "Only whoever started the meeting or an administrator, and only in a signed-in session: an API token is refused. The body is one whole recording of at most 8 MB and 180 seconds: audio/webm, audio/mp4, audio/x-m4a, audio/ogg, audio/mpeg or audio/wav. Piece 0 is the round in which everybody says their name, and the others count from 1. Sending a piece again changes nothing. One that comes up to two days after the end is still written up. The sound is kept, sealed, only until it is words.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "meeting_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter meeting_id."
+          },
+          {
+            "name": "piece",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "description": "Path parameter piece."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          },
+          {
+            "in": "query",
+            "name": "at",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "minimum": 0
+            },
+            "description": "When the piece began, in seconds since the start."
+          },
+          {
+            "in": "query",
+            "name": "seconds",
+            "required": true,
+            "schema": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 180
+            },
+            "description": "How long it is."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "piece": {
+                      "type": "integer"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "on",
+                        "ending",
+                        "done"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "piece",
+                    "state"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "pasu_task.created",
+          "pasu_task.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "hearPasuMeetingPiece",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "base64",
+              "media_type": "audio/webm"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body_base64"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "audio/webm": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "audio/webm"
+              }
+            },
+            "audio/mp4": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "audio/mp4"
+              }
+            },
+            "audio/x-m4a": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "audio/x-m4a"
+              }
+            },
+            "audio/ogg": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "audio/ogg"
+              }
+            },
+            "audio/mpeg": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "audio/mpeg"
+              }
+            },
+            "audio/wav": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "audio/wav"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/meetings/{meeting_id}/voices": {
+      "post": {
+        "operationId": "namePasuMeetingVoice",
+        "summary": "Say whose voice it is",
+        "description": "Only whoever started the meeting or an administrator, and only in a signed-in session: an API token is refused. What the voice took on goes to that person, unless somebody has it by now.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "meeting_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter meeting_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "on",
+                        "ending",
+                        "done"
+                      ]
+                    },
+                    "version": {
+                      "type": "integer"
+                    },
+                    "bot_id": {
+                      "type": "string"
+                    },
+                    "bot_name": {
+                      "type": "string"
+                    },
+                    "started_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "ended_at": {
+                      "type": "string",
+                      "description": "Empty while the meeting goes on."
+                    },
+                    "elapsed": {
+                      "type": "number",
+                      "description": "How many seconds ago it started, by the server's clock."
+                    },
+                    "runs": {
+                      "type": "boolean",
+                      "description": "The caller may change it."
+                    },
+                    "pieces": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "description": "The pieces of sound that are here."
+                    },
+                    "waiting": {
+                      "type": "integer",
+                      "description": "How many of them aren't words yet."
+                    },
+                    "missing": {
+                      "type": "integer",
+                      "description": "After the end: how many the page that listened still has."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "What the bot waits for, in words for people; empty when nothing."
+                    },
+                    "round_done": {
+                      "type": "boolean",
+                      "description": "The round in which everybody says their name is words."
+                    },
+                    "voices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "voice": {
+                            "type": "string"
+                          },
+                          "user_id": {
+                            "type": "string",
+                            "description": "A user's ID; empty when it is nobody."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "said": {
+                            "type": "string",
+                            "description": "What the voice said in the round, to know it by."
+                          }
+                        },
+                        "required": [
+                          "voice",
+                          "user_id",
+                          "name",
+                          "said"
+                        ]
+                      }
+                    },
+                    "line_count": {
+                      "type": "integer"
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "at": {
+                            "type": "number",
+                            "description": "Seconds since the start."
+                          },
+                          "voice": {
+                            "type": "string"
+                          },
+                          "who": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "voice",
+                          "who",
+                          "text"
+                        ]
+                      }
+                    },
+                    "cards": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "who": {
+                            "type": "string",
+                            "description": "A user's ID; empty when it is nobody."
+                          },
+                          "who_name": {
+                            "type": "string"
+                          },
+                          "due": {
+                            "type": "string",
+                            "description": "YYYY-MM-DD, or empty."
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "waived"
+                            ]
+                          },
+                          "quote": {
+                            "type": "string",
+                            "description": "The words that it comes from."
+                          },
+                          "by": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "number"
+                          },
+                          "maybe": {
+                            "type": "boolean",
+                            "description": "A person should look at it."
+                          },
+                          "why": {
+                            "type": "string",
+                            "description": "What isn't clear about it."
+                          },
+                          "again": {
+                            "type": "boolean",
+                            "description": "The task was on the board before the meeting."
+                          },
+                          "off": {
+                            "type": "boolean",
+                            "description": "It was taken off the board."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "task_id",
+                          "title",
+                          "who",
+                          "who_name",
+                          "due",
+                          "state",
+                          "quote",
+                          "by",
+                          "at",
+                          "maybe",
+                          "why",
+                          "again",
+                          "off"
+                        ]
+                      }
+                    },
+                    "summary": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "What was reported and decided, once it is written up."
+                    },
+                    "staff": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "initials": {
+                            "type": "string"
+                          },
+                          "tint": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "initials",
+                          "tint"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "state",
+                    "version",
+                    "bot_id",
+                    "bot_name",
+                    "started_at",
+                    "ended_at",
+                    "elapsed",
+                    "runs",
+                    "pieces",
+                    "waiting",
+                    "missing",
+                    "problem",
+                    "round_done",
+                    "voices",
+                    "line_count",
+                    "lines",
+                    "cards",
+                    "summary",
+                    "staff"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "pasu_task.created",
+          "pasu_task.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "namePasuMeetingVoice",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "voice": {
+                    "type": "string"
+                  },
+                  "user_id": {
+                    "type": "string",
+                    "description": "A user's ID; empty when it is nobody."
+                  }
+                },
+                "required": [
+                  "voice",
+                  "user_id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/meetings/{meeting_id}/end": {
+      "post": {
+        "operationId": "endPasuMeeting",
+        "summary": "End a staff meeting",
+        "description": "Only whoever started the meeting or an administrator, and only in a signed-in session: an API token is refused. The bot stops listening, reads all of it once more, and writes it up. Everybody who got a task hears of it once.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "meeting_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter meeting_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "on",
+                        "ending",
+                        "done"
+                      ]
+                    },
+                    "version": {
+                      "type": "integer"
+                    },
+                    "bot_id": {
+                      "type": "string"
+                    },
+                    "bot_name": {
+                      "type": "string"
+                    },
+                    "started_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "ended_at": {
+                      "type": "string",
+                      "description": "Empty while the meeting goes on."
+                    },
+                    "elapsed": {
+                      "type": "number",
+                      "description": "How many seconds ago it started, by the server's clock."
+                    },
+                    "runs": {
+                      "type": "boolean",
+                      "description": "The caller may change it."
+                    },
+                    "pieces": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "description": "The pieces of sound that are here."
+                    },
+                    "waiting": {
+                      "type": "integer",
+                      "description": "How many of them aren't words yet."
+                    },
+                    "missing": {
+                      "type": "integer",
+                      "description": "After the end: how many the page that listened still has."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "What the bot waits for, in words for people; empty when nothing."
+                    },
+                    "round_done": {
+                      "type": "boolean",
+                      "description": "The round in which everybody says their name is words."
+                    },
+                    "voices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "voice": {
+                            "type": "string"
+                          },
+                          "user_id": {
+                            "type": "string",
+                            "description": "A user's ID; empty when it is nobody."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "said": {
+                            "type": "string",
+                            "description": "What the voice said in the round, to know it by."
+                          }
+                        },
+                        "required": [
+                          "voice",
+                          "user_id",
+                          "name",
+                          "said"
+                        ]
+                      }
+                    },
+                    "line_count": {
+                      "type": "integer"
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "at": {
+                            "type": "number",
+                            "description": "Seconds since the start."
+                          },
+                          "voice": {
+                            "type": "string"
+                          },
+                          "who": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "voice",
+                          "who",
+                          "text"
+                        ]
+                      }
+                    },
+                    "cards": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "who": {
+                            "type": "string",
+                            "description": "A user's ID; empty when it is nobody."
+                          },
+                          "who_name": {
+                            "type": "string"
+                          },
+                          "due": {
+                            "type": "string",
+                            "description": "YYYY-MM-DD, or empty."
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "waived"
+                            ]
+                          },
+                          "quote": {
+                            "type": "string",
+                            "description": "The words that it comes from."
+                          },
+                          "by": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "number"
+                          },
+                          "maybe": {
+                            "type": "boolean",
+                            "description": "A person should look at it."
+                          },
+                          "why": {
+                            "type": "string",
+                            "description": "What isn't clear about it."
+                          },
+                          "again": {
+                            "type": "boolean",
+                            "description": "The task was on the board before the meeting."
+                          },
+                          "off": {
+                            "type": "boolean",
+                            "description": "It was taken off the board."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "task_id",
+                          "title",
+                          "who",
+                          "who_name",
+                          "due",
+                          "state",
+                          "quote",
+                          "by",
+                          "at",
+                          "maybe",
+                          "why",
+                          "again",
+                          "off"
+                        ]
+                      }
+                    },
+                    "summary": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "What was reported and decided, once it is written up."
+                    },
+                    "staff": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "initials": {
+                            "type": "string"
+                          },
+                          "tint": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "initials",
+                          "tint"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "state",
+                    "version",
+                    "bot_id",
+                    "bot_name",
+                    "started_at",
+                    "ended_at",
+                    "elapsed",
+                    "runs",
+                    "pieces",
+                    "waiting",
+                    "missing",
+                    "problem",
+                    "round_done",
+                    "voices",
+                    "line_count",
+                    "lines",
+                    "cards",
+                    "summary",
+                    "staff"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "pasu_task.created",
+          "pasu_task.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "endPasuMeeting",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "rest": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "maxItems": 1000,
+                    "description": "The pieces that the page has yet to send. The end waits up to an hour for them."
+                  },
+                  "now": {
+                    "type": "boolean",
+                    "description": "Finish without what isn't words yet."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/meetings/{meeting_id}/cards": {
+      "post": {
+        "operationId": "decidePasuMeetingCards",
+        "summary": "Decide on the tasks of a meeting",
+        "description": "Only whoever started the meeting or an administrator, and only in a signed-in session: an API token is refused. Off takes a task off the board, and back puts it there again; it is never deleted. Right takes the maybe away. Give assigns it. Without a card_id it is about all of the meeting's tasks, except give. A task that was there before the meeting is left alone.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "meeting_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter meeting_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "on",
+                        "ending",
+                        "done"
+                      ]
+                    },
+                    "version": {
+                      "type": "integer"
+                    },
+                    "bot_id": {
+                      "type": "string"
+                    },
+                    "bot_name": {
+                      "type": "string"
+                    },
+                    "started_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "ended_at": {
+                      "type": "string",
+                      "description": "Empty while the meeting goes on."
+                    },
+                    "elapsed": {
+                      "type": "number",
+                      "description": "How many seconds ago it started, by the server's clock."
+                    },
+                    "runs": {
+                      "type": "boolean",
+                      "description": "The caller may change it."
+                    },
+                    "pieces": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "description": "The pieces of sound that are here."
+                    },
+                    "waiting": {
+                      "type": "integer",
+                      "description": "How many of them aren't words yet."
+                    },
+                    "missing": {
+                      "type": "integer",
+                      "description": "After the end: how many the page that listened still has."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "What the bot waits for, in words for people; empty when nothing."
+                    },
+                    "round_done": {
+                      "type": "boolean",
+                      "description": "The round in which everybody says their name is words."
+                    },
+                    "voices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "voice": {
+                            "type": "string"
+                          },
+                          "user_id": {
+                            "type": "string",
+                            "description": "A user's ID; empty when it is nobody."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "said": {
+                            "type": "string",
+                            "description": "What the voice said in the round, to know it by."
+                          }
+                        },
+                        "required": [
+                          "voice",
+                          "user_id",
+                          "name",
+                          "said"
+                        ]
+                      }
+                    },
+                    "line_count": {
+                      "type": "integer"
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "at": {
+                            "type": "number",
+                            "description": "Seconds since the start."
+                          },
+                          "voice": {
+                            "type": "string"
+                          },
+                          "who": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "voice",
+                          "who",
+                          "text"
+                        ]
+                      }
+                    },
+                    "cards": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "who": {
+                            "type": "string",
+                            "description": "A user's ID; empty when it is nobody."
+                          },
+                          "who_name": {
+                            "type": "string"
+                          },
+                          "due": {
+                            "type": "string",
+                            "description": "YYYY-MM-DD, or empty."
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "waived"
+                            ]
+                          },
+                          "quote": {
+                            "type": "string",
+                            "description": "The words that it comes from."
+                          },
+                          "by": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "number"
+                          },
+                          "maybe": {
+                            "type": "boolean",
+                            "description": "A person should look at it."
+                          },
+                          "why": {
+                            "type": "string",
+                            "description": "What isn't clear about it."
+                          },
+                          "again": {
+                            "type": "boolean",
+                            "description": "The task was on the board before the meeting."
+                          },
+                          "off": {
+                            "type": "boolean",
+                            "description": "It was taken off the board."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "task_id",
+                          "title",
+                          "who",
+                          "who_name",
+                          "due",
+                          "state",
+                          "quote",
+                          "by",
+                          "at",
+                          "maybe",
+                          "why",
+                          "again",
+                          "off"
+                        ]
+                      }
+                    },
+                    "summary": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "What was reported and decided, once it is written up."
+                    },
+                    "staff": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "initials": {
+                            "type": "string"
+                          },
+                          "tint": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "initials",
+                          "tint"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "state",
+                    "version",
+                    "bot_id",
+                    "bot_name",
+                    "started_at",
+                    "ended_at",
+                    "elapsed",
+                    "runs",
+                    "pieces",
+                    "waiting",
+                    "missing",
+                    "problem",
+                    "round_done",
+                    "voices",
+                    "line_count",
+                    "lines",
+                    "cards",
+                    "summary",
+                    "staff"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-bots"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_bots:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "pasu_task.created",
+          "pasu_task.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "decidePasuMeetingCards",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "card_id": {
+                    "type": "string"
+                  },
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "back",
+                      "right",
+                      "give"
+                    ]
+                  },
+                  "user_id": {
+                    "type": "string",
+                    "description": "A user's ID; empty when it is nobody."
+                  }
+                },
+                "required": [
+                  "decision"
                 ]
               }
             }

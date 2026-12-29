@@ -149,6 +149,8 @@ type Request struct {
 	Choices []harness.Choice
 	// WordsOnly asks for a recording's text without times or speakers.
 	WordsOnly bool
+	// Terms are names that a recording is likely to hold, for the models that take them.
+	Terms []string
 	// noLogging asks a broker for upstream providers that keep nothing. Set for client files.
 	noLogging bool
 	FileID    domain.ID

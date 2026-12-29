@@ -53,8 +53,9 @@ func TestPasuOffersThatABotMayMake(t *testing.T) {
 		{Do: "add_task", Title: " Call\nthe clerk ", Due: "someday", Details: "Ask for the time"},
 		{Do: "change_task", Task: "1234abcd", State: "done", Due: "2027-01-09"},
 		{Do: "remember", Text: "Mornings are best"},
+		{Do: "start_meeting", Due: "2027-01-05"},
 	})
-	if len(got) != 3 || got[0].Title != "Call the clerk" || got[0].Due != "" || got[1].TaskID != task.ID || got[1].TaskState != "done" || got[1].Due != "2027-01-09" || got[2].Text != "Mornings are best" {
+	if len(got) != 4 || got[3].Title != "Staff meeting" || got[3].Due != "" || got[0].Title != "Call the clerk" || got[0].Due != "" || got[1].TaskID != task.ID || got[1].TaskState != "done" || got[1].Due != "2027-01-09" || got[2].Text != "Mornings are best" {
 		t.Fatalf("%+v", got)
 	}
 	// A list that somebody talked through comes whole, up to a limit.
@@ -123,6 +124,14 @@ func TestPGPasuBotOffers(t *testing.T) {
 	}
 	if len(mine()) != 1 {
 		t.Fatal("something was done before a yes")
+	}
+
+	// A meeting doesn't start before a model can hear it, and the person reads why.
+	deaf := say(thread, "I'm ready."+block+`{"do":"start_meeting","title":"Tuesday meeting"}`+"\n```")
+	if meeting := offers(deaf); len(meeting) != 1 || meeting[0]["title"] != "Tuesday meeting" {
+		t.Fatalf("%v", deaf)
+	} else if got := answer(d.staff, http.StatusConflict, deaf, meeting[0], "yes"); !strings.Contains(got.body, "recordings") {
+		t.Fatal(got.body)
 	}
 
 	// Only the owner answers. A yes that is pressed twice adds one task.
