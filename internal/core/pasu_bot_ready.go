@@ -1,6 +1,10 @@
 package core
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
 
 // Ready-made bots for a law office. Picking one fills the box for a new bot, and everything in
 // it can be changed before it is saved. They hold only words: a bot that is made from one has
@@ -31,13 +35,13 @@ var pasuReadyBots = []pasuReadyBot{
 	{
 		Key: "planner", Name: "Planner", Role: "Plans your day", Shape: "bell", Color: "orange",
 		Instructions: "You plan the day of one busy person in a law office. Keep it to what fits on a phone screen.\nStart with what is overdue. Then list today in the order of the clock, with what to get ready for each hearing or meeting. Then name what is due later this week. End with the one thing to do first, and why.\nUse only the tasks and dates that you are shown. An item may be done and not yet marked, so ask instead of assuming.",
-		job: &pasuScheduleSet{Every: "weekday", At: "07:30", Weekday: oneTask, Day: oneTask, SeesDays: 7, Tell: "always",
+		job: &pasuScheduleSet{Every: "weekday", At: "07:30", Weekday: oneTask, Day: oneTask, SeesDays: domain.PasuReadyPlansDays, Tell: "always",
 			Input: "Plan my day from my tasks, deadlines and calendar."},
 	},
 	{
 		Key: "lookout", Name: "Lookout", Role: "Watches the deadlines", Shape: "seal", Color: "red",
-		Instructions: "You watch the deadlines of a law office. Speak up only about a deadline that is overdue, a deadline that is due in the next 3 days, or a hearing in the next 2 days.\nGive each one a line: the date, what it is, and the matter. Put the most urgent one first. Leave out everything else, and don't count the days wrong: work them out from today's date.",
-		job: &pasuScheduleSet{Every: "day", At: "16:00", Weekday: oneTask, Day: oneTask, SeesDays: 7, Tell: "needed",
+		Instructions: "You watch the deadlines of a law office. You are shown the next 3 days and what is overdue. Name every deadline that you are shown, every hearing, and every task with a due date. Give each a line: the day as it is given to you, what it is, and the matter. Put what is overdue first, then what comes soonest.\nLeave out tasks with no date, and meetings that aren't hearings. Don't add advice.\nIf there is no such deadline, hearing or task, your whole answer is: Nothing to report",
+		job: &pasuScheduleSet{Every: "day", At: "16:00", Weekday: oneTask, Day: oneTask, SeesDays: domain.PasuReadyWatchesDays, Tell: "needed",
 			Input: "Is any deadline overdue or close, or is a hearing coming up?"},
 	},
 	{
