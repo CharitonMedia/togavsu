@@ -434,7 +434,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{else if not $u.Active}}<p class="hint">This user is deactivated. Reactivate them first.</p>
 {{else}}{{$locked := not .SignIn.LockedUntil.IsZero}}
 <p>{{if $locked}}<strong>Locked out</strong> until {{when .SignIn.LockedUntil}}.{{else}}Not locked out.{{end}} Two-factor is {{if .SignIn.TwoFactor}}on{{else}}off{{end}}.{{if $u.MustChangePassword}} They still have a temporary password to change.{{end}}</p>
-<p class="muted">Make sure it's really them asking, by phone or in person. They get an email that says what you did.</p>
+<p class="muted">Make sure it's really them asking, by phone or in person. If system mail is set up, they get an email that says what you did.</p>
 <form method="post" action="/admin/users/{{$u.ID}}/sign-in-help" class="form-grid" id="sign-in-help"><input type="hidden" name="csrf" value="{{$.CSRF}}">
   <label for="sh-what">What to do</label><select id="sh-what" name="what" required><option value="">Choose one</option>{{if $locked}}<option value="unlock">Unlock the account now</option>{{end}}<option value="temporary_password">Set a temporary password, and sign them out</option>{{if .SignIn.TwoFactor}}<option value="remove_two_factor">Turn off two-factor, and sign them out</option>{{end}}</select>
   <label for="sh-password">Your own password</label><input id="sh-password" name="password" type="password" required autocomplete="current-password">

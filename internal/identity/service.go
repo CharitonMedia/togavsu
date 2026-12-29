@@ -93,6 +93,20 @@ type sessionTouch interface {
 	Touch(ctx context.Context, id domain.ID, idle, expires, updated time.Time) error
 }
 
+// mustChange writes only the temporary-password flag of one user.
+type mustChange interface {
+	SetMustChange(ctx context.Context, id domain.ID, on bool, at time.Time) error
+}
+
+func (s *Service) setMustChange(ctx context.Context, user domain.User, on bool) error {
+	at := s.now().UTC()
+	if store, ok := s.users.(mustChange); ok {
+		return store.SetMustChange(ctx, user.ID, on, at)
+	}
+	user.MustChangePassword, user.UpdatedAt = on, at
+	return s.users.Update(ctx, user)
+}
+
 type userLock interface {
 	WithUserLock(ctx context.Context, id domain.ID, fn func() error) error
 }

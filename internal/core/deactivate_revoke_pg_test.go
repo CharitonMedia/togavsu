@@ -14,7 +14,7 @@ import (
 func TestDeactivateUserSurfacesRevokeError(t *testing.T) {
 	x := newExt(t)
 	_, staffID := enrollUser(t, x.app, x.srv.URL, x.admin, "Revoke Fail", "revoke-fail@firm.example", "staff")
-	x.app.revokeDevicesForUser = func(ctx context.Context, p domain.Principal, userID domain.ID) error {
+	x.app.revokeDevicesForUser = func(ctx context.Context, p domain.Principal, userID domain.ID, reason string) error {
 		return domain.Conflict("device revoke failed")
 	}
 	r := x.admin.do("POST", "/api/v1/users/"+string(staffID)+"/deactivate", nil)

@@ -12,7 +12,6 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
-	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
 // grantClientAccessOperation names grantClientAccess answers in core_idempotency.

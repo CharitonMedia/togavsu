@@ -72,9 +72,7 @@ func (s *Service) GiveTemporaryPassword(ctx context.Context, caller Caller, conf
 			return err
 		}
 		old := boolText(user.MustChangePassword)
-		user.MustChangePassword = true
-		user.UpdatedAt = s.now().UTC()
-		if err := s.users.Update(ctx, user); err != nil {
+		if err := s.setMustChange(ctx, user, true); err != nil {
 			return err
 		}
 		if err := s.record(ctx, caller.Principal, audit.Change{
@@ -111,6 +109,12 @@ func (s *Service) RemoveTwoFactor(ctx context.Context, caller Caller, confirm st
 		}
 		if err != nil {
 			return err
+		}
+		// With passwordless sign-in on, the authenticator is all that proves who they are.
+		if optional, err := s.PasswordOptional(ctx); err != nil {
+			return err
+		} else if optional {
+			return domain.Conflict("Sign in without a password is on, so two-factor is this account's only proof. Turn that setting off on the Security tab first")
 		}
 		// The row keeps a secret nobody has seen, so a code from the lost authenticator
 		// can't confirm it during a later enrollment.

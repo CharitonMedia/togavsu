@@ -35,11 +35,11 @@ func (a *Accounts) HelpSignIn(ctx context.Context, p domain.Principal, id domain
 		return "", "", err
 	}
 	var who domain.User
-	note := func(summary string, devices bool) func(context.Context, domain.User) error {
+	note := func(summary, devices string) func(context.Context, domain.User) error {
 		return func(ctx context.Context, u domain.User) error {
 			who = u
-			if devices {
-				if err := a.revokeDevices(ctx, p, id); err != nil {
+			if devices != "" {
+				if err := a.revokeDevices(ctx, p, id, devices); err != nil {
 					return err
 				}
 			}
@@ -52,15 +52,15 @@ func (a *Accounts) HelpSignIn(ctx context.Context, p domain.Principal, id domain
 	var told string
 	switch what {
 	case helpUnlock:
-		err = a.Identity.UnlockSignIn(ctx, caller(p), password, id, note("Unlocked", false))
+		err = a.Identity.UnlockSignIn(ctx, caller(p), password, id, note("Unlocked", ""))
 		notice, told = "Unlocked. They can sign in now.", "unlocked your Togavsu account. You can sign in now with the password you had."
 	case helpTempPassword:
-		temporary, err = a.Identity.GiveTemporaryPassword(ctx, caller(p), password, id, note("Set a temporary password for", true))
+		temporary, err = a.Identity.GiveTemporaryPassword(ctx, caller(p), password, id, note("Set a temporary password for", "user.temporary_password"))
 		told = "set a temporary password for your Togavsu account and will give it to you. You were signed out everywhere, and you choose your own password when you sign in."
 	case helpTwoFactor:
-		err = a.Identity.RemoveTwoFactor(ctx, caller(p), password, id, note("Removed two-factor for", true))
+		err = a.Identity.RemoveTwoFactor(ctx, caller(p), password, id, note("Removed two-factor for", "user.two_factor_removed"))
 		notice = "Two-factor is off for them, and their old recovery codes don't work any more."
-		told = "turned off two-factor sign-in for your Togavsu account. You were signed out everywhere, and your old recovery codes don't work any more. Turn two-factor on again on My profile after you sign in."
+		told = "turned off two-factor sign-in for your Togavsu account. You were signed out everywhere, and your old recovery codes don't work any more. You can turn two-factor on again after you sign in."
 	default:
 		return "", "", domain.Invalid("what", "choose what to do")
 	}
@@ -78,7 +78,7 @@ func (a *Accounts) HelpSignIn(ctx context.Context, p domain.Principal, id domain
 		if me, err := a.Users.Get(ctx, p.UserID); err == nil && strings.TrimSpace(me.Name) != "" {
 			by = me.Name
 		}
-		a.Tell(who, "Your Togavsu sign-in was changed", by+" "+told+"\n\nIf you didn't ask for this, tell another admin at your firm.")
+		a.Tell(who, "Your Togavsu sign-in was changed", by+" "+told+"\n\nIf you didn't ask for this, tell the firm.")
 	}
 	return notice, temporary, nil
 }
@@ -103,7 +103,7 @@ func (h *Handler) signInHelpPost(w http.ResponseWriter, r *http.Request, p domai
 	}
 	name, title, page, err := h.userPage(w, r, p)
 	if err != nil {
-		return "", "", nil, err
+		return redirectErr(w, r, back, domain.Conflict("a temporary password was set, but Togavsu couldn't show it; set another one"))
 	}
 	v := page.(userPageView)
 	v.Temporary = temporary

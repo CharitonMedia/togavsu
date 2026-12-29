@@ -45,3 +45,30 @@ func TestSignInHelpIsForASignedInAdmin(t *testing.T) {
 		}
 	}
 }
+
+// A password proved right before an admin replaced it no longer counts once the change
+// has the account's lock.
+func TestReplacedPasswordNoLongerCounts(t *testing.T) {
+	b := newBox(t)
+	ctx := context.Background()
+	service := domain.Principal{Source: domain.SourceService, ModuleID: "intake"}
+	const old, next = "synthetic-portal-password", "synthetic-temporary-password"
+	u, err := b.svc.CreateClientPortalUser(ctx, service, "Synthetic Client", "late@example.com", domain.SystemUserID, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Caller{Principal: domain.Principal{UserID: u.ID, Roles: []domain.Role{domain.RoleClient}, Source: domain.SourceUI, SessionID: "s1"}}
+	user, roles, hash, ok, err := b.svc.currentPassword(ctx, c, old)
+	if err != nil || !ok {
+		t.Fatalf("old password: %v %v", ok, err)
+	}
+	if err := b.svc.passwordGate(ctx, user, roles, hash, ok); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.svc.SetTemporaryPassword(ctx, service, u.ID, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.svc.passwordGate(ctx, user, roles, hash, ok); codeOf(err) != domain.CodeUnauthenticated {
+		t.Fatalf("the replaced password still counts: %v", err)
+	}
+}

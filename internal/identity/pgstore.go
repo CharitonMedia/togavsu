@@ -168,8 +168,21 @@ func (s pgUsers) Update(ctx context.Context, row domain.User) error {
 	if err := guardDemoSample(ctx, s, row); err != nil {
 		return err
 	}
-	return s.execOne(ctx, `UPDATE users SET updated_at=?, name=?, email=?, roles=?, active=?, must_change_password=?, default_hourly_rate_cents=?, contact_id=?, bar_number=?, bar_state=? WHERE id=?`,
-		domain.UnixMicroUTC(row.UpdatedAt), row.Name, row.Email, row.Roles, flag(row.Active), flag(row.MustChangePassword), int64(row.DefaultHourlyRateCents), nullID(row.ContactID), row.BarNumber, row.BarState, string(row.ID))
+	// must_change_password has its own writer, so a row read a moment ago never puts an
+	// old one back.
+	return s.execOne(ctx, `UPDATE users SET updated_at=?, name=?, email=?, roles=?, active=?, default_hourly_rate_cents=?, contact_id=?, bar_number=?, bar_state=? WHERE id=?`,
+		domain.UnixMicroUTC(row.UpdatedAt), row.Name, row.Email, row.Roles, flag(row.Active), int64(row.DefaultHourlyRateCents), nullID(row.ContactID), row.BarNumber, row.BarState, string(row.ID))
+}
+
+// SetMustChange implements mustChange: one column, so a password change never undoes an
+// admin's edit or deactivation made at the same moment.
+func (s pgUsers) SetMustChange(ctx context.Context, id domain.ID, on bool, at time.Time) error {
+	if on {
+		if err := guardDemoButtonChange(ctx, s, id); err != nil {
+			return err
+		}
+	}
+	return s.execOne(ctx, `UPDATE users SET updated_at=?, must_change_password=? WHERE id=?`, domain.UnixMicroUTC(at), flag(on), string(id))
 }
 
 func (s pgUsers) Get(ctx context.Context, id domain.ID) (domain.User, error) {

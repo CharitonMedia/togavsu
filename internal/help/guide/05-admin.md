@@ -88,7 +88,9 @@ Open [Administrative > Users and roles](/admin?tab=users_roles), click **Edit** 
 - **Set a temporary password**: Togavsu shows a new password once, for you to give them. It works for one thing: when they sign in, Togavsu asks them to choose their own password before anything else opens. This also unlocks the account. Two-factor stays on.
 - **Turn off two-factor**: for a lost phone with no recovery code left. They sign in with their password alone and turn two-factor on again on [My profile](/me/profile). If their role requires two-factor, they set it up at that sign-in. Their old recovery codes stop working.
 
-The last two sign them out everywhere and end their connected devices. API tokens they own don't work while they have a temporary password. The person gets an email that says what you did, and the audit log keeps your name with it.
+The last two sign them out everywhere and end their connected devices. API tokens they own stop until they choose their own password; their calendar feed links keep working. If system mail is set up, the person gets an email that says what you did. The audit log keeps your name with it.
+
+If you think someone else got into the account, deactivate it, reactivate it, and then set a temporary password. That also ends its API tokens and feed links for good.
 
 Only an admin can do this, on this screen; API tokens and AI agents can't. You can't do it for yourself, so a firm with one admin should keep that person's recovery codes somewhere safe. If you type your own password wrong too often, your own account locks.
 

@@ -47,8 +47,8 @@ func (s *Service) Login(ctx context.Context, email, password string) (LoginResul
 			ok = true
 		}
 	}
+	hash := ""
 	if !passwordSkipped {
-		hash := ""
 		stored := false
 		if lookupErr == nil {
 			cred, err := s.passwords.GetByUser(ctx, user.ID)
@@ -93,6 +93,11 @@ func (s *Service) Login(ctx context.Context, email, password string) (LoginResul
 		}
 		if err := s.rejectIfLocked(ctx, user); err != nil {
 			return err
+		}
+		if !passwordSkipped {
+			if err := s.stillPassword(ctx, user.ID, hash); err != nil {
+				return err
+			}
 		}
 		roles, err := rolesOf(user)
 		if err != nil {

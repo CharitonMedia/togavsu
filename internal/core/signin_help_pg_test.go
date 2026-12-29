@@ -69,6 +69,15 @@ func TestPGTemporaryPasswordForStaff(t *testing.T) {
 	}
 	d.staff.must(http.StatusOK, "GET", "/api/v1/me", nil) // nothing changed so far
 
+	issued := d.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "sam's agent", "user_id": d.staffID, "scopes": []string{"matters:read"}})
+	agent := newClient(t, base)
+	agent.bearer = str(t, issued.json, "secret")
+	agent.must(http.StatusOK, "GET", "/api/v1/matters", nil)
+	before, err := d.app.Users.Get(context.Background(), domain.ID(d.staffID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	r := helpWith(d.admin, d.staffID, "temporary_password", testkit.AdminPassword)
 	m := temporaryRe.FindStringSubmatch(r.body)
 	if r.code != http.StatusOK || m == nil {
@@ -83,6 +92,17 @@ func TestPGTemporaryPasswordForStaff(t *testing.T) {
 	}
 	if _, old := signInPage(t, base, samEmail, own); old.code == http.StatusSeeOther {
 		t.Fatal("the old password still works")
+	}
+
+	// An edit that read the user a moment earlier doesn't take the hold off.
+	if err := d.app.Users.Update(context.Background(), before); err != nil {
+		t.Fatal(err)
+	}
+	if got := agent.do("GET", "/api/v1/matters", nil); got.code != http.StatusForbidden || got.json["code"] != codePasswordChange {
+		t.Errorf("their API token before the change: %d %.200s", got.code, got.body)
+	}
+	if got := agent.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}); got.code != http.StatusForbidden {
+		t.Errorf("their API token on /mcp before the change: %d", got.code)
 	}
 
 	sam, in := signInPage(t, base, samEmail, temp)
@@ -126,6 +146,8 @@ func TestPGTemporaryPasswordForStaff(t *testing.T) {
 	if got := sam.do("GET", changePasswordPath, nil); got.loc != "/home" {
 		t.Errorf("the change page after the change: %d %q", got.code, got.loc)
 	}
+
+	agent.must(http.StatusOK, "GET", "/api/v1/matters", nil)
 
 	d.app.waitRecovery()
 	if n := mailedWith(d.smtp, samEmail, "set a temporary password"); n != 1 {
