@@ -1041,7 +1041,7 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 		// Apply the new defaults, rather than freezing the previous filters.
 		sel = pasuSelection{Tab: sel.Tab, Matter: sel.Matter}
 	}
-	if action == "assign" {
+	if action == "assign" || action == "save" {
 		sel.Task = "" // reassignment can move this item out of My Board
 	}
 	target, err := url.Parse(sel.path())

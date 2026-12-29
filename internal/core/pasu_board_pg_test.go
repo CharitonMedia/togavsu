@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -94,6 +95,23 @@ func TestPGPasuOpenedTaskSavesEverythingAtOnce(t *testing.T) {
 	if got := d.staff.do("POST", "/pasu/actions/save", empty); got.code != http.StatusBadRequest || !strings.Contains(got.body, "enter a title") || !strings.Contains(got.body, "data-board-task") {
 		t.Fatalf("an empty name: %d", got.code)
 	}
+
+	// Handing a task on from the page of its own notice leads back to the whole board: the
+	// notice's page is only for the person who has the task.
+	mine := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Synthetic task to hand on", "assignee_id": d.attyID}).json, "id")
+	for i := 0; i < 60; i++ {
+		d.staff.must(http.StatusCreated, "POST", pasuTaskPath+"/"+mine+"/comments", map[string]any{"body": fmt.Sprintf("Synthetic comment %d.", i)})
+	}
+	opened := d.atty.must(http.StatusOK, "GET", "/pasu/task?view=my&focus_task="+mine+"&card="+mine, nil).body
+	if !strings.Contains(opened, "Synthetic comment 0.") || !strings.Contains(opened, "Synthetic comment 59.") {
+		t.Fatal("the opened task doesn't show the whole conversation")
+	}
+	on := boardForm(t, d.atty, "save", "my", url.Values{"task_id": {mine}, "version": {"1"}, "focus_task": {mine}, "title": {"Synthetic task to hand on"},
+		"new_state": {"open"}, "new_priority": {"normal"}, "assignee_id": {d.staffID}})
+	if strings.Contains(on.loc, "focus_task") {
+		t.Fatalf("handing a task on led back to its notice: %s", on.loc)
+	}
+	d.atty.must(http.StatusOK, "GET", on.loc, nil)
 
 	// Reading follows the board's own rules.
 	d.acct.must(http.StatusForbidden, "GET", "/pasu/task?view=firm&card="+task, nil)

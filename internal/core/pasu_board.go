@@ -264,7 +264,8 @@ func (u *UI) openPasuTask(ctx context.Context, p domain.Principal, v *pasuWorksp
 	if card.AssigneeID != nil {
 		open.Assignee = string(*card.AssigneeID)
 	}
-	notes, err := u.App.PasuTasks.Comments(ctx, p, card.ID, "", domain.APIPageSizeDefault)
+	// The box shows the whole conversation, so it asks for as much as one read may give.
+	notes, err := u.App.PasuTasks.Comments(ctx, p, card.ID, "", domain.APIPageSizeCeiling)
 	if err != nil {
 		return err
 	}
