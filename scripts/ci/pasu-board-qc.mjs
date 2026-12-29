@@ -131,6 +131,38 @@ try {
   await saved(() => page.click("[data-toast-undo]"));
   assert.equal(await columnOf("Collect the home study report"), "in_progress");
 
+  // Finished tasks leave the board, one or all at once, and come back
+  await saved(async () => (await inCard("Holiday closing notice", ".pasu-clear button")).click());
+  assert.ok(!(await seen()).includes("Holiday closing notice"), "Clear takes the card off the board");
+  assert.equal(await said(), "Cleared off the board. Undo");
+  await saved(() => page.click("[data-toast-undo]"));
+  assert.ok((await seen()).includes("Holiday closing notice"), "Undo brings it back");
+  let question = "";
+  const answer = yes => page.once("dialog", dialog => { question = dialog.message(); return yes ? dialog.accept() : dialog.dismiss(); });
+  const clearAll = '.pasu-column[data-state="done"] .pasu-clear-all button';
+  answer(false);
+  await page.click(clearAll);
+  assert.equal(question, "Clear 3 tasks from Done? They leave the board for everyone, stay on record, and can be put back.");
+  assert.ok(await page.$(clearAll), "no means no");
+  answer(true);
+  await saved(() => page.click(clearAll));
+  assert.equal(await said(), "Cleared 3 tasks. Undo");
+  assert.equal(await page.$(clearAll), null);
+  await shot("h-cleared");
+  await Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.click('.pasu-column[data-state="done"] .pasu-older a')]);
+  assert.deepEqual((await seen()).sort(), ["Holiday closing notice", "Name the 14 exhibits", "Send the engagement letter"]);
+  await page.type("[data-board-find]", "exhibits");
+  assert.deepEqual(await seen(), ["Name the 14 exhibits"]);
+  await page.click("[data-board-clear]");
+  await shot("i-cleared-tasks");
+  await whole("the cleared tasks");
+  for (const title of ["Name the 14 exhibits", "Holiday closing notice", "Send the engagement letter"]) {
+    await saved(async () => (await inCard(title, ".pasu-clear button")).click());
+    assert.equal(await said(), "Put 1 task back on the board.");
+  }
+  await Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.click(".pasu-cleared-note a")]);
+  assert.ok((await seen()).includes("Name the 14 exhibits"));
+
   // Move beside the card, the filter, a new task, Waived and Customize
   await (await page.waitForSelector(card("Draft the pour-over will"))).hover();
   await (await inCard("Draft the pour-over will", ".pasu-move")).click();
@@ -174,6 +206,9 @@ try {
   const small = await page.$$eval(".pasu-board :is(button, summary, .pasu-find)", all => all.map(node => [node.getAttribute("aria-label") || node.textContent.trim(), node.getBoundingClientRect(), getComputedStyle(node, "::after")])
     .filter(([, box, after]) => box.width && Math.min(box.height, box.width) + (after.position === "absolute" ? -2 * parseFloat(after.top) : 0) < 39.5).map(([name, box]) => [name, Math.round(box.width), Math.round(box.height)]));
   assert.deepEqual(small, [], "too small for a finger");
+  await page.tap('[data-board-tabs] [data-state="done"]');
+  await shot("j-phone-done");
+  await page.tap('[data-board-tabs] [data-state="open"]');
   await (await inCard("File the inventory with the court", ".pasu-move")).tap();
   await page.waitForSelector(".pasu-move-to:popover-open");
   await shot("e-phone-move");
