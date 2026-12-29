@@ -64,6 +64,7 @@ var refusals = []struct {
 	says   []string
 	why    Refusal
 }{
+	{true, []string{"free_tier", "freetier"}, "Google counts this key as free plan. That plan doesn't cover this model, or its limit is used up, and Google may use what you send on it. Turn on billing for the key's project in Google AI Studio."},
 	{false, []string{"leaked"}, "The provider blocked this key because it was found somewhere public. Make a new key and use that one."},
 	{true, []string{"service_disabled", "has not been used in project"}, "The Gemini API is switched off for the project this key belongs to. Turn it on in Google Cloud, or make a key in Google AI Studio."},
 	{true, []string{"_blocked", "are blocked"}, "This key's own limits keep Togavsu out. In the key's settings, allow the Gemini API and take off any limit to certain websites or addresses."},
