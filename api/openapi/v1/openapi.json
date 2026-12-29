@@ -29525,7 +29525,7 @@
       "get": {
         "operationId": "getInvoice",
         "summary": "Get a invoice",
-        "description": "Returns the invoice. A missing record, or one the caller's role or client scope doesn't reach, is a not_found problem, with the same response either way.",
+        "description": "Returns the invoice. A missing record, or one the caller's role or client scope doesn't reach, is a not_found problem, with the same response either way. A module with its own token, no viewer and only invoices:read gets the invoice's id, matter, number, status, due date and balance, enough to word a reminder. With books:read it gets the whole invoice.",
         "tags": [
           "Billing"
         ],
@@ -29566,6 +29566,53 @@
                     },
                     {
                       "$ref": "#/components/schemas/InvoiceClient"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "description": "What a module's own token, with no viewer and no books:read, reads of an invoice.",
+                      "required": [
+                        "id",
+                        "matter_id",
+                        "number",
+                        "status",
+                        "due_on",
+                        "balance_due_cents"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "matter_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "number": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "draft",
+                            "sent",
+                            "viewed",
+                            "paid",
+                            "void"
+                          ]
+                        },
+                        "due_on": {
+                          "type": "string",
+                          "format": "date",
+                          "description": "Payment due date, YYYY-MM-DD."
+                        },
+                        "balance_due_cents": {
+                          "type": "integer",
+                          "description": "Integer cents. A balance or an adjustment can be negative."
+                        }
+                      }
                     }
                   ]
                 }

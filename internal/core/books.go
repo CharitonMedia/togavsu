@@ -40,13 +40,18 @@ func (a *App) booksRoutes(m *http.ServeMux) {
 }
 
 // elevateBooksReader sets the accountant books-reader roles on a marked money or books
-// service call when the module token holds books:read. Missing books:read is scope_denied.
+// service call when the module token holds books:read. Missing books:read is scope_denied,
+// except on one invoice, where the module goes on as staff and reads its notice only.
 func (a *App) elevateBooksReader(r *http.Request, p *domain.Principal, c identity.Caller) error {
 	t, ok := a.toolFor(r.Method, r.URL.Path)
 	if !ok || !booksReaderOps[t.Name] {
 		return nil
 	}
 	if err := c.RequireScopes("books:read"); err != nil {
+		if t.Name == "getInvoice" {
+			// invoices:read alone reads one invoice as billing.InvoiceNotice.
+			return nil
+		}
 		// Keep scope_denied (same as allowServiceCall), not Forbidden from shared().
 		return err
 	}

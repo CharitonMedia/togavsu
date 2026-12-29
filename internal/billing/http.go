@@ -1089,6 +1089,10 @@ func (h *Handler) listInvoices(w http.ResponseWriter, r *http.Request, p domain.
 
 func (h *Handler) getInvoice(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	row, err := h.Svc.Invoice(r.Context(), p, domain.ID(r.PathValue("invoice_id")))
+	if moduleServiceCall(p) && !p.HasRole(domain.RoleAccountant) {
+		respond(w, http.StatusOK, invoiceNotice(row), err)
+		return
+	}
 	respond(w, http.StatusOK, invoiceView(row, ClientOnly(p)), err)
 }
 

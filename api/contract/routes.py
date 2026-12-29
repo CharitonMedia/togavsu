@@ -6912,7 +6912,21 @@ def _project_client_invoices(api: Contract) -> None:
     list_op = api.spec["paths"]["/api/v1/invoices"]["get"]
     get_op = api.spec["paths"]["/api/v1/invoices/{invoice_id}"]["get"]
     list_op["responses"]["200"]["content"]["application/json"]["schema"] = page
-    get_op["responses"]["200"]["content"]["application/json"]["schema"] = mixed
+    fields = api.spec["components"]["schemas"]["Invoice"]["properties"]
+    notice_fields = ("id", "matter_id", "number", "status", "due_on", "balance_due_cents")
+    notice = {
+        "type": "object",
+        "additionalProperties": False,
+        "description": "What a module's own token, with no viewer and no books:read, reads of an invoice.",
+        "required": list(notice_fields),
+        "properties": {k: fields[k] for k in notice_fields},
+    }
+    get_op["responses"]["200"]["content"]["application/json"]["schema"] = {"oneOf": [staff_item, client_item, notice]}
+    get_op["description"] = (
+        get_op.get("description", "")
+        + " A module with its own token, no viewer and only invoices:read gets the invoice's id, matter, number, status, due date and balance, "
+        "enough to word a reminder. With books:read it gets the whole invoice."
+    ).strip()
     for operation in (list_op, get_op):
         operation["x-togavsu-access"]["client_schema"] = "InvoiceClient"
         operation["x-togavsu-access"]["staff_schema"] = "Invoice"
