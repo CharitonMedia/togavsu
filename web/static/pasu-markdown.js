@@ -4,7 +4,7 @@
 //
 // The reply is never read as HTML. Every element is made here and every word goes in as
 // text, so a reply can't add a script, a form or a style to the page. Links open http,
-// https and mail addresses only, in a new tab. A picture in a reply becomes a link, so
+// https and mail addresses and Togavsu's own pages only, in a new tab. A picture in a reply becomes a link, so
 // reading a reply never calls an outside address.
 window.PasuMarkdown = (function () {
   "use strict";
@@ -24,7 +24,9 @@ window.PasuMarkdown = (function () {
   // ---------------------------------------------------------------- in a line
 
   function safeLink(address) {
-    return /^(https?:\/\/|mailto:)[^\s]+$/i.test(address) ? address : "";
+    if (/^(https?:\/\/|mailto:)[^\s]+$/i.test(address)) return address;
+    // A page of this site, as in a help answer. Never an address that does something.
+    return /^\/(?![\/\\])[^\s\\]*$/.test(address) && !/^\/(api|ui|logout|m)(\/|\?|#|$)/i.test(address) ? address : "";
   }
 
   function link(parent, address, label, depth) {

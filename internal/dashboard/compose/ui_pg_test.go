@@ -429,7 +429,7 @@ func TestUINotifications(t *testing.T) {
 func TestUIHelp(t *testing.T) {
 	e := newEnv(t)
 	page := e.staff.must(http.StatusOK, "GET", "/help", nil)
-	for _, want := range []string{`href="/help/guide" target="_blank"`, `href="/help/guide.pdf"`, "Getting started as an admin", "Getting started as an attorney", "Getting started as staff", "Getting started as an accountant"} {
+	for _, want := range []string{`href="/help/guide" target="_blank"`, `href="/help/guide.pdf"`, `href="/help/guide.okf.zip"`, "Getting started as an admin", "Getting started as an attorney", "Getting started as staff", "Getting started as an accountant"} {
 		if !strings.Contains(page.body, want) {
 			t.Fatalf("/help lacks %s", want)
 		}
@@ -470,7 +470,7 @@ func TestUIHelp(t *testing.T) {
 	// practice keeps contacts in practice_records, so a client user is created unlinked here.
 	e.createUser("Cora Client", "cora@client.example", "", domain.RoleClient)
 	cl := e.signIn("Cora Client", "cora@client.example")
-	for _, path := range []string{"/help/guide", "/help/guide.pdf", "/help", "/api/v1/help/guide", "/api/v1/help/sections", "/help/topics/home"} {
+	for _, path := range []string{"/help/guide", "/help/guide.pdf", "/help/guide.okf.zip", "/help", "/api/v1/help/guide", "/api/v1/help/answers?q=void+an+invoice", "/api/v1/help/sections", "/help/topics/home"} {
 		if r := cl.do("GET", path, nil); r.code != http.StatusNotFound {
 			t.Fatalf("client %s: %d", path, r.code)
 		}

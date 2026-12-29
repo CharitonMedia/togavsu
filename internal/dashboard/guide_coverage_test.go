@@ -72,7 +72,7 @@ func TestEveryScreenAndAdminTabHasAGuideTopic(t *testing.T) {
 		"/calendar/connected/events/0190/link": "calendar",
 		"/calendar/court-proposals":            "calendar", "/calendar/court-proposals/0190": "calendar",
 		"/billing/plans/0190/edit": "billing-plans", "/billing/plans/0190/phone": "billing-plans",
-		"/billing/plans/0190/take": "billing-plans", "/billing/take-payment": "billing-plans",
+		"/billing/plans/0190/take": "billing-plans", "/billing/take-payment": "billing-consult-payment",
 		"/billing/autopay/0190": "billing-autopay",
 	} {
 		got, ok := g.ForPath(path)

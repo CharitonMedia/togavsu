@@ -17,6 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/harness"
+	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
@@ -810,6 +811,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		var projectBundle *pasuProjectContextBundle
 		var system string
 		var settings harness.Settings
+		var guide help.Briefing
 		actor, err := a.pasuChatRunActor(runCtx, p, convID, class, refs)
 		if err == nil {
 			var projectPrompt string
@@ -846,6 +848,11 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 			}
 			if err == nil && projectPrompt != "" {
 				prompt.Parts = append([]doctender.Part{{Text: projectPrompt}}, prompt.Parts...)
+			}
+			if err == nil {
+				if guide = a.pasuHelpDesk(runCtx, actor, help.Question{Text: text, Before: pasuLastQuestion(history), Offers: rec.BotID != ""}); guide.Prompt != "" {
+					prompt.Parts = append([]doctender.Part{{Text: guide.Prompt}}, prompt.Parts...)
+				}
 			}
 			if err == nil && notes != "" {
 				prompt.Parts = append([]doctender.Part{{Text: notes}}, prompt.Parts...)
@@ -888,6 +895,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 			if rec, _, err := a.pasuChatLoadRecord(runCtx, actor, convID); err == nil && rec.BotID != "" {
 				body, offers = a.pasuChatOffered(runCtx, actor, rec, pasuChatRoute{selected, class}, resp.Text)
 			}
+			body = guide.Clean(body)
 		case errors.Is(err, context.Canceled):
 			state = "cancelled"
 			body, _, _ = strings.Cut(reply.written(), pasuOfferFence)

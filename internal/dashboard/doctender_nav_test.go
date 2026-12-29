@@ -147,12 +147,13 @@ func TestDocTenderGuideTopic(t *testing.T) {
 		}
 	}
 	topic, _ := g.Topic("doc-tender")
-	text := help.PlainText(topic.Markdown)
+	item, _ := g.Topic("doc-tender-item") // the decisions on one file have a topic of their own
+	text := help.PlainText(topic.Markdown) + help.PlainText(item.Markdown)
 	for _, must := range []string{
 		"Word", "Spreadsheets", "PDFs", "Photos", "Audio", "Video", "unsupported", // each file type
-		"naming pattern", "smith-2026-0042-motion-to-withdraw-2026-10-15.docx", "Status never goes in a name", "locked", // names
-		"Only exceptions", "Accept", "Correct", "Assign matter", "Retry", "Keep as is", "live count", // queue
-		"Administrative > Doc Tender", "AI tab", // settings
+		"naming pattern", "smith-2026-0042-motion-to-withdraw-2026-10-15.docx", "Doc Tender won't change it", // names
+		"review queue", "Accept", "Correct", "Assign matter", "Retry", "Keep as is", "counts the open review items", // queue
+		"Administrative > Doc Tender", "AI and inference", // settings
 	} {
 		if !strings.Contains(text, must) {
 			t.Errorf("Doc Tender topic does not cover %q", must)

@@ -14,6 +14,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
@@ -1578,8 +1579,13 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 				if icmClass == inference.Protected {
 					class = inference.Protected
 				}
+				// What a run saves, or tells from the person's own work, is not a help answer.
+				var guide help.Briefing
+				if run.RequestedAction == "" && run.SeesDays <= none && !run.Quiet {
+					guide = a.pasuHelpDesk(runCtx, actor, help.Question{Text: run.Input})
+				}
 				var parts []doctender.Part
-				for _, text := range []string{icmContext, day, run.Input} {
+				for _, text := range []string{icmContext, day, guide.Prompt, run.Input} {
 					if text != "" {
 						parts = append(parts, doctender.Part{Text: text})
 					}
@@ -1645,6 +1651,7 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 						return nil
 					})
 				callCancel()
+				resp.Text = guide.Clean(resp.Text)
 			}
 		}
 	}

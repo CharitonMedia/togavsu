@@ -84,6 +84,9 @@ func MigrationRanges() []MigrationRange {
 		{Task: "a05-future-trust-reversals", Min: 2620, Max: 2629},
 		// The startup columns must follow both trust migrations on existing installations.
 		{Task: "b03-module-startup", Min: 2630, Max: 2639},
+		// 2640 continues Pasu tasks. 2471 is below installs that have already applied
+		// 2630, and goose refuses a lower version that arrives later.
+		{Task: "pasu-task-progress", Min: 2640, Max: 2649},
 	}
 }
 

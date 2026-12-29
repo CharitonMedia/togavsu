@@ -1,0 +1,83 @@
+# Questions as staff type them, and the guide topics that hold the answer (any one of them).
+# The test wants one of the topics among the sections sent to the model.
+how do i void an invoice | billing-invoice
+How do I fix an invoice I already sent? | billing-invoice
+client paid by check, where do i put that in | billing-invoice billing-payments
+where do I enter my time | billing-time billing-time-log
+how do i start a timer | timers billing-timers
+can i delete a time entry that was already billed? | billing-time-entry
+how do I bill for mileage | billing-expenses billing-expense billing-types
+how do i write off a balance | billing-invoice
+how do I refund a client | billing-payment
+Client wants to pay with a credit card | billing-online-payments
+set up a payment plan for a client | billing-plans
+autopay failed what do i do | billing-autopay
+who owes us money | billing-invoices billing-report
+how do i put a retainer in trust | trust-ledger common-jobs trust-matter
+how do I pay an invoice out of trust | billing-invoice common-jobs
+how do i do the monthly trust reconcilliation | trust-reconciliation trust-bank-worksheet
+the reconciliation says not balanced | trust-bank-worksheet
+import a bank statement | trust-bank
+where can i see how much the client has in trust | trust-balances trust-matter
+what is a trust flag | trust-flags trust-flag
+i posted a deposit to the wrong matter | trust-ledger
+how do i open a new case | practice-matter-new common-jobs
+How do I close a matter? | practice-close common-jobs
+can I reopen a closed file | practice-matter practice-close
+how do I run a conflict check | practice-matter tutorial-attorney
+what happens when I click no-go | practice-matter admin-payments
+add opposing counsel to the case | practice-matter
+how do I add a new client | practice-contact-new common-jobs
+we have the same person in there twice | practice-contacts practice-contact-new
+where do I put someone's social security number | practice-contact
+change a clients address | practice-contact
+how do I find an old client | practice-contacts practice-search search
+matters without a case number | practice-needs-case-number
+add a court date | common-jobs calendar calendar-court-dates
+how do I add a deadline | calendar-deadlines common-jobs
+get my togavsu calendar on my iphone | calendar-feeds my-settings
+connect my google calendar | calendar-connected my-settings
+outlook calendar isn't syncing | calendar-connected
+when is patrick free next week | calendar-available
+how do I share a document with a client | files-matter common-jobs
+i deleted a file by accident | files-matter
+how do i upload a bunch of files | files-matter
+document says it's locked | editor-edit
+how do i write a motion | editor-pleading
+doc tender named the file wrong | doc-tender doc-tender-item
+why is this file stuck in review | doc-tender doc-tender-item
+how much is doc tender costing us | doc-tender admin-ai
+how do I add an employee | admin-users_roles common-jobs
+erin forgot her password | common-jobs admin-user problem
+i lost my phone and can't get my code | sign-in problem
+someone quit, how do I shut off their account | admin-user common-jobs
+make everyone use two factor | admin-security
+change the firm's phone number | admin-firm_profile
+emails aren't going out | admin-notifications_mail problem
+how do I connect gemini | admin-ai
+which model does doc tender use | admin-ai doc-tender-cloud
+stop chatgpt from seeing client files | admin-ai
+add a module | admin-modules modules-list
+can togavsu send text messages | modules-list
+does it work with quickbooks | modules-list
+how do I update togavsu | admin-updates
+how do i restore a backup | admin-backups
+give another program access to the api | admin-agents_api
+how do I hand a task to someone else | pasu
+why can't I see trust | roles
+what can an accountant do | roles tutorial-accountant
+how do I turn on dark mode | my-settings
+add a widget to my home screen | home
+i keep getting signed out | my-settings admin-security problem
+how do i change my password | profile
+how long can a client's pay session last | admin-payments
+what is the late interest rate setting | admin-time_billing
+how do I share a chat with somebody | pasu-chat
+how do i make a bot | pasu-bot-chats pasu-bot-jobs
+what does replenishment mean | words trust-replenishment
+how do I print an invoice | common-jobs billing-invoice
+how do i void an invioce | billing-invoice
+wheres the calender feed | calendar-feeds
+How do I turn on two-factor sign-in? | profile
+turn on 2 factor for my own login | profile
+require two-factor for all the attorneys | admin-security

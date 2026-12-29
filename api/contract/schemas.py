@@ -3826,6 +3826,21 @@ SCHEMAS = _register(
             ["id", "title", "screen", "path"],
             "A core guide topic opened from a screen's ? icon.",
         ),
+        "HelpPassage": _obj(
+            {
+                "topic_id": {"type": "string"},
+                "title": {"type": "string"},
+                "heading": {"type": "string", "description": "The section's own heading. Empty for a topic's opening words."},
+                "text": {"type": "string", "description": "The section in Markdown."},
+                "path": {"type": "string", "description": "The topic in Help."},
+                "screen": {"type": "string", "description": "The screen it is about, or empty."},
+                "where": {"type": "string"},
+                "roles": {"type": "array", "items": {"type": "string"}, "description": "Staff roles that can open the screen. Empty when the page doesn't say."},
+                "module": {"type": "string", "description": "The module whose page it is, or empty for the core guide."},
+            },
+            ["topic_id", "title", "heading", "text", "path", "screen", "where", "roles", "module"],
+            "A section of the guide that can be read alone.",
+        ),
         "AuditEntry": _obj(
             {
                 "id": _uuid(),
@@ -5184,6 +5199,10 @@ def _accept_included(schema: dict) -> None:
 # Pasu state and links are projections of the canonical native task service.
 _pasu_version = {"type": "integer", "minimum": 1}
 _pasu_due = {"anyOf": [{"type": "string", "format": "date"}, {"const": ""}]}
+_pasu_in_progress = {
+    "type": "boolean",
+    "description": "Someone has started this open task. Its state stays open until it is done or waived, and closing it clears this.",
+}
 _pasu_details = {
     "title": {"type": "string", "minLength": 1, "maxLength": 250},
     "description": {"type": "string", "maxLength": 16000},
@@ -5194,7 +5213,7 @@ _pasu_details = {
 _pasu_task = {
     **_pasu_details, "id": _uuid(), "matter_id": _null(_uuid()), "assignee_id": _null(_uuid()),
     "created_by": _uuid(), "created_at": _dt(), "updated_at": _dt(), "version": _pasu_version,
-    "state": _enum(["open", "done", "waived"]), "source": _enum(["manual", "stage"]),
+    "state": _enum(["open", "done", "waived"]), "in_progress": _pasu_in_progress, "source": _enum(["manual", "stage"]),
 }
 SCHEMAS.update({
     "PasuTask": _obj({**_pasu_task, "artifact": _ref("PasuArtifact"), "stage": _ref("PasuStage")}, list(_pasu_task)),
@@ -5202,7 +5221,7 @@ SCHEMAS.update({
         **_pasu_details, "matter_id": _null(_uuid()), "assignee_id": _null(_uuid()),
     }, ["title"]),
     "PasuTaskEdit": _obj({
-        **_pasu_details, "version": _pasu_version, "state": _enum(["open", "done", "waived"]),
+        **_pasu_details, "version": _pasu_version, "state": _enum(["open", "done", "waived"]), "in_progress": _pasu_in_progress,
     }, ["version"]),
     "PasuTaskVersion": _obj({"version": _pasu_version}, ["version"]),
     "PasuTaskAssignment": _obj({"version": _pasu_version, "assignee_id": _null(_uuid())}, ["version", "assignee_id"]),

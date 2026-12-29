@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -19,11 +20,23 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
 
+// pasuTestTrust makes the app trust the test's own servers. Each of them also reads a question to
+// its end before it answers, as a real one does. A server that answers first hangs up at once, and
+// a question too long for one write is then cut off on its way.
 func pasuTestTrust(servers ...*httptest.Server) func(*Config) {
 	return func(c *Config) {
 		c.PasuTLSRoots = x509.NewCertPool()
 		for _, server := range servers {
 			c.PasuTLSRoots.AddCert(server.Certificate())
+			answer := server.Config.Handler
+			server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				question, err := io.ReadAll(r.Body)
+				if err != nil {
+					return // the caller went away
+				}
+				r.Body = io.NopCloser(bytes.NewReader(question))
+				answer.ServeHTTP(w, r)
+			})
 		}
 	}
 }

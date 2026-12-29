@@ -47784,7 +47784,7 @@
       "get": {
         "operationId": "listPasuTasks",
         "summary": "List canonical Pasu tasks",
-        "description": "Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter, state, lane, priority and assignment narrow either view. Only a firm admin can specify an assignee in the firm view.",
+        "description": "Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter, state, progress, lane, priority and assignment narrow either view. Only a firm admin can specify an assignee in the firm view.",
         "tags": [
           "Pasu"
         ],
@@ -47842,7 +47842,16 @@
                 "waived"
               ]
             },
-            "description": "Filter by canonical task state."
+            "description": "Filter by canonical task state. Open includes tasks in progress."
+          },
+          {
+            "in": "query",
+            "name": "in_progress",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "True for tasks someone has started, false for the rest."
           },
           {
             "in": "query",
@@ -48219,7 +48228,7 @@
       "patch": {
         "operationId": "updatePasuTask",
         "summary": "Update a Pasu task",
-        "description": "Changes task details or state only against the current task version. A stale version returns conflict. An unchanged normalized edit returns the existing version.",
+        "description": "Changes task details or state only against the current task version. Set in_progress to true to move an open card to In progress and false to move it back to Open; a done or waived task must be set to open in the same edit. A stale version returns conflict. An unchanged normalized edit returns the existing version.",
         "tags": [
           "Pasu"
         ],
@@ -70010,6 +70019,266 @@
         ]
       }
     },
+    "/api/v1/help/guide.okf.zip": {
+      "get": {
+        "operationId": "getHelpGuideOkf",
+        "summary": "User guide as an OKF bundle",
+        "description": "The same guide and the pages of the enabled modules as an Open Knowledge Format 0.3 bundle: a zip of Markdown files with YAML front matter, for an agent to read. A client gets not_found.",
+        "tags": [
+          "Help"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "application/zip"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "help-guide"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "help:read"
+          ],
+          "public": false,
+          "client": "not_found",
+          "owner_namespace": "module_id",
+          "heading_default": "module_name",
+          "staff_sign_in": true,
+          "markdown": "sanitize",
+          "sanitize_rejects": [
+            "script",
+            "javascript:",
+            "data:",
+            "event_handler",
+            "iframe"
+          ],
+          "on_update": "replace",
+          "on_disable": "hide",
+          "on_uninstall": "remove",
+          "own_heading_only": true,
+          "runtime_registration": "pending",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getHelpGuideOkf",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "base64",
+              "media_type": "application/zip",
+              "max_bytes": 16777216
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/help/answers": {
+      "get": {
+        "operationId": "findHelpAnswers",
+        "summary": "Find the guide sections that answer a question",
+        "description": "Up to four sections of the guide and of the enabled modules' pages, best first, for a question in plain words (q). screen is the path of the screen the person is on. An empty list means the guide has no answer.",
+        "tags": [
+          "Help"
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Case-insensitive substring."
+          },
+          {
+            "name": "screen",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Guide topic screen id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/HelpPassage"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "help-guide"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "help:read"
+          ],
+          "public": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "findHelpAnswers",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/help/guide": {
       "get": {
         "operationId": "getHelpGuideAlias",
@@ -70192,6 +70461,103 @@
         "x-togavsu-mcp": {
           "parity": "alias",
           "canonical": "getHelpGuidePdf"
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/help/guide.okf.zip": {
+      "get": {
+        "operationId": "getHelpGuideOkfAlias",
+        "summary": "User guide OKF bundle browser path",
+        "description": "Browser path for getHelpGuideOkf, with the same rules.",
+        "tags": [
+          "Help"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "application/zip"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "help-guide"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "help:read"
+          ],
+          "public": false,
+          "client": "not_found",
+          "owner_namespace": "module_id",
+          "heading_default": "module_name",
+          "staff_sign_in": true,
+          "markdown": "sanitize",
+          "sanitize_rejects": [
+            "script",
+            "javascript:",
+            "data:",
+            "event_handler",
+            "iframe"
+          ],
+          "on_update": "replace",
+          "on_disable": "hide",
+          "on_uninstall": "remove",
+          "own_heading_only": true,
+          "runtime_registration": "pending"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "alias",
+          "canonical": "getHelpGuideOkf"
         },
         "security": [
           {
@@ -138126,6 +138492,60 @@
         ],
         "description": "A core guide topic opened from a screen's ? icon."
       },
+      "HelpPassage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "topic_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "heading": {
+            "type": "string",
+            "description": "The section's own heading. Empty for a topic's opening words."
+          },
+          "text": {
+            "type": "string",
+            "description": "The section in Markdown."
+          },
+          "path": {
+            "type": "string",
+            "description": "The topic in Help."
+          },
+          "screen": {
+            "type": "string",
+            "description": "The screen it is about, or empty."
+          },
+          "where": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Staff roles that can open the screen. Empty when the page doesn't say."
+          },
+          "module": {
+            "type": "string",
+            "description": "The module whose page it is, or empty for the core guide."
+          }
+        },
+        "required": [
+          "topic_id",
+          "title",
+          "heading",
+          "text",
+          "path",
+          "screen",
+          "where",
+          "roles",
+          "module"
+        ],
+        "description": "A section of the guide that can be read alone."
+      },
       "AuditEntry": {
         "type": "object",
         "additionalProperties": false,
@@ -147735,6 +148155,10 @@
               "waived"
             ]
           },
+          "in_progress": {
+            "type": "boolean",
+            "description": "Someone has started this open task. Its state stays open until it is done or waived, and closing it clears this."
+          },
           "source": {
             "type": "string",
             "enum": [
@@ -147763,6 +148187,7 @@
           "updated_at",
           "version",
           "state",
+          "in_progress",
           "source"
         ]
       },
@@ -147882,6 +148307,10 @@
               "done",
               "waived"
             ]
+          },
+          "in_progress": {
+            "type": "boolean",
+            "description": "Someone has started this open task. Its state stays open until it is done or waived, and closing it clears this."
           }
         },
         "required": [

@@ -32,7 +32,10 @@ func (h *Handler) Routes() *http.ServeMux {
 	m.HandleFunc("GET /api/v1/help/guide", h.guideHTML)
 	m.HandleFunc("GET /help/guide.pdf", h.guidePDF)
 	m.HandleFunc("GET /api/v1/help/guide.pdf", h.guidePDF)
+	m.HandleFunc("GET /help/guide.okf.zip", h.guideOKF)
+	m.HandleFunc("GET /api/v1/help/guide.okf.zip", h.guideOKF)
 	m.HandleFunc("GET /api/v1/help/topics", h.with(h.topics))
+	m.HandleFunc("GET /api/v1/help/answers", h.with(h.answers))
 	m.HandleFunc("GET /api/v1/help/sections", h.with(h.listSections))
 	m.HandleFunc("POST /api/v1/help/sections", h.with(h.createSection))
 	m.HandleFunc("GET /api/v1/help/sections/{section_id}", h.with(h.getSection))
@@ -196,7 +199,7 @@ type guideTopic struct {
 // openable is a screen link the guide can offer: a fixed path, not a pattern or an API.
 func openable(t Topic) string {
 	for _, p := range t.Paths {
-		if !strings.Contains(p, "{") && !strings.HasPrefix(p, "/api/") {
+		if strings.HasPrefix(p, "/") && !strings.Contains(p, "{") && !strings.HasPrefix(p, "/api/") {
 			return p
 		}
 	}
@@ -266,6 +269,43 @@ func (h *Handler) guidePDF(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `inline; filename="togavsu-guide-`+safeFile(h.Svc.Version())+`.pdf"`)
 	w.Header().Set("Cache-Control", "private, no-store")
 	_, _ = w.Write(b)
+}
+
+// guideOKF serves the guide as an Open Knowledge Format bundle for agents.
+func (h *Handler) guideOKF(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Principal(r)
+	if err != nil {
+		if strings.HasPrefix(r.URL.Path, "/help/") && isUnauthenticated(err) {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		WriteErr(w, err)
+		return
+	}
+	b, err := h.Svc.BundleZip(r.Context(), p)
+	if err != nil {
+		WriteErr(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="togavsu-guide-okf-`+safeFile(h.Svc.Version())+`.zip"`)
+	w.Header().Set("Cache-Control", "private, no-store")
+	_, _ = w.Write(b)
+}
+
+// answers finds the sections of the guide that answer a question in plain words.
+func (h *Handler) answers(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		WriteErr(w, domain.Invalid("q", "ask a question"))
+		return
+	}
+	found, err := h.Svc.Find(r.Context(), p, Question{Text: q, Screen: r.URL.Query().Get("screen")})
+	if err != nil {
+		WriteErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": found})
 }
 
 func safeFile(s string) string {
