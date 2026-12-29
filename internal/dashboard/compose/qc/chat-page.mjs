@@ -243,6 +243,7 @@ try {
           look();
         }));
         if (!ready) throw new Error("the button was detached or never stood still");
+        console.log("     press " + label + " of " + await button.evaluate((b) => b.closest("li").dataset.messageId + " at " + Math.round(b.getBoundingClientRect().top)));
         await button.click();
         return;
       } catch (err) {
