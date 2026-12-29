@@ -134,6 +134,8 @@
 /* Move stays out of the way until the card is under the pointer or in reach of the keyboard. */
 .pasu-board .pasu-move { position: absolute; inset-block-end: .55rem; inset-inline-end: 2.9rem; white-space: nowrap; display: inline-flex; align-items: center; gap: .3rem; min-block-size: 2rem; padding: .15rem .6rem; border-radius: .5rem; font-size: .85rem; opacity: 0; }
 .pasu-card:is(:hover, :focus-within) .pasu-move { opacity: 1; }
+/* A finished card has Clear in its last row, so Move stands at the top. */
+.pasu-board .pasu-card:has(.pasu-clear) .pasu-move { inset-block: .4rem auto; inset-inline-end: .4rem; }
 .pasu-move .board-i { inline-size: .95rem; block-size: .95rem; }
 .pasu-move-to { inline-size: 15rem; margin: auto; padding: .8rem; border: 1px solid var(--line); border-radius: .9rem; background: var(--surface); color: var(--text); box-shadow: 0 .8rem 2rem rgb(0 0 0 / .28); }
 .pasu-move-to p { margin-block: .1rem .6rem; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
