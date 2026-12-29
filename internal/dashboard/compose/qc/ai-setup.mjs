@@ -58,13 +58,13 @@ try {
     return row ? { id: row.dataset.connection, text: row.innerText, files: row.querySelector("input[type=checkbox]").checked } : null;
   }, name);
   // choose opens a job's picker, finds the model by typing, and presses it.
-  const choose = async (job, search, option) => {
+  const choose = async (job, search, option, others = 0) => {
     const row = `[data-job="${job}"]`;
     await (await page.waitForSelector(row + " .pasu-picker-trigger", { visible: true })).click();
     await page.waitForSelector(row + " [role=option]", { visible: true });
     await page.type(row + " .pasu-picker-filter", search);
     const found = await page.$$eval(row + " [role=option]", (all) => all.map((o) => o.textContent.trim()));
-    check(found.length === 1 && found[0].includes(option), `searching for "${search}" finds only ${option}: ${JSON.stringify(found)}`);
+    check(found.length === 1 + others && found[0].includes(option), `searching for "${search}" finds ${option} first: ${JSON.stringify(found)}`);
     await page.click(row + " [role=option]");
   };
 
@@ -150,7 +150,7 @@ try {
   await press(dialog, "Done");
 
   // Which model does what. A job that reads client files asks first.
-  await choose("everyday", "gemini", "Gemini Test");
+  await choose("everyday", "gemini", "Gemini Test", 1);
   await shows(dialog + " h2", "Let Gemini read client files?");
   await shot("6-ask");
   await press(dialog, "Allow and use it");
@@ -177,6 +177,51 @@ try {
   await shows('[data-job="everyday"] .pasu-picker-trigger', "Gemini Test");
   await shows('[data-job="chat"] .pasu-picker-trigger', "Office model one");
   check(!(await page.content()).includes(plan.key), "the page never holds the key");
+
+  // AI Chat: every connected provider is in plain view, however many models another one has,
+  // and the list doesn't wait for the slowest provider.
+  const mount = "[data-chat-picker]";
+  const headings = () => page.$$eval(mount + " .pasu-picker-group", (all) => all.map((n) => {
+    const box = n.closest("ul").getBoundingClientRect(), own = n.getBoundingClientRect();
+    return { text: n.innerText.replace(/\s+/g, " ").trim(), seen: own.top >= box.top - 1 && own.bottom <= box.bottom + 1 && own.bottom <= innerHeight && own.top >= 0 };
+  }));
+  const openChatPicker = async () => {
+    const start = Date.now();
+    await page.click(mount + " .pasu-picker-trigger");
+    await page.waitForSelector(mount + " [role=option]", { visible: true });
+    return Date.now() - start;
+  };
+  await page.goto(plan.base + "/pasu?view=chat", { waitUntil: "networkidle0" });
+  await page.click("[data-chat-new]");
+  await page.waitForSelector(mount + " .pasu-picker-trigger", { visible: true });
+  await shot("chat-1", false);
+  const took = await openChatPicker();
+  check(took < 1900, "the list opens before the slowest provider has answered: " + took + " ms");
+  let heads = await headings();
+  for (const name of ["Gemini 1", "Hosted 302", "Office One 1", "Office Two 1"]) check(heads.some((h) => h.text === name && h.seen), name + " is in plain view: " + JSON.stringify(heads));
+  await shot("chat-2", false);
+  await page.click(mount + ' [aria-label^="Show Gemini"]');
+  const gemini = await page.waitForSelector(mount + " ::-p-xpath(.//li[@aria-label='Hide Gemini, 1 model']/following-sibling::li[1])", { visible: true });
+  check(await gemini.evaluate((n) => n.textContent) === "Gemini Test", "its models are under its name");
+  await gemini.click();
+  await shows(mount + " .pasu-picker-trigger", "Gemini · Gemini Test");
+  await openChatPicker();
+  await page.type(mount + " .pasu-picker-filter", "gemini");
+  heads = await headings();
+  check(heads.map((h) => h.text).join() === "Gemini 1,Hosted 1", "a search finds a provider by name, before one that resells it: " + JSON.stringify(heads));
+  await shot("chat-3", false);
+  await page.keyboard.press("Escape");
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true }); // this reloads the page
+  await (await page.waitForSelector("[data-chat-list] button[data-conversation-id]", { visible: true })).click();
+  await page.waitForSelector(mount + " .pasu-picker-trigger", { visible: true });
+  await openChatPicker();
+  heads = await headings();
+  check(heads.filter((h) => h.text !== "In use").every((h) => h.seen), "every provider is in plain view on a phone: " + JSON.stringify(heads));
+  const off = await page.$eval(mount + " .pasu-picker-popup", (n) => n.getBoundingClientRect().right - document.documentElement.clientWidth);
+  check(off <= 0, "the list fits a phone");
+  await shot("chat-4-phone", false);
+  await page.setViewport({ width: 1366, height: 900 });
+  await page.goto(plan.base + "/admin?tab=ai", { waitUntil: "networkidle0" });
 
   await page.click((await at("Hosted")) + " .ai-menu > summary");
   await shot("7-menu", false);

@@ -1,12 +1,10 @@
 package core
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -58,23 +56,8 @@ func pasuChatCatalogAllow(_ context.Context, k inference.Key, class inference.Da
 	return nil
 }
 
-type pasuChatModelOption struct {
-	ConnectionID       string   `json:"connection_id"`
-	Provider           string   `json:"provider"`
-	Model              string   `json:"model"`
-	ConnectionRevision int64    `json:"connection_revision"`
-	Availability       string   `json:"availability"`
-	Efforts            []string `json:"efforts"`
-	// ConnectionName and ModelName are what a person reads.
-	ConnectionName string `json:"connection_name"`
-	ModelName      string `json:"model_name"`
-	// Default marks the model that the administrator chose for this work.
-	Default bool `json:"default"`
-}
-
 // pasuChatModels is the picker projection: the current approved catalog for
-// this actor and classification, with provider labels only. Opening the picker
-// reads this endpoint — no provider call, no polling, no send-time health
+// this actor and classification, with provider labels only: no send-time health
 // check, and no base URL, account ID or credential anywhere.
 func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 	p, err := a.principal(r)
@@ -86,7 +69,7 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	size, err := a.pasuLimit(r)
+	size, err := a.pickerLimit(r)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -129,88 +112,7 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		}
 		class = inference.Protected
 	}
-	approved, err := a.pasuApprovedModels(r.Context(), p, inference.Chat, class, pasuChatCatalogAllow)
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	// Picker-open refresh (#362): one authorized metadata refresh per distinct
-	// approved connection, so the projection below reflects current provider
-	// metadata instead of only the stored inventory. A provider that does not
-	// answer keeps the stored inventory (ErrProvider is tolerated and the
-	// projection still serves); any other failure propagates. The refresh
-	// coalesces in-flight calls per connection, so concurrent opens do not
-	// stampede the provider.
-	if cursor == "" {
-		refreshed := make(map[string]bool, len(approved))
-		for _, m := range approved {
-			if refreshed[m.ConnectionID] {
-				continue
-			}
-			refreshed[m.ConnectionID] = true
-			if err := a.refreshPasuApprovedModelsForRoute(r.Context(), p, m.Key, class, pasuChatCatalogAllow); err != nil && !errors.Is(err, inference.ErrProvider) {
-				writeErr(w, pasuInferenceErr(err))
-				return
-			}
-		}
-		// Recompute the projection after the refreshes so the picker shows the
-		// metadata they just wrote.
-		approved, err = a.pasuApprovedModels(r.Context(), p, inference.Chat, class, pasuChatCatalogAllow)
-		if err != nil {
-			writeErr(w, pasuInferenceErr(err))
-			return
-		}
-	}
-	store, err := a.inferenceStore()
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	registry, err := store.Current(r.Context())
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	providers := make(map[string]string, len(registry.Connections))
-	for _, c := range registry.Connections {
-		providers[c.ID] = string(c.Provider)
-	}
-	out := make([]pasuChatModelOption, 0, len(approved))
-	for _, m := range approved {
-		efforts := slices.Clone(m.Efforts)
-		if efforts == nil {
-			efforts = []string{}
-		}
-		out = append(out, pasuChatModelOption{
-			ConnectionID:       m.ConnectionID,
-			Provider:           providers[m.ConnectionID],
-			Model:              m.Model,
-			ConnectionRevision: int64(m.ConnectionRevision),
-			Availability:       string(m.Availability),
-			Efforts:            efforts,
-			ConnectionName:     registry.Name(m.ConnectionID),
-			ModelName:          cmp.Or(m.Name, m.Model),
-			Default:            registry.Jobs[aiJobChat].ConnectionID == m.ConnectionID && registry.Jobs[aiJobChat].Model == m.Model,
-		})
-	}
-	cursorFor := func(m pasuChatModelOption) string {
-		raw, _ := json.Marshal([]any{m.ConnectionID, m.ConnectionRevision, m.Model})
-		return base64.RawURLEncoding.EncodeToString(raw)
-	}
-	slices.SortFunc(out, func(a, b pasuChatModelOption) int {
-		return strings.Compare(cursorFor(a), cursorFor(b))
-	})
-	if cursor != "" {
-		for len(out) > 0 && cursorFor(out[0]) <= cursor {
-			out = out[oneTask:]
-		}
-	}
-	var next any
-	if len(out) > size {
-		out = out[:size]
-		next = cursorFor(out[len(out)-1])
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": out, "page": map[string]any{"limit": size, "next_cursor": next}})
+	a.writePickerModels(w, r, p, pickerAsk{operation: inference.Chat, class: class, job: aiJobChat, cursor: cursor, size: size, allow: pasuChatCatalogAllow})
 }
 
 type pasuChatSendInput struct {

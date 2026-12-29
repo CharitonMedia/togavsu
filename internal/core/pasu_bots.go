@@ -1,11 +1,9 @@
 package core
 
 import (
-	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"runtime"
 	"slices"
@@ -1007,7 +1005,7 @@ func (a *App) pasuBotModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	size, err := a.pasuLimit(r)
+	size, err := a.pickerLimit(r)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1067,79 +1065,7 @@ func (a *App) pasuBotModels(w http.ResponseWriter, r *http.Request) {
 		}
 		class = effClass
 	}
-	approved, err := a.pasuApprovedModels(r.Context(), p, inference.BotStage, class, pasuBotCatalogAllow)
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	if cursor == "" {
-		refreshed := make(map[string]bool, len(approved))
-		for _, m := range approved {
-			if refreshed[m.ConnectionID] {
-				continue
-			}
-			refreshed[m.ConnectionID] = true
-			if err := a.refreshPasuApprovedModelsForRoute(r.Context(), p, m.Key, class, pasuBotCatalogAllow); err != nil && !errors.Is(err, inference.ErrProvider) {
-				writeErr(w, pasuInferenceErr(err))
-				return
-			}
-		}
-		approved, err = a.pasuApprovedModels(r.Context(), p, inference.BotStage, class, pasuBotCatalogAllow)
-		if err != nil {
-			writeErr(w, pasuInferenceErr(err))
-			return
-		}
-	}
-	store, err := a.inferenceStore()
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	registry, err := store.Current(r.Context())
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	providers := make(map[string]string, len(registry.Connections))
-	for _, c := range registry.Connections {
-		providers[c.ID] = string(c.Provider)
-	}
-	out := make([]pasuChatModelOption, 0, len(approved))
-	for _, m := range approved {
-		efforts := slices.Clone(m.Efforts)
-		if efforts == nil {
-			efforts = []string{}
-		}
-		out = append(out, pasuChatModelOption{
-			ConnectionID:       m.ConnectionID,
-			Provider:           providers[m.ConnectionID],
-			Model:              m.Model,
-			ConnectionRevision: int64(m.ConnectionRevision),
-			Availability:       string(m.Availability),
-			Efforts:            efforts,
-			ConnectionName:     registry.Name(m.ConnectionID),
-			ModelName:          cmp.Or(m.Name, m.Model),
-			Default:            registry.Jobs[aiJobAssistant].ConnectionID == m.ConnectionID && registry.Jobs[aiJobAssistant].Model == m.Model,
-		})
-	}
-	cursorFor := func(m pasuChatModelOption) string {
-		raw, _ := json.Marshal([]any{m.ConnectionID, m.ConnectionRevision, m.Model})
-		return base64.RawURLEncoding.EncodeToString(raw)
-	}
-	slices.SortFunc(out, func(a, b pasuChatModelOption) int {
-		return strings.Compare(cursorFor(a), cursorFor(b))
-	})
-	if cursor != "" {
-		for len(out) > 0 && cursorFor(out[0]) <= cursor {
-			out = out[oneTask:]
-		}
-	}
-	var next any
-	if len(out) > size {
-		out = out[:size]
-		next = cursorFor(out[len(out)-1])
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": out, "page": map[string]any{"limit": size, "next_cursor": next}})
+	a.writePickerModels(w, r, p, pickerAsk{operation: inference.BotStage, class: class, job: aiJobAssistant, cursor: cursor, size: size, allow: pasuBotCatalogAllow})
 }
 
 func (a *App) pasuBotRuntimeGet(w http.ResponseWriter, r *http.Request) {

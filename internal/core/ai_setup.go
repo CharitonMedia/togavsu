@@ -147,6 +147,8 @@ type aiSetupView struct {
 	Waiting []string `json:"waiting"`
 	// Older is what still decides until an everyday model is chosen here.
 	Older string `json:"older"`
+	// Refreshing means that some model lists are still being read; look again shortly.
+	Refreshing bool `json:"refreshing"`
 }
 
 func (a *App) aiSetupRoutes(m *http.ServeMux) {
@@ -366,11 +368,45 @@ func (a *App) writeAISetup(w http.ResponseWriter, r *http.Request, status int) {
 }
 
 func (a *App) getAISetup(w http.ResponseWriter, r *http.Request) {
-	if _, err := a.admin(r); err != nil {
+	actor, err := a.admin(r)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	a.writeAISetup(w, r, http.StatusOK)
+	refreshing, err := a.refreshOldLists(r.Context(), actor)
+	if err != nil {
+		writeErr(w, aiSetupErr(err))
+		return
+	}
+	v, err := a.aiSetup(r.Context())
+	if err != nil {
+		writeErr(w, aiSetupErr(err))
+		return
+	}
+	v.Refreshing = refreshing
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, v)
+}
+
+// refreshOldLists asks the connections whose model list is no longer current for a new one,
+// so that a job never offers a model that the account can't use.
+func (a *App) refreshOldLists(ctx context.Context, actor domain.Principal) (bool, error) {
+	registry, err := a.pickerRegistry(ctx)
+	if err != nil {
+		return false, err
+	}
+	var asks []func(context.Context)
+	for _, c := range registry.Connections {
+		if check, ok := a.pasuModelCatalog.LastCheck(c.ID, c.Revision); !c.Enabled || ok && a.now().Sub(check.CheckedAt) < domain.HarnessCatalogAge {
+			continue
+		}
+		asks = append(asks, func(ctx context.Context) {
+			if err := a.refreshAI(ctx, actor, c.ID); err != nil {
+				log.Printf("core: the model list of an AI connection was not refreshed: %v", err)
+			}
+		})
+	}
+	return a.meanwhile(ctx, domain.PickerRefreshWait, asks), nil
 }
 
 // changeAI applies one change to the newest registry, in one transaction with its event.

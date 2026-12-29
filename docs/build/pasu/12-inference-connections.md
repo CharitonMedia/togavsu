@@ -22,6 +22,7 @@ Any connection can do any job. The administrator decides.
 | Connections, client-files choice, jobs, encrypted keys | `internal/pasu/inference` |
 | Which model a Doc Tender or module job uses | `internal/doctender/connections.go` |
 | Endpoints under `/api/v1/ai/setup` | `internal/core/ai_setup.go` |
+| What a model picker offers | `internal/core/ai_picker.go`, `web/static/pasu-picker.js` |
 | Screen | `web/templates/admin/ai_setup.html`, `web/static/ai-setup.js` |
 
 | Provider | Sign-in | Key |
@@ -55,6 +56,10 @@ Any connection can do any job. The administrator decides.
   account from what the sign-in left here; xAI and GitHub are asked once.
 - **Removing.** One question names the jobs that use the connection. They keep an empty choice
   and wait for a new one, so nothing follows Everyday work or the older settings by surprise.
+- **Model pickers.** A picker opens from the saved lists. Every connection is asked for its
+  current list at the same time, and the picker looks again when the late ones are in, so no
+  provider holds up another. Each connected provider has a line of its own, and long lists stay
+  folded. A provider with nothing to offer here is named with the reason.
 - **One approval per connection.** Choosing "may read client files" writes one approval that
   covers every model of the connection (`AnyModel`). Approvals for single models from PASU-05
   still count.

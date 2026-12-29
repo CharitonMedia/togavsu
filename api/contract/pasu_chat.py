@@ -57,7 +57,12 @@ _MODEL = _obj({
     "connection_name": {"type": "string", "description": "The connection's name, for people."},
     "model_name": {"type": "string", "description": "The model's name, for people."},
     "default": {"type": "boolean", "description": "The model that the administrator chose for this work."},
-}, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts", "connection_name", "model_name", "default"])
+    "assigned": {"type": "boolean", "description": "The model does one of the firm's jobs."},
+}, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts", "connection_name", "model_name", "default", "assigned"])
+_MISSING = _obj({
+    "connection_name": {"type": "string"},
+    "reason": {"type": "string", "enum": ["no_models", "not_for_this", "no_client_files"], "description": "no_models: the provider has listed none yet. not_for_this: an administrator hasn't opened the connection for this work. no_client_files: it may not read client files, and this work can hold them."},
+}, ["connection_name", "reason"])
 
 _KEYSET_PAGE = _obj({
     "limit": {"type": "integer", "minimum": 1, "maximum": 200},
@@ -133,8 +138,9 @@ def add_pasu_chat_routes(api) -> None:
             success="201", **write)
     api.add("get", "/api/v1/pasu/chat/models", operation_id="listPasuChatModels",
             summary="List the approved Model·Effort picker options",
-            description="The picker reads this on open: it first runs the authorized approved-metadata refresh once per distinct approved connection — a provider that does not answer keeps the stored inventory — then returns the current approved projection for the caller and classification with provider labels only. No prompt is sent, no polling, no send-time health check, and no endpoint, account or credential metadata. A matter_id asks for the protected classification; without it, general.",
-            response_schema=_obj({"models": {"type": "array", "items": _MODEL}}, ["models"]),
+            description="The picker reads this on open. The first page asks every approved connection for its current models, all at once, and waits only briefly: a provider that is slow or does not answer keeps its saved list. It returns the approved models for the caller and classification with provider labels only. No prompt is sent, no send-time health check, and no endpoint, account or credential metadata. A matter_id asks for the protected classification; without it, general.",
+            response_schema=_obj({"models": {"type": "array", "items": _MODEL}, "missing": {"type": "array", "items": _MISSING, "description": "Connected providers that offer no model here, and why."}, "refreshing": {"type": "boolean", "description": "Some providers are still being asked for their current models. Read the first page again shortly."}, "manage": {"type": "string", "description": "Where an administrator manages connections; empty for everyone else."},
+                "page": _obj({"limit": {"type": "integer", "minimum": 1, "maximum": 200}, "next_cursor": _null({"type": "string"})}, ["limit", "next_cursor"])}, ["models", "missing", "refreshing", "manage", "page"]),
             query=["limit"], extra_parameters=[{
                 "in": "query", "name": "cursor", "required": False, "schema": {"type": "string"},
                 "description": "Opaque cursor returned by the previous model page.",

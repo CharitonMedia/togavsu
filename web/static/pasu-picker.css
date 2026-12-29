@@ -4,42 +4,53 @@
 .pasu-picker-effort { display: inline-flex; align-items: center; gap: .35rem; font-size: .9em; }
 .pasu-picker-effort-select { min-block-size: 2.75rem; max-inline-size: 100%; }
 .pasu-picker-trigger {
-  display: inline-flex; align-items: center; gap: .4rem; min-block-size: 2.75rem;
-  max-inline-size: 100%; padding-inline: .8rem; border: 1px solid currentColor;
-  border-radius: .5rem; background: transparent; color: inherit; cursor: pointer;
+  display: inline-flex; align-items: center; gap: .6rem; min-block-size: 2.75rem;
+  max-inline-size: 100%; padding-inline: .9rem; border: 1px solid var(--line);
+  border-radius: .6rem; background: var(--surface); color: var(--text); cursor: pointer;
   overflow-wrap: anywhere; text-align: start;
 }
+.pasu-picker-trigger:hover, .pasu-picker-trigger[aria-expanded="true"] { border-color: currentColor; }
 .pasu-picker-trigger-text { overflow-wrap: anywhere; }
+.pasu-picker-caret, .pasu-picker-group[data-open]::after {
+  flex: none; inline-size: .5rem; block-size: .5rem; margin-block-start: -.25rem;
+  border: solid currentColor; border-width: 0 2px 2px 0; rotate: 45deg;
+}
+.pasu-picker-trigger[aria-expanded="true"] .pasu-picker-caret { rotate: 225deg; margin-block-start: .25rem; }
 .pasu-picker-popup {
-  position: absolute; z-index: 30; inset-inline-start: 0; margin-block-start: .25rem;
-  inline-size: min(24rem, 80vw); max-inline-size: 80vw; padding: .5rem;
-  border: 1px solid currentColor; border-radius: .5rem; background: canvas;
-  display: grid; gap: .4rem; box-shadow: 0 .35rem 1rem rgb(0 0 0 / .25);
+  position: absolute; z-index: 30; inset-inline-start: 0; inset-block-start: 100%; margin-block: .35rem;
+  inline-size: min(26rem, calc(100vw - 2.5rem)); padding: .6rem;
+  border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); color: var(--text);
+  display: grid; gap: .5rem; box-shadow: 0 .5rem 1.5rem rgb(0 0 0 / .2);
 }
+.pasu-picker-popup.is-above { inset-block: auto 100%; }
 /* An author display rule overrides the browser's default [hidden] style, so
-   the closed popup and the empty provider rail must be hidden explicitly —
-   otherwise the popup shows on load and the rail leaks into the tab order. */
+   the closed popup and its empty foot must be hidden explicitly — otherwise
+   the popup shows on load. */
 .pasu-picker-popup[hidden],
-.pasu-picker-rail[hidden],
+.pasu-picker-foot[hidden],
 .pasu-picker-effort[hidden] { display: none; }
-.pasu-picker-filter-label { display: grid; gap: .2rem; font-size: .9em; }
-.pasu-picker-filter { max-inline-size: 100%; min-width: 0; }
-.pasu-picker-rail { display: flex; flex-wrap: wrap; gap: .3rem; }
-.pasu-picker-chip {
-  min-block-size: 2.5rem; padding-inline: .7rem; border: 1px solid currentColor;
-  border-radius: 1.25rem; background: transparent; color: inherit; cursor: pointer;
-}
-.pasu-picker-chip[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: -2px; font-weight: 700; }
+.pasu-picker-filter { inline-size: 100%; min-width: 0; min-block-size: 2.75rem; }
+.pasu-picker-status:empty { display: none; }
 .pasu-picker-status { margin: 0; font-size: .9em; overflow-wrap: anywhere; }
 .pasu-picker-retry { min-block-size: 2.75rem; border: 1px solid currentColor; border-radius: .5rem; background: transparent; color: inherit; cursor: pointer; }
 .pasu-picker-list {
-  list-style: none; margin: 0; padding: 0; max-block-size: 15rem; overflow-y: auto;
-  display: grid; gap: .15rem;
+  list-style: none; margin: 0; padding: 0; max-block-size: min(26rem, 55vh); overflow-y: auto;
+  display: grid; gap: .1rem;
 }
-.pasu-picker-list [role="option"] {
-  min-block-size: 2.75rem; display: flex; align-items: center; padding-inline: .5rem;
-  border-radius: .35rem; cursor: pointer; overflow-wrap: anywhere;
-}
-.pasu-picker-list [role="option"]:hover,
+.pasu-picker-list > li { min-block-size: 2.75rem; display: flex; align-items: center; padding-inline: .6rem; overflow-wrap: anywhere; }
+.pasu-picker-list [role="option"] { border-radius: .4rem; cursor: pointer; }
+.pasu-picker-list [role="option"]:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
 .pasu-picker-list [role="option"].is-active { outline: 2px solid currentColor; outline-offset: -2px; }
 .pasu-picker-list [role="option"][aria-selected="true"] { font-weight: 700; }
+.pasu-picker-list [role="option"][aria-selected="true"]::after { content: "✓"; margin-inline-start: auto; padding-inline-start: .6rem; }
+.pasu-picker-list .pasu-picker-group { font-weight: 700; gap: .5rem; }
+.pasu-picker-list .pasu-picker-group[role="presentation"] { min-block-size: 2rem; font-size: .85em; color: var(--muted); }
+.pasu-picker-count { color: var(--muted); font-weight: 400; font-size: .9em; }
+.pasu-picker-group[data-open]::after { content: ""; margin-inline-start: auto; margin-inline-end: .3rem; }
+.pasu-picker-group[data-open="true"]::after { rotate: 225deg; margin-block-start: .25rem; }
+.pasu-picker-foot { border-block-start: 1px solid var(--line); padding: .5rem .6rem 0; font-size: .9em; display: grid; gap: .35rem; }
+.pasu-picker-foot p { margin: 0; color: var(--muted); }
+.pasu-picker-foot a { min-block-size: 2.25rem; align-content: center; }
+@media (hover: hover) and (pointer: fine) {
+  .pasu-picker-list > li { min-block-size: 2.25rem; }
+}

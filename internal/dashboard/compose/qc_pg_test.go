@@ -603,12 +603,18 @@ func TestAISetupInBrowser(t *testing.T) {
 	}
 	one, asked := testkit.ModelServer(t, "office-one")
 	two, _ := testkit.ModelServer(t, "office-two")
+	// This provider sells hundreds of models, Gemini ones too, and is slow to list them.
+	var many strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&many, `,{"id":"catalog/model-%d"}`, i)
+	}
 	keyed := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer synthetic-browser-key" {
 			http.Error(w, `{"error":{"message":"bad key"}}`, http.StatusUnauthorized)
 			return
 		}
-		_, _ = io.WriteString(w, `{"data":[{"id":"hosted-large"},{"id":"hosted-small"},{"id":"whisper-large"}]}`)
+		time.Sleep(2 * time.Second)
+		_, _ = io.WriteString(w, `{"data":[{"id":"hosted-large"},{"id":"google/gemini-resold"},{"id":"whisper-large"}`+many.String()+`]}`)
 	}))
 	defer keyed.Close()
 	e := newEnvConfig(t, Options{}, func(c *core.Config) {

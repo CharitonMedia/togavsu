@@ -113,16 +113,9 @@
     var matterId = runMatterEl ? runMatterEl.value : "";
     if (matterId) params.push("matter_id=" + encodeURIComponent(matterId));
     var q = params.length ? "?" + params.join("&") : "";
-    var cursor = "";
-    var models = [];
-    do {
-      var page = await api("GET", "/models" + q + (cursor ? (q ? "&" : "?") + "cursor=" + encodeURIComponent(cursor) : ""));
-      models = models.concat(page.models || []);
-      var next = (page.page && page.page.next_cursor) || "";
-      if (next && next === cursor) throw new Error("The model list did not advance.");
-      cursor = next;
-    } while (cursor);
-    return models;
+    return window.PasuPicker.pages(function (cursor) {
+      return api("GET", "/models" + q + (cursor ? (q ? "&" : "?") + "cursor=" + encodeURIComponent(cursor) : ""));
+    });
   }
 
   async function loadRuntime() {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/harness"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
@@ -471,5 +472,81 @@ func TestClientFilesChoiceCoversOlderApprovals(t *testing.T) {
 	}
 	if _, _, err := r.Evaluate(key, inference.General, now); err != nil {
 		t.Error(err)
+	}
+}
+
+// Gemini was connected and allowed, and still could not be picked. A model
+// picker offers every connected provider's models at once, however slow or silent any of
+// them is, and says why when one has nothing to offer.
+func TestPGAIEveryConnectedProviderIsInThePicker(t *testing.T) {
+	hang := testkit.HarnessProgram(t, "exec sleep 60")
+	f := newFin(t, func(c *Config) {
+		c.HarnessPrograms = map[string]string{"antigravity": hang, "claude": hang, "opencode": hang}
+	})
+	actor := domain.Principal{UserID: domain.ID(f.admin.must(http.StatusOK, "GET", "/api/v1/me", nil).json["id"].(string)), Roles: []domain.Role{domain.RoleAdmin}}
+	connect := func(id, name string, conn inference.Connection, files bool, models ...string) {
+		t.Helper()
+		if _, err := f.app.saveAIConnection(t.Context(), actor, aiNew{id: id, name: name, conn: conn, files: files, models: models, complete: true}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	var names []string
+	for _, info := range harness.Services() {
+		if info.Endpoint == "" {
+			continue
+		}
+		names = append(names, info.Name)
+		connect(string(info.Service), info.Name, inference.Connection{Provider: inference.Harness, Mode: "sign_in", EndpointID: info.Endpoint}, info.Service == harness.Gemini, "model-"+string(info.Service))
+	}
+	silent := inference.Connection{Provider: inference.Harness, Mode: "sign_in", EndpointID: harness.GeminiEndpoint + "_2"}
+	connect("silent", "Silent", silent, true)
+	many := make([]string, 0, 300)
+	for i := range 300 {
+		many = append(many, fmt.Sprintf("many/model-%d", i))
+	}
+	connect("many", "Many", inference.Connection{Provider: inference.Harness, Mode: "sign_in", EndpointID: harness.GeminiEndpoint + "_3"}, false, many...)
+
+	offered := func(path string) (map[string]int, map[string]string, map[string]any) {
+		t.Helper()
+		start, count, why := time.Now(), map[string]int{}, map[string]string{}
+		first := f.admin.must(http.StatusOK, "GET", path, nil).json
+		if took := time.Since(start); took > 4*time.Second {
+			t.Fatalf("the list waited %v for providers that don't answer", took)
+		}
+		for page := first; ; {
+			for _, m := range page["models"].([]any) {
+				count[m.(map[string]any)["connection_name"].(string)]++
+			}
+			next, _ := page["page"].(map[string]any)["next_cursor"].(string)
+			if next == "" {
+				break
+			}
+			page = f.admin.must(http.StatusOK, "GET", path+"&cursor="+next, nil).json
+		}
+		for _, m := range first["missing"].([]any) {
+			row := m.(map[string]any)
+			why[row["connection_name"].(string)] = row["reason"].(string)
+		}
+		return count, why, first
+	}
+	matter, _ := f.matter("Estate of Quill", "", nil)
+	for _, surface := range []string{"chat", "bots"} {
+		count, why, first := offered("/api/v1/pasu/" + surface + "/models?limit=200")
+		for _, name := range names {
+			if count[name] != 1 || why[name] != "" {
+				t.Errorf("%s: %s is connected and offers %d models (%s)", surface, name, count[name], why[name])
+			}
+		}
+		if count["Many"] != 300 || why["Silent"] != "no_models" || first["refreshing"] != true || first["manage"] != "/admin?tab=ai" {
+			t.Errorf("%s: %v %v %v %v", surface, count, why, first["refreshing"], first["manage"])
+		}
+		// On a matter only Gemini may read client files here; the picker says so for the rest.
+		count, why, _ = offered("/api/v1/pasu/" + surface + "/models?limit=200&matter_id=" + matter)
+		if count["Gemini"] != 1 || count["Grok"] != 0 || why["Grok"] != "no_client_files" || why["Gemini"] != "" {
+			t.Errorf("%s on a matter: %v %v", surface, count, why)
+		}
+		if staff := f.staff.must(http.StatusOK, "GET", "/api/v1/pasu/"+surface+"/models", nil); staff.json["manage"] != "" {
+			t.Error("a page that only an administrator can open is offered to staff")
+		}
 	}
 }

@@ -37,7 +37,8 @@ _VIEW = _obj({
     "choices": {"type": "object", "additionalProperties": _CHOICE},
     "waiting": {"type": "array", "items": _ID, "description": "Jobs whose connection was removed. They use no model until one is chosen."},
     "older": {"type": "string", "description": "The older settings that still choose models, until Everyday work has one here."},
-}, ["revision", "cards", "connections", "jobs", "choices", "waiting", "older"])
+    "refreshing": {"type": "boolean", "description": "Some connections are still being asked for their current models. Read this again shortly."},
+}, ["revision", "cards", "connections", "jobs", "choices", "waiting", "older", "refreshing"])
 _SAVED = _obj({"connection_id": _TEXT}, ["connection_id"])
 _SIGN_IN = _obj({
     "id": _ID, "service": _SERVICE,

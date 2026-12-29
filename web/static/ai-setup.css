@@ -20,8 +20,6 @@
 .ai-menu .panel{min-inline-size:11rem;display:grid;gap:.4rem}
 .ai-job{display:grid;grid-template-columns:minmax(0,18rem) minmax(0,1fr);gap:.3rem 1.25rem;padding:.8rem 0;border-block-end:1px solid var(--line);align-items:center}
 .ai-job h3{margin:0;font-size:1rem;font-family:var(--font-body)}
-.ai-job .pasu-picker{color:var(--text)}
-.ai-job .pasu-picker-popup{background:var(--surface)}
 .ai-job-pick{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
 .ai-dialog{inline-size:min(34rem,calc(100vw - 2rem));max-block-size:calc(100dvh - 2rem);overflow:auto;border:1px solid var(--line);border-radius:.8rem;padding:1.4rem;background:var(--surface);color:var(--text)}
 .ai-dialog::backdrop{background:rgb(0 0 0/.5)}

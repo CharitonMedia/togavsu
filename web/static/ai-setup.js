@@ -18,7 +18,7 @@
   var undo = false; // a model choice waits for an answer in the dialog
   var opener = null; // where the keyboard was when the dialog opened
   var flow = null; // the sign-in that the dialog shows
-  var named = false; // the screen has looked once more for account names
+  var looks = 3; // how often the screen looks again for names and lists still on their way
   var mainJobs = ["everyday", "check", "backup", "chat", "assistant", "speech"];
 
   async function api(method, path, body) {
@@ -71,11 +71,12 @@
     setup = await api("GET", "");
     render();
     restore(at);
-    // A provider that was only just asked whose account it is has answered by then.
-    if (!named && setup.connections.some(function (c) { return c.signed_in && !c.account; })) {
-      setTimeout(function () { if (!dialog.open && !root.contains(document.activeElement)) load().catch(function () {}); }, 12000);
+    // Account names and model lists that were only just asked for have arrived by then.
+    var late = setup.refreshing || setup.connections.some(function (c) { return c.signed_in && !c.account; });
+    if (late && looks > 0) {
+      looks--;
+      setTimeout(function () { if (!dialog.open && !root.contains(document.activeElement)) load().catch(function () {}); }, 8000);
     }
-    named = true;
   }
 
   // Rendering replaces every row, so the control in use is found again by its row and its
@@ -410,6 +411,10 @@
   function speech(id) { return /whisper|transcribe|speech|voxtral|parakeet|canary/i.test(id); }
   function other(id) { return /embed|tts|dall-e|image|imagen|veo|sora|moderation|realtime|rerank|guard/i.test(id); }
 
+  function used(connection, model) {
+    return Object.keys(setup.choices).some(function (j) { return setup.choices[j].connection_id === connection && setup.choices[j].model === model; });
+  }
+
   function options(job) {
     var out = [];
     setup.connections.forEach(function (c) {
@@ -417,7 +422,7 @@
       c.models.forEach(function (m) {
         // A server with one model may give it any name, so nothing is hidden there.
         var fits = c.card === "local" || (job.id === "speech" ? speech(m.id) : !speech(m.id) && !other(m.id));
-        if (fits) out.push({ connection_id: c.id, connection_revision: 1, connection_name: c.name, model: m.id, model_name: m.name, efforts: m.efforts, availability: "available" });
+        if (fits) out.push({ connection_id: c.id, connection_revision: 1, connection_name: c.name, model: m.id, model_name: m.name, efforts: m.efforts, availability: "available", assigned: used(c.id, m.id) });
       });
     });
     return out;

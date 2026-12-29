@@ -492,4 +492,8 @@ const (
 	// HarnessCatalogAge is how long a signed-in account's model list is used before opening a
 	// picker asks for it again. Asking starts the account's own program.
 	HarnessCatalogAge = time.Hour
+	// PickerRefreshWait is how long an opening model picker waits for current lists; asking
+	// goes on for up to PickerRefreshLimit after that.
+	PickerRefreshWait  = 800 * time.Millisecond
+	PickerRefreshLimit = 2 * time.Minute
 )
