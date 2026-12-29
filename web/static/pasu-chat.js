@@ -8,8 +8,9 @@
 // - A chat that exists keeps its draft on the server (debounced, on blur, and before
 //   switching) with the conversation's optimistic version; a blocked selection blocks Send
 //   but never discards the text.
-// - Pending replies are refreshed by polling the conversation detail while a reply is
-//   pending. The model list is fetched when the picker opens, never polled, and sending
+// - A reply shows as it is written, over one stream per pending message. The conversation
+//   detail is polled beside it, slowly, and faster where no stream can be had. The model
+//   list is fetched when the picker opens, never polled, and sending
 //   never health checks a provider.
 // - A send that the catalog refuses (409) keeps the text and requires a fresh pick before
 //   the next send; there is no fallback model.
@@ -114,6 +115,7 @@
   var listEpoch = 0;
   var usersCache = null;
   var picker = null;
+  var live = null; // the reply being written: {id, source, text, open, due}
   var saving = 0; // changes to the open chat on their way to the server
   var sending = null; // the message on its way: {id: the chat it goes to, text: ...}
   var unsent = null; // a chat made for a first message that was then refused
@@ -494,11 +496,26 @@
     };
   }
 
+  function plainBody(text) {
+    var body = document.createElement("p");
+    body.className = "pasu-chat-body";
+    body.textContent = text;
+    return body;
+  }
+
+  function replyBody(text) {
+    if (!window.PasuMarkdown) return plainBody(text);
+    var body = window.PasuMarkdown.render(text);
+    body.className += " pasu-chat-body";
+    return body;
+  }
+
   function messageNode(m) {
     var mine = m.role === "user";
     var li = document.createElement("li");
     li.className = "pasu-chat-message " + (mine ? "is-user" : "is-reply") + " is-" + m.state;
-    li.dataset.messageId = m.id;
+    li.setAttribute("data-message-id", m.id);
+    if (m.state === "pending") li.setAttribute("aria-busy", "true"); // read out once it is whole
     var head = document.createElement("header");
     var who = document.createElement("strong");
     who.textContent = mine ? "You" : m.model_name || m.model || "Assistant";
@@ -508,15 +525,7 @@
     head.appendChild(who);
     head.appendChild(when);
     li.appendChild(head);
-    if (m.body) {
-      var body = mine || !window.PasuMarkdown ? null : window.PasuMarkdown.render(m.body);
-      if (!body) {
-        body = document.createElement("p");
-        body.textContent = m.body;
-      }
-      body.className = (body.className ? body.className + " " : "") + "pasu-chat-body";
-      li.appendChild(body);
-    }
+    if (m.body) li.appendChild(mine ? plainBody(m.body) : replyBody(m.body));
     (m.attachments || []).forEach(function (ref) {
       var att = document.createElement("p");
       att.className = "pasu-chat-attachment";
@@ -615,6 +624,7 @@
     loadFilingFolders();
     renderShares();
     renderTaskLinks();
+    followReply();
     schedulePoll();
     updateSendState();
     if (follow) toEnd();
@@ -800,6 +810,65 @@
     }
   }
 
+  function stopLive() {
+    if (!live) return;
+    live.source.close();
+    live = null;
+  }
+
+  // drawLive puts the words that have arrived in the message's own place.
+  function drawLive() {
+    if (!live) return;
+    live.due = false;
+    var li = messagesEl.querySelector('li[data-message-id="' + live.id + '"]');
+    if (!li || !live.text) return;
+    var follow = atEnd();
+    var body = replyBody(live.text);
+    var there = li.querySelector(".pasu-chat-body");
+    if (there) there.replaceWith(body);
+    else li.insertBefore(body, li.querySelector(".pasu-chat-state"));
+    li.querySelector(".pasu-chat-state").hidden = true;
+    if (follow) toEnd();
+    else showDown();
+  }
+
+  // followReply opens the stream of the reply that is being written.
+  function followReply() {
+    var ids = current ? pendingIds(current) : [];
+    var id = ids[ids.length - 1];
+    if (live && live.id === id) { drawLive(); return; }
+    stopLive();
+    if (!id || !window.EventSource) return;
+    var mine = live = {id: id, source: new window.EventSource(base + "/messages/" + encodeURIComponent(id) + "/stream"), text: "", open: false, due: false};
+    // The browser connects again by itself, and each connection starts from the first word.
+    mine.source.addEventListener("open", function () {
+      mine.text = "";
+      mine.open = true;
+      if (live === mine) schedulePoll();
+    });
+    mine.source.addEventListener("delta", function (e) {
+      if (live !== mine) return;
+      mine.text += JSON.parse(e.data).text;
+      if (mine.due) return;
+      mine.due = true;
+      window.requestAnimationFrame(function () { if (live === mine) drawLive(); });
+    });
+    mine.source.addEventListener("done", function (e) {
+      if (live !== mine) return;
+      stopLive();
+      var settled = JSON.parse(e.data);
+      if (!current) return;
+      current.messages = (current.messages || []).map(function (m) { return m.id === settled.id ? settled : m; });
+      renderThread();
+    });
+    mine.source.addEventListener("error", function () {
+      if (live !== mine) return;
+      mine.open = false;
+      if (mine.source.readyState === 2) stopLive(); // refused for good: the poll below finds out why
+      schedulePoll();
+    });
+  }
+
   function schedulePoll() {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (!current || !pendingIds(current).length) return;
@@ -830,7 +899,7 @@
           refreshThread().catch(function (err) { notice(err.message); });
         });
       }
-    }, 1500);
+    }, live && live.open ? 15000 : 1500);
   }
 
   async function refreshThread() {
@@ -862,6 +931,7 @@
   // leaveThread takes the open chat off the page.
   function leaveThread() {
     openSequence++;
+    stopLive();
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
     current = null;
@@ -1238,6 +1308,7 @@
         if (nav !== navSequence) return;
       }
       var opening = ++openSequence;
+      stopLive();
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       clearDraftConflict();
       taskNextCursor = null;
@@ -1501,12 +1572,19 @@
   async function sendTo(threadID, body) {
     var endpoint = "/conversations/" + encodeURIComponent(threadID);
     if (draftSave) await draftSave;
-    await api("POST", endpoint + "/messages", body);
+    var sel = selection();
+    var out = await api("POST", endpoint + "/messages", body);
     var still = function () { return current && current.id === threadID; };
     if (!still()) { loadList(true, false); return; }
     sending = null;
     needsPick = false;
     showBlocked("");
+    if (out && out.assistant) {
+      out.assistant.model_name = (sel && sel.model === body.model && sel.model_name) || "";
+      current.messages = (current.messages || []).concat([out.user, out.assistant]);
+      renderThread();
+      toEnd();
+    }
     // The message carries the words, so the stored draft no longer needs them. It keeps the
     // model for the next message.
     var was = current.draft || {};

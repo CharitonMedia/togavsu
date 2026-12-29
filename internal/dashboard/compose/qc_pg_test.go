@@ -700,14 +700,26 @@ func TestChatPageInBrowser(t *testing.T) {
 		asked++
 		n := asked
 		mu.Unlock()
+		say := func(words, finish string) {
+			raw, _ := json.Marshal(map[string]any{"model": "office-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": words}, "finish_reason": finish}}})
+			fmt.Fprintf(w, "data: %s\n\n", raw)
+			_ = http.NewResponseController(w).Flush()
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
 		if n == 3 { // the reply that the page stops
+			say("MEMORANDUM begins", "")
 			select {
 			case <-r.Context().Done():
 			case <-wait:
 			}
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"model": "office-model", "choices": []any{map[string]any{"message": map[string]any{"content": reply}}}})
+		half := strings.Index(reply, "###")
+		say(reply[:half], "")
+		if n == 1 { // long enough for the page to show the first half by itself
+			time.Sleep(2 * time.Second)
+		}
+		say(reply[half:], "stop")
 	}))
 	defer model.Close()
 	defer close(wait)
