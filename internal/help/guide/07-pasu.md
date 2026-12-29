@@ -32,7 +32,7 @@ While a model is answering, the arrow turns into a stop button. Under each answe
 
 - **System prompt** is what the model is told before every message. **What the model is told** shows the finished words, and the line under the box says whose apply.
 - **Settings** such as temperature stay on **Default** until you press one. Only the ones your model takes are listed; under them you see which connections take the others.
-- **Save as my default** uses this chat's prompt and settings in every chat of yours that has none of its own.
+- **Use this for all my chats** keeps this chat's prompt and settings as your default, for every chat of yours that has none of its own.
 
 An administrator can also write a prompt for the whole firm there. It goes first in everyone's chats, before their own.
 
