@@ -398,7 +398,7 @@ If the processor takes the money but Togavsu can't record it, the client sees a 
 Don't have the client pay again. Find the transaction in LawPay or with the payment module. If the deposit isn't on [Money > Payments](/billing/payments) or in the trust ledger, post it in the [trust ledger](/trust/ledger).
 
 ## Take consultation payment {#billing-consult-payment}
-<!-- where: Administrative > Payments > Take consultation payment | roles: admin, attorney, staff | keywords: consult fee, initial consultation, intake fee, charge a card, card over the phone, emergency consultation, new client fee, lawpay, take a card payment | summary: Charge a client's card for a consultation fee. -->
+<!-- path: /billing/take-payment | where: Administrative > Payments > Take consultation payment | roles: admin, attorney, staff | keywords: consult fee, initial consultation, intake fee, charge a card, card over the phone, emergency consultation, new client fee, lawpay, take a card payment | summary: Charge a client's card for a consultation fee. -->
 [Take consultation payment](/billing/take-payment) charges a client's card for a consultation. The fee goes to operating, not trust. Admins, attorneys, and staff can use it. Admins also have a link to it in Administrative > Payments.
 
 ### Charge a consultation fee
@@ -416,7 +416,7 @@ It takes cards only, not bank accounts. To give the money back, refund it in the
 [Take consultation payment](/billing/take-payment) works only when LawPay is the firm's payment processor, an operating account is set for it, and **Charge a consultation fee at intake** is on. An admin sets all three, and the standard and emergency fees, in [Administrative > Payments](/admin?tab=payments). The contact you enter must be a client on that matter.
 
 ## Payment plans {#billing-plans}
-<!-- path: /billing/plans/{id}, /billing/plans/{id}/edit, /billing/plans/{id}/phone, /billing/plans/{id}/take, /billing/take-payment | where: Matter screen > Time and billing > Payment plans | roles: admin, attorney, staff, accountant | keywords: installments, monthly payments, pay over time, down payment, recurring charge, past due, missed payment, declined card, authorize, phone enrollment, cancel plan, change card | summary: Let a client pay in installments that are charged on a schedule. -->
+<!-- path: /billing/plans/{id}, /billing/plans/{id}/edit, /billing/plans/{id}/phone, /billing/plans/{id}/take | where: Matter screen > Time and billing > Payment plans | roles: admin, attorney, staff, accountant | keywords: installments, monthly payments, pay over time, down payment, recurring charge, past due, missed payment, declined card, authorize, phone enrollment, cancel plan, change card | summary: Let a client pay in installments that are charged on a schedule. -->
 A payment plan lets a client pay in equal installments, charged on a schedule by LawPay. Plans live on the matter's Time and billing tab. They need LawPay, or a payment module that supports plans. Without one, the tab says so and has no button.
 
 Admins, attorneys, and staff can offer and change plans. An accountant can read a plan from its link, but can't open the matter it's on. Nothing is charged until the client authorizes the plan.
