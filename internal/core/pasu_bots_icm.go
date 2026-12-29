@@ -131,7 +131,13 @@ type pasuICMDocView struct {
 	History     []pasuICMVersionRef `json:"history,omitempty"`
 }
 
+// pasuICMDocViewOf leaves out the words of earlier versions, which only a list shows, because
+// whoever may write a note may not always read it.
 func pasuICMDocViewOf(namespace, scopeID string, d pasuICMDocRecord) pasuICMDocView {
+	history := slices.Clone(d.History)
+	for i := range history {
+		history[i].Content = ""
+	}
 	return pasuICMDocView{
 		SkillBotIDs: d.SkillBotIDs, Namespace: namespace,
 		ScopeID:   scopeID,
@@ -141,7 +147,7 @@ func pasuICMDocViewOf(namespace, scopeID string, d pasuICMDocRecord) pasuICMDocV
 		Content:   d.Content,
 		UpdatedBy: d.UpdatedBy,
 		UpdatedAt: domain.FormatUTC(time.UnixMicro(d.UpdatedAt)),
-		History:   d.History,
+		History:   history,
 	}
 }
 
@@ -206,7 +212,9 @@ func (a *App) pasuBotICMList(w http.ResponseWriter, r *http.Request) {
 		if cursor != "" && d.Path <= cursor {
 			continue
 		}
-		docs = append(docs, pasuICMDocViewOf(namespace, resolvedScope, d))
+		v := pasuICMDocViewOf(namespace, resolvedScope, d)
+		v.History = d.History
+		docs = append(docs, v)
 	}
 	slices.SortFunc(docs, func(x, y pasuICMDocView) int {
 		return strings.Compare(x.Path, y.Path)

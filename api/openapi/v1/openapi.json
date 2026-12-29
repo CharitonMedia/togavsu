@@ -108896,6 +108896,11 @@
                                     "updated_at": {
                                       "type": "integer",
                                       "minimum": 0
+                                    },
+                                    "content": {
+                                      "type": "string",
+                                      "maxLength": 32000,
+                                      "description": "What it said then. Kept for the five newest earlier versions, and given in a list only."
                                     }
                                   },
                                   "required": [
@@ -109051,6 +109056,11 @@
                                     "updated_at": {
                                       "type": "integer",
                                       "minimum": 0
+                                    },
+                                    "content": {
+                                      "type": "string",
+                                      "maxLength": 32000,
+                                      "description": "What it said then. Kept for the five newest earlier versions, and given in a list only."
                                     }
                                   },
                                   "required": [
@@ -109265,6 +109275,11 @@
                                     "updated_at": {
                                       "type": "integer",
                                       "minimum": 0
+                                    },
+                                    "content": {
+                                      "type": "string",
+                                      "maxLength": 32000,
+                                      "description": "What it said then. Kept for the five newest earlier versions, and given in a list only."
                                     }
                                   },
                                   "required": [
@@ -109401,6 +109416,11 @@
                               "updated_at": {
                                 "type": "integer",
                                 "minimum": 0
+                              },
+                              "content": {
+                                "type": "string",
+                                "maxLength": 32000,
+                                "description": "What it said then. Kept for the five newest earlier versions, and given in a list only."
                               }
                             },
                             "required": [

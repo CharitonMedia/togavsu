@@ -195,6 +195,7 @@ const (
 	PasuBotICMPathMaxChars       = 180
 	PasuBotICMContentMaxChars    = 32000
 	PasuBotICMHistoryMax         = 25
+	PasuBotICMKeptVersions       = 5 // how many earlier versions of a note can be read and brought back
 	PasuBotDefaultConcurrentJobs = 2
 	PasuBotMaxConcurrentJobs     = 16
 	PasuBotMinConcurrentJobs     = 1

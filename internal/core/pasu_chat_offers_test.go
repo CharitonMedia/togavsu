@@ -187,3 +187,32 @@ func TestPGPasuBotOffers(t *testing.T) {
 		t.Fatalf("a chat without a bot made an offer: %v", m)
 	}
 }
+
+// TestPGPasuBotNotesCanBeBroughtBack holds that the newest earlier versions of a note can be
+// read by whoever may read the note, and by nobody else.
+func TestPGPasuBotNotesCanBeBroughtBack(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
+	const icm = "/api/v1/pasu/bots/icm"
+	words := []string{"one", "two", "three", "four", "five", "six", "seven"}
+	for _, w := range words {
+		saved := d.staff.must(http.StatusOK, "PUT", icm, map[string]any{"namespace": "user", "path": "CONTEXT.md", "content": w}).body
+		if w != "one" && (strings.Contains(saved, `"content":"one"`) || strings.Count(saved, `"content"`) != 1) {
+			t.Fatalf("saving a note answered with what it said before: %s", saved)
+		}
+	}
+	doc := d.staff.must(http.StatusOK, "GET", icm+"?namespace=user", nil).json["documents"].([]any)[0].(map[string]any)
+	var kept []string
+	for _, h := range doc["history"].([]any) {
+		if was, _ := h.(map[string]any)["content"].(string); was != "" {
+			kept = append(kept, was)
+		}
+	}
+	if want := words[len(words)-1-domain.PasuBotICMKeptVersions : len(words)-1]; !slices.Equal(kept, want) || len(doc["history"].([]any)) != len(words)-1 {
+		t.Fatalf("kept %v, want %v", kept, want)
+	}
+	back := map[string]any{"namespace": "user", "path": "CONTEXT.md", "content": "three", "expected_version": 2}
+	d.staff.must(http.StatusConflict, "PUT", icm, back)
+	back["expected_version"] = doc["version"]
+	d.staff.must(http.StatusOK, "PUT", icm, back)
+}

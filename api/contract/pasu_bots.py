@@ -181,6 +181,7 @@ _ICM_REF = _obj({
     "sha256": {"type": "string"},
     "updated_by": _ID,
     "updated_at": {"type": "integer", "minimum": 0},
+    "content": {"type": "string", "maxLength": 32000, "description": "What it said then. Kept for the five newest earlier versions, and given in a list only."},
 }, ["version", "sha256", "updated_by", "updated_at"])
 
 _ICM_DOC = _obj({
