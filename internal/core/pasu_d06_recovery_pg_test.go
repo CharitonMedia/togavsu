@@ -713,6 +713,13 @@ func TestPGD06OfficeProjectIdempotencyAndFailedAttempt(t *testing.T) {
 	}
 }
 
+// d06LessonReview says whether a model call is the review of what a finished run taught. It
+// comes on its own soon after the run, so it isn't a second call for the run itself.
+func d06LessonReview(r *http.Request) bool {
+	raw, _ := io.ReadAll(r.Body)
+	return strings.Contains(string(raw), "Review procedural cues")
+}
+
 func TestPGD06BotResumeRefusesCompletedAndContinuesUnfinished(t *testing.T) {
 	var (
 		hold    atomic.Bool
@@ -725,7 +732,9 @@ func TestPGD06BotResumeRefusesCompletedAndContinuesUnfinished(t *testing.T) {
 		case "/v1/models":
 			_, _ = w.Write([]byte(`{"data":[{"id":"d06-bot"}]}`))
 		case "/v1/chat/completions":
-			calls.Add(1)
+			if !d06LessonReview(r) {
+				calls.Add(1)
+			}
 			if hold.Load() {
 				select {
 				case entered <- struct{}{}:
@@ -961,7 +970,9 @@ func TestPGD06CancelledBotAfterCheckpointRetriesWithoutDeadlock(t *testing.T) {
 		case "/v1/models":
 			_, _ = w.Write([]byte(`{"data":[{"id":"d06-bot"}]}`))
 		case "/v1/chat/completions":
-			calls.Add(1)
+			if !d06LessonReview(r) {
+				calls.Add(1)
+			}
 			if hold.Load() {
 				select {
 				case entered <- struct{}{}:
@@ -1168,7 +1179,9 @@ func TestPGD06PausedBotRunOffersResumeFromCheckpoint(t *testing.T) {
 		case "/v1/models":
 			_, _ = w.Write([]byte(`{"data":[{"id":"d06-bot"}]}`))
 		case "/v1/chat/completions":
-			calls.Add(1)
+			if !d06LessonReview(r) {
+				calls.Add(1)
+			}
 			if hold.Load() {
 				select {
 				case entered <- struct{}{}:
@@ -1349,7 +1362,9 @@ func TestPGD06BotRecoveryMatrix(t *testing.T) {
 		case "/v1/models":
 			_, _ = io.WriteString(w, `{"data":[{"id":"d06-bot"}]}`)
 		case "/v1/chat/completions":
-			calls.Add(1)
+			if !d06LessonReview(r) {
+				calls.Add(1)
+			}
 			_, _ = io.WriteString(w, `{"model":"d06-bot","choices":[{"message":{"content":"saved output"}}]}`)
 		default:
 			http.NotFound(w, r)

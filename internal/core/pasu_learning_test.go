@@ -146,3 +146,65 @@ func TestLearningCuesAndDecisions(t *testing.T) {
 		t.Fatal("unsafe lesson accepted")
 	}
 }
+
+// With one slot, which is what a new firm has, a review must not turn away someone's own work.
+func TestPGPasuBotReviewGivesWayToWork(t *testing.T) {
+	reviewing, stopped := make(chan struct{}), make(chan struct{})
+	var reviews atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = w.Write([]byte(`{"data":[{"id":"worker-model"}]}`))
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		text := "Finished"
+		if strings.Contains(string(raw), "Review procedural cues") {
+			text = `{"name":"summaries","markdown":"Use compact bullet lists."}`
+			if reviews.Add(1) == 1 {
+				close(reviewing)
+				<-r.Context().Done()
+				close(stopped)
+				return
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": "worker-model", "choices": []any{map[string]any{"message": map[string]any{"content": text}}}})
+	}))
+	defer server.Close()
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d.admin.must(200, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
+	pasuBotSetupModels(t, d, server, "bot-conn", 1, "worker-model")
+	d.staff.must(200, "GET", "/api/v1/pasu/bots/models", nil)
+	const root = "/api/v1/pasu/bots"
+	id := str(t, d.staff.must(200, "GET", root, nil).json["bots"].([]any)[0].(map[string]any), "id")
+	d.staff.must(201, "POST", root+"/"+id+"/runs", map[string]any{"input": "Always use bullet lists", "connection_id": "bot-conn", "connection_revision": 1, "model": "worker-model"})
+	wait := func(c chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-c:
+		case <-time.After(10 * time.Second):
+			t.Fatal(what)
+		}
+	}
+	wait(reviewing, "the review never started")
+
+	_, release, err := d.app.acquirePasuBotSlot(t.Context(), defaultPasuBotPolicy(), "bot-conn", 5)
+	if err != nil {
+		t.Fatal("a review turned away someone's work:", err)
+	}
+	wait(stopped, "the review kept its model call")
+	if _, _, err := d.app.acquirePasuBotSlot(t.Context(), defaultPasuBotPolicy(), "bot-conn", 5); err == nil {
+		t.Fatal("two pieces of work had the only slot")
+	}
+	release()
+
+	// The review comes back once the slot is free, and nothing it found is lost.
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		v := d.staff.must(200, "GET", root+"/icm?namespace=learned&scope_id="+id, nil).json["learning"].(map[string]any)
+		if skills, _ := v["skills"].(map[string]any); skills["summaries"] != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the review was lost")
+}
