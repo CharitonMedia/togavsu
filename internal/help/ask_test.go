@@ -283,6 +283,39 @@ func TestHelpDeskKnowsTheModulesTurnedOn(t *testing.T) {
 	}
 }
 
+// A module without help pages is still named as turned on.
+func TestHelpDeskNamesAModuleWithoutHelpPages(t *testing.T) {
+	ctx := context.Background()
+	svc := withClockModule(t)
+	if err := svc.SetModuleEnabled(ctx, "quiet-module", true); err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.Brief(ctx, staff, Question{Text: "how do I wind the chronograph?"})
+	if err != nil || !strings.Contains(b.Prompt, "Modules turned on here: matter-clock, quiet-module.") {
+		t.Fatalf("%v %s", err, b.Prompt)
+	}
+}
+
+// When a module moves a screen, the next answer links to the new place.
+func TestHelpDeskFollowsAModulesScreenThatMoved(t *testing.T) {
+	ctx := context.Background()
+	svc := withClockModule(t)
+	q := Question{Text: "how do I wind the chronograph?"}
+	if _, err := svc.Brief(ctx, staff, q); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReplacePages(ctx, admin, "matter-clock", []PageInput{
+		{ID: "start", Title: "Matter clock basics", Markdown: "Open the **Clock** tab.\n\n### Wind the chronograph\nPress **Wind** twice.", Covers: []string{"/modules/matter-clock/tabs/watch"}},
+		{ID: "agents", Title: "Agent endpoints", Markdown: "POST a chronograph."},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := svc.Brief(ctx, staff, q)
+	if err != nil || !strings.Contains(b.Prompt, "(/modules/matter-clock/tabs/watch)") || strings.Contains(b.Prompt, "/tabs/clock)") {
+		t.Fatalf("%v %s", err, b.Prompt)
+	}
+}
+
 func TestHelpDeskFollowsTheConversationAndTheScreen(t *testing.T) {
 	ctx := context.Background()
 	svc := newSvc(t, fakeSettings{})

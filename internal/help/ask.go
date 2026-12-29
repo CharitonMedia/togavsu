@@ -368,7 +368,7 @@ func (s *Service) indexOf(topics []Topic) *index {
 	sum := fnv.New64a()
 	for _, t := range topics {
 		if t.Module != "" {
-			_, _ = sum.Write([]byte(t.ID + "\x00" + t.Title + "\x00" + strings.Join(t.Keywords, ",") + "\x00" + t.Markdown + "\x00"))
+			_, _ = sum.Write([]byte(t.ID + "\x00" + t.Title + "\x00" + strings.Join(t.Keywords, ",") + "\x00" + strings.Join(t.Paths, ",") + "\x00" + t.Markdown + "\x00"))
 		}
 	}
 	s.mu.Lock()
@@ -464,11 +464,9 @@ func (s *Service) Brief(ctx context.Context, p domain.Principal, q Question) (Br
 	for _, r := range p.Roles {
 		roles = append(roles, string(r))
 	}
-	var modules []string
-	for _, t := range topics {
-		if t.Module != "" && !slices.Contains(modules, t.Module) {
-			modules = append(modules, t.Module)
-		}
+	modules, err := s.modulesOn(ctx)
+	if err != nil {
+		return Briefing{}, err
 	}
 	on := "none"
 	if len(modules) > 0 {
