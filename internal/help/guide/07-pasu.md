@@ -85,7 +85,7 @@ Ask a bot to put something on your list, to mark a task as done, or to remember 
 **Undo** takes it back. A task that was added is then marked as waived, because tasks are never deleted. If somebody changed the task in the meantime, change it on the board instead.
 
 ### What a bot can see and do
-A bot reads the firm's notes, your own notes and, in a matter's chat, that matter's notes. In an office chat it also sees your own open office tasks, and in a matter's chat that matter's open tasks. It sees nothing that you couldn't open yourself. Work about a matter goes only to connections that may read client files, which an administrator sets in [AI and inference](/admin?tab=ai).
+A bot reads the firm's notes, your own notes and, in a matter's chat, that matter's notes. In a matter's chat it also sees that matter's open tasks. In an office chat it sees your own open office tasks, if the model that you picked may read client files. It sees nothing that you couldn't open yourself. Work about a matter goes only to connections that may read client files, which an administrator sets in [AI and inference](/admin?tab=ai).
 
 ### If there are no bots
 An administrator switches **Bots** on in [AI and inference](/admin?tab=ai). Chats with them need **Chat** as well.
@@ -118,7 +118,7 @@ A bot can do a job again and again, such as telling you each morning what is due
 
 The bell in Togavsu tells you when it is finished, when it needs your yes and when something went wrong. Anything that it would save still waits for your yes, and the next time is skipped while one waits. After three failures in a row it stops and says why. **Do it now** tries it at once. **Pause**, **Change** and **Delete** are beside it.
 
-A regular job works with your rights as they are at that moment, and only you see it.
+A regular job works with your rights as they are at that moment, and only you see it. What a bot wrote from your tasks and dates is only for you too, even when the bot is the firm's.
 
 ### Jobs in steps
 Under **Jobs in steps**, say what you need and press **Show me the steps**. You get steps to look over: summing up a document, suggesting dates, or writing a draft. Press **Yes, use these steps**, then **Start the job**, and start each step when you are ready. A step that needs your check waits until you say that it is right.

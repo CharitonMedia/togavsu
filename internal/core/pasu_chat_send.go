@@ -837,7 +837,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 					err = inference.ErrDenied // a note became a client's since the message was let through
 				}
 				if err == nil {
-					notes, err = a.pasuChatMayOffer(runCtx, actor, rec, class, notes)
+					notes, err = a.pasuChatMayOffer(runCtx, actor, rec, pasuChatRoute{selected, class}, notes)
 				}
 			}
 			var prompt doctender.Request
@@ -886,7 +886,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		case err == nil:
 			state, body = "complete", resp.Text
 			if rec, _, err := a.pasuChatLoadRecord(runCtx, actor, convID); err == nil && rec.BotID != "" {
-				body, offers = a.pasuChatOffered(runCtx, actor, rec, class, resp.Text)
+				body, offers = a.pasuChatOffered(runCtx, actor, rec, pasuChatRoute{selected, class}, resp.Text)
 			}
 		case errors.Is(err, context.Canceled):
 			state = "cancelled"

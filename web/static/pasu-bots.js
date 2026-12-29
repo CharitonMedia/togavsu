@@ -252,7 +252,9 @@
         if (window.PasuRail) window.PasuRail.refresh();
       };
     };
-    if (asks) {
+    var others = r.sees_days && me && r.actor_id !== me.id;
+    if (others) li.appendChild(make("p", "muted", "What it wrote is only for the person who asked."));
+    if (asks && !others) {
       li.appendChild(make("p", "", (r.bot_name || "It") + " wants to save this in " + (whose[asks.target_namespace] || "the notes") + ", as " + asks.target_path + "."));
       li.appendChild(fold("Read it first", written(asks.payload || r.output || ""), true));
       acts.appendChild(button("Yes, save it", act("/approve", {decision: "approve"}, "Saved."), "bots-yes"));
@@ -270,7 +272,10 @@
     if (!denied && (r.state === "failed" || r.state === "paused" || r.state === "cancelled")) {
       var midway = r.state !== "cancelled" && (r.checkpoints || []).some(function (c) { return c && c.status === "started"; });
       acts.appendChild(button(midway ? "Carry on where it stopped" : "Try again", async function () {
-        if (bot && r.bot_id && r.bot_id !== bot.id) await openBot(r.bot_id);
+        if (bot && r.bot_id && r.bot_id !== bot.id) {
+          if (changing) empty(); // the form no longer changes the other bot's regular job
+          await openBot(r.bot_id);
+        }
         if (held()) { notice(blockedEl.textContent || "Pick a model first."); return; }
         var sel = picker.getSelection();
         await act(midway ? "/resume" : "/retry", sel && sel.connection_id && sel.model ? {
@@ -336,6 +341,7 @@
     var sel = picker.getSelection();
     if (!sel) { notice("Pick a model first."); return; }
     if (sel.blocked) { hold(sel.blocked_reason); return; }
+    if (changing && !everyEl.value) { notice("Pick how often under When, or press Leave it as it was."); everyEl.focus(); return; }
     var body = {
       input: inputEl.value, matter_id: matterEl.value || "",
       connection_id: sel.connection_id, connection_revision: sel.connection_revision, model: sel.model, effort: sel.effort,
@@ -378,7 +384,8 @@
     inputEl.value = "";
     saveEl.checked = false;
     saveName.value = "";
-    if (everyEl) everyEl.value = "";
+    matterEl.value = "";
+    if (everyEl) { everyEl.value = ""; seesEl.value = "0"; }
     drawSave();
     drawEvery();
   }
@@ -496,6 +503,10 @@
   }
 
   function fill(s) {
+    // The list of matters may not go back to an older one.
+    if (s.matter_id && !Array.prototype.some.call(matterEl.options, function (o) { return o.value === s.matter_id; })) {
+      matterEl.appendChild(new Option("The matter of this job", s.matter_id));
+    }
     matterEl.value = s.matter_id || "";
     seesEl.value = String(s.sees_days || 0);
     everyEl.value = s.every;

@@ -228,11 +228,14 @@ func pasuBotRunViewOf(r pasuBotRunRecord) pasuBotRunView {
 // approval payload fields when a write-only API token lacks pasu_bots:read.
 func pasuBotRunViewFor(p domain.Principal, r pasuBotRunRecord) pasuBotRunView {
 	v := pasuBotRunViewOf(r)
-	if p.Source == domain.SourceUI && p.UserID == r.ActorID {
-		v.Shown = r.Shown // a person's own calendar, for that person
+	if pasuBotRunOwn(p, r) {
+		v.Shown = r.Shown
 	}
-	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_bots:read") {
+	wordless := p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_bots:read")
+	if wordless {
 		v.Input = ""
+	}
+	if wordless || r.SeesDays > none && !pasuBotRunOwn(p, r) {
 		v.Output = ""
 		for i := range v.Checkpoints {
 			v.Checkpoints[i].Output = ""
@@ -242,6 +245,12 @@ func pasuBotRunViewFor(p domain.Principal, r pasuBotRunRecord) pasuBotRunView {
 		}
 	}
 	return v
+}
+
+// pasuBotRunOwn is whether p is the person whose job it was, signed in. What a bot wrote from
+// somebody's own calendar is for that person alone, as the calendar is.
+func pasuBotRunOwn(p domain.Principal, r pasuBotRunRecord) bool {
+	return p.Source == domain.SourceUI && p.UserID == r.ActorID
 }
 
 func (a *App) pasuBotRunVisible(ctx context.Context, p domain.Principal, r pasuBotRunRecord) bool {
@@ -407,6 +416,7 @@ type pasuBotAsk struct {
 	ActionPath         string `json:"action_path"`
 	SeesDays           int    `json:"sees_days"`
 	quiet              bool   // it may find that there is nothing to report
+	regular            bool   // it was set up some time ago, so it follows its connection to a new key
 }
 
 func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
@@ -541,6 +551,9 @@ func (a *App) checkPasuBotRun(ctx context.Context, p domain.Principal, botID dom
 		}
 		pick := a.aiSelection(ctx, aiJobAssistant, pasuBotPickerSelection{ConnectionID: connID, ConnectionRevision: connRev, Model: model, Effort: effort})
 		connID, connRev, model, effort = pick.ConnectionID, pick.ConnectionRevision, pick.Model, pick.Effort
+	}
+	if in.regular {
+		connRev = a.aiSelection(ctx, aiJobAssistant, pasuBotPickerSelection{ConnectionID: connID, ConnectionRevision: connRev, Model: model, Effort: effort}).ConnectionRevision
 	}
 	// Effective grants/budgets captured at admission (re-intersected with live
 	// policy and bot grants on execution and resume).
@@ -786,6 +799,10 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Forbidden("only the run actor or a firm administrator can decide this approval"))
 		return
 	}
+	if rec.SeesDays > none && !pasuBotRunOwn(p, rec) {
+		writeErr(w, domain.Forbidden("only the person whose tasks and dates it saw can answer this"))
+		return
+	}
 	if rec.State != "awaiting_approval" || rec.PendingApproval == nil || rec.PendingApproval.Status != "pending" {
 		writeErr(w, domain.Conflict("this run is not awaiting human approval"))
 		return
@@ -1028,6 +1045,10 @@ func (a *App) pasuBotRunRecover(w http.ResponseWriter, r *http.Request, resume b
 	}
 	if rec.ActorID != p.UserID {
 		writeErr(w, domain.Forbidden("only the run actor can resume this run"))
+		return
+	}
+	if rec.SeesDays > none && p.Source != domain.SourceUI {
+		writeErr(w, domain.Forbidden("only a person who is signed in can show a bot their tasks and dates"))
 		return
 	}
 	if err := pasuBotCheckRecovery(&rec, resume); err != nil {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
 
 func TestPasuScheduleNext(t *testing.T) {
@@ -147,6 +148,7 @@ func TestPGPasuRegularJobs(t *testing.T) {
 	}
 	d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/tasks", map[string]any{"title": "Order the CHERRY copies", "assignee_id": d.staffID, "due_on": day(2)})
 	d.staff.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "Meet about GRAPE", "kind": "other", "starts_at": time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339), "ends_at": time.Now().Add(49 * time.Hour).UTC().Format(time.RFC3339), "attendee_user_ids": []any{d.staffID}})
+	d.staff.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "The KIWI trial", "kind": "other", "all_day": true, "starts_at": day(-2) + "T00:00:00Z", "ends_at": day(2) + "T00:00:00Z", "attendee_user_ids": []any{d.staffID}})
 	model.answer("One answer is due.")
 	tick(id)
 	done := settled("complete")
@@ -154,10 +156,7 @@ func TestPGPasuRegularJobs(t *testing.T) {
 	if shown, _ := done["shown"].(string); !strings.Contains(shown, "File the PEACH answer") || !strings.Contains(asked, `"temperature":0`) {
 		t.Errorf("the person can't check the answer: %q, %s", shown, asked)
 	}
-	if got := program.must(http.StatusOK, "GET", bots+"/runs", nil).body; strings.Contains(got, "PEACH") {
-		t.Errorf("a token reads the person's calendar: %s", got)
-	}
-	for _, want := range []string{"(in 3 days) | File the PEACH answer | matter: Synthetic QUINCE matter", "(overdue by 3 days) | Late PLUM reply", "Order the CHERRY copies", "Meet about GRAPE"} {
+	for _, want := range []string{"(in 3 days) | File the PEACH answer | matter: Synthetic QUINCE matter", "(overdue by 3 days) | Late PLUM reply", "Order the CHERRY copies", "Meet about GRAPE", "going on now, up to and with "} {
 		if !strings.Contains(asked, want) {
 			t.Errorf("the bot wasn't shown %q: %s", want, asked)
 		}
@@ -176,6 +175,30 @@ func TestPGPasuRegularJobs(t *testing.T) {
 		t.Fatalf("the next time: %v, %v", one(), err)
 	}
 
+	// With a new key the connection has a new revision, and the regular job goes on with it.
+	store, err := d.app.inferenceStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := store.Current(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := aiConnection(registry, "files-yes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := domain.Principal{UserID: domain.ID(d.adminID), Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+	if _, err := d.app.saveAIConnection(t.Context(), admin, aiNew{id: "files-yes", name: "Files", replace: "files-yes", conn: registry.Connections[conn],
+		list: inference.Listing{IDs: []string{"refresh-model"}, Complete: true}}); err != nil {
+		t.Fatal(err)
+	}
+	tick(id)
+	settled("complete")
+	if got := bell(); len(runs()) != 2 || len(got) != 2 {
+		t.Fatalf("after a new key: %d jobs, %v, %v", len(runs()), got, one()["problem"])
+	}
+
 	// Asked to stay quiet, it does, and saves nothing either.
 	job["version"], job["tell"] = 1, "needed"
 	job["requested_action"], job["action_namespace"], job["action_path"] = "icm_write", "user", "outputs/due.md"
@@ -184,7 +207,7 @@ func TestPGPasuRegularJobs(t *testing.T) {
 	model.answer("Nothing to report.")
 	tick(id)
 	settled("complete")
-	if len(runs()) != 2 || len(bell()) != 1 || !strings.Contains(model.last(), "answer with only these words") {
+	if len(runs()) != 3 || len(bell()) != 2 || !strings.Contains(model.last(), "answer with only these words") {
 		t.Fatalf("with nothing to report: %d jobs, %v", len(runs()), bell())
 	}
 
@@ -192,11 +215,11 @@ func TestPGPasuRegularJobs(t *testing.T) {
 	model.answer("Two answers are due.")
 	tick(id)
 	settled("awaiting_approval")
-	if got := bell(); len(got) != 2 || !slices.Contains(got, "Quill needs your yes for a regular job") {
+	if got := bell(); len(got) != 3 || !slices.Contains(got, "Quill needs your yes for a regular job") {
 		t.Fatalf("the bell: %v", got)
 	}
 	tick(id)
-	if why := one()["problem"]; len(runs()) != 3 || why != "It was skipped, because the last one isn't finished." {
+	if why := one()["problem"]; len(runs()) != 4 || why != "It was skipped, because the last one isn't finished." {
 		t.Fatalf("a job started over one that waits: %d, %v", len(runs()), why)
 	}
 	d.staff.must(http.StatusOK, "POST", bots+"/runs/"+str(t, runs()[0].(map[string]any), "id")+"/approve", map[string]any{"decision": "approve"})
@@ -206,19 +229,36 @@ func TestPGPasuRegularJobs(t *testing.T) {
 	for range domain.PasuScheduleFails {
 		tick(id)
 	}
-	if got := bell(); len(got) != 5 || !slices.Contains(got, "Quill couldn't do a regular job a few times in a row, so it stopped") {
+	if got := bell(); len(got) != 6 || !slices.Contains(got, "Quill couldn't do a regular job a few times in a row, so it stopped") {
 		t.Fatalf("the bell: %v", got)
 	}
 	if got := one(); got["paused"] != true || got["next_at"] != nil || got["problem"] == nil {
 		t.Fatalf("after it failed: %v", got)
 	}
 	tick(id)
-	if len(runs()) != 3 || len(bell()) != 5 {
+	if len(runs()) != 4 || len(bell()) != 6 {
 		t.Fatal("it went on after it stopped")
 	}
 	d.staff.must(http.StatusOK, "DELETE", schedules+"/"+id, nil)
 	d.app.runPasuSchedules(t.Context())
 	if left := d.staff.must(http.StatusOK, "GET", schedules, nil).json["schedules"].([]any); len(left) != 0 {
 		t.Fatalf("still there: %v", left)
+	}
+
+	// What a firm bot wrote from a person's calendar stays with that person, and so does the yes.
+	firm := d.admin.must(http.StatusCreated, "POST", bots, map[string]any{"name": "Ledger", "kind": "firm", "published": true,
+		"allowed_tools": []string{"icm.read", "icm.write", "task.read"}, "allowed_scopes": []string{"user", "matter"}}).json["bot"].(map[string]any)
+	model.answer("Meet about GRAPE on Thursday.")
+	d.staff.must(http.StatusCreated, "POST", bots+"/"+str(t, firm, "id")+"/runs", map[string]any{"input": "What is on?", "sees_days": 7, "connection_id": "files-yes", "connection_revision": 2, "model": "refresh-model",
+		"requested_action": "icm_write", "action_namespace": "user", "action_path": "outputs/week.md"})
+	mine := settled("awaiting_approval")
+	if mine["output"] != "Meet about GRAPE on Thursday." {
+		t.Fatalf("the person's own view: %v", mine)
+	}
+	for _, other := range []*client{d.admin, program} {
+		if got := other.must(http.StatusOK, "GET", bots+"/runs", nil).body; strings.Contains(got, "GRAPE") || !strings.Contains(got, str(t, mine, "id")) {
+			t.Fatalf("somebody else's view: %s", got)
+		}
+		other.must(http.StatusForbidden, "POST", bots+"/runs/"+str(t, mine, "id")+"/approve", map[string]any{"decision": "approve"})
 	}
 }

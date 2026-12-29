@@ -93,7 +93,7 @@ func (s pasuScheduleSet) ask() pasuBotAsk {
 	return pasuBotAsk{
 		Input: s.Input, MatterID: s.MatterID, SeesDays: s.SeesDays, ConnectionID: s.ConnectionID, ConnectionRevision: s.ConnectionRevision,
 		Model: s.Model, Effort: s.Effort, RequestedAction: s.RequestedAction, ActionNamespace: s.ActionNamespace, ActionPath: s.ActionPath,
-		quiet: s.Tell == "needed",
+		quiet: s.Tell == "needed", regular: true,
 	}
 }
 
@@ -667,9 +667,14 @@ func (a *App) pasuBotDay(ctx context.Context, p domain.Principal, bot pasuBotRec
 		}
 		lines = nil
 		for _, e := range events {
-			at := time.UnixMicro(e.StartsAt).In(now.Location())
+			at, until := time.UnixMicro(e.StartsAt).In(now.Location()), time.UnixMicro(e.EndsAt).In(now.Location())
 			line := when(at.Format(time.DateOnly)) + at.Format(", 3:04 PM")
-			if e.AllDay {
+			switch {
+			case at.Before(start) && e.AllDay:
+				line = "going on now, up to and with " + until.AddDate(none, none, -oneTask).Format("Monday, January 2")
+			case at.Before(start):
+				line = "going on now, until " + until.Format("Monday, January 2, 3:04 PM")
+			case e.AllDay:
 				line = when(at.Format(time.DateOnly)) + ", all day"
 			}
 			line += " | " + e.Title
@@ -681,17 +686,17 @@ func (a *App) pasuBotDay(ctx context.Context, p domain.Principal, bot pasuBotRec
 		section("Calendar", lines)
 	}
 	if a.PasuTasks != nil {
-		q := pasutasks.TaskQuery{State: "open", Mine: matter == "", Limit: domain.PasuBotSeesLines}
+		q := pasutasks.TaskQuery{State: "open", Mine: matter == ""}
 		if matter != "" {
 			q.Matter = &matter
 		}
-		page, err := a.PasuTasks.List(ctx, p, q)
+		tasks, err := a.pasuTasksByDate(ctx, p, q)
 		if err != nil {
 			return "", err
 		}
 		var lines []string
-		for _, t := range page.Data {
-			if t.DueOn > last {
+		for _, t := range tasks {
+			if t.DueOn > last || len(lines) == domain.PasuBotSeesLines {
 				continue
 			}
 			line := t.Title + " | due: " + when(t.DueOn)
