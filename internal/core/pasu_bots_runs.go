@@ -369,7 +369,7 @@ func (a *App) pasuBotRunsList(w http.ResponseWriter, r *http.Request) {
 			more = true
 			break
 		}
-		out = append(out, pasuBotRunViewOf(rec))
+		out = append(out, pasuBotRunViewFor(p, rec))
 	}
 	pasuResult(w, map[string]any{"runs": out, "more": more}, nil)
 }
@@ -389,7 +389,7 @@ func (a *App) pasuBotRunGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	pasuResult(w, pasuBotRunViewOf(rec), nil)
+	pasuResult(w, pasuBotRunViewFor(p, rec), nil)
 }
 
 // pasuBotAsk is a job for a bot, from a person who starts it now or from a schedule.
