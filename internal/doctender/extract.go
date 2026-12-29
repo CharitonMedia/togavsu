@@ -1183,8 +1183,8 @@ func (s *Service) transcribe(ctx context.Context, w *work, audio audioChunks, ch
 // transcriptUnit transcribes a recording and accepts the transcript when it covers
 // the recording: timestamps run its whole length with no unexplained gap longer than
 // doctender.audio_max_gap. There is no second transcription to compare against. On the
-// final attempt the second transcription model hears it, where one is set, and
-// otherwise the model hears it once more.
+// final attempt the second transcription model hears it, where one is set and answers,
+// and otherwise the model hears it once more.
 // again prepares the recording for that second model, which can take it in another form.
 func (s *Service) transcriptUnit(w *work, audio audioChunks, again func(context.Context) (audioChunks, *precheck, error)) unitSpec {
 	return unitSpec{Name: "transcript", Tasks: []string{TaskTranscription}, Run: func(ctx context.Context, fallback bool) (unitWork, error) {
@@ -1202,17 +1202,19 @@ func (s *Service) transcriptUnit(w *work, audio audioChunks, again func(context.
 			t := transcript{Duration: length.Seconds(), Note: "The recording has no audio track."}
 			return unitWork{Text: jsonText(t), Method: "speech_to_text", CheckMethod: "no_audio_track", CheckResult: "no audio track", Passed: true}, nil
 		}
+		hears := audio
 		if fallback {
 			second, pre, err := again(ctx)
 			if err != nil {
 				return unitWork{Method: "speech_to_text"}, err
 			}
 			if pre == nil {
-				audio = second
+				hears = second
 			}
 		}
-		heard, err := s.transcribe(ctx, w, audio, fallback, false)
-		if fallback && errors.Is(err, ErrNoCheckModel) {
+		heard, err := s.transcribe(ctx, w, hears, fallback, false)
+		if fallback && err != nil && ctx.Err() == nil {
+			// No second listener is set, or it can't answer now.
 			heard, err = s.transcribe(ctx, w, audio, false, false)
 		}
 		model := heard.model()

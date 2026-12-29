@@ -594,7 +594,10 @@ func (s *Service) providersUp(ctx context.Context, j *Job, tasks []string) error
 			if seen[rt.Provider] {
 				continue
 			}
-			seen[rt.Provider] = true
+			// The second listener only hears what the first one left out, so a recording
+			// never waits for it (transcriptUnit). Its health is still recorded.
+			again := check && t == TaskTranscription
+			seen[rt.Provider] = !again
 			s.mu.Lock()
 			herr, cached := s.health[rt.Provider]
 			s.mu.Unlock()
@@ -607,7 +610,7 @@ func (s *Service) providersUp(ctx context.Context, j *Job, tasks []string) error
 					return err
 				}
 			}
-			if herr != nil {
+			if herr != nil && !again {
 				return s.holdForProvider(ctx, j, &ProviderDown{Provider: rt.Provider, Err: herr})
 			}
 		}
