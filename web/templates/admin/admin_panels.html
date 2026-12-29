@@ -429,6 +429,17 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
   <label for="eu-contact">Linked contact id (client users)</label><input id="eu-contact" name="linked_contact_id" value="{{str $u.ContactID}}">
   <div><button type="submit">Save</button> <span class="muted">The audit log keeps each changed field with its old and new value.</span></div>
 </form>
+{{else if eq $id "user-sign-in"}}{{$u := .Row.User}}
+{{if .Self}}<p class="hint">Change your own password and two-factor on <a href="/me/profile">My profile</a>.</p>
+{{else if not $u.Active}}<p class="hint">This user is deactivated. Reactivate them first.</p>
+{{else}}{{$locked := not .SignIn.LockedUntil.IsZero}}
+<p>{{if $locked}}<strong>Locked out</strong> until {{when .SignIn.LockedUntil}}.{{else}}Not locked out.{{end}} Two-factor is {{if .SignIn.TwoFactor}}on{{else}}off{{end}}.{{if $u.MustChangePassword}} They still have a temporary password to change.{{end}}</p>
+<p class="muted">Make sure it's really them asking, by phone or in person. If system mail is set up, they get an email that says what you did.</p>
+<form method="post" action="/admin/users/{{$u.ID}}/sign-in-help" class="form-grid" id="sign-in-help"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <label for="sh-what">What to do</label><select id="sh-what" name="what" required><option value="">Choose one</option>{{if $locked}}<option value="unlock">Unlock the account now</option>{{end}}<option value="temporary_password">Set a temporary password, and sign them out</option>{{if .SignIn.TwoFactor}}<option value="remove_two_factor">Turn off two-factor, and sign them out</option>{{end}}</select>
+  <label for="sh-password">Your own password</label><input id="sh-password" name="password" type="password" required autocomplete="current-password">
+  <div><button type="submit">Do it</button></div>
+</form>{{end}}
 {{else if eq $id "user-deactivate"}}{{$u := .Row.User}}
 {{if not $u.Active}}<p>This user is deactivated. They can't sign in and their API tokens don't work.</p>
 <p>They can sign in again with their old password. Old sessions, API tokens, and connected devices stay off.</p>

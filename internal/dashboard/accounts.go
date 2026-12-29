@@ -36,6 +36,10 @@ type IdentityAPI interface {
 	GetToken(ctx context.Context, caller identity.Caller, id domain.ID) (identity.TokenView, error)
 	RevokeToken(ctx context.Context, caller identity.Caller, id domain.ID) error
 	EndAccess(ctx context.Context, actor domain.Principal, userID domain.ID) error
+	SignInState(ctx context.Context, caller identity.Caller, userID domain.ID) (identity.SignInState, error)
+	UnlockSignIn(ctx context.Context, caller identity.Caller, confirm string, userID domain.ID, also func(context.Context, domain.User) error) error
+	GiveTemporaryPassword(ctx context.Context, caller identity.Caller, confirm string, userID domain.ID, also func(context.Context, domain.User) error) (string, error)
+	RemoveTwoFactor(ctx context.Context, caller identity.Caller, confirm string, userID domain.ID, also func(context.Context, domain.User) error) error
 }
 
 // UserWriter is the identity user repository: read one user, write one back.
@@ -94,7 +98,10 @@ type Accounts struct {
 	// Publish appends one event about a user, in the transaction that changes the row.
 	Publish func(ctx context.Context, p domain.Principal, action string, id domain.ID, summary string) error
 	// RevokeDevices ends a user's connected module devices. Repeating it is safe.
-	RevokeDevices func(ctx context.Context, p domain.Principal, id domain.ID) error
+	RevokeDevices func(ctx context.Context, p domain.Principal, id domain.ID, reason string) error
+	// Tell emails a user about something done to their account. It answers at once: the
+	// mail goes out in the background, and one that can't be sent changes nothing.
+	Tell func(to domain.User, subject, text string)
 
 	// mu serializes this process's users-row writes (admin edits, deactivation and the
 	// My profile name save), so two admins cannot each remove the other as the last
@@ -510,7 +517,7 @@ func (a *Accounts) DeactivateUser(ctx context.Context, p domain.Principal, id do
 		return missingUser(err)
 	}
 	if !u.Active {
-		return a.revokeDevices(ctx, p, id)
+		return a.revokeDevices(ctx, p, id, "user.deactivated")
 	}
 	roles, _ := domain.ParseRoles(u.Roles)
 	if hasRole(roles, domain.RoleAdmin) {
@@ -536,7 +543,7 @@ func (a *Accounts) DeactivateUser(ctx context.Context, p domain.Principal, id do
 	}); err != nil {
 		return err
 	}
-	return a.revokeDevices(ctx, p, id)
+	return a.revokeDevices(ctx, p, id, "user.deactivated")
 }
 
 // updated publishes user.updated.
@@ -547,11 +554,11 @@ func (a *Accounts) updated(ctx context.Context, p domain.Principal, id domain.ID
 	return a.Publish(ctx, p, "user.updated", id, summary)
 }
 
-func (a *Accounts) revokeDevices(ctx context.Context, p domain.Principal, id domain.ID) error {
+func (a *Accounts) revokeDevices(ctx context.Context, p domain.Principal, id domain.ID, reason string) error {
 	if a.RevokeDevices == nil {
 		return nil
 	}
-	return a.RevokeDevices(ctx, p, id)
+	return a.RevokeDevices(ctx, p, id, reason)
 }
 
 // ReactivateUser turns a deactivated user back on. They sign in with the password and
@@ -580,7 +587,7 @@ func (a *Accounts) ReactivateUser(ctx context.Context, p domain.Principal, id do
 		if err := a.Identity.EndAccess(ctx, p, id); err != nil {
 			return err
 		}
-		if err := a.revokeDevices(ctx, p, id); err != nil {
+		if err := a.revokeDevices(ctx, p, id, "user.deactivated"); err != nil {
 			return err
 		}
 		if err := a.Users.Update(ctx, u); err != nil {

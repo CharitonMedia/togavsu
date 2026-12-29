@@ -13,7 +13,7 @@ There are no private matters. Every admin, attorney, and staff member can open e
 An admin can do everything an attorney or staff member can, on every matter, and is the only one who can:
 
 - open [Administrative](/admin) and change any setting;
-- add users, change their roles, and deactivate them;
+- add users, change their roles, help them sign in, and deactivate them;
 - install modules, run updates, and make or restore backups;
 - read the audit log and problem reports;
 - add practice areas, custom fields, and activity, expense, and fee types;
@@ -318,10 +318,10 @@ If it happens too often, look at the minutes under Sign-out on My settings. An a
 3. The email holds a reset token. Open **I have a reset token** on the same page, paste the token, type a new password of at least 12 characters, and click **Set new password**.
 4. Sign in with the new password. Two-factor still asks for its code if it's on.
 
-The token works once and lasts 15 minutes by default. Togavsu shows the same message whether or not the email has an account. If nothing arrives, check your spam folder and the spelling, then ask an admin whether the mail server is set up on [Administrative > Notifications and mail](/admin?tab=notifications_mail). An admin can't set a new password for you.
+The token works once and lasts 15 minutes by default. Togavsu shows the same message whether or not the email has an account. If nothing arrives, check your spam folder and the spelling, then ask an admin whether the mail server is set up on [Administrative > Notifications and mail](/admin?tab=notifications_mail). If email isn't an option, an admin can give you [a temporary password](/help/topics/admin-user).
 
 ### Sign-in says the account is locked
-Five wrong passwords or codes within 15 minutes lock an account for 15 minutes. Those are the defaults. Wait, then try again. A password reset doesn't lift the lock early, and admins have no unlock button.
+Five wrong passwords or codes within 15 minutes lock an account for 15 minutes. Those are the defaults. Wait, then try again, or ask an admin to [unlock your account](/help/topics/admin-user) now. A password reset by email doesn't lift the lock early.
 
 An admin can change **Failed sign-ins before lockout** and **Lockout length** on [Administrative > Security](/admin?tab=security).
 
@@ -334,7 +334,7 @@ If sign-in says "wrong email or password" and you're sure of both, ask an admin 
 
 If you're still signed in on some computer, do step 3 there first; it needs only your password.
 
-With no recovery code and no open session, nobody can turn two-factor off for you, not even an admin. The way back in is a new account: an admin changes the email on your old account, deactivates it, and adds you again with your own email. Your old time and notes stay under the old account.
+With no recovery code and no open session, ask an admin to [turn two-factor off for you](/help/topics/admin-user). Then sign in with your password and turn it on again with the new phone. Nobody can do that for the firm's only admin, so that person should keep recovery codes somewhere safe.
 
 ### A page says I don't have permission
 "You don't have access to this page," "Not available to your role," and "your role doesn't allow this" all mean your role doesn't include that page or action. Going back and trying again won't help. Ask an admin to check your roles on [Administrative > Users and roles](/admin?tab=users_roles), or ask someone with the role to do it. [Who can do what](/help/topics/roles) lists what each role has.

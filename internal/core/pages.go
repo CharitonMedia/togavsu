@@ -166,6 +166,14 @@ for (const toggle of document.querySelectorAll('[data-secret-toggle]')) {
 <form class="card" method="post" action="/portal/sign-out"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <p><button type="submit">Sign out</button></p></form>
 {{template "bottom" .}}{{end}}
+{{define "change_password"}}{{template "top" .}}
+<p>An admin gave you a temporary password. Choose your own to go on.</p>
+<form class="card" method="post" action="/change-password"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<p><label>Temporary password<br><input name="current_password" type="password" required autocomplete="current-password"></label></p>
+<p><label>New password (at least 12 characters)<br><input name="new_password" type="password" required autocomplete="new-password" minlength="12"></label></p>
+<p><label>New password again<br><input name="confirm_password" type="password" required autocomplete="new-password" minlength="12"></label></p>
+<p><button type="submit">Change password</button> <a href="/logout">Sign out</a></p></form>
+{{template "bottom" .}}{{end}}
 {{define "logout"}}{{template "top" .}}
 <form class="card" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <p>Sign out of Togavsu on this browser?</p><p><button type="submit">Sign out</button> <a href="/">Cancel</a></p></form>
@@ -248,14 +256,17 @@ func csrfOf(r *http.Request) string {
 }
 
 // afterSignInPath is where a signed-in user lands: Home (/home) for the firm's people,
-// /portal for client-only users (CORE-10), or /portal/security when a temporary
-// password must be changed (CORE-14).
+// /portal for client-only users (CORE-10), or the page that changes a temporary
+// password when they still have one (CORE-14).
 func afterSignInPath(p domain.Principal) string {
 	if modules.ClientOnly(p) {
 		if p.MustChangePassword {
 			return "/portal/security"
 		}
 		return "/portal"
+	}
+	if p.MustChangePassword {
+		return changePasswordPath
 	}
 	return "/home"
 }

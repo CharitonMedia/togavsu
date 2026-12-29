@@ -137,9 +137,7 @@ func (s *Service) SetTemporaryPassword(ctx context.Context, actor domain.Princip
 		if err := s.setPassword(ctx, user, roles, password, previous); err != nil {
 			return err
 		}
-		user.MustChangePassword = true
-		user.UpdatedAt = s.now().UTC()
-		if err := s.users.Update(ctx, user); err != nil {
+		if err := s.setMustChange(ctx, user, true); err != nil {
 			return err
 		}
 		if err := s.record(ctx, actor, audit.Change{

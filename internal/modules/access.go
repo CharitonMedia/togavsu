@@ -130,7 +130,7 @@ func (s *Service) contextMAC(payload string) string {
 var ErrContext = domain.Unauthenticated("the context token is invalid or expired")
 
 // VerifyContext checks a context token's signature and expiry and that its user is still
-// active, and returns the user's current roles that the token also names.
+// active and has no temporary password to change first, and returns the user's current roles that the token also names.
 func (s *Service) VerifyContext(ctx context.Context, token string) (ContextClaims, error) {
 	payload, mac, ok := strings.Cut(token, ".")
 	if !ok || !hmac.Equal([]byte(mac), []byte(s.contextMAC(payload))) {
@@ -148,7 +148,7 @@ func (s *Service) VerifyContext(ctx context.Context, token string) (ContextClaim
 		return ContextClaims{}, ErrContext
 	}
 	u, err := s.d.Users.Get(ctx, c.UserID)
-	if errors.Is(err, repository.ErrNotFound) || (err == nil && !u.Active) {
+	if errors.Is(err, repository.ErrNotFound) || (err == nil && (!u.Active || u.MustChangePassword)) {
 		return ContextClaims{}, ErrContext
 	}
 	if err != nil {

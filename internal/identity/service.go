@@ -93,6 +93,20 @@ type sessionTouch interface {
 	Touch(ctx context.Context, id domain.ID, idle, expires, updated time.Time) error
 }
 
+// mustChange writes only the temporary-password flag of one user.
+type mustChange interface {
+	SetMustChange(ctx context.Context, id domain.ID, on bool, at time.Time) error
+}
+
+func (s *Service) setMustChange(ctx context.Context, user domain.User, on bool) error {
+	at := s.now().UTC()
+	if store, ok := s.users.(mustChange); ok {
+		return store.SetMustChange(ctx, user.ID, on, at)
+	}
+	user.MustChangePassword, user.UpdatedAt = on, at
+	return s.users.Update(ctx, user)
+}
+
 type userLock interface {
 	WithUserLock(ctx context.Context, id domain.ID, fn func() error) error
 }
@@ -238,30 +252,42 @@ func (s *Service) challengeTTL(ctx context.Context) (time.Duration, error) {
 }
 
 func (s *Service) locked(ctx context.Context, user domain.User) (bool, error) {
+	until, err := s.lockedUntil(ctx, user.ID)
+	return !until.IsZero(), err
+}
+
+// lockedUntil is when the account's lockout ends, or zero when it isn't locked.
+func (s *Service) lockedUntil(ctx context.Context, userID domain.ID) (time.Time, error) {
 	limit, err := s.intSetting(ctx, "security.lockout_attempts")
 	if err != nil {
-		return false, err
+		return time.Time{}, err
 	}
 	window, err := s.duration(ctx, "security.lockout_length")
 	if err != nil {
-		return false, err
+		return time.Time{}, err
 	}
-	return s.failureLocked(ctx, "user", user.ID, limit, window)
+	return s.failureLockEnds(ctx, "user", userID, limit, window)
 }
 
 func (s *Service) failureLocked(ctx context.Context, entity string, id domain.ID, limit int, window time.Duration) (bool, error) {
+	until, err := s.failureLockEnds(ctx, entity, id, limit, window)
+	return !until.IsZero(), err
+}
+
+func (s *Service) failureLockEnds(ctx context.Context, entity string, id domain.ID, limit int, window time.Duration) (time.Time, error) {
+	var until time.Time
 	now := s.now().UTC()
 	// Look back two windows so a lock that started inside the last window still sees the failures that caused it.
 	rows, err := s.audit.Rows(ctx, audit.RowQuery{
 		Entity: entity, EntityID: id, Field: signInField, Since: now.Add(-2 * window),
 	})
 	if err != nil {
-		return false, err
+		return until, err
 	}
 	lastSuccess := len(rows)
 	sawSuccess := false
 	for i, row := range rows {
-		if row.NewValue == "succeeded" {
+		if row.NewValue == "succeeded" || row.NewValue == signInUnlocked {
 			lastSuccess = i
 			sawSuccess = true
 		}
@@ -281,10 +307,10 @@ func (s *Service) failureLocked(ctx context.Context, entity string, id domain.ID
 			continue
 		}
 		if now.Before(failures[i].Add(window)) {
-			return true, nil
+			until = failures[i].Add(window)
 		}
 	}
-	return false, nil
+	return until, nil
 }
 
 func (s *Service) noteSignIn(ctx context.Context, user domain.User, roles []domain.Role, outcome, reason string) error {

@@ -47,6 +47,7 @@ func (h *Handler) accountRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /admin/users/{user_id}", h.form(h.updateUserPost))
 	m.HandleFunc("POST /admin/users/{user_id}/deactivate", h.form(h.deactivateUserPost))
 	m.HandleFunc("POST /admin/users/{user_id}/reactivate", h.form(h.reactivateUserPost))
+	m.HandleFunc("POST /admin/users/{user_id}/sign-in-help", h.screen(h.signInHelpPost))
 	m.HandleFunc("POST /admin/api-tokens", h.screen(h.adminIssueTokenPost))
 	m.HandleFunc("POST /admin/api-tokens/{token_id}/revoke", h.form(h.adminRevokeTokenPost))
 	m.HandleFunc("POST /me/profile", h.form(h.profilePost))
@@ -160,6 +161,10 @@ type userPageView struct {
 	Roles    []domain.Role
 	Self     bool
 	RateText string
+	// SignIn is whether they are locked out and have two-factor on.
+	SignIn identity.SignInState
+	// Temporary is set only on the one response that shows a temporary password.
+	Temporary string
 	// Layout is the viewer's arrangement of the page's panels (admin_layout.go).
 	Layout pagelayout.Arrangement
 	csrf   string
@@ -176,6 +181,9 @@ func (h *Handler) userPage(w http.ResponseWriter, r *http.Request, p domain.Prin
 		return "", "", nil, err
 	}
 	v := userPageView{Row: row, Roles: AllRoles, Self: id == p.UserID, RateText: dollars(int64(row.User.DefaultHourlyRateCents))}
+	if v.SignIn, err = a.SignInState(r.Context(), p, id); err != nil {
+		return "", "", nil, err
+	}
 	if v.Layout, err = h.arrangeAdmin(r, p, pagelayout.AdminUserLayout(), "", "/admin/users/"+string(id), nil); err != nil {
 		return "", "", nil, err
 	}

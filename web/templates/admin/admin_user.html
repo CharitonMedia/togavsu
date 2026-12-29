@@ -1,5 +1,8 @@
 {{define "admin_user.html"}}{{template "shell-top" .}}{{with .Page}}
 <p><a href="/admin?tab=users_roles">← Users and roles</a></p>
+{{with .Temporary}}<section class="card issued" role="status" id="temporary-password"><h2>Temporary password</h2>
+<p>Give this to {{$.Page.Row.User.Name}} now. Togavsu won't show it again. They sign in with it and choose their own password.</p>
+<p><code class="secret" id="temporary-secret">{{.}}</code></p></section>{{end}}
 {{$g := .Grid}}{{.Layout.Tools}}
 {{if $g.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
 {{template "admin-grid" $g}}

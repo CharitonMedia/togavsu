@@ -180,11 +180,11 @@ func TestPGModuleDevicesLapse(t *testing.T) {
 	freshSecret := fresh.json["secret"].(string)
 	freshID := fresh.json["id"].(string)
 	staffID := e.users["staff"].UserID
-	if err := e.svc.RevokeDevicesForUser(e.ctx, e.admin, staffID); err != nil {
+	if err := e.svc.RevokeDevicesForUser(e.ctx, e.admin, staffID, "user.deactivated"); err != nil {
 		t.Fatal(err)
 	}
 	// Idempotent: a retry after a successful (or partial) revoke must succeed.
-	if err := e.svc.RevokeDevicesForUser(e.ctx, e.admin, staffID); err != nil {
+	if err := e.svc.RevokeDevicesForUser(e.ctx, e.admin, staffID, "user.deactivated"); err != nil {
 		t.Fatalf("idempotent re-revoke: %v", err)
 	}
 	if e.count(`SELECT COUNT(*) FROM core.module_devices WHERE id = $1 AND revoked_at IS NOT NULL`, freshID) != 1 {

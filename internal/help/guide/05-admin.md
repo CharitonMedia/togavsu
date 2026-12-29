@@ -60,10 +60,10 @@ A user can hold more than one role, ticked on [Administrative > Users and roles]
 The page says why. The usual causes are an email that another user has, a password under 12 characters, no role ticked, a bar number on someone who isn't an attorney, or a linked contact on someone who isn't a client user. A bar state is two letters, such as MO.
 
 ## Edit a user {#admin-user}
-<!-- template: admin/admin_user.html | path: /admin/users/{user_id} | where: Administrative > Users and roles > Edit | roles: admin | keywords: roles, hourly rate, bar number, bar state, linked contact, deactivate, reactivate, change role, delete a user, fire, left the firm, terminate, turn off account, reset someone's password, change email | summary: Change a user's details and roles, or turn their account off or on. -->
+<!-- template: admin/admin_user.html | path: /admin/users/{user_id} | where: Administrative > Users and roles > Edit | roles: admin | keywords: roles, hourly rate, bar number, bar state, linked contact, deactivate, reactivate, change role, delete a user, fire, left the firm, terminate, turn off account, reset someone's password, temporary password, unlock an account, locked out, turn off two-factor, lost phone, change email | summary: Change a user's details and roles, help them sign in, or turn their account off or on. -->
 Open [Administrative > Users and roles](/admin?tab=users_roles) and click **Edit** on a row. You can change the name, email, phone, roles, and default hourly rate, plus the bar number and state for an attorney or the linked contact for a client user. Click **Save**. The audit log keeps each changed field with its old and new value.
 
-You can move or hide this page's two panels with **Customize**. One set of setups covers the page for every user.
+You can move or hide this page's three panels with **Customize**. One set of setups covers the page for every user.
 
 ### Deactivate a user who has left
 A user can't be deleted, only turned off.
@@ -79,8 +79,21 @@ On the user's page, reached from [Administrative > Users and roles](/admin?tab=u
 ### If you can't deactivate a user or change their role
 You can't deactivate yourself; ask another admin. The firm needs at least one active admin, so the last one can't be deactivated or lose the admin role. Give someone else the admin role first.
 
-### Reset another person's password
-An admin can't see or set another user's password on the user page. The person clicks **Forgot your password?** on the sign-in page and follows the email. That needs working system mail, set on [Administrative > Notifications and mail](/admin?tab=notifications_mail). See [Sign in](/help/topics/sign-in).
+### Help someone who can't sign in
+If your system mail works, a person who forgot their password can click **Forgot your password?** on the [sign-in page](/help/topics/sign-in) themselves. For anything else:
+
+Open [Administrative > Users and roles](/admin?tab=users_roles), click **Edit** on the person, and go to **Help them sign in**. It says whether they're locked out and whether two-factor is on. Make sure it's really them asking, by phone or in person. Then choose what to do, type your own password, and click **Do it**.
+
+- **Unlock the account now**: shows while they're locked out. They sign in with the password they had.
+- **Set a temporary password**: Togavsu shows a new password once, for you to give them. It works for one thing: when they sign in, Togavsu asks them to choose their own password before anything else opens. This also unlocks the account. Two-factor stays on.
+- **Turn off two-factor**: for a lost phone with no recovery code left. They sign in with their password alone and turn two-factor on again on [My profile](/me/profile). If their role requires two-factor, they set it up at that sign-in. Their old recovery codes stop working.
+
+### What a sign-in reset does to the account
+A temporary password and turning off two-factor sign the person out everywhere and end their connected devices. After a temporary password, API tokens they own stop until they choose their own password. Their calendar feed links keep working. If system mail is set up, the person gets an email that says what you did. The audit log keeps your name with it.
+
+If you think someone else got into the account, deactivate it, reactivate it, and then set a temporary password. That also ends its API tokens and feed links for good.
+
+Only an admin can do this, on this screen; API tokens and AI agents can't. You can't do it for yourself, so a firm with one admin should keep that person's recovery codes somewhere safe. If you type your own password wrong too often, your own account locks.
 
 ## Security {#admin-security}
 <!-- tab: security | path: /admin?tab=security | where: Administrative > Security | roles: admin | keywords: two-factor, idle, lockout, rate limit, 2fa, mfa, authenticator, locked out, signed out too soon, timeout, password rules, client access, closed matter access | summary: Require two-factor, and set sign-out, lockout, and client access after closing. -->
@@ -693,10 +706,10 @@ Enter your email and password and click **Sign in**. If two-factor is on for you
 The page says the same thing whether or not the email has an account. If no mail comes, ask an admin: system mail may not be set up. The token works once and only for a short time, 15 minutes by default. Setting a new password signs you out everywhere else.
 
 ### If your account is locked
-After 5 failed sign-ins, the sign-in page says the account is locked. It unlocks by itself after 15 minutes. An admin can change both numbers on [Administrative > Security](/admin?tab=security), but can't unlock one account. If your account was deactivated, sign-in says the email or password is wrong; ask an admin.
+After 5 failed sign-ins, the sign-in page says the account is locked. It unlocks by itself after 15 minutes. An admin can change both numbers on [Administrative > Security](/admin?tab=security), or [unlock your account](/help/topics/admin-user) right away. If your account was deactivated, sign-in says the email or password is wrong; ask an admin.
 
 ### If you lost your phone or authenticator app
-At the code step of sign-in, tick **This is a recovery code** and enter one of the recovery codes you saved when you turned two-factor on. Each works once. Then set up two-factor again on [My profile](/me/profile). No admin screen turns two-factor off for another person, so keep those codes somewhere safe.
+At the code step of sign-in, tick **This is a recovery code** and enter one of the recovery codes you saved when you turned two-factor on. Each works once. Then set up two-factor again on [My profile](/me/profile). With no code left, ask an admin to [turn two-factor off for you](/help/topics/admin-user).
 
 ### Set up a new install
 A new install opens first-run setup at /setup, which asks for a setup code. Run `docker compose exec core /usr/local/bin/core setup-link` on the install computer to print the setup link with the code filled in. The code also shows in `docker compose logs core`. For a fresh code, run `docker compose exec core /usr/local/bin/core setup-code`. The code changes each time the core starts while setup is open, and after five wrong guesses.

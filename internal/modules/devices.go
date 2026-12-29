@@ -193,7 +193,7 @@ WHERE id = $2 AND revoked_at IS NULL`, now, string(deviceID))
 
 // RevokeDevicesForUser revokes every active grant for a deactivated user (CORE-28).
 // Idempotent: already-revoked grants are skipped, so a retry after a partial failure succeeds.
-func (s *Service) RevokeDevicesForUser(ctx context.Context, p domain.Principal, userID domain.ID) error {
+func (s *Service) RevokeDevicesForUser(ctx context.Context, p domain.Principal, userID domain.ID, reason string) error {
 	now := s.now().UnixMicro()
 	return s.commit(ctx, func(ctx context.Context) error {
 		rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, module_id FROM core.module_devices
@@ -226,11 +226,11 @@ WHERE id = $2 AND revoked_at IS NULL`, now, row.id)
 				continue
 			}
 			if _, err := s.d.Audit.Record(ctx, p, audit.Change{
-				Entity: "module_device", EntityID: domain.ID(row.id), Field: "revoked_at", New: "true", Reason: "user.deactivated",
+				Entity: "module_device", EntityID: domain.ID(row.id), Field: "revoked_at", New: "true", Reason: reason,
 			}); err != nil {
 				return err
 			}
-			if err := s.deviceEvent(ctx, p, "module_device.revoked", domain.ID(row.id), row.module, "Device grant lapsed: user deactivated"); err != nil {
+			if err := s.deviceEvent(ctx, p, "module_device.revoked", domain.ID(row.id), row.module, "Device grant ended: the user was deactivated or their sign-in was reset"); err != nil {
 				return err
 			}
 		}
@@ -266,7 +266,7 @@ WHERE module_id = $1 AND secret_hash = $2`, module, hashDeviceSecret(secret)).
 		return ContextToken{}, domain.Unauthenticated("the device grant is invalid or expired")
 	}
 	u, err := s.d.Users.Get(ctx, domain.ID(userID))
-	if errors.Is(err, repository.ErrNotFound) || (err == nil && !u.Active) {
+	if errors.Is(err, repository.ErrNotFound) || (err == nil && (!u.Active || u.MustChangePassword)) {
 		return ContextToken{}, domain.Unauthenticated("the device grant is invalid or expired")
 	}
 	if err != nil {

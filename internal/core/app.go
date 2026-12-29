@@ -230,7 +230,7 @@ type App struct {
 
 	// revokeDevicesForUser, when set, overrides Modules.RevokeDevicesForUser in
 	// revokeUserDevices (tests inject a failure to assert the error reaches the client).
-	revokeDevicesForUser func(context.Context, domain.Principal, domain.ID) error
+	revokeDevicesForUser func(context.Context, domain.Principal, domain.ID, string) error
 
 	// now is the core's clock (Config.Now), for CORE-44 share link expiry.
 	now func() time.Time

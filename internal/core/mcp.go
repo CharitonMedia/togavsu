@@ -320,6 +320,9 @@ func (a *App) mcpCaller(r *http.Request) (domain.Principal, error) {
 		if !ok {
 			c, err = a.Identity.Authenticate(r.Context(), identity.Presented{Bearer: bearer})
 		}
+		if err == nil && c.Principal.MustChangePassword {
+			err = errPasswordChange()
+		}
 		p := c.Principal
 		if p.Scopes == nil {
 			p.Scopes = c.Scopes // the token's grants, so tools/list knows what it may run

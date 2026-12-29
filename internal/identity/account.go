@@ -350,20 +350,27 @@ func (s *Service) ChangePassword(ctx context.Context, caller Caller, current, ne
 		return err
 	}
 	return s.withUser(ctx, user.ID, func() error {
-		if err := s.passwordGate(ctx, user, roles, ok); err != nil {
+		if err := s.passwordGate(ctx, user, roles, previous, ok); err != nil {
 			return err
 		}
-		if err := s.setPassword(ctx, user, caller.Principal.Roles, next, previous); err != nil {
+		if user.MustChangePassword && next == current {
+			return domain.Invalid("new_password", "choose a new password, not the temporary one")
+		}
+		return s.replacePassword(ctx, user, roles, next, previous, caller.Principal.SessionID, caller.Principal)
+	})
+}
+
+// replacePassword stores the password a user chose, clears the temporary-password flag
+// and ends their sessions other than keep, together or not at all.
+func (s *Service) replacePassword(ctx context.Context, user domain.User, roles []domain.Role, next, previous string, keep domain.ID, who domain.Principal) error {
+	return s.audit.Atomic(ctx, func(ctx context.Context) error {
+		if err := s.setPassword(ctx, user, roles, next, previous); err != nil {
 			return err
 		}
-		if user.MustChangePassword {
-			user.MustChangePassword = false
-			user.UpdatedAt = s.now().UTC()
-			if err := s.users.Update(ctx, user); err != nil {
-				return err
-			}
+		if err := s.setMustChange(ctx, user, false); err != nil {
+			return err
 		}
-		return s.revokeOtherSessions(ctx, user.ID, caller.Principal.SessionID, caller.Principal)
+		return s.revokeOtherSessions(ctx, user.ID, keep, who)
 	})
 }
 
@@ -373,11 +380,11 @@ func (s *Service) CheckPassword(ctx context.Context, caller Caller, current stri
 	if err := caller.RequireScopes("profile:write"); err != nil {
 		return err
 	}
-	user, roles, _, ok, err := s.currentPassword(ctx, caller, current)
+	user, roles, previous, ok, err := s.currentPassword(ctx, caller, current)
 	if err != nil {
 		return err
 	}
-	return s.withUser(ctx, user.ID, func() error { return s.passwordGate(ctx, user, roles, ok) })
+	return s.withUser(ctx, user.ID, func() error { return s.passwordGate(ctx, user, roles, previous, ok) })
 }
 
 // currentPassword loads the caller and checks the password against the stored hash,
@@ -404,14 +411,28 @@ func (s *Service) currentPassword(ctx context.Context, caller Caller, current st
 	return user, roles, cred.Argon2Hash, VerifyPassword(current, cred.Argon2Hash), nil
 }
 
-// passwordGate refuses a locked account and records a wrong password. Call it inside
-// withUser.
-func (s *Service) passwordGate(ctx context.Context, user domain.User, roles []domain.Role, ok bool) error {
+// passwordGate refuses a locked account, records a wrong password, and refuses a right
+// one that was replaced since it was checked against hash. Call it inside withUser.
+func (s *Service) passwordGate(ctx context.Context, user domain.User, roles []domain.Role, hash string, ok bool) error {
 	if err := s.rejectIfLocked(ctx, user); err != nil {
 		return err
 	}
 	if !ok {
 		return s.recordFailure(ctx, user, roles)
+	}
+	return s.stillPassword(ctx, user.ID, hash)
+}
+
+// stillPassword refuses when the stored hash is no longer the one a password was checked
+// against. The check runs before the user's lock is taken, so an admin's temporary
+// password or a reset can land in between.
+func (s *Service) stillPassword(ctx context.Context, userID domain.ID, hash string) error {
+	cred, err := s.passwords.GetByUser(ctx, userID)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return err
+	}
+	if err != nil || cred.Argon2Hash != hash {
+		return domain.Unauthenticated("the password was changed; sign in again")
 	}
 	return nil
 }
@@ -431,6 +452,11 @@ func (s *Service) setPassword(ctx context.Context, user domain.User, roles []dom
 }
 
 func (s *Service) storePassword(ctx context.Context, user domain.User, roles []domain.Role, hash, previous string) error {
+	return s.storePasswordAs(ctx, principalOf(user, roles), user, hash, previous, "user.password_changed")
+}
+
+// storePasswordAs stores the hash with who as the audit row's actor.
+func (s *Service) storePasswordAs(ctx context.Context, who domain.Principal, user domain.User, hash, previous, reason string) error {
 	existing, err := s.passwords.GetByUser(ctx, user.ID)
 	if errors.Is(err, repository.ErrNotFound) {
 		meta, err := s.meta(user.ID)
@@ -450,9 +476,9 @@ func (s *Service) storePassword(ctx context.Context, user domain.User, roles []d
 			return err
 		}
 	}
-	return s.record(ctx, principalOf(user, roles), audit.Change{
+	return s.record(ctx, who, audit.Change{
 		Entity: "password", EntityID: existing.ID, Field: "argon2_hash",
-		Old: previous, New: hash, Secret: true, Reason: "user.password_changed",
+		Old: previous, New: hash, Secret: true, Reason: reason,
 	})
 }
 
@@ -581,17 +607,7 @@ func (s *Service) ConfirmPasswordReset(ctx context.Context, token, next string) 
 		if err := s.claimChallenge(ctx, sess, who); err != nil {
 			return s.claimResult(ctx, user, err)
 		}
-		if err := s.setPassword(ctx, user, roles, next, previous); err != nil {
-			return err
-		}
-		if user.MustChangePassword {
-			user.MustChangePassword = false
-			user.UpdatedAt = s.now().UTC()
-			if err := s.users.Update(ctx, user); err != nil {
-				return err
-			}
-		}
-		return s.revokeOtherSessions(ctx, user.ID, "", who)
+		return s.replacePassword(ctx, user, roles, next, previous, "", who)
 	})
 }
 

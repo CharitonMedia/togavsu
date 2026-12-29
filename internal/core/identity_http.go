@@ -244,13 +244,13 @@ func (a *App) setUserActiveJSON(change func(*dashboard.Accounts, context.Context
 }
 
 // revokeUserDevices ends a user's module device grants (CORE-28) for Accounts, when the
-// user is deactivated or reactivated.
-func (a *App) revokeUserDevices(ctx context.Context, p domain.Principal, userID domain.ID) error {
+// user is deactivated or reactivated, or an admin resets their sign-in.
+func (a *App) revokeUserDevices(ctx context.Context, p domain.Principal, userID domain.ID, reason string) error {
 	if a.revokeDevicesForUser != nil {
-		return a.revokeDevicesForUser(ctx, p, userID)
+		return a.revokeDevicesForUser(ctx, p, userID, reason)
 	}
 	if a.ext != nil && a.ext.Modules != nil {
-		return a.ext.Modules.RevokeDevicesForUser(ctx, p, userID)
+		return a.ext.Modules.RevokeDevicesForUser(ctx, p, userID, reason)
 	}
 	return nil
 }

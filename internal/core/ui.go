@@ -160,6 +160,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	}
 	dh.Accounts.EmailChange, dh.Accounts.ConfirmEmail = app.emailChangeTx()
 	dh.Accounts.RevokeDevices = app.revokeUserDevices
+	dh.Accounts.Tell = app.tellUser
 	dh.Accounts.Publish = func(ctx context.Context, p domain.Principal, action string, id domain.ID, summary string) error {
 		return app.publish(ctx, p, action, "user", id, summary)
 	}
@@ -274,12 +275,27 @@ func (u *UI) route(coreH http.Handler) http.Handler {
 		}
 		for _, m := range []*http.ServeMux{u.helpMux, u.dash} {
 			if _, pat := m.Handler(r); pat != "" && pat != "/" {
+				if u.holdPasswordChange(w, r) {
+					return
+				}
 				m.ServeHTTP(w, r)
 				return
 			}
 		}
 		coreH.ServeHTTP(w, r)
 	})
+}
+
+// holdPasswordChange is the core's password-change gate for the ui routes, which are
+// served before it. principal refuses a user who still has a temporary password, so no
+// handler here runs for them; a page they open sends them to the one that changes it.
+func (u *UI) holdPasswordChange(w http.ResponseWriter, r *http.Request) bool {
+	if !safeMethod(r.Method) || uiOpenPath(r.URL.Path) {
+		return false // a write is refused when its handler asks who is calling
+	}
+	_, err := u.principal(r)
+	var api *domain.APIError
+	return errors.As(err, &api) && api.Code == codePasswordChange && u.App.holdPasswordChange(w, r)
 }
 
 type uiMemoKey struct{}
@@ -343,6 +359,10 @@ func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
 	c, err := u.App.Identity.Authenticate(r.Context(), in)
 	if err != nil {
 		return domain.Principal{}, shared(err)
+	}
+	// A temporary password opens nothing here (holdPasswordChange).
+	if c.Principal.MustChangePassword {
+		return domain.Principal{}, errPasswordChange()
 	}
 	if in.Bearer != "" {
 		scopes, ok := u.routeScopes(r)

@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -46,8 +47,8 @@ func (s *Service) Login(ctx context.Context, email, password string) (LoginResul
 			ok = true
 		}
 	}
+	hash := ""
 	if !passwordSkipped {
-		hash := ""
 		stored := false
 		if lookupErr == nil {
 			cred, err := s.passwords.GetByUser(ctx, user.ID)
@@ -92,6 +93,11 @@ func (s *Service) Login(ctx context.Context, email, password string) (LoginResul
 		}
 		if err := s.rejectIfLocked(ctx, user); err != nil {
 			return err
+		}
+		if !passwordSkipped {
+			if err := s.stillPassword(ctx, user.ID, hash); err != nil {
+				return err
+			}
 		}
 		roles, err := rolesOf(user)
 		if err != nil {
@@ -429,23 +435,30 @@ func (s *Service) beginEnrollment(ctx context.Context, user domain.User) (Enroll
 	return enroll, err
 }
 
-func (s *Service) replaceRecovery(ctx context.Context, user domain.User, roles []domain.Role) ([]string, error) {
-	page, err := s.recovery.List(ctx, repository.Filter{UserID: user.ID})
+// voidRecovery marks every unused recovery code as used, so none works again.
+func (s *Service) voidRecovery(ctx context.Context, userID domain.ID, now time.Time) error {
+	page, err := s.recovery.List(ctx, repository.Filter{UserID: userID})
 	if err != nil {
-		return nil, err
+		return err
 	}
+	for _, row := range page.Items {
+		if row.UsedAt != nil {
+			continue
+		}
+		row.UsedAt = &now
+		row.UpdatedAt = now
+		if err := s.recovery.Update(ctx, row); err != nil && !errors.Is(err, repository.ErrConflict) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) replaceRecovery(ctx context.Context, user domain.User, roles []domain.Role) ([]string, error) {
 	var codes []string
-	err = s.audit.Atomic(ctx, func(ctx context.Context) error {
-		now := s.now().UTC()
-		for _, row := range page.Items {
-			if row.UsedAt != nil {
-				continue
-			}
-			row.UsedAt = &now
-			row.UpdatedAt = now
-			if err := s.recovery.Update(ctx, row); err != nil && !errors.Is(err, repository.ErrConflict) {
-				return err
-			}
+	err := s.audit.Atomic(ctx, func(ctx context.Context) error {
+		if err := s.voidRecovery(ctx, user.ID, s.now().UTC()); err != nil {
+			return err
 		}
 		codes = nil
 		for i := 0; i < recoveryCount(); i++ {
