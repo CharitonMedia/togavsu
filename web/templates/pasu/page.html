@@ -234,6 +234,11 @@
     <symbol id="chat-i-file" viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></symbol>
     <symbol id="chat-i-task" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12.5l3 3 5.5-6"/></symbol>
     <symbol id="chat-i-controls" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></symbol>
+    <symbol id="chat-i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="chat-i-clip" viewBox="0 0 24 24"><path d="M19.5 11.5l-7.8 7.8a4.6 4.6 0 0 1-6.5-6.5l8-8a3 3 0 0 1 4.3 4.3l-7.8 7.8a1.4 1.4 0 0 1-2-2l7-7"/></symbol>
+    <symbol id="chat-i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3.5 3.5h-11L10 10zM12 13.5V20"/></symbol>
+    <symbol id="chat-i-prompt" viewBox="0 0 24 24"><path d="M6 4h12v16l-6-4-6 4z"/></symbol>
+    <symbol id="chat-i-open" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
     <symbol id="chat-i-down" viewBox="0 0 24 24"><path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/></symbol>
   </svg>
 
@@ -293,8 +298,14 @@
             <button type="button" data-chat-conflict-load>Load newer draft</button>
           </div>
         </div>
+        <div class="pasu-chat-files" data-chat-files hidden>
+          <ul data-files-list role="list" aria-label="Files for this message"></ul>
+          <p class="muted" data-files-note></p>
+          <input type="file" data-files-input multiple hidden tabindex="-1" aria-label="Files to attach">
+        </div>
         <textarea data-chat-text name="text" rows="1" maxlength="16000" placeholder="Send a message" aria-label="Message" autofocus></textarea>
         <div class="pasu-chat-picker-row">
+          <button type="button" class="pasu-chat-tool" data-chat-add aria-haspopup="menu" aria-expanded="false" aria-label="Add a file or a saved prompt" title="Add"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-plus"/></svg></button>
           <span class="pasu-chat-matter" data-chat-matter>
             <input type="hidden" data-chat-new-matter value="">
             <button type="button" class="pasu-chat-chip" data-chat-matter-button aria-expanded="false" aria-controls="chat-matter-panel" title="What this chat is about"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-matter"/></svg><span data-chat-matter-name>Office</span></button>
@@ -350,6 +361,38 @@
       <div class="pasu-chat-dialog-foot"><button type="button" data-chat-dialog-close>Cancel</button><button type="submit">Save</button></div>
     </form>
   </dialog>
+  <dialog class="pasu-chat-dialog" data-chat-dialog="folder" aria-labelledby="chat-folder-title">
+    <h2 id="chat-folder-title" data-chat-folder-title>Move to a folder</h2>
+    <p class="pasu-chat-dialog-note" data-chat-dialog-note role="status"></p>
+    <form data-chat-folder>
+      <ul class="pasu-chat-list" data-chat-folder-list role="list" aria-label="Folders"></ul>
+      <label><span data-chat-folder-label>New folder</span> <input data-chat-folder-name maxlength="60" autocomplete="off"></label>
+      <div class="pasu-chat-dialog-foot"><button type="button" data-chat-dialog-close>Cancel</button><button type="submit">Save</button></div>
+    </form>
+  </dialog>
+  <dialog class="pasu-chat-dialog" data-chat-dialog="matterfile" aria-labelledby="chat-matterfile-title">
+    <h2 id="chat-matterfile-title">The matter's files</h2>
+    <p class="pasu-chat-dialog-note" data-chat-dialog-note role="status"></p>
+    <input type="search" data-chat-file-search placeholder="Find a file by name" aria-label="Find a file" autocomplete="off">
+    <ul class="pasu-chat-list" data-chat-file-list role="list" aria-label="The matter's files"></ul>
+    <div class="pasu-chat-dialog-foot"><button type="button" data-chat-dialog-close>Cancel</button></div>
+  </dialog>
+  <dialog class="pasu-chat-dialog" data-chat-dialog="prompts" aria-labelledby="chat-prompts-title">
+    <h2 id="chat-prompts-title">Saved prompts</h2>
+    <p class="pasu-chat-dialog-note" data-chat-dialog-note role="status"></p>
+    <div class="pasu-chat-prompts" data-prompts-browse>
+      <input type="search" data-prompts-search placeholder="Search" aria-label="Search the saved prompts" autocomplete="off" hidden>
+      <ul class="pasu-chat-list" data-prompts-list role="list" aria-label="Saved prompts"></ul>
+      <p class="muted" data-prompts-empty hidden></p>
+      <div class="pasu-chat-dialog-foot"><button type="button" data-chat-dialog-close>Close</button><button type="button" data-prompts-new>New prompt</button></div>
+    </div>
+    <form data-prompts-form hidden>
+      <label>Name <input data-prompts-title maxlength="80" autocomplete="off"></label>
+      <label>Words <textarea data-prompts-text rows="7" maxlength="16000"></textarea></label>
+      <label class="pasu-chat-check"><input type="checkbox" data-prompts-firm> For everyone in the firm</label>
+      <div class="pasu-chat-dialog-foot"><button type="button" data-prompts-delete>Delete</button><button type="button" data-prompts-back>Back</button><button type="submit">Save</button></div>
+    </form>
+  </dialog>
   <dialog class="pasu-chat-dialog" data-chat-dialog="share" aria-labelledby="chat-share-title">
     <h2 id="chat-share-title">Share with colleagues</h2>
     <p class="pasu-chat-dialog-note" data-chat-dialog-note role="status"></p>
@@ -401,6 +444,8 @@
 <script defer src="/ui/static/pasu-picker.js"></script>
 <script defer src="/ui/static/pasu-markdown.js"></script>
 <script defer src="/ui/static/pasu-chat-controls.js"></script>
+<script defer src="/ui/static/pasu-chat-files.js"></script>
+<script defer src="/ui/static/pasu-chat-prompts.js"></script>
 <script defer src="/ui/static/pasu-chat.js"></script>
 {{end}}
 

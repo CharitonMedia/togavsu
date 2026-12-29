@@ -689,11 +689,11 @@ func TestChatPageInBrowser(t *testing.T) {
 
 ` + "```text\nI give the rest of my estate to the trustee of the trust named above.\n```"
 	var mu sync.Mutex
-	asked, told := 0, ""
+	asked, told, read := 0, "", ""
 	wait := make(chan struct{})
 	model := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			_, _ = io.WriteString(w, `{"data":[{"id":"office-model"}]}`)
+			_, _ = io.WriteString(w, `{"data":[{"id":"office-model"},{"id":"client-model"}]}`)
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
@@ -703,9 +703,19 @@ func TestChatPageInBrowser(t *testing.T) {
 		if n == 4 { // the first one after the controls were set
 			told = string(body)
 		}
+		if n == 5 { // the one with a file
+			read = string(body)
+		}
 		mu.Unlock()
+		var ask struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &ask)
+		if n == 5 && ask.Model != "client-model" {
+			t.Errorf("the file went to %s, which may not read client files", ask.Model)
+		}
 		say := func(words, finish string) {
-			raw, _ := json.Marshal(map[string]any{"model": "office-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": words}, "finish_reason": finish}}})
+			raw, _ := json.Marshal(map[string]any{"model": ask.Model, "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": words}, "finish_reason": finish}}})
 			fmt.Fprintf(w, "data: %s\n\n", raw)
 			_ = http.NewResponseController(w).Flush()
 		}
@@ -733,9 +743,15 @@ func TestChatPageInBrowser(t *testing.T) {
 	})
 	matter, _, _ := e.matter("Estate of Browser", nil)
 	route := map[string]any{"connection_id": "office", "connection_revision": 1, "model": "office-model", "operation": "chat"}
+	cleared := map[string]any{"connection_id": "clients", "connection_revision": 1, "model": "client-model", "operation": "chat"}
+	private := map[string]any{"route": cleared, "endpoint_id": "clients", "account_id": "clients", "revision": 1, "source": "admin", "reference_id": "private",
+		"effective_at": time.Now().Add(-time.Hour), "expires_at": time.Now().Add(24 * time.Hour),
+		"conditions": map[string]any{"private_processing": true, "training": "unknown", "retention": "unknown", "retention_days": 0, "exclusion": false}}
 	e.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": 1, "revision": 2,
-		"connections": []any{map[string]any{"id": "office", "revision": 1, "provider": "local", "endpoint_id": "office", "base_url": model.URL + "/v1", "account_id": "office", "mode": "local", "enabled": true, "has_credential": false}},
-		"approvals":   []any{map[string]any{"route": route, "revision": 1, "approved": true, "allow_general": true, "allow_protected": false}}})
+		"connections": []any{map[string]any{"id": "office", "revision": 1, "provider": "local", "endpoint_id": "office", "base_url": model.URL + "/v1", "account_id": "office", "mode": "local", "enabled": true, "has_credential": false},
+			map[string]any{"id": "clients", "revision": 1, "provider": "local", "endpoint_id": "clients", "base_url": model.URL + "/v1", "account_id": "clients", "mode": "local", "enabled": true, "has_credential": false}},
+		"approvals": []any{map[string]any{"route": route, "revision": 1, "approved": true, "allow_general": true, "allow_protected": false},
+			map[string]any{"route": cleared, "revision": 1, "approved": true, "allow_general": true, "allow_protected": true, "evidence": private}}})
 	target, _ := url.Parse(e.srv.URL)
 	var cookies []map[string]string
 	for _, ck := range e.staff.http.Jar.Cookies(target) {
@@ -758,5 +774,8 @@ func TestChatPageInBrowser(t *testing.T) {
 	defer mu.Unlock()
 	if !strings.Contains(told, "Answer for a Missouri estate lawyer.") || !strings.Contains(told, `"temperature":0.2`) {
 		t.Fatalf("the model was asked without the chat's controls: %s", told)
+	}
+	if !strings.Contains(read, "912 dollars") || !strings.Contains(read, "Lease.txt") {
+		t.Fatalf("the model was asked without the file: %s", read)
 	}
 }

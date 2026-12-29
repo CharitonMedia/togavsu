@@ -281,6 +281,11 @@ async function boot(world) {
       if (!view) return jsonResponse(404, { message: "conversation not found" });
       return jsonResponse(200, view);
     }
+    const sent = url.match(/^\/api\/v1\/pasu\/chat\/conversations\/([^/?]+)\/messages$/);
+    if (sent && method === "POST" && world.send) {
+      const [status, body] = await world.send(decodeURIComponent(sent[1]), JSON.parse(options.body));
+      return jsonResponse(status, body);
+    }
     throw new Error("unexpected fetch " + method + " " + url);
   }
   const context = {
@@ -310,6 +315,7 @@ async function boot(world) {
       };
     },
   };
+  if (world.EventSource) context.window.EventSource = world.EventSource;
   context.window.document = document;
   vm.runInNewContext(chatSrc, context);
   await waitFor(() => nodes.list.children.length > 0 || !nodes.listEmpty.hidden, "initial list");
@@ -733,6 +739,71 @@ async function testDraftTypedDuringMembershipRereadIsFlushed() {
   assert.equal(store[original.id].draft.text, "TYPED_DURING_REREAD", "typed draft was not preserved on the original conversation");
 }
 
+// A message that is refused after its writer went on to another chat is still theirs.
+async function testRefusedMessageWaitsInItsOwnChat() {
+  let refuse;
+  const world = {
+    me: "recipient-1",
+    selection: { connection_id: "local", connection_revision: 1, model: "m1", effort: "" },
+    list() { return [ownDraft, otherOwn]; },
+    detail(id) { return id === ownDraft.id ? { ...ownDraft, draft: { text: "", blocked: false } } : id === otherOwn.id ? otherOwn : null; },
+    send() { return new Promise((resolve) => { refuse = () => resolve([409, { message: "This model is no longer approved." }]); }); },
+  };
+  const otherOwn = conversation("own-other", { owner_id: "recipient-1", visibility: "private", draft: { text: "", blocked: false } });
+  const { nodes } = await boot(world);
+  const go = async (id, words) => {
+    nodes.list.querySelectorAll("button").find((b) => b.dataset.conversationId === id).dispatch("click");
+    await waitFor(() => nodes.text.value === words, "opened " + id);
+    await tick();
+    await tick();
+  };
+  await openFirst(nodes, ownDraft.id);
+  await tick();
+  nodes.text.value = "KEEP_THESE_WORDS";
+  nodes.text.dispatch("input");
+  nodes.composer.dispatch("submit");
+  await waitFor(() => !!refuse, "the message went out");
+  assert.equal(nodes.text.value, "", "the box is empty once a message goes");
+  await go(otherOwn.id, "");
+  await waitFor(() => (world.detailResponses || 0) >= 2, "the other chat was read");
+  await tick();
+  refuse();
+  await waitFor(() => /not sent/.test(nodes.notice.textContent), "the refusal is said");
+  assert.equal(nodes.text.value, "", "the words went into another chat's box");
+  nodes.list.querySelectorAll("button").find((b) => b.dataset.conversationId === ownDraft.id).dispatch("click");
+  await waitFor(() => nodes.text.value === "KEEP_THESE_WORDS", "the words are back in their own chat");
+}
+
+// A view that was read just before an answer ended doesn't put the answer back to being written.
+async function testEndedAnswerStaysEnded() {
+  const at = "2026-04-05T00:00:00Z";
+  const answer = { id: "msg-2", seq: 2, role: "assistant", body: "", state: "pending", created_at: at, updated_at: at };
+  const writing = conversation("own-writing", {
+    owner_id: "recipient-1", visibility: "private", draft: { text: "", blocked: false },
+    messages: [{ id: "msg-1", seq: 1, role: "user", body: "QUESTION", state: "complete", created_at: at, updated_at: at }, answer],
+  });
+  const heard = {};
+  const world = {
+    me: "recipient-1",
+    list() { return [writing]; },
+    detail(id) { return id === writing.id ? { ...writing, messages: writing.messages.map((m) => ({ ...m })) } : null; },
+    EventSource: class { addEventListener(type, fn) { heard[type] = fn; } close() {} },
+  };
+  const { nodes } = await boot(world);
+  await openFirst(nodes, writing.id);
+  await waitFor(() => !!heard.done, "the answer is followed");
+  const shown = () => nodes.messages.children.map((li) => li.className).join(" | ");
+  assert.match(shown(), /is-pending/);
+  heard.done({ data: JSON.stringify({ ...answer, body: "ANSWER", state: "complete" }) });
+  assert.match(shown(), /is-reply is-complete/);
+  const reads = world.detailResponses;
+  nodes.refresh.dispatch("click");
+  await waitFor(() => world.detailResponses > reads, "the chat was read again");
+  await tick();
+  await tick();
+  assert.match(shown(), /is-reply is-complete/, "the answer went back to being written");
+}
+
 const tests = [
   testRevokedRefreshClearsThread,
   testStillSharedAndUnrelatedDraftSurvive,
@@ -743,6 +814,8 @@ const tests = [
   testLateLoadMoreDoesNotReinsertRevokedRow,
   testLoadMoreDuringInFlightRefreshDoesNotReinsertRevokedRow,
   testDraftTypedDuringMembershipRereadIsFlushed,
+  testRefusedMessageWaitsInItsOwnChat,
+  testEndedAnswerStaysEnded,
 ];
 
 for (const test of tests) {

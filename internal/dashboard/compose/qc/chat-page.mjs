@@ -73,7 +73,8 @@ try {
   await shows("[data-chat-matter-button]", "Office");
 
   await page.click("[data-chat-picker] .pasu-picker-trigger");
-  await (await visible("[data-chat-picker] [role=option]")).click();
+  const model = async (name) => (await visible(`[data-chat-picker] ::-p-xpath(.//*[@role="option"][contains(normalize-space(), "${name}")])`)).click();
+  await model("office-model");
   await page.click(box);
   await page.keyboard.type("What does a pour-over will need");
   await page.keyboard.down("Shift");
@@ -185,6 +186,124 @@ try {
   await page.click("[data-chat-side-open]");
   await visible("[data-chat-side]");
 
+  // A file goes with a message, and the page says whose it is.
+  const lease = path.join(path.dirname(process.argv[2]), "Lease.txt");
+  fs.writeFileSync(lease, "Made-up lease. The rent is 912 dollars a month.");
+  const empty = () => page.$eval(box, (n) => { n.value = ""; n.dispatchEvent(new Event("input", { bubbles: true })); });
+  await page.click("[data-chat-add]");
+  await shows("[role=menu]", "Saved prompts");
+  await page.keyboard.press("Escape");
+  await (await page.$("[data-files-input]")).uploadFile(lease);
+  await shows("[data-files-list]", "Lease.txt");
+  await page.waitForFunction(() => !document.querySelector("[data-files-list] small"));
+  await empty();
+  await page.type(box, "What is the rent?");
+  await shows("[data-chat-blocked]", "office-model may not read client files, and every file counts as one.");
+  check(await page.$eval("[data-chat-send]", (b) => b.disabled), "a file is held back from a model that may not read client files");
+  await shot("a-file-held");
+  await page.click("[data-chat-picker] .pasu-picker-trigger");
+  await shows("[data-chat-picker]", "isn't allowed to read client files, so it's left out here.");
+  await shot("a-file-models");
+  await model("client-model");
+  await page.waitForFunction(() => document.querySelector("[data-chat-blocked]").hidden);
+  await page.click(box);
+  await shot("a-file");
+  await page.keyboard.press("Enter");
+  await replies(4);
+  await shows(".pasu-chat-attachment a", "Lease.txt");
+  check(!(await page.$("[data-files-list] li")), "a file goes with a message");
+
+  // Other words for an earlier message, and another answer to the same one.
+  const last = async (label) => {
+    // When an answer has just ended, its buttons are drawn again and the page scrolls down to it. A
+    // press before that is over can land on an earlier answer, so this waits until the button
+    // stands still and is what the pointer would hit.
+    for (let turn = 1; ; turn++) {
+      try {
+        const all = await page.$$(`.pasu-chat-message [aria-label="${label}"]`);
+        const button = all[all.length - 1];
+        await button.hover();
+        const ready = await button.evaluate((b) => new Promise((ok) => {
+          let was = NaN, still = 0, frames = 0;
+          const look = () => {
+            const at = b.getBoundingClientRect();
+            const hit = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2);
+            still = at.top === was && b.contains(hit) ? still + 1 : 0;
+            was = at.top;
+            if (!b.isConnected || still === 10 || ++frames === 300) ok(still === 10);
+            else requestAnimationFrame(look);
+          };
+          look();
+        }));
+        if (!ready) throw new Error("the button was detached or never stood still");
+        await button.click();
+        return;
+      } catch (err) {
+        if (turn === 3 || !/detached/.test(String(err))) throw err;
+      }
+    }
+  };
+  await last("Edit and send again");
+  const rewrite = await visible(".pasu-chat-edit textarea");
+  await rewrite.click({ clickCount: 3 });
+  await page.keyboard.type("What is the rent for a year?");
+  await shot("b-edit");
+  await press(".pasu-chat-edit", "Send");
+  await shows(".pasu-chat-old", "Earlier version, 2 messages");
+  await replies(4);
+  check(!(await page.$(".pasu-chat-edit")), "an edited message is sent again");
+  await last("Ask for another answer");
+  await press("[role=menu]", "Same model");
+  await page.waitForFunction(() => document.querySelectorAll(".pasu-chat-old").length === 2);
+  await replies(4);
+  await last("How this was answered");
+  await shows(".pasu-chat-route", "asked again");
+  await page.click(".pasu-chat-old button");
+  await shows(".pasu-chat-message.is-replaced", "What is the rent?");
+  await shot("c-earlier");
+  await page.click(".pasu-chat-old button");
+  check(true, "another answer takes the place of the last, which can still be read");
+
+  // Pins and folders.
+  await page.click("[data-chat-menu]");
+  await press("[role=menu]", "Pin");
+  await page.waitForFunction(() => document.querySelector("[data-chat-list]").innerText.toLowerCase().startsWith("pinned"));
+  await page.evaluate(async () => {
+    const headers = { "Content-Type": "application/json", "X-CSRF-Token": document.querySelector('meta[name="csrf-token"]').content };
+    const at = "/api/v1/pasu/chat/conversations";
+    for (const [title, folder] of [["Trust funding steps", "Estate plans"], ["Letter about the deed", "Estate plans"], ["Parenting plan terms", "Family law"]]) {
+      const made = await (await fetch(at, { method: "POST", headers, body: "{}" })).json();
+      await fetch(at + "/" + made.id, { method: "PATCH", headers, body: JSON.stringify({ version: made.version, title, folder }) });
+    }
+  });
+  await page.click("[data-chat-refresh]");
+  await press("[data-chat-list]", "Estate plans");
+  await shows(".pasu-chat-item.is-inside", "Trust funding steps");
+  await shot("d-folders");
+  await page.hover(".pasu-chat-item.is-inside");
+  await page.click(".pasu-chat-item.is-inside .pasu-chat-tool");
+  await press("[role=menu]", "Move to a folder");
+  await press("[data-chat-folder-list]", "Family law");
+  await page.waitForFunction(() => document.querySelectorAll(".pasu-chat-item.is-inside").length === 1);
+  check(true, "chats are pinned, and kept in folders");
+
+  // A saved prompt is written once and used from the box.
+  await empty();
+  await page.click("[data-chat-add]");
+  await press("[role=menu]", "Saved prompts");
+  await press('[data-chat-dialog="prompts"]', "New prompt");
+  await page.type("[data-prompts-title]", "Client letter");
+  await page.type("[data-prompts-text]", "Write a short letter to the client, in plain words, about ");
+  await press("[data-prompts-form]", "Save");
+  await shows("[data-prompts-list]", "Client letter");
+  await shot("e-prompts");
+  await press('[data-chat-dialog="prompts"]', "Close");
+  await page.type(box, "/");
+  await visible('[data-chat-dialog="prompts"][open]');
+  await press("[data-prompts-list]", "Client letter");
+  check((await page.$eval(box, (n) => n.value)).startsWith("Write a short letter"), "a slash finds a saved prompt");
+  await fits("a chat with folders and files");
+
   if (out) {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
     await page.evaluate(() => { document.documentElement.dataset.mode = "dark"; });
@@ -217,7 +336,7 @@ try {
   await page.keyboard.press("Enter");
   check((await page.$eval(box, (n) => n.value)).endsWith("One line\n"), "Enter starts a line on a phone");
   await page.tap("[data-chat-send]");
-  await replies(4);
+  await replies(5);
   check(true, "the button sends on a phone");
 } catch (e) {
   check(false, e.stack || String(e));

@@ -147,6 +147,16 @@ const (
 	PasuChatTextMaxChars = 16000
 	// PasuChatAttachmentsMax caps the file references one message may carry.
 	PasuChatAttachmentsMax = 8
+	// PasuChatAttachmentMaxBytes is the largest file that chat reads for a model.
+	PasuChatAttachmentMaxBytes = 32 << 20
+	// PasuChatDocumentsMaxChars bounds the words of all the documents one message goes out
+	// with, about 150 pages.
+	PasuChatDocumentsMaxChars = 400000
+	// PasuChatFolderMaxChars bounds the name of a folder of chats.
+	PasuChatFolderMaxChars = 60
+	// A person, and the firm, may keep this many saved prompts, of this length.
+	PasuChatPromptsMax          = 50
+	PasuChatPromptTitleMaxChars = 80
 	// PasuChatContextMaxChars bounds how much conversation history one send
 	// places in the model prompt.
 	PasuChatContextMaxChars = 60000

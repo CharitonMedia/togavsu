@@ -94296,6 +94296,29 @@
               "default": false
             },
             "description": "The caller's own deleted conversations instead of the current ones."
+          },
+          {
+            "in": "query",
+            "name": "place",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pinned",
+                "loose"
+              ]
+            },
+            "description": "pinned: only what the caller pinned. loose: only what is neither pinned nor in a folder."
+          },
+          {
+            "in": "query",
+            "name": "folder",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 60
+            },
+            "description": "Only the caller's conversations in this folder."
           }
         ],
         "responses": {
@@ -94356,6 +94379,15 @@
                           "message_count": {
                             "type": "integer",
                             "minimum": 0
+                          },
+                          "pinned": {
+                            "type": "boolean",
+                            "description": "Owner only."
+                          },
+                          "folder": {
+                            "type": "string",
+                            "maxLength": 60,
+                            "description": "The owner's folder it is in. Owner only."
                           },
                           "trashed_at": {
                             "type": "string",
@@ -94551,6 +94583,12 @@
                                         "type": "string",
                                         "format": "uuid",
                                         "description": "UUIDv7."
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "media_type": {
+                                        "type": "string"
                                       }
                                     },
                                     "required": [
@@ -94559,6 +94597,18 @@
                                     ]
                                   },
                                   "maxItems": 8
+                                },
+                                "replaced": {
+                                  "type": "boolean",
+                                  "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
+                                },
+                                "input_tokens": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "output_tokens": {
+                                  "type": "integer",
+                                  "minimum": 0
                                 },
                                 "project_manifest": {
                                   "type": "object"
@@ -94685,6 +94735,13 @@
                         ]
                       }
                     },
+                    "folders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The caller's folders that hold a conversation."
+                    },
                     "page": {
                       "type": "object",
                       "additionalProperties": false,
@@ -94725,6 +94782,7 @@
                   },
                   "required": [
                     "conversations",
+                    "folders",
                     "page"
                   ]
                 }
@@ -94865,6 +94923,15 @@
                     "message_count": {
                       "type": "integer",
                       "minimum": 0
+                    },
+                    "pinned": {
+                      "type": "boolean",
+                      "description": "Owner only."
+                    },
+                    "folder": {
+                      "type": "string",
+                      "maxLength": 60,
+                      "description": "The owner's folder it is in. Owner only."
                     },
                     "trashed_at": {
                       "type": "string",
@@ -95060,6 +95127,12 @@
                                   "type": "string",
                                   "format": "uuid",
                                   "description": "UUIDv7."
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "media_type": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -95068,6 +95141,18 @@
                               ]
                             },
                             "maxItems": 8
+                          },
+                          "replaced": {
+                            "type": "boolean",
+                            "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
+                          },
+                          "input_tokens": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "output_tokens": {
+                            "type": "integer",
+                            "minimum": 0
                           },
                           "project_manifest": {
                             "type": "object"
@@ -95427,6 +95512,15 @@
                       "type": "integer",
                       "minimum": 0
                     },
+                    "pinned": {
+                      "type": "boolean",
+                      "description": "Owner only."
+                    },
+                    "folder": {
+                      "type": "string",
+                      "maxLength": 60,
+                      "description": "The owner's folder it is in. Owner only."
+                    },
                     "trashed_at": {
                       "type": "string",
                       "format": "date-time",
@@ -95621,6 +95715,12 @@
                                   "type": "string",
                                   "format": "uuid",
                                   "description": "UUIDv7."
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "media_type": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -95629,6 +95729,18 @@
                               ]
                             },
                             "maxItems": 8
+                          },
+                          "replaced": {
+                            "type": "boolean",
+                            "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
+                          },
+                          "input_tokens": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "output_tokens": {
+                            "type": "integer",
+                            "minimum": 0
                           },
                           "project_manifest": {
                             "type": "object"
@@ -95899,6 +96011,15 @@
                       "type": "integer",
                       "minimum": 0
                     },
+                    "pinned": {
+                      "type": "boolean",
+                      "description": "Owner only."
+                    },
+                    "folder": {
+                      "type": "string",
+                      "maxLength": 60,
+                      "description": "The owner's folder it is in. Owner only."
+                    },
                     "trashed_at": {
                       "type": "string",
                       "format": "date-time",
@@ -96093,6 +96214,12 @@
                                   "type": "string",
                                   "format": "uuid",
                                   "description": "UUIDv7."
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "media_type": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -96101,6 +96228,18 @@
                               ]
                             },
                             "maxItems": 8
+                          },
+                          "replaced": {
+                            "type": "boolean",
+                            "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
+                          },
+                          "input_tokens": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "output_tokens": {
+                            "type": "integer",
+                            "minimum": 0
                           },
                           "project_manifest": {
                             "type": "object"
@@ -96452,6 +96591,14 @@
                       }
                     },
                     "description": "Takes the place of all the conversation's settings."
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "folder": {
+                    "type": "string",
+                    "maxLength": 60,
+                    "description": "A folder is made by its first conversation and goes with its last. Empty takes the conversation out."
                   }
                 },
                 "required": [
@@ -97349,11 +97496,645 @@
         ]
       }
     },
+    "/api/v1/pasu/chat/prompts": {
+      "get": {
+        "operationId": "getPasuChatPrompts",
+        "summary": "List the saved prompts",
+        "description": "The caller's own, and the ones an administrator saved for everyone in the firm.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "prompts": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "text": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16000
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "text"
+                        ]
+                      }
+                    },
+                    "firm": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "text": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 16000
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "text"
+                        ]
+                      }
+                    },
+                    "can_edit_firm": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "prompts",
+                    "firm",
+                    "can_edit_firm"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPasuChatPrompts",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "setPasuChatPrompts",
+        "summary": "Save the caller's own prompts",
+        "description": "Takes the place of the whole list.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "saved": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "saved"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "Pasu chat is private by default. A person's own saved prompts land in the audit log only; no activity-stream event names them.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "setPasuChatPrompts",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "prompts": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "text": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 16000
+                        }
+                      },
+                      "required": [
+                        "title",
+                        "text"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "prompts"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/chat/prompts/firm": {
+      "put": {
+        "operationId": "setPasuChatFirmPrompts",
+        "summary": "Save the firm's prompts",
+        "description": "Administrators only. Takes the place of the whole list, for everyone who can use chat.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "saved": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "saved"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "pasu_chat:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "A firm setting, not a firm record. The change lands in the audit log only.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "setPasuChatFirmPrompts",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "prompts": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "text": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 16000
+                        }
+                      },
+                      "required": [
+                        "title",
+                        "text"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "prompts"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/chat/conversations/{conversation_id}/files": {
+      "post": {
+        "operationId": "addPasuChatFile",
+        "summary": "Keep an upload for a conversation",
+        "description": "Owner only, and an API token also needs files:write. Takes a completed file upload. In a matter's conversation it becomes one of the matter's files, under the matter's access rules, and the matter must be open. In an office conversation only the conversation's readers can open it. Send its file_id and version_id as an attachment of a message.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter conversation_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "file_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "version_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "media_type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file_id",
+                    "version_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:write",
+            "files:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "Keeps an upload through the file store's own rules; the file's own events cover the file. Nothing in the activity stream names a private conversation.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "addPasuChatFile",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "upload_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "UUIDv7."
+                  }
+                },
+                "required": [
+                  "upload_id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pasu/chat/conversations/{conversation_id}/messages": {
       "post": {
         "operationId": "sendPasuChatMessage",
         "summary": "Send a message to the firm's Pasu assistant",
-        "description": "Owner only. The selection must be an approved catalog key at the revision the picker showed; a blocked or stale choice is a conflict before anything is stored and the draft stays intact. There is no fallback route. The exact route, provider and privacy marker are recorded on the message. Attachments are validated under the caller's own file access.",
+        "description": "Owner only. The selection must be an approved catalog key at the revision the picker showed; a blocked or stale choice is a conflict before anything is stored and the draft stays intact. There is no fallback route. The exact route, provider and privacy marker are recorded on the message. Attachments are validated under the caller's own file access: a picture goes to the model as it is, and a PDF, Word file, spreadsheet or text as its words. The files of earlier messages go along again, as far as eight files and the size limit allow. Every file counts as a client's: a message with one, and the rest of its conversation, goes only to a connection that may read client files.",
         "tags": [
           "Pasu"
         ],
@@ -97469,6 +98250,12 @@
                                 "type": "string",
                                 "format": "uuid",
                                 "description": "UUIDv7."
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "media_type": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -97477,6 +98264,18 @@
                             ]
                           },
                           "maxItems": 8
+                        },
+                        "replaced": {
+                          "type": "boolean",
+                          "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
+                        },
+                        "input_tokens": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "output_tokens": {
+                          "type": "integer",
+                          "minimum": 0
                         },
                         "project_manifest": {
                           "type": "object"
@@ -97583,6 +98382,12 @@
                                 "type": "string",
                                 "format": "uuid",
                                 "description": "UUIDv7."
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "media_type": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -97591,6 +98396,18 @@
                             ]
                           },
                           "maxItems": 8
+                        },
+                        "replaced": {
+                          "type": "boolean",
+                          "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
+                        },
+                        "input_tokens": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "output_tokens": {
+                          "type": "integer",
+                          "minimum": 0
                         },
                         "project_manifest": {
                           "type": "object"
@@ -97752,6 +98569,11 @@
                       ]
                     },
                     "maxItems": 8
+                  },
+                  "replaces": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "The caller's own earlier message that this one is an edit of. That message and everything after it are marked as replaced."
                   }
                 },
                 "required": [
@@ -97817,6 +98639,16 @@
               "description": "UUIDv7."
             },
             "description": "Ask for the protected classification of this matter instead of general."
+          },
+          {
+            "in": "query",
+            "name": "files",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "The next message has files. Every file counts as a client's, so this asks for the protected classification."
           }
         ],
         "responses": {
@@ -99382,6 +100214,12 @@
                             "type": "string",
                             "format": "uuid",
                             "description": "UUIDv7."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "media_type": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -99390,6 +100228,18 @@
                         ]
                       },
                       "maxItems": 8
+                    },
+                    "replaced": {
+                      "type": "boolean",
+                      "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
+                    },
+                    "input_tokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "output_tokens": {
+                      "type": "integer",
+                      "minimum": 0
                     },
                     "project_manifest": {
                       "type": "object"
@@ -99496,8 +100346,8 @@
     "/api/v1/pasu/chat/messages/{message_id}/retry": {
       "post": {
         "operationId": "retryPasuChatMessage",
-        "summary": "Retry a failed or cancelled reply",
-        "description": "Owner only. Re-runs the recorded connection, revision, model and effort exactly: a stale revision is a conflict, never a silent re-route. The new reply carries retry_of the original message.",
+        "summary": "Ask for another answer in place of a reply",
+        "description": "Owner only. Without a body it re-runs the recorded connection, revision, model and effort exactly: a stale revision is a conflict, never a silent re-route. With a body, the model it names answers instead. The new reply carries retry_of the original message, which is marked as replaced. Replacing a complete reply also marks everything after it.",
         "tags": [
           "Pasu"
         ],
@@ -99609,6 +100459,12 @@
                             "type": "string",
                             "format": "uuid",
                             "description": "UUIDv7."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "media_type": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -99617,6 +100473,18 @@
                         ]
                       },
                       "maxItems": 8
+                    },
+                    "replaced": {
+                      "type": "boolean",
+                      "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
+                    },
+                    "input_tokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "output_tokens": {
+                      "type": "integer",
+                      "minimum": 0
                     },
                     "project_manifest": {
                       "type": "object"
@@ -99687,7 +100555,7 @@
           ],
           "public": false,
           "client": "deny",
-          "event_exemption": "Pasu chat is private by default. A retry re-runs the recorded selection and lands in the audit log only; no activity-stream event is emitted.",
+          "event_exemption": "Pasu chat is private by default. A retry re-runs the recorded selection, or the one the owner picked, and lands in the audit log only; no activity-stream event is emitted.",
           "events_on_failure": "none"
         },
         "x-togavsu-events": [],
@@ -99699,6 +100567,10 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
             "result": {
               "encoding": "json",
               "media_type": "application/json"
@@ -99706,7 +100578,8 @@
             "arguments": [
               "path",
               "query",
-              "idempotency_key"
+              "idempotency_key",
+              "body"
             ]
           }
         },
@@ -99717,7 +100590,39 @@
           {
             "bearerAuth": []
           }
-        ]
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "connection_id": {
+                    "type": "string"
+                  },
+                  "connection_revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "effort": {
+                    "type": "string",
+                    "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
+                  }
+                },
+                "required": [
+                  "connection_id",
+                  "connection_revision",
+                  "model"
+                ]
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/pasu/bots": {
