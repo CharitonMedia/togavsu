@@ -75,7 +75,7 @@ Ask a bot to put something on your list, to mark a task as done, or to remember 
 **Undo** takes it back. A task that was added is then marked as waived, because tasks are never deleted. If somebody changed the task in the meantime, change it on the board instead.
 
 ### What a bot can see and do
-A bot reads the firm's notes, your own notes and, in a matter's chat, that matter's notes. In an office chat it also sees your own open office tasks, and in a matter's chat that matter's open tasks. It sees nothing that you couldn't open yourself. Work about a matter goes only to connections that may read client files, which an administrator sets in [AI and inference](/admin?tab=ai).
+A bot reads the firm's notes, your own notes and, in a matter's chat, that matter's notes. In a matter's chat it also sees that matter's open tasks. In an office chat it sees your own open office tasks, if the model that you picked may read client files. It sees nothing that you couldn't open yourself. Work about a matter goes only to connections that may read client files, which an administrator sets in [AI and inference](/admin?tab=ai).
 
 ### If there are no bots
 An administrator switches **Bots** on in [AI and inference](/admin?tab=ai). Chats with them need **Chat** as well.

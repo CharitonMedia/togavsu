@@ -56,6 +56,7 @@ type pasuChatOffer struct {
 	// Was and Version are for taking it back: the task before, and the version that the yes made.
 	Was     *pasuOfferWas `json:"was,omitempty"`
 	Version int64         `json:"version,omitempty"`
+	Added   bool          `json:"added,omitempty"` // the yes put Text in the notes, where it wasn't before
 }
 
 type pasuOfferWas struct {
@@ -117,17 +118,27 @@ type pasuOffers struct {
 	remember string // the notes that a yes adds to: user, matter or none
 }
 
+// pasuChatRoute is where a chat's next answer comes from.
+type pasuChatRoute struct {
+	key   inference.Key
+	class inference.DataClass
+}
+
 // pasuOffersFor follows the bot's grants, the firm's policy and the person's rights. In a
 // matter's chat it is about that matter, and otherwise about the person's own office tasks.
-func (a *App) pasuOffersFor(ctx context.Context, p domain.Principal, rec pasuChatRecord, bot pasuBotRecord, pol pasuBotPolicy, class inference.DataClass) (pasuOffers, error) {
+// Those can name a client as well, so only a connection that may read client files sees them.
+func (a *App) pasuOffersFor(ctx context.Context, p domain.Principal, rec pasuChatRecord, bot pasuBotRecord, pol pasuBotPolicy, route pasuChatRoute) (pasuOffers, error) {
 	var out pasuOffers
+	if p.Source != domain.SourceUI {
+		return out, nil // only a person can say yes
+	}
 	_, write := a.pasuBotEffectiveNamespaces(ctx, p, bot, pol)
 	switch {
 	case rec.MatterID != "":
 		if slices.Contains(write, "matter") {
 			out.remember = "matter"
 		}
-	case class != inference.Protected && slices.Contains(write, "user"):
+	case route.class != inference.Protected && slices.Contains(write, "user"):
 		// A chat with a client's file in it could put the client in notes that go everywhere.
 		out.remember = "user"
 	}
@@ -135,21 +146,41 @@ func (a *App) pasuOffersFor(ctx context.Context, p domain.Principal, rec pasuCha
 		return out, nil
 	}
 	out.board = true
-	q := pasutasks.TaskQuery{State: "open", Mine: true, Limit: domain.APIPageSizeDefault}
+	if route.class != inference.Protected {
+		cleared, err := a.pasuApprovedModels(ctx, p, inference.Chat, inference.Protected, pasuChatCatalogAllow)
+		if err != nil || !slices.ContainsFunc(cleared, func(m pasuApprovedModel) bool { return m.Key == route.key }) {
+			return out, nil
+		}
+	}
+	q := pasutasks.TaskQuery{State: "open", Mine: true}
 	if rec.MatterID != "" {
 		id := domain.ID(rec.MatterID)
 		q.Mine, q.Matter = false, &id
 	}
-	page, err := a.PasuTasks.List(ctx, p, q)
+	tasks, err := a.pasuTasksByDate(ctx, p, q)
 	if err != nil {
 		return pasuOffers{}, err
 	}
-	for _, t := range page.Data {
+	for _, t := range tasks {
 		if (rec.MatterID != "" || t.MatterID == nil) && len(out.tasks) < domain.PasuOfferTasks {
 			out.tasks = append(out.tasks, t)
 		}
 	}
 	return out, nil
+}
+
+// pasuTasksByDate reads all of the tasks, the soonest first and those with no date last, so that
+// what a limit cuts off is never the oldest work.
+func (a *App) pasuTasksByDate(ctx context.Context, p domain.Principal, q pasutasks.TaskQuery) ([]pasutasks.Task, error) {
+	q.Limit = domain.APIPageSizeCeiling
+	page, err := a.PasuTasks.List(ctx, p, q)
+	slices.SortStableFunc(page.Data, func(x, y pasutasks.Task) int {
+		if (x.DueOn == "") != (y.DueOn == "") {
+			return strings.Compare(y.DueOn, x.DueOn)
+		}
+		return strings.Compare(x.DueOn, y.DueOn)
+	})
+	return page.Data, err
 }
 
 // pasuOfferTaskRef is a short name for a task that a model can copy without a slip.
@@ -306,12 +337,12 @@ func (o pasuOffers) accept(asks []pasuOfferAsk) []pasuChatOffer {
 }
 
 // pasuChatMayOffer puts what the bot may offer in this chat in front of its notes.
-func (a *App) pasuChatMayOffer(ctx context.Context, p domain.Principal, rec pasuChatRecord, class inference.DataClass, notes string) (string, error) {
+func (a *App) pasuChatMayOffer(ctx context.Context, p domain.Principal, rec pasuChatRecord, route pasuChatRoute, notes string) (string, error) {
 	bot, pol, err := a.pasuChatBot(ctx, p, rec, true)
 	if err != nil {
 		return "", err
 	}
-	may, err := a.pasuOffersFor(ctx, p, rec, bot, pol, class)
+	may, err := a.pasuOffersFor(ctx, p, rec, bot, pol, route)
 	if err != nil {
 		return "", err
 	}
@@ -319,11 +350,11 @@ func (a *App) pasuChatMayOffer(ctx context.Context, p domain.Principal, rec pasu
 }
 
 // pasuChatOffered reads the offers out of a finished answer of a bot.
-func (a *App) pasuChatOffered(ctx context.Context, p domain.Principal, rec pasuChatRecord, class inference.DataClass, text string) (string, []pasuChatOffer) {
+func (a *App) pasuChatOffered(ctx context.Context, p domain.Principal, rec pasuChatRecord, route pasuChatRoute, text string) (string, []pasuChatOffer) {
 	body, asks := pasuOffersIn(text)
 	if len(asks) > none {
 		if bot, pol, err := a.pasuChatBot(ctx, p, rec, true); err == nil {
-			if may, err := a.pasuOffersFor(ctx, p, rec, bot, pol, class); err == nil {
+			if may, err := a.pasuOffersFor(ctx, p, rec, bot, pol, route); err == nil {
 				if offers := may.accept(asks); len(offers) > none {
 					if body == "" {
 						body = "I can do this for you."
@@ -333,8 +364,10 @@ func (a *App) pasuChatOffered(ctx context.Context, p domain.Principal, rec pasuC
 			}
 		}
 	}
-	if body == "" {
-		return text, nil // it said nothing but a block that can't be used, and that shows as it is
+	if body == "" && len(asks) > none {
+		body = "I couldn't match that to something that I can offer. Say it in another way, with the name of the task."
+	} else if body == "" {
+		body = text
 	}
 	return body, nil
 }
@@ -454,6 +487,12 @@ func (a *App) pasuChatOfferDecide(w http.ResponseWriter, r *http.Request) {
 		if at == nil {
 			return nil, domain.NotFound("offer")
 		}
+		if at.State == to {
+			return nil, nil // somebody pressed the same twice
+		}
+		if at.State != from && in.Decision != "yes" { // a yes has done its work by now, so it stands
+			return nil, domain.Conflict("this offer was already answered")
+		}
 		*at = after
 		return nil, nil
 	})
@@ -523,14 +562,19 @@ func (a *App) doPasuOffer(ctx context.Context, p domain.Principal, rec pasuChatR
 		})
 		return err
 	case pasuOfferRemember:
-		return a.pasuRemember(ctx, p, rec, offer.Text, true)
+		offer.Added, err = a.pasuRemember(ctx, p, rec, offer.Text, true)
+		return err
 	}
 	return domain.Invalid("decision", "this offer can't be done any more")
 }
 
 func (a *App) undoPasuOffer(ctx context.Context, p domain.Principal, rec pasuChatRecord, offer pasuChatOffer) error {
 	if offer.Do == pasuOfferRemember {
-		return a.pasuRemember(ctx, p, rec, offer.Text, false)
+		if !offer.Added {
+			return nil // it stood in the notes before, and stays
+		}
+		_, err := a.pasuRemember(ctx, p, rec, offer.Text, false)
+		return err
 	}
 	t, err := a.PasuTasks.Get(ctx, p, offer.TaskID)
 	if err != nil {
@@ -551,43 +595,43 @@ func (a *App) undoPasuOffer(ctx context.Context, p domain.Principal, rec pasuCha
 }
 
 // pasuRemember adds a line to the notes that every bot of the person reads, or to a matter's,
-// or takes it out again.
-func (a *App) pasuRemember(ctx context.Context, p domain.Principal, rec pasuChatRecord, text string, keep bool) error {
+// or takes it out again. It answers whether that changed the notes.
+func (a *App) pasuRemember(ctx context.Context, p domain.Principal, rec pasuChatRecord, text string, keep bool) (bool, error) {
 	namespace, class := "user", ""
 	if rec.MatterID != "" {
 		namespace, class = "matter", string(inference.Protected)
 	}
 	scope, err := a.pasuBotICMScope(ctx, p, namespace, rec.MatterID, true)
 	if err != nil {
-		return err
+		return false, err
 	}
 	rows, err := a.pasuBotRows()
 	if err != nil {
-		return err
+		return false, err
 	}
 	ns, err := rows.getICMNamespace(ctx, scope)
 	if err != nil {
-		return err
+		return false, err
 	}
 	doc := ns.Docs[pasuOfferNotes]
 	lines, line := strings.Split(strings.TrimRight(doc.Content, "\n"), "\n"), "- "+text
 	at := slices.Index(lines, line)
 	switch {
 	case keep && at >= none:
-		return nil
+		return false, nil
 	case keep && strings.TrimSpace(doc.Content) == "":
 		lines = []string{line}
 	case keep:
 		lines = append(lines, line)
 	case at < none:
-		return domain.Conflict("the note has changed since then, so change it on the Bots page")
+		return false, domain.Conflict("the note has changed since then, so change it on the Bots page")
 	default:
 		lines = slices.Delete(lines, at, at+oneTask)
 	}
 	content := strings.Join(lines, "\n") + "\n"
 	if len([]rune(content)) > domain.PasuBotICMContentMaxChars {
-		return domain.Conflict("the notes are full, so take something out on the Bots page first")
+		return false, domain.Conflict("the notes are full, so take something out on the Bots page first")
 	}
 	_, err = rows.putICMDoc(ctx, p.UserID, scope, pasuOfferNotes, content, class, doc.Version, nil)
-	return err
+	return err == nil, err
 }
