@@ -281,6 +281,11 @@ async function boot(world) {
       if (!view) return jsonResponse(404, { message: "conversation not found" });
       return jsonResponse(200, view);
     }
+    const sent = url.match(/^\/api\/v1\/pasu\/chat\/conversations\/([^/?]+)\/messages$/);
+    if (sent && method === "POST" && world.send) {
+      const [status, body] = await world.send(decodeURIComponent(sent[1]), JSON.parse(options.body));
+      return jsonResponse(status, body);
+    }
     throw new Error("unexpected fetch " + method + " " + url);
   }
   const context = {
@@ -733,6 +738,41 @@ async function testDraftTypedDuringMembershipRereadIsFlushed() {
   assert.equal(store[original.id].draft.text, "TYPED_DURING_REREAD", "typed draft was not preserved on the original conversation");
 }
 
+// A message that is refused after its writer went on to another chat is still theirs.
+async function testRefusedMessageWaitsInItsOwnChat() {
+  let refuse;
+  const world = {
+    me: "recipient-1",
+    selection: { connection_id: "local", connection_revision: 1, model: "m1", effort: "" },
+    list() { return [ownDraft, otherOwn]; },
+    detail(id) { return id === ownDraft.id ? { ...ownDraft, draft: { text: "", blocked: false } } : id === otherOwn.id ? otherOwn : null; },
+    send() { return new Promise((resolve) => { refuse = () => resolve([409, { message: "This model is no longer approved." }]); }); },
+  };
+  const otherOwn = conversation("own-other", { owner_id: "recipient-1", visibility: "private", draft: { text: "", blocked: false } });
+  const { nodes } = await boot(world);
+  const go = async (id, words) => {
+    nodes.list.querySelectorAll("button").find((b) => b.dataset.conversationId === id).dispatch("click");
+    await waitFor(() => nodes.text.value === words, "opened " + id);
+    await tick();
+    await tick();
+  };
+  await openFirst(nodes, ownDraft.id);
+  await tick();
+  nodes.text.value = "KEEP_THESE_WORDS";
+  nodes.text.dispatch("input");
+  nodes.composer.dispatch("submit");
+  await waitFor(() => !!refuse, "the message went out");
+  assert.equal(nodes.text.value, "", "the box is empty once a message goes");
+  await go(otherOwn.id, "");
+  await waitFor(() => (world.detailResponses || 0) >= 2, "the other chat was read");
+  await tick();
+  refuse();
+  await waitFor(() => /not sent/.test(nodes.notice.textContent), "the refusal is said");
+  assert.equal(nodes.text.value, "", "the words went into another chat's box");
+  nodes.list.querySelectorAll("button").find((b) => b.dataset.conversationId === ownDraft.id).dispatch("click");
+  await waitFor(() => nodes.text.value === "KEEP_THESE_WORDS", "the words are back in their own chat");
+}
+
 const tests = [
   testRevokedRefreshClearsThread,
   testStillSharedAndUnrelatedDraftSurvive,
@@ -743,6 +783,7 @@ const tests = [
   testLateLoadMoreDoesNotReinsertRevokedRow,
   testLoadMoreDuringInFlightRefreshDoesNotReinsertRevokedRow,
   testDraftTypedDuringMembershipRereadIsFlushed,
+  testRefusedMessageWaitsInItsOwnChat,
 ];
 
 for (const test of tests) {

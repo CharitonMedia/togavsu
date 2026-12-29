@@ -111,7 +111,7 @@ window.PasuChatFiles = (function () {
           opts.say(file.name + " can't be read in chat. Attach a picture, a PDF, a Word file, a spreadsheet or text.");
           return;
         }
-        var item = {name: file.name, state: "loading", done: 0};
+        var item = {name: file.name, state: "loading", done: 0, file: file};
         items.push(item);
         upload(item, file).then(function () { item.state = "ready"; }, function (e) {
           item.state = "failed";
@@ -140,10 +140,16 @@ window.PasuChatFiles = (function () {
       bind: async function (all, id) {
         var refs = [];
         for (var i = 0; i < all.length; i++) {
-          // An upload can be kept only once, so a second try of the same message reuses it.
+          // An upload can be kept only once, so a second try of the same message reuses it. A try
+          // that goes to another chat, as when the matter was changed since, needs one of its own.
+          if (all[i].home && all[i].home !== id) {
+            await upload(all[i], all[i].file);
+            all[i].ref = null;
+          }
           if (!all[i].ref) {
             var kept = await opts.api("POST", "/conversations/" + encodeURIComponent(id) + "/files", {upload_id: all[i].upload});
             all[i].ref = {file_id: kept.file_id, version_id: kept.version_id};
+            all[i].home = id;
           }
           refs.push(all[i].ref);
         }
