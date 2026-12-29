@@ -308,6 +308,15 @@ func (a *App) pasuTaskList(w http.ResponseWriter, r *http.Request) {
 	f := pasutasks.TaskQuery{Cursor: domain.ID(q.Get("cursor")), Limit: size,
 		State: q.Get("state"), Priority: q.Get("priority"), Assignment: q.Get("assignment"),
 		Lane: q.Get("lane"), Assignee: optionalPasuID(q.Get("assignee_id"))}
+	switch raw := q.Get("in_progress"); raw {
+	case "":
+	case "true", "false":
+		started := raw == "true"
+		f.InProgress = &started
+	default:
+		writeErr(w, domain.Invalid("in_progress", "choose true or false"))
+		return
+	}
 	switch q.Get("scope") {
 	case "", "firm":
 	case "mine":

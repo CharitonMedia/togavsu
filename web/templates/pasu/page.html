@@ -489,7 +489,7 @@
     </select>
   </span>
   <label>State <select name="state"><option value="">Any state</option>
-    {{range .Options}}<option value="{{.ID}}"{{if eq $v.Selection.State .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+    {{range .Options}}<option value="{{.ID}}"{{if eq $v.Selection.State .ID}} selected{{end}}>{{.FilterLabel}}</option>{{end}}
   </select></label>
   <label>Lane <input name="lane" value="{{.Selection.Lane}}" maxlength="160"></label>
   <label>Priority <select name="priority"><option value="">Any priority</option>
@@ -530,7 +530,7 @@
 <section class="pasu-column" data-state="{{.State}}" aria-labelledby="pasu-column-{{.State}}">
   <h3 id="pasu-column-{{.State}}">{{.Label}} <span class="pasu-count">{{len .Cards}}</span></h3>
   {{range .Cards}}{{$task:=.}}
-  <article class="pasu-card" id="task-{{.ID}}" data-task-id="{{.ID}}" data-version="{{.Version}}"{{if eq $v.OpenCard (printf "%s" .ID)}} aria-current="true"{{end}}>
+  <article class="pasu-card" id="task-{{.ID}}" data-task-id="{{.ID}}" data-version="{{.Version}}"{{if $v.CanChange}} draggable="true"{{end}}{{if eq $v.OpenCard (printf "%s" .ID)}} aria-current="true"{{end}}>
     <h4>{{.Title}}</h4>
     {{if .Description}}<p>{{.Description}}</p>{{end}}
     <p class="muted">{{if .MatterID}}<a href="/practice/matters/{{.MatterID}}">{{.MatterName}}</a>{{else}}{{.MatterName}}{{end}} · {{.AssigneeName}}</p>
@@ -538,7 +538,7 @@
     {{if $v.CanChange}}
     <form class="pasu-card-action" method="post" action="/pasu/actions/move" aria-label="Move {{.Title}}">
       {{template "pasu-form-base" $v}}{{if $v.Selection.Card}}<input type="hidden" name="card" value="{{.ID}}">{{end}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
-      <label>Move to <select name="new_state">{{range $v.Columns}}<option value="{{.State}}"{{if eq $task.State .State}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+      <label>Move to <select name="new_state">{{range $v.Columns}}<option value="{{.State}}"{{if eq $task.Column .State}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
       <button type="submit">Move task</button>
     </form>
     <details class="pasu-card-actions"><summary>Assignment and handoff</summary>
@@ -560,6 +560,7 @@
 {{end}}
 </div>
 {{if .Next}}<p><a href="{{.Next}}">Next tasks</a></p>{{end}}
+{{if .CanChange}}<script defer src="/ui/static/pasu-board.js"></script>{{end}}
 {{end}}
 
 {{define "pasu-inbox"}}{{$v:=.}}
@@ -681,7 +682,7 @@
   <label>Panel height <input type="number" name="height" min="1" max="24" value="{{$p.Height}}" required></label>
   {{if or (eq $p.ID "my-board") (eq $p.ID "firm-board")}}
     <label>Default state <select name="default_state"><option value="">All states</option>
-      {{range .V.Options}}<option value="{{.ID}}"{{if eq (index $p.Filters "state") .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+      {{range .V.Options}}<option value="{{.ID}}"{{if eq (index $p.Filters "state") .ID}} selected{{end}}>{{.FilterLabel}}</option>{{end}}
       </select></label>
     <label>Default lane <input name="default_lane" maxlength="160" value="{{index $p.Filters "lane"}}"></label>
     <label>Default priority <select name="default_priority"><option value="">All priorities</option>
@@ -695,14 +696,15 @@
       <option value="unassigned"{{if eq (index $p.Filters "assignment") "unassigned"}} selected{{end}}>Unassigned</option>
     </select></label>{{end}}
     <label>Column order <select name="default_columns">
-      <option value="">Open, Done, Waived</option>
-      <option value="open,waived,done"{{if eq (index $p.Filters "columns") "open,waived,done"}} selected{{end}}>Open, Waived, Done</option>
-      <option value="done,open,waived"{{if eq (index $p.Filters "columns") "done,open,waived"}} selected{{end}}>Done, Open, Waived</option>
-      <option value="waived,open,done"{{if eq (index $p.Filters "columns") "waived,open,done"}} selected{{end}}>Waived, Open, Done</option>
-      <option value="done,waived,open"{{if eq (index $p.Filters "columns") "done,waived,open"}} selected{{end}}>Done, Waived, Open</option>
-      <option value="waived,done,open"{{if eq (index $p.Filters "columns") "waived,done,open"}} selected{{end}}>Waived, Done, Open</option>
+      <option value="">Open, In progress, Done, Waived</option>
+      <option value="open,waived,done"{{if eq (index $p.Filters "columns") "open,waived,done"}} selected{{end}}>Open, In progress, Waived, Done</option>
+      <option value="done,open,waived"{{if eq (index $p.Filters "columns") "done,open,waived"}} selected{{end}}>Done, Open, In progress, Waived</option>
+      <option value="waived,open,done"{{if eq (index $p.Filters "columns") "waived,open,done"}} selected{{end}}>Waived, Open, In progress, Done</option>
+      <option value="done,waived,open"{{if eq (index $p.Filters "columns") "done,waived,open"}} selected{{end}}>Done, Waived, Open, In progress</option>
+      <option value="waived,done,open"{{if eq (index $p.Filters "columns") "waived,done,open"}} selected{{end}}>Waived, Done, Open, In progress</option>
     </select></label>
     <label>Open column label <input name="default_label_open" maxlength="160" value="{{index $p.Filters "label_open"}}"></label>
+    <label>In progress column label <input name="default_label_in_progress" maxlength="160" value="{{index $p.Filters "label_in_progress"}}"></label>
     <label>Done column label <input name="default_label_done" maxlength="160" value="{{index $p.Filters "label_done"}}"></label>
     <label>Waived column label <input name="default_label_waived" maxlength="160" value="{{index $p.Filters "label_waived"}}"></label>
   {{end}}

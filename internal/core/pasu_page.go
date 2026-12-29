@@ -37,6 +37,9 @@ const (
 	pasuChat      = "chat"
 	pasuMyPanel   = "my-board"
 	pasuFirmPanel = "firm-board"
+	// pasuInProgress is a board column, not a task state. Its cards are open
+	// tasks that someone has started.
+	pasuInProgress = "in_progress"
 )
 
 var pasuPageTemplate = template.Must(template.ParseFS(web.Pasu, "templates/pasu/page.html"))
@@ -164,6 +167,10 @@ func (s pasuSelection) path() string {
 func (s pasuSelection) taskScope(p domain.Principal) (pasutasks.TaskQuery, error) {
 	out := pasutasks.TaskQuery{Mine: s.Tab == pasuMy, Cursor: domain.ID(s.Cursor),
 		State: s.State, Priority: s.Priority, Lane: s.Lane, Assignment: s.Assignment}
+	if s.State == pasuInProgress {
+		started := true
+		out.State, out.InProgress = "open", &started
+	}
 	if s.Matter != "" {
 		id, err := domain.ParseID(s.Matter)
 		if err != nil {
@@ -189,11 +196,31 @@ type pasuTabLink struct {
 	Active     bool
 }
 type pasuOption struct{ ID, Label string }
+
+// FilterLabel names a state filter. Filtering by open keeps started work in view.
+func (o pasuOption) FilterLabel() string {
+	if o.ID == "open" {
+		return "Open and in progress"
+	}
+	return o.Label
+}
+
 type pasuCard struct {
 	pasutasks.Task
 	MatterName, AssigneeName, ActionKey string
 	AssigneeUnavailable                 bool
 }
+
+// Column is the board column that holds this card.
+func (c pasuCard) Column() string { return pasuTaskColumn(c.Task) }
+
+func pasuTaskColumn(t pasutasks.Task) string {
+	if t.InProgress {
+		return pasuInProgress
+	}
+	return t.State
+}
+
 type pasuReceipt struct {
 	pasutasks.InboxItem
 	Card   pasuCard
@@ -329,7 +356,21 @@ func (v pasuWorkspace) Cell(p pagelayout.Placed, n int, col []pagelayout.Placed)
 func (v pasuWorkspace) Hidden() []pagelayout.Placed { return v.Layout.HiddenIn(v.Selection.Tab) }
 
 func pasuBoardOptions() []pasuOption {
-	return []pasuOption{{"open", "Open"}, {"done", "Done"}, {"waived", "Waived"}}
+	return []pasuOption{{"open", "Open"}, {pasuInProgress, "In progress"}, {"done", "Done"}, {"waived", "Waived"}}
+}
+
+// pasuBoardColumns reads a saved column order. The order names the task states,
+// and In progress always follows Open, so an order saved before that column
+// existed keeps its places and an older core can still read a new one.
+func pasuBoardColumns(order string) []string {
+	if order == "" {
+		order = "open,done,waived"
+	}
+	columns := strings.Split(order, ",")
+	if at := slices.Index(columns, "open"); at >= 0 {
+		columns = slices.Insert(columns, at+1, pasuInProgress)
+	}
+	return columns
 }
 
 func pasuError(w http.ResponseWriter, r *http.Request, err error) {
@@ -495,19 +536,19 @@ func validatePasuPreferences(panel string, prefs pagelayout.PanelPreferences) er
 func pasuPreference(key, value string, firm bool) bool {
 	switch key {
 	case "state":
-		return value == "" || value == "open" || value == "done" || value == "waived"
+		return value == "" || slices.ContainsFunc(pasuBoardOptions(), func(o pasuOption) bool { return o.ID == value })
 	case "priority":
 		return value == "" || value == "low" || value == "normal" || value == "high" || value == "urgent"
 	case "assignment":
 		return firm && (value == "" || value == "assigned" || value == "unassigned")
-	case "lane", "label_open", "label_done", "label_waived":
+	case "lane", "label_open", "label_in_progress", "label_done", "label_waived":
 		return utf8.ValidString(value) && utf8.RuneCountInString(value) <= domain.PasuTaskLaneMaxChars && !strings.ContainsRune(value, '\x00')
 	case "columns":
 		if value == "" {
 			return true
 		}
 		items := strings.Split(value, ",")
-		return len(items) == len(pasuBoardOptions()) &&
+		return len(items) == 3 &&
 			slices.Contains(items, "open") && slices.Contains(items, "done") && slices.Contains(items, "waived")
 	}
 	return false
@@ -618,7 +659,7 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 		}
 		for _, option := range v.Options {
 			col := pasuColumn{State: option.ID, Label: option.Label}
-			if option.ID == t.State {
+			if option.ID == pasuTaskColumn(t) {
 				col.Cards = append(col.Cards, card(t))
 			}
 			v.Columns = append(v.Columns, col)
@@ -807,7 +848,7 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 	v.initPasuBoardColumns(prefs)
 	for _, t := range tasks.Data {
 		for i := range v.Columns {
-			if v.Columns[i].State == t.State {
+			if v.Columns[i].State == pasuTaskColumn(t) {
 				v.Columns[i].Cards = append(v.Columns[i].Cards, card(t))
 				break
 			}
@@ -1270,7 +1311,11 @@ func (u *UI) applyPasuForm(r *http.Request, p domain.Principal, sel pasuSelectio
 		switch action {
 		case "move":
 			state := f.Get("new_state")
-			_, err = svc.Update(ctx, p, task, pasutasks.Edit{Version: version, State: &state})
+			started := state == pasuInProgress
+			if started {
+				state = "open"
+			}
+			_, err = svc.Update(ctx, p, task, pasutasks.Edit{Version: version, State: &state, InProgress: &started})
 			return "Task state saved.", err
 		case "assign":
 			if !slices.Equal(f["assignee_id"], []string{f.Get("assignee_id")}) {
@@ -1306,7 +1351,7 @@ func (u *UI) applyPasuForm(r *http.Request, p domain.Principal, sel pasuSelectio
 			return "", domain.Invalid("size", "Choose a width and height.")
 		}
 		filters := map[string]string{}
-		for _, k := range []string{"state", "lane", "priority", "assignment", "columns", "label_open", "label_done", "label_waived"} {
+		for _, k := range []string{"state", "lane", "priority", "assignment", "columns", "label_open", "label_in_progress", "label_done", "label_waived"} {
 			if val := f.Get("default_" + k); val != "" {
 				filters[k] = strings.TrimSpace(val)
 			}
@@ -1352,10 +1397,7 @@ func (v *pasuWorkspace) initPasuBoardColumns(prefs map[string]string) {
 	if prefs != nil {
 		order = prefs["columns"]
 	}
-	if order == "" {
-		order = "open,done,waived"
-	}
-	for _, state := range strings.Split(order, ",") {
+	for _, state := range pasuBoardColumns(order) {
 		name := ""
 		if prefs != nil {
 			name = prefs["label_"+state]
@@ -1418,7 +1460,7 @@ func (u *UI) resolvePasuOpenCard(r *http.Request, p domain.Principal, v *pasuWor
 		}
 		placed := false
 		for i := range v.Columns {
-			if v.Columns[i].State == task.State {
+			if v.Columns[i].State == pasuTaskColumn(task) {
 				v.Columns[i].Cards = append([]pasuCard{item}, v.Columns[i].Cards...)
 				placed = true
 				break
