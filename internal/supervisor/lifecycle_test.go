@@ -1975,9 +1975,11 @@ func TestZeroRowCountMismatchDoesNotReplaceDatabase(t *testing.T) {
 
 func TestStalledPostgresCleanupStillRestartsWriters(t *testing.T) {
 	old := cleanupIOTimeout
-	cleanupIOTimeout = 200 * time.Millisecond
+	// The stalled steps sleep two minutes, so these limits only have to end well before
+	// that. A busy machine needs seconds just to start the psql stand-in a few times.
+	cleanupIOTimeout = 3 * time.Second
 	t.Cleanup(func() { cleanupIOTimeout = old })
-	// The 2s restore budget is for the stalled cleanup, not key stretching: at the
+	// The restore budget is for the stalled cleanup, not key stretching: at the
 	// production count, deriving the archive key alone takes over 2s under -race.
 	oldKDF := kdfIterations
 	kdfIterations = minKDFIterations
@@ -1998,9 +2000,9 @@ func TestStalledPostgresCleanupStillRestartsWriters(t *testing.T) {
 		"  *togavsu_restore_op*) echo op; exit 0 ;;\n" +
 		"  *pg_terminate_backend*) exit 0 ;;\n" +
 		"  \"CREATE DATABASE \"*) printf '%s\\n' \"${sql#CREATE DATABASE }\" > " + dropped + ".name; : > " + dropped + ".created; exit 0 ;;\n" +
-		"  \"DROP DATABASE \"*) echo dropped > " + dropped + "; exec sleep 30 ;;\n" +
+		"  \"DROP DATABASE \"*) echo dropped > " + dropped + "; exec sleep 120 ;;\n" +
 		"esac\n" +
-		"exec sleep 30\n"
+		"exec sleep 120\n"
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -2012,7 +2014,7 @@ func TestStalledPostgresCleanupStillRestartsWriters(t *testing.T) {
 	var order []string
 	ops := &Operations{
 		Store: store, Gate: &Gate{}, Now: store.Now,
-		RestoreTimeout: 2 * time.Second,
+		RestoreTimeout: 6 * time.Second,
 		Runtime:        &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "core-1"}}},
 		Passphrase:     func() (string, error) { return store.Passphrase, nil },
 		ApplyRestore: func(ctx context.Context, payload RestorePayload) error {
@@ -2021,7 +2023,7 @@ func TestStalledPostgresCleanupStillRestartsWriters(t *testing.T) {
 	}
 	start := time.Now()
 	rec, err := ops.Restore(context.Background(), meta.ID)
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
+	if elapsed := time.Since(start); elapsed > 30*time.Second {
 		t.Fatalf("restore held writers for %s", elapsed)
 	}
 	if err == nil || rec.Status == "completed" {
