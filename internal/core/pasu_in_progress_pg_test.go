@@ -14,7 +14,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
-var pasuColumnRE = regexp.MustCompile(`class="pasu-column" data-state="([a-z_]+)"[^>]*>\s*<h3[^>]*>([^<]*) <span`)
+var pasuColumnRE = regexp.MustCompile(`(?s)class="pasu-column[^"]*" data-state="([a-z_]+)"[^>]*>\s*<h3.*?class="pasu-column-name">([^<]*)</span>`)
 
 // pasuColumnOf reads which column of a rendered board holds a card, and every
 // column with its label from left to right.

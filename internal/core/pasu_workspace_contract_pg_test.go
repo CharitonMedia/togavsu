@@ -1350,11 +1350,11 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	boardURL := "/pasu?view=my&member=" + d.attyID
 	board := d.admin.must(http.StatusOK, "GET", boardURL, nil).body
 	if !strings.Contains(board, "retained board") || !strings.Contains(board, `data-task-id="`+assigned+`"`) ||
-		strings.Contains(board, "/pasu/actions/assign") {
+		strings.Contains(board, "/pasu/actions/") {
 		t.Fatal("admin could not inspect the retained board without assuming the assignee's powers")
 	}
 	d.staff.must(http.StatusForbidden, "GET", boardURL, nil)
-	card := d.staff.must(http.StatusOK, "GET", "/pasu?view=firm", nil).body
+	card := d.staff.must(http.StatusOK, "GET", "/pasu/task?view=firm&card="+assigned, nil).body
 	current := regexp.MustCompile(`value="([0-9a-f-]+)" selected>Keep current assignee \(unavailable\)`).FindStringSubmatch(card)
 	if len(current) != 2 || current[1] != d.attyID {
 		t.Fatal("native form did not preserve the existing unavailable assignee as its default")

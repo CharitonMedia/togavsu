@@ -120,8 +120,12 @@ const (
 	PasuTaskTitleMaxChars  = 250
 	PasuTaskTextMaxChars   = 16000
 	PasuTaskLaneMaxChars   = 80
-	PasuInboxKeyMaxChars   = 100
-	PasuTaskFirstDateYear  = 1
+	// Colors that tell people apart on the boards (pasu-board.css, data-tint).
+	PasuPersonTints = 8
+	// A due date further off than this is shown with its year.
+	PasuPlainDueDays      = 180
+	PasuInboxKeyMaxChars  = 100
+	PasuTaskFirstDateYear = 1
 )
 
 // Pasu assistant plan and stage-run bounds (PASU-08), not firm settings.

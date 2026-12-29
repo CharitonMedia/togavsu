@@ -2,9 +2,11 @@
 .area-pasu { min-width: 0; padding-bottom: 7rem; }
 .area-pasu :is(input,select,button,summary,a) { scroll-margin-block: 7rem; }
 .area-pasu :is(a,button,summary,input,select):focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
-.pasu-tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: 0 1rem; }
-.pasu-tabs a { display: inline-flex; align-items: center; min-block-size: 2.75rem; padding-inline: .8rem; border: 1px solid currentColor; border-radius: .5rem; }
-.pasu-tabs a[aria-current="page"] { font-weight: 700; text-decoration: underline; text-decoration-thickness: .18em; }
+.pasu-tabs { display: flex; gap: .15rem; margin-block: 0 1rem; border-block-end: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.pasu-tabs a { display: inline-flex; align-items: center; min-block-size: 2.75rem; padding-inline: .8rem; border-block-end: 3px solid transparent; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.pasu-tabs a:hover { color: var(--text); }
+.pasu-tabs a:focus-visible { outline-offset: -3px; }
+.pasu-tabs a[aria-current="page"] { font-weight: 700; color: var(--text); border-block-end-color: var(--accent); }
 .pasu-panels { display: grid; gap: 1rem; align-items: start; min-width: 0; }
 .pasu-panels.with-side { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .pasu-main,.pasu-side,.pasu-column,.pasu-panel { min-width: 0; }
@@ -14,35 +16,25 @@
 .pasu-filter,.pasu-card-action { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; margin-block: .75rem; }
 .pasu-filter label,.pasu-card-action label { display: grid; gap: .2rem; max-inline-size: 100%; min-width: 0; }
 .pasu-filter :is(input,select),.pasu-card-action :is(input,select) { max-inline-size: 100%; }
-.pasu-tabs a,.pasu-filter :is(input,select,button),.pasu-card-action :is(select,button),.pasu-new summary,.pasu-card-actions summary { min-block-size: 2.75rem; }
-.pasu-new summary,.pasu-card-actions summary { align-content: center; cursor: pointer; }
+.pasu-tabs a,.pasu-filter :is(input,select,button),.pasu-card-action :is(select,button),.pasu-new summary { min-block-size: 2.75rem; }
+.pasu-new summary { align-content: center; cursor: pointer; }
 .pasu-plan-stages { display: grid; gap: .65rem; margin-block: .5rem; padding: .65rem; border: 1px solid currentColor; }
 .pasu-plan-stage { display: flex; flex-wrap: wrap; gap: .65rem; }
 /* A desktop board can be narrow too: users can resize it or move it to the side. */
 .pasu-panel,.pasu-body > section.card { container: pasu-board / inline-size; }
-.pasu-columns { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: .75rem; }
 /* With the bots beside it, the page can lack the room for a side column. */
 @container pasu-body (max-width: 56rem) {
   .pasu-panels.with-side { grid-template-columns: minmax(0,1fr); }
 }
-@container pasu-board (max-width: 36rem) {
-  .pasu-columns { grid-template-columns: minmax(0,1fr); }
-}
-.pasu-column { border-block-start: 2px solid currentColor; padding-block-start: .5rem; overflow-wrap: anywhere; }
-.pasu-column h3,.pasu-card h3,.pasu-card h4 { margin-block: .2rem .6rem; }
-.pasu-card { border: 1px solid currentColor; border-radius: .5rem; padding: .65rem; margin-block-end: .75rem; }
-.pasu-card .pasu-card-action select { padding-inline: .15rem; }
-.pasu-card[draggable="true"] { cursor: grab; }
-.pasu-card.is-dragging { opacity: .5; }
-.pasu-column.is-over { outline: 2px dashed currentColor; outline-offset: 4px; }
-.pasu-card[aria-current="true"] { outline: 3px solid currentColor; outline-offset: 2px; }
+.pasu-card h3 { margin-block: .2rem .6rem; }
+.pasu-card { border: 1px solid var(--line); background: var(--surface); border-radius: .5rem; padding: .65rem; margin-block-end: .75rem; }
 .pasu-return { margin-block: 0 1rem; }
 .pasu-receipt { min-inline-size: 0; overflow-wrap: anywhere; }
 .pasu-receipt .pasu-card-action label { grid-template-columns: minmax(0,1fr); }
 .pasu-receipt .pasu-card-action :is(select,button) { min-inline-size: 0; max-inline-size: 100%; }
-.pasu-tag,.pasu-count { display: inline-block; font-size: .85em; border: 1px solid currentColor; border-radius: .35rem; padding-inline: .35rem; }
+.pasu-tag { display: inline-block; font-size: .85em; border: 1px solid currentColor; border-radius: .35rem; padding-inline: .35rem; }
 .pasu-preferences { border-block-end: 1px solid currentColor; padding-block-end: .75rem; }
 @media (max-width: 55rem) {
-  .pasu-panels.with-side,.pasu-columns { grid-template-columns: minmax(0,1fr); }
+  .pasu-panels.with-side { grid-template-columns: minmax(0,1fr); }
   .pasu-main > .pasu-panel,.pasu-side > .pasu-panel { max-inline-size: 100%; }
 }

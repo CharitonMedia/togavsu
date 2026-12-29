@@ -1,5 +1,6 @@
 {{define "workspace"}}
 <link rel="stylesheet" href="/ui/static/pasu.css">
+<link rel="stylesheet" href="/ui/static/pasu-board.css">
 <nav class="pasu-tabs" aria-label="Pasu views">
   {{range .Tabs}}<a href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}
 </nav>
@@ -14,17 +15,9 @@
 </section>
 {{else if eq .Selection.Tab "chat"}}{{template "pasu-chat" .}}
 {{else}}
-{{if and .Admin .Members}}
-<form class="pasu-filter card" method="get" action="/pasu" aria-label="Inspect another workspace">
-  <input type="hidden" name="view" value="{{.Selection.Tab}}">
-  <label for="pasu-member">View a staff workspace</label>
-  <select id="pasu-member" name="member"><option value="">My normal view</option>
-    {{range .Members}}<option value="{{.ID}}"{{if eq $.Selection.Member .ID}} selected{{end}}>{{.Label}}</option>{{end}}
-  </select>
-  <button type="submit">View workspace</button>
-</form>
-{{end}}
-{{.Layout.Tools}}
+{{if .IsBoard}}<details class="pasu-setup"{{if or .Layout.Editing .Inspecting}} open{{end}}><summary aria-label="Set up this board" title="Set up this board"><svg class="board-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></summary>
+<div class="pasu-setup-tools card">{{template "pasu-inspect" .}}{{.Layout.Tools}}</div></details>
+{{else}}{{template "pasu-inspect" .}}{{.Layout.Tools}}{{end}}
 <div class="pasu-panels{{if .Side}} with-side{{end}}">
   <div class="pasu-main">{{range .Main}}{{template "pasu-panel" ($.Panel .)}}{{end}}</div>
   {{if .Side}}<aside class="pasu-side" aria-label="Supplementary Pasu panels">{{range .Side}}{{template "pasu-panel" ($.Panel .)}}{{end}}</aside>{{end}}
@@ -37,6 +30,17 @@
 </div>
 </div>
 {{end}}
+
+{{define "pasu-inspect"}}{{if and .Admin .Members}}
+<form class="pasu-filter{{if not .IsBoard}} card{{end}}" method="get" action="/pasu" aria-label="Inspect another workspace">
+  <input type="hidden" name="view" value="{{.Selection.Tab}}">
+  <label for="pasu-member">View a staff workspace</label>
+  <select id="pasu-member" name="member"><option value="">My normal view</option>
+    {{range .Members}}<option value="{{.ID}}"{{if eq $.Selection.Member .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+  </select>
+  <button type="submit">View workspace</button>
+</form>
+{{end}}{{end}}
 
 {{define "pasu-panel-op"}}
 <form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op">
@@ -343,8 +347,41 @@
 {{template "pasu-form-filters" .}}
 {{end}}
 
+{{define "pasu-board-icons"}}<svg class="pasu-board-icons" aria-hidden="true" focusable="false">
+  <symbol id="board-open" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></symbol>
+  <symbol id="board-in_progress" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="board-done" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="board-waived" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6.5 17.500l11-11"/></symbol>
+  <symbol id="board-late" viewBox="0 0 24 24"><path d="M12 4L2.8 20h18.400zM12 10v4.500M12 17.200v.300"/></symbol>
+  <symbol id="board-soon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.500V12l3 2"/></symbol>
+  <symbol id="board-later" viewBox="0 0 24 24"><path d="M4 5.500h16v14.500H4zM4 10h16M8 3v4M16 3v4"/></symbol>
+  <symbol id="board-flag" viewBox="0 0 24 24"><path d="M6 21V4h11l-2.5 4L17 12H6"/></symbol>
+  <symbol id="board-note" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-4 4v-4H4z"/></symbol>
+  <symbol id="board-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="board-find" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></symbol>
+  <symbol id="board-filter" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></symbol>
+  <symbol id="board-move" viewBox="0 0 24 24"><path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/></symbol>
+  <symbol id="board-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="board-matter" viewBox="0 0 24 24"><path d="M3 8h18v11H3zM9 8V5h6v3M3 13h18"/></symbol>
+  <symbol id="board-send" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6M19 8v6M16 11h6"/></symbol>
+</svg>{{end}}
+
+{{define "pasu-who"}}{{if .ID}}<span class="pasu-who" data-tint="{{.Tint}}" aria-hidden="true">{{.Initials}}</span>{{else if .Name}}<span class="pasu-who" aria-hidden="true">{{.Initials}}</span>{{else}}<span class="pasu-who is-nobody" aria-hidden="true">?</span>{{end}}{{end}}
+
 {{define "pasu-board"}}{{$v:=.}}{{/* maxlength counts UTF-16 units; the server validates Unicode characters. */}}
+<div class="pasu-board" data-pasu-board="{{.Selection.Tab}}" data-task-query="{{.TaskQuery}}">
+{{template "pasu-board-icons"}}
 {{if not .Focused}}
+<div class="pasu-board-tools">
+  <label class="pasu-find" data-board-script hidden><svg class="board-i" aria-hidden="true"><use href="#board-find"/></svg><span class="visually-hidden">Find a task</span><input type="search" data-board-find placeholder="Find a task" autocomplete="off"></label>
+  {{if and (eq .Selection.Tab "firm") .People}}<div class="pasu-people" role="group" aria-label="Show one person's tasks" data-board-script hidden>
+    {{range .People}}<button type="button" data-board-who="{{.ID}}" aria-pressed="false" title="{{if .ID}}{{.Name}}{{else}}Nobody yet{{end}}">{{template "pasu-who" .}}<span class="visually-hidden">{{if .ID}}{{.Name}}{{else}}Nobody yet{{end}}</span></button>{{end}}
+  </div>{{end}}
+  {{if .Late}}<button type="button" class="pasu-chip" data-board-due="late" aria-pressed="false" data-board-script hidden><svg class="board-i" aria-hidden="true"><use href="#board-late"/></svg>Late {{.Late}}</button>{{end}}
+  {{if .Week}}<button type="button" class="pasu-chip" data-board-due="week" aria-pressed="false" data-board-script hidden><svg class="board-i" aria-hidden="true"><use href="#board-soon"/></svg>Due this week {{.Week}}</button>{{end}}
+  <button type="button" class="pasu-chip" data-board-clear hidden>Show all</button>
+  <span class="pasu-board-space"></span>
+  <details class="pasu-more{{if .Filtering}} is-on{{end}}"><summary><svg class="board-i" aria-hidden="true"><use href="#board-filter"/></svg>Filter{{if .Filtering}}<span class="visually-hidden">, on</span>{{end}}</summary>
 <form class="pasu-filter" method="get" action="/pasu" aria-label="Filter tasks">
   <input type="hidden" name="view" value="{{.Selection.Tab}}">
   <input type="hidden" name="filters" value="1">
@@ -371,64 +408,115 @@
     <option value="unassigned"{{if eq .Selection.Assignment "unassigned"}} selected{{end}}>Unassigned</option>
   </select></label>{{end}}
   <button type="submit">Filter tasks</button>
-</form>
+  {{if .Filtering}}<a class="button" href="/pasu?view={{.Selection.Tab}}&amp;filters=1{{with .Selection.Member}}&amp;member={{.}}{{end}}">Clear</a>{{end}}
+</form></details>
+  {{if .CanChange}}<button type="button" class="pasu-new-open" data-board-new data-board-script hidden><svg class="board-i" aria-hidden="true"><use href="#board-plus"/></svg>New task</button>{{end}}
+</div>
+<p class="pasu-board-none muted" data-board-none role="status" hidden>No task here matches. Press <b>Show all</b> to see the board again.</p>
 {{if .CanChange}}
-<details class="pasu-new"><summary>New task</summary>
-  <form class="pasu-filter" method="post" action="/pasu/actions/create">{{template "pasu-form-base" .}}
+<dialog class="pasu-box pasu-new" data-board-new-box aria-labelledby="pasu-new-title">
+  <div class="pasu-box-head"><h2 id="pasu-new-title">New task</h2><button type="button" class="pasu-box-close" data-box-close aria-label="Close"><svg class="board-i" aria-hidden="true"><use href="#board-close"/></svg></button></div>
+  <form class="pasu-box-form" method="post" action="/pasu/actions/create">{{template "pasu-form-base" .}}
     <input type="hidden" name="idempotency_key" value="{{.CreateKey}}">
-    <label>Task name <input name="title" maxlength="500" required></label>
-    <label for="pasu-new-matter">Link to matter</label>
+    <label>What needs doing? <input name="title" maxlength="500" required autocomplete="off" autofocus></label>
+    <div class="pasu-field"><label for="pasu-new-matter">Matter</label>
     <span class="matter-pick" data-matter-lookup="/api/v1/matters/lookup?pickable=true"><select id="pasu-new-matter" name="task_matter_id"><option value="">General office</option>
       {{range .CreateMatters}}<option value="{{.ID}}"{{if eq $v.Selection.Matter .ID}} selected{{end}}>{{.Label}}</option>{{end}}
-    </select></span>
-    <label>Assign to <select name="assignee_id"><option value="">{{if eq .Selection.Tab "my"}}Me{{else}}Unassigned{{end}}</option>
+    </select></span></div>
+    <div class="pasu-pair"><label>Who does it <select name="assignee_id"><option value="">{{if eq .Selection.Tab "my"}}Me{{else}}Nobody yet{{end}}</option>
       {{range .Staff}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
     </select></label>
-    <label>Lane <input name="new_lane" maxlength="160" placeholder="To do"></label>
-    <label>Priority <select name="new_priority"><option value="normal">Normal</option><option value="low">Low</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
-    <label>Due date <input type="date" name="due_on"></label>
-    <button type="submit">Create task</button>
+    <label>Due <input type="date" name="due_on"></label></div>
+    {{template "pasu-urgency" (.Urgency "normal")}}
+    <label>Details <textarea name="description" rows="4" maxlength="32000"></textarea></label>
+    <details class="pasu-lane"><summary>Lane</summary><label><span>A label of your own, to filter by</span> <input name="new_lane" maxlength="160" placeholder="todo"></label></details>
+    <div class="pasu-box-foot"><button type="submit" class="pasu-save">Create task</button></div>
   </form>
-</details>
+</dialog>
 {{end}}
 {{end}}
+<div class="pasu-column-tabs" role="group" aria-label="Column to show" data-board-tabs hidden>{{range .Columns}}<button type="button" data-state="{{.State}}" aria-pressed="false">{{.Label}} <b>{{len .Cards}}{{if .More}}+{{end}}</b></button>{{end}}</div>
 <div class="pasu-columns">
 {{range .Columns}}
-<section class="pasu-column" data-state="{{.State}}" aria-labelledby="pasu-column-{{.State}}">
-  <h3 id="pasu-column-{{.State}}">{{.Label}} <span class="pasu-count">{{len .Cards}}</span></h3>
+<section class="pasu-column{{if .Folded}} is-folded{{end}}" data-state="{{.State}}" aria-labelledby="pasu-column-{{.State}}">
+  <h3 id="pasu-column-{{.State}}"><svg class="board-i" aria-hidden="true"><use href="#board-{{.State}}"/></svg><span class="pasu-column-name">{{.Label}}</span> <span class="pasu-count">{{len .Cards}}{{if .More}}+{{end}}</span>{{if .Folded}}<button type="button" data-board-fold aria-expanded="false" aria-label="Show or hide {{.Label}}"></button>{{end}}</h3>
+  <div class="pasu-cards">
+  {{if and (eq .State "open") $v.CanChange (not $v.Focused)}}<form class="pasu-quick" method="post" action="/pasu/actions/create" aria-label="Add a task">{{template "pasu-form-base" $v}}<input type="hidden" name="idempotency_key" value="{{$v.QuickKey}}">{{with $v.QuickMatter}}<input type="hidden" name="task_matter_id" value="{{.}}">{{end}}
+    <svg class="board-i" aria-hidden="true"><use href="#board-plus"/></svg><input name="title" maxlength="500" required placeholder="Add a task" aria-label="Add a task" autocomplete="off"><button type="submit">Add</button></form>{{end}}
   {{range .Cards}}{{$task:=.}}
-  <article class="pasu-card" id="task-{{.ID}}" data-task-id="{{.ID}}" data-version="{{.Version}}"{{if $v.CanChange}} draggable="true"{{end}}{{if eq $v.OpenCard (printf "%s" .ID)}} aria-current="true"{{end}}>
-    <h4>{{.Title}}</h4>
-    {{if .Description}}<p>{{.Description}}</p>{{end}}
-    <p class="muted">{{if .MatterID}}<a href="/practice/matters/{{.MatterID}}">{{.MatterName}}</a>{{else}}{{.MatterName}}{{end}} · {{.AssigneeName}}</p>
-    <p><span class="pasu-tag">{{.Lane}}</span> <span class="pasu-tag">{{.Priority}} priority</span>{{if .DueOn}} <time datetime="{{.DueOn}}">{{.DueOn}}</time>{{end}}</p>
-    {{if $v.CanChange}}
-    <form class="pasu-card-action" method="post" action="/pasu/actions/move" aria-label="Move {{.Title}}">
+  <article class="pasu-card" id="task-{{.ID}}" data-task-id="{{.ID}}" data-version="{{.Version}}" data-who="{{.Person.ID}}" data-due="{{.Due.Tone}}"{{if .Due.Week}} data-week{{end}}{{if $v.CanChange}} draggable="true"{{end}}{{if eq $v.OpenCard (printf "%s" .ID)}} aria-current="true"{{end}}>
+    {{if $v.CanChange}}<form class="pasu-card-action" method="post" action="/pasu/actions/move" aria-label="Move {{.Title}}">
       {{template "pasu-form-base" $v}}{{if $v.Selection.Card}}<input type="hidden" name="card" value="{{.ID}}">{{end}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
-      <label>Move to <select name="new_state">{{range $v.Columns}}<option value="{{.State}}"{{if eq $task.Column .State}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-      <button type="submit">Move task</button>
-    </form>
-    <details class="pasu-card-actions"><summary>Assignment and handoff</summary>
-      <form class="pasu-card-action" method="post" action="/pasu/actions/assign">
-        {{template "pasu-form-base" $v}}{{if $v.Selection.Card}}<input type="hidden" name="card" value="{{.ID}}">{{end}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
-        <label>Assign to <select name="assignee_id"><option value="">Unassigned</option>{{if .AssigneeUnavailable}}<option value="{{.AssigneeID}}" selected>Keep current assignee (unavailable)</option>{{end}}{{range $v.Staff}}<option value="{{.ID}}"{{if $v.AssignedTo $task .ID}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
-        <button type="submit">Save assignment</button>
-      </form>
-      {{if eq .State "open"}}<form class="pasu-card-action" method="post" action="/pasu/actions/send">
-        {{template "pasu-form-base" $v}}{{if $v.Selection.Card}}<input type="hidden" name="card" value="{{.ID}}">{{end}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="request_key" value="{{.ActionKey}}">
-        <label>Send to inbox <select name="recipient_id" required><option value="">Choose a recipient</option>{{range $v.Staff}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
-        <button type="submit">Send handoff</button>
-      </form>{{end}}
-    </details>
-    {{end}}
+      <button type="submit" class="pasu-tick" name="new_state" value="{{if eq .State "done"}}open{{else}}done{{end}}" title="{{if eq .State "done"}}Not done after all{{else}}Mark as done{{end}}" aria-label="{{if eq .State "done"}}Not done after all: {{.Title}}{{else}}Mark as done: {{.Title}}{{end}}"><svg class="board-i" aria-hidden="true"><use href="#board-done"/></svg></button>
+      <button type="button" class="pasu-move" popovertarget="move-{{.ID}}" aria-label="Move {{.Title}}"><svg class="board-i" aria-hidden="true"><use href="#board-move"/></svg>Move</button>
+      <div class="pasu-move-to" id="move-{{.ID}}" popover><b>Move this task</b><p>{{.Title}}</p>{{range $v.Columns}}{{if ne $task.Column .State}}<button type="submit" name="new_state" value="{{.State}}" data-state="{{.State}}"><svg class="board-i" aria-hidden="true"><use href="#board-{{.State}}"/></svg>{{.Label}}</button>{{end}}{{end}}</div>
+    </form>{{end}}
+    <div class="pasu-card-text">
+      <h4><a draggable="false" href="{{$v.CardPath .ID}}" data-board-open="{{.ID}}">{{.Title}}</a></h4>
+      <p class="pasu-card-matter">{{if .MatterID}}<a draggable="false" href="/practice/matters/{{.MatterID}}">{{.MatterName}}</a>{{else}}{{.MatterName}}{{end}}</p>
+      <div class="pasu-card-facts">
+        {{with .Due.Label}}<time class="pasu-due" data-tone="{{$task.Due.Tone}}" datetime="{{$task.DueOn}}"><svg class="board-i" aria-hidden="true"><use href="#board-{{$task.Due.Tone}}"/></svg>{{.}}</time>{{end}}
+        {{if and (not .Finished) (ne .Priority "normal")}}<span class="pasu-priority" data-priority="{{.Priority}}">{{if ne .Priority "low"}}<svg class="board-i" aria-hidden="true"><use href="#board-flag"/></svg>{{end}}{{$v.PriorityName .Priority}}</span>{{end}}
+        {{if ne .Lane "todo"}}<span class="pasu-lane-tag">{{.Lane}}</span>{{end}}
+        {{if .Comments}}<span class="pasu-notes" title="Comments"><svg class="board-i" aria-hidden="true"><use href="#board-note"/></svg>{{.Comments}}<span class="visually-hidden"> comments</span></span>{{end}}
+        <span class="pasu-card-who" title="{{if .AssigneeID}}{{.AssigneeName}}{{else}}Nobody yet{{end}}">{{template "pasu-who" .Person}}<span class="visually-hidden">{{.AssigneeName}}</span></span>
+      </div>
+    </div>
   </article>
-  {{else}}<p class="muted">No tasks in this column.</p>{{end}}
+  {{else}}<p class="pasu-empty">{{if eq .State "in_progress"}}Drag a task here when you start on it.{{else}}Nothing here.{{end}}</p>{{end}}
+  {{with .More}}<p class="pasu-older"><a href="{{.}}">Show older tasks</a></p>{{end}}
+  </div>
 </section>
 {{end}}
 </div>
-{{if .Next}}<p><a href="{{.Next}}">Next tasks</a></p>{{end}}
-{{if .CanChange}}<script defer src="/ui/static/pasu-board.js"></script>{{end}}
+{{if .Open}}{{template "pasu-task" .}}{{end}}
+<div class="pasu-toast" data-board-toast popover="manual" role="status"><span data-toast-text></span> <button type="button" data-toast-undo hidden>Undo</button></div>
+<script defer src="/ui/static/pasu-board.js"></script>
+</div>
 {{end}}
+
+{{define "pasu-urgency"}}<fieldset class="pasu-choice"><legend>How urgent</legend>{{$now:=.Now}}
+  {{range .Options}}<label data-priority="{{.ID}}"><input type="radio" name="new_priority" value="{{.ID}}"{{if eq $now .ID}} checked{{end}}><span>{{if or (eq .ID "high") (eq .ID "urgent")}}<svg class="board-i" aria-hidden="true"><use href="#board-flag"/></svg>{{end}}{{.Label}}</span></label>{{end}}
+</fieldset>{{end}}
+
+{{define "pasu-task"}}{{$v:=.}}{{with .Open}}{{$open:=.}}{{$task:=.Card}}
+<dialog class="pasu-box pasu-task" data-board-task="{{$task.ID}}" data-today="{{.Today}}" aria-labelledby="pasu-task-title" open>
+  <div class="pasu-box-head"><p><svg class="board-i" aria-hidden="true"><use href="#board-matter"/></svg>{{if $task.MatterID}}<a href="/practice/matters/{{$task.MatterID}}">{{$task.MatterName}}</a>{{else}}{{$task.MatterName}}{{end}}</p>
+    <a class="pasu-box-close" href="{{$v.ClosePath}}" data-box-close aria-label="Close"><svg class="board-i" aria-hidden="true"><use href="#board-close"/></svg></a></div>
+  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+  <form class="pasu-card-action pasu-box-form" id="pasu-task-form" {{if $v.CanChange}}method="post" action="/pasu/actions/save"{{else}}aria-disabled="true"{{end}}>
+    {{if $v.CanChange}}{{template "pasu-form-base" $v}}<input type="hidden" name="card" value="{{$task.ID}}"><input type="hidden" name="task_id" value="{{$task.ID}}"><input type="hidden" name="version" value="{{$task.Version}}">
+    <button type="submit" hidden tabindex="-1" aria-hidden="true">Save</button>{{end}}
+    <fieldset class="pasu-box-fields"{{if not $v.CanChange}} disabled{{end}}>
+    <label class="pasu-title"><span id="pasu-task-title">Task</span> <input name="title" maxlength="500" required value="{{$task.Title}}" autocomplete="off"></label>
+    <fieldset class="pasu-choice"><legend>Where it stands</legend>
+      {{range $v.Columns}}<label data-state="{{.State}}"><input type="radio" name="new_state" value="{{.State}}"{{if eq $open.Column .State}} checked{{end}}><span><svg class="board-i" aria-hidden="true"><use href="#board-{{.State}}"/></svg>{{.Label}}</span></label>{{end}}
+    </fieldset>
+    <div class="pasu-pair">
+      <label>Who does it <select name="assignee_id"><option value="">Nobody yet</option>{{if $task.AssigneeUnavailable}}<option value="{{$task.AssigneeID}}"{{if eq $open.Assignee (printf "%s" $task.AssigneeID)}} selected{{end}}>Keep current assignee (unavailable)</option>{{end}}{{range $v.Staff}}<option value="{{.ID}}"{{if eq $open.Assignee (printf "%s" .ID)}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+      <div class="pasu-field"><label for="pasu-task-due">Due</label><input type="date" id="pasu-task-due" name="due_on" value="{{$task.DueOn}}">{{with $task.Due}}{{if eq .Tone "late"}}<span class="pasu-due" data-tone="late"><svg class="board-i" aria-hidden="true"><use href="#board-late"/></svg>{{.Label}}</span>{{end}}{{end}}
+        {{if $v.CanChange}}<div class="pasu-days" data-board-script hidden><button type="button" data-day="0">Today</button><button type="button" data-day="1">Tomorrow</button><button type="button" data-day="monday">Next Monday</button><button type="button" data-day="">No date</button></div>{{end}}</div>
+    </div>
+    {{template "pasu-urgency" ($v.Urgency $task.Priority)}}
+    <label>Details <textarea name="description" rows="4" maxlength="32000">{{$task.Description}}</textarea></label>
+    <details class="pasu-lane"{{if ne $task.Lane "todo"}} open{{end}}><summary>Lane</summary><label><span>A label of your own, to filter by</span> <input name="new_lane" maxlength="160" value="{{$task.Lane}}" required></label></details>
+    <div class="pasu-talk"><h3>Comments</h3>
+      {{range .Notes}}<div class="pasu-note">{{template "pasu-who" .Person}}<p><b>{{.Person.Name}}</b> <time>{{.At}}</time><span>{{.Body}}</span></p></div>{{end}}
+      {{if $v.CanChange}}<div class="pasu-note-new"><textarea name="comment" rows="1" maxlength="32000" placeholder="Write a comment" aria-label="Write a comment">{{.NewNote}}</textarea><button type="submit" name="stay" value="1">Post</button></div>{{else if not .Notes}}<p class="muted">No comments.</p>{{end}}
+    </div>
+    </fieldset>
+  </form>
+  {{if $v.CanChange}}<div class="pasu-box-foot">
+    {{if not $task.Finished}}<details class="pasu-handoff"><summary><svg class="board-i" aria-hidden="true"><use href="#board-send"/></svg>Hand off</summary>
+      <form class="pasu-card-action" method="post" action="/pasu/actions/send">
+        {{template "pasu-form-base" $v}}<input type="hidden" name="task_id" value="{{$task.ID}}"><input type="hidden" name="request_key" value="{{$task.ActionKey}}">
+        <label>Send to inbox <select name="recipient_id" required><option value="">Choose a recipient</option>{{range $v.Staff}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+        <button type="submit">Send handoff</button>
+      </form></details>{{end}}
+    <button type="submit" form="pasu-task-form" class="pasu-save">Save</button>
+  </div>{{end}}
+</dialog>
+{{end}}{{end}}
 
 {{define "pasu-inbox"}}{{$v:=.}}
 {{range .Receipts}}{{$receipt := .}}

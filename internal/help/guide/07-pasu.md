@@ -1,18 +1,26 @@
 # Pasu
 
 ## Pasu boards and Inbox {#pasu}
-<!-- template: pasu/page.html | path: /pasu | where: Sidebar > Pasu (admins, attorneys, and staff) | roles: admin, attorney, staff | keywords: kanban, in progress, to-do list, todo, my board, firm board, inbox, office tasks, assign a task, assignment, delegate, handoff, presets, due date, priority, lane | summary: Your task boards and Inbox: make tasks, move them, assign them, and hand them to a colleague. -->
-**My Board** shows tasks assigned to you. **Firm Board** shows shared work, including unassigned and general office tasks. Both boards show the same task record wherever it appears. A matter card links to its matter.
+<!-- template: pasu/page.html | path: /pasu | where: Sidebar > Pasu (admins, attorneys, and staff) | roles: admin, attorney, staff | keywords: kanban, in progress, to-do list, todo, my board, firm board, inbox, office tasks, assign a task, assignment, delegate, handoff, presets, due date, overdue, late, priority, urgent, lane, colors, comment, find a task | summary: Your task boards and Inbox: make tasks, change them, move them, assign them, find them, and hand them to a colleague. -->
+**My Board** shows tasks assigned to you. **Firm Board** shows shared work, including unassigned and general office tasks. Both boards show the same task record wherever it appears.
+
+A column's color says where a task stands: blue is **Open**, purple is **In progress**, green is **Done**, and gray is **Waived**. Red and orange only mean that something needs attention: it is late, due today or tomorrow, or urgent. Each person has initials in a color of their own. In every column, what is due first stands first.
 
 ### Make, move, assign, or hand off a task
-1. Open **Pasu** in the sidebar and choose **My Board** or **Firm Board**. Use **New task** to create a card. Pick a matter or choose **General office** for work with no matter. Use **Filter tasks** to narrow the board without changing your saved defaults.
-2. When you start on a card, move it to **In progress** so everyone can see it's being worked on. Drag it to that column, or choose the column under **Move to** and click **Move task**. An in progress task still counts as open until you move it to **Done** or **Waived**. To change who owns it, open **Assignment and handoff**, choose a person under **Assign to**, and click **Save assignment**.
-3. To hand off an open or in progress task, choose a recipient under **Send to inbox** and click **Send handoff**. In your **Inbox**, click **Accept handoff** to take the assignment. **Forward handoff** sends the same task to another person without accepting it for you or changing your receipt. If the task changed while you were looking at it, reload before trying again.
+1. Open **Pasu** in the sidebar and choose **My Board** or **Firm Board**. To add a task quickly, type it into **Add a task** at the top of the Open column and press Enter. **New task** also asks for the matter, the person, the due date, how urgent it is, and details. Pick a matter or choose **General office** for work with no matter.
+2. When you start on a card, move it to **In progress** so everyone can see it's being worked on. Drag it to that column, or press **Move** on the card and pick the column. An in progress task still counts as open. Press the circle on a card when the task is done, and press it again if it isn't done after all. **Undo** in the message at the bottom takes a move back.
+3. To change a task, press its card. You can fix the name, the person under **Who does it**, the due date, how urgent it is, and the details, and write a comment. Click **Save** to keep it all. If somebody changed the task in the meantime, the page says so and keeps what you typed.
+4. To hand off an open or in progress task, press its card, open **Hand off**, choose a recipient under **Send to inbox** and click **Send handoff**. In your **Inbox**, click **Accept handoff** to take the assignment. **Forward handoff** sends the same task to another person without accepting it for you or changing your receipt.
+
+### Find a task on a board
+On My Board or Firm Board, type part of the task, the matter, or the person into **Find a task**. On the Firm Board, press somebody's initials to see only their tasks, or the question mark for tasks that nobody has. **Late** and **Due this week** show just those. **Show all** brings everything back.
+
+**Filter** narrows the board by matter, state, lane, priority, or assignment without changing your saved defaults. A lane is a label of your own, set in the task. Finished columns show the latest tasks, and **Show older tasks** goes further back. **Waived** is folded to a strip at the side. Press it to open it. On a phone, one column shows at a time, and the colored buttons switch between them.
 
 ### Set up your board
-On **My Board**, **Firm Board**, or **Inbox**, click **Customize** to arrange the panels. Set their size and, on a board, choose default filters, column labels, and order. Click **Save panel preferences** for the panel you changed. Use **Save as** to name a setup and **Page setup** or **Reset** to reopen it. You can mark a setup as your default. Changes to your setup don't affect another user's screen.
+On **My Board** or **Firm Board**, press the gear at the top right, then click **Customize** to arrange the panels. In your **Inbox**, **Customize** is above the panels. Set their size and, on a board, choose default filters, column labels, and order. Click **Save panel preferences** for the panel you changed. Use **Save as** to name a setup and **Page setup** or **Reset** to reopen it. You can mark a setup as your default. Changes to your setup don't affect another user's screen.
 
-An admin can use **Set starting layout** while customizing to set a role's starting layout. For a read-only look at someone else's board or Inbox, select their name under **View a staff workspace** and click **View workspace**. This doesn't change that person's tasks, handoffs, or layout.
+An admin can use **Set starting layout** while customizing to set a role's starting layout. For a read-only look at someone else's board or Inbox, press the gear on a board, select their name under **View a staff workspace** and click **View workspace**. This doesn't change that person's tasks, handoffs, or layout.
 
 ### If a Pasu tab is missing
 An administrator turns each part of Pasu on or off in [Administrative > AI and inference](/admin?tab=ai). **Kanban & Inbox** is the boards and Inbox, **AI Assistants & Workers** is **Bots**, and **AI Chat** is **Chat**. Turning one off hides its tabs. It deletes no tasks, handoffs, chats, or saved setups. If all three are off, Pasu leaves the sidebar. Accountants and clients don't have Pasu.

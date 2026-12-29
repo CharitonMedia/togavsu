@@ -44,9 +44,34 @@ the ordinary task update under the same scopes, and can filter by it. The board'
 Open filter includes started work.
 
 A saved column order still names the three states; In progress always follows
-Open, so setups saved before it keep their order and names. A card moves by
-dragging it, or with Move to and Move task, which stay the way to do it by keyboard
-and on a phone. Both submit the same form with the same version check.
+Open, so setups saved before it keep their order and names.
+
+### What the board looks like and how it is used
+
+`internal/core/pasu_board.go` prepares the cards, `web/static/pasu-board.css` holds the
+colors, and `web/static/pasu-board.js` drives the page.
+
+- **Color has one meaning each.** A column's color says where a task stands: blue is
+  open, purple in progress, green done, gray waived. Red and orange are kept for work
+  that needs attention: late, due today or tomorrow, urgent, high. Words or an icon
+  always say the same thing. Initials are colored by the order people joined, so the
+  first eight people never share a color and a new hire changes nobody's.
+- **Order.** Unfinished columns show what is due first, then what is most urgent, then
+  undated work. Finished ones show the latest change first. Each state is read on its
+  own, up to `api.max_page_size` open tasks and `api.page_size` finished ones, so
+  finished work can't push open work off the board.
+- **Changing a task.** A card opens in a box (`GET /pasu/task`, the box alone) that saves
+  the name, column, person, due date, priority, details, lane and a comment as one
+  change with one version check (`POST /pasu/actions/save`). A refused change is shown
+  again with everything that was typed.
+- **Moving a card.** Drag it, press the circle for done, or use Move, which works by
+  keyboard and on a phone. All of them submit the card's own form with the same version
+  check. The message afterwards offers Undo, which is another move.
+- **Finding.** Search, people, Late and Due this week work on the cards already on
+  the page. Filter asks the server, as before, and keeps its saved defaults.
+- **Narrow boards.** A phone, or a board made narrow in Customize, shows one column at a
+  time with a colored button for each.
+- **The Board guide panels** start hidden. A saved setup that shows them still does.
 
 Going back: an older core ignores the column and shows started cards under Open.
 Migration 2640's down step drops the column and keeps every task. A setup saved

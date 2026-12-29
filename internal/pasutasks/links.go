@@ -38,6 +38,26 @@ func (s *Service) Comments(ctx context.Context, p domain.Principal, taskID, curs
 	return paged(rows, limit, func(c Comment) domain.ID { return c.ID }), nil
 }
 
+// CommentCounts counts the comments on tasks p was already given.
+func (s *Service) CommentCounts(ctx context.Context, p domain.Principal, tasks []Task) (map[domain.ID]int, error) {
+	if err := authorize(p, taskRead); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(tasks))
+	for _, t := range tasks {
+		ids = append(ids, string(t.ID))
+	}
+	out := map[domain.ID]int{}
+	_, err := audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (domain.ID, error) {
+		var id domain.ID
+		var n int
+		err := r.Scan(&id, &n)
+		out[id] = n
+		return id, err
+	}, `SELECT task_id,count(*) FROM pasu_task_comments WHERE task_id=ANY(string_to_array($1,',')) GROUP BY task_id`, strings.Join(ids, ","))
+	return out, err
+}
+
 func (s *Service) Comment(ctx context.Context, p domain.Principal, taskID domain.ID, raw string) (Comment, error) {
 	if err := authorize(p, taskWrite); err != nil {
 		return Comment{}, err
