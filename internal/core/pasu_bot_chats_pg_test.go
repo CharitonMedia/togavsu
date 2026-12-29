@@ -66,7 +66,7 @@ func TestPGPasuBotFaces(t *testing.T) {
 	peer.must(http.StatusNotFound, "GET", at, nil)
 
 	// Taking the picture away leaves the drawing, and the row goes with it.
-	bot = d.staff.must(http.StatusOK, "PATCH", bots+"/"+str(t, bot, "id"), map[string]any{"version": bot["version"], "picture": ""}).json["bot"].(map[string]any)
+	bot = d.staff.must(http.StatusOK, "PATCH", bots+"/"+str(t, bot, "id"), map[string]any{"version": bot["version"], "picture": ""}).json
 	if face(bot)["picture"] != nil || face(bot)["shape"] != "mug" {
 		t.Fatalf("the face without its picture: %v", face(bot))
 	}
