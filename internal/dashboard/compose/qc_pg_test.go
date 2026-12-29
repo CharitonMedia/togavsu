@@ -689,16 +689,20 @@ func TestChatPageInBrowser(t *testing.T) {
 
 ` + "```text\nI give the rest of my estate to the trustee of the trust named above.\n```"
 	var mu sync.Mutex
-	asked := 0
+	asked, told := 0, ""
 	wait := make(chan struct{})
 	model := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = io.WriteString(w, `{"data":[{"id":"office-model"}]}`)
 			return
 		}
+		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		asked++
 		n := asked
+		if n == 4 { // the first one after the controls were set
+			told = string(body)
+		}
 		mu.Unlock()
 		say := func(words, finish string) {
 			raw, _ := json.Marshal(map[string]any{"model": "office-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": words}, "finish_reason": finish}}})
@@ -749,5 +753,10 @@ func TestChatPageInBrowser(t *testing.T) {
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("chat page browser case failed: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(told, "Answer for a Missouri estate lawyer.") || !strings.Contains(told, `"temperature":0.2`) {
+		t.Fatalf("the model was asked without the chat's controls: %s", told)
 	}
 }

@@ -154,6 +154,30 @@ try {
   await shows(".pasu-chat-message", "in Missouri?");
   check(true, "Undo brings the chat back");
 
+  // The panel: what the model is told, and only the settings that it takes.
+  await page.click("[data-chat-controls-open]");
+  await visible("[data-chat-controls]");
+  await shows("[data-controls-settings]", "Temperature");
+  await shows("[data-controls-says]", "Nobody has written one");
+  await page.type("[data-controls-prompt]", "Answer for a Missouri estate lawyer.");
+  await shows("[data-controls-says]", "This chat's own words apply");
+  await press('[data-kind="temperature"]', "Default");
+  await page.$eval('[data-kind="temperature"] input[type=number]', (n) => { n.value = "0.2"; n.dispatchEvent(new Event("input", { bubbles: true })); });
+  await shows("[data-controls-status]", "Saved.");
+  check((await page.$eval('[data-kind="temperature"] input[type=range]', (n) => n.value)) === "0.2", "the slider follows the number");
+  await shot("7-controls");
+  await page.type(box, "Who signs first?");
+  await page.keyboard.press("Enter");
+  await replies(3);
+  await press("[data-chat-controls]", "Use this for all my chats");
+  await shows("[data-controls-status]", "Saved as your default.");
+  await page.click("[data-chat-new]");
+  await shows("[data-controls-says]", "Your default applies");
+  await fits("a chat beside its controls");
+  await page.click("[data-chat-controls-close]");
+  await page.click("[data-chat-list] button[data-conversation-id]");
+  await shows(".pasu-chat-message", "in Missouri?");
+
   await page.click("[data-chat-side-close]");
   await page.waitForFunction(() => getComputedStyle(document.querySelector("[data-chat-side]")).display === "none");
   await shot("7-list-closed");
@@ -184,11 +208,15 @@ try {
   check(!small.length, "every control is big enough for a finger: " + JSON.stringify(small));
   await page.$eval("[data-chat-scroll]", (s) => { s.scrollTop = 0; });
   await shot("9-phone-chat");
+  await page.tap("[data-chat-controls-open]");
+  await shows("[data-controls-settings]", "Temperature");
+  await shot("9-phone-controls");
+  await page.tap("[data-chat-controls-close]");
   await page.type(box, "One line");
   await page.keyboard.press("Enter");
   check((await page.$eval(box, (n) => n.value)).endsWith("One line\n"), "Enter starts a line on a phone");
   await page.tap("[data-chat-send]");
-  await replies(3);
+  await replies(4);
   check(true, "the button sends on a phone");
 } catch (e) {
   check(false, e.stack || String(e));

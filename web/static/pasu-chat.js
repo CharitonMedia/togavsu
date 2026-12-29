@@ -358,7 +358,7 @@
     if (matterButton) matterButton.disabled = state !== "new";
     if (menuBtn) menuBtn.hidden = state !== "open" || !isOwner;
     if (readonlyEl) readonlyEl.hidden = state !== "open" || isOwner;
-    if (controlsBtn) controlsBtn.hidden = !(state === "new" || state === "open" && isOwner);
+    if (controlsBtn) controlsBtn.hidden = !(state === "new" || state === "sending" || state === "open" && isOwner);
     if (controls && controlsBtn.hidden) showControls(false);
     closeMenu();
     openMatters(false);
