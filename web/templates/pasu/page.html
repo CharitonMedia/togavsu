@@ -381,7 +381,7 @@
   {{if .Week}}<button type="button" class="pasu-chip" data-board-due="week" aria-pressed="false" data-board-script hidden><svg class="board-i" aria-hidden="true"><use href="#board-soon"/></svg>Due this week {{.Week}}</button>{{end}}
   <button type="button" class="pasu-chip" data-board-clear hidden>Show all</button>
   <span class="pasu-board-space"></span>
-  <details class="pasu-more"{{if .Filtering}} data-on{{end}}><summary><svg class="board-i" aria-hidden="true"><use href="#board-filter"/></svg>Filter{{if .Filtering}}<span class="visually-hidden">, on</span>{{end}}</summary>
+  <details class="pasu-more{{if .Filtering}} is-on{{end}}"><summary><svg class="board-i" aria-hidden="true"><use href="#board-filter"/></svg>Filter{{if .Filtering}}<span class="visually-hidden">, on</span>{{end}}</summary>
 <form class="pasu-filter" method="get" action="/pasu" aria-label="Filter tasks">
   <input type="hidden" name="view" value="{{.Selection.Tab}}">
   <input type="hidden" name="filters" value="1">

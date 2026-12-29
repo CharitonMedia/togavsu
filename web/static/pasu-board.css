@@ -47,7 +47,7 @@
 .pasu-chip[data-board-due="week"][aria-pressed="true"] { background: var(--soon-soft); box-shadow: 0 0 0 2px var(--soon); }
 .pasu-more > summary, .pasu-board .pasu-new-open { border-radius: .6rem; list-style: none; }
 .pasu-more > summary::-webkit-details-marker { display: none; }
-.pasu-more[data-on] > summary { border-color: var(--text); font-weight: 700; box-shadow: 0 0 0 1px var(--text); }
+.pasu-more.is-on > summary { border-color: var(--text); font-weight: 700; box-shadow: 0 0 0 1px var(--text); }
 .pasu-more > .pasu-filter { position: absolute; inset-inline-end: 0; inset-block-start: calc(100% + .4rem); z-index: 4; margin: 0; max-inline-size: min(44rem, 100%); padding: 1rem; border: 1px solid var(--line); border-radius: .8rem; background: var(--surface); box-shadow: 0 .8rem 2rem rgb(0 0 0 / .2); }
 .pasu-board .pasu-new-open, .pasu-board .pasu-save { background: var(--strong); color: var(--strong-text); border-color: var(--strong); font-weight: 600; }
 .pasu-board-none { padding: .4rem 0 1rem; }

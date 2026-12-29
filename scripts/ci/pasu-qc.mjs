@@ -14,8 +14,9 @@ const browser = await puppeteer.launch({
 const reports = [];
 const board = "#panel-my-board";
 const card = `[data-task-id="${task}"]`;
-const state = card + ' form[action$="/move"] select[name="new_state"]';
-const button = card + ' form[action$="/move"] button';
+const tick = card + " .pasu-tick";
+const moveButton = card + " .pasu-move";
+const moveTo = column => `${card} .pasu-move-to:popover-open button[data-state="${column}"]`;
 
 function track(page, rec) {
   page.on("pageerror", err => rec.console.push(String(err)));
@@ -74,12 +75,42 @@ async function formClick(page, selector) {
 function boardGeometry(page) {
   return page.$eval(board + " .pasu-columns", grid => {
     const width = grid.getBoundingClientRect().width;
-    const columns = [...grid.children].map(column => {
+    const columns = [...grid.children].filter(column => column.getClientRects().length).map(column => {
       const {left, top, width} = column.getBoundingClientRect();
-      return {left, top, width};
+      return {state: column.dataset.state, left, top, width};
     });
-    return {width, tracks: getComputedStyle(grid).gridTemplateColumns.split(/ +/).length, columns};
+    return {width, tracks: new Set(columns.map(column => Math.round(column.left))).size, columns,
+      tabs: [...document.querySelectorAll("[data-board-tabs] button")].filter(tab => tab.getClientRects().length).map(tab => tab.dataset.state)};
   });
+}
+const STATES = ["open", "in_progress", "done", "waived"];
+
+// Words on a color have to stand out for somebody who can't tell the colors apart: every
+// colored label is measured against what is really behind it.
+async function readable(page, where) {
+  const weak = await page.evaluate(() => {
+    const canvas = document.createElement("canvas").getContext("2d", {willReadFrequently: true});
+    const rgba = color => { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = color; canvas.fillRect(0, 0, 1, 1); return [...canvas.getImageData(0, 0, 1, 1).data]; };
+    const light = ([r, g, b]) => [r, g, b].map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+      .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+    const behind = node => { for (let at = node; at; at = at.parentElement) { const c = rgba(getComputedStyle(at).backgroundColor); if (c[3] > 250) return c; } return [255, 255, 255, 255]; };
+    const css = ".pasu-column > h3, .pasu-due, .pasu-priority, .pasu-who, .pasu-chip, .pasu-column-tabs button, .pasu-card h4 a, .pasu-card-matter, .pasu-choice span, .pasu-save, .pasu-new-open, .pasu-move-to button, .pasu-empty";
+    return [...document.querySelectorAll(css)].filter(node => node.getClientRects().length && !node.closest(".is-folded")).map(node => {
+      const [a, b] = [light(rgba(getComputedStyle(node).color)), light(behind(node))].sort((x, y) => y - x);
+      return {what: node.className || node.tagName, text: node.textContent.trim().slice(0, 30), ratio: (a + .05) / (b + .05)};
+    }).filter(found => found.ratio < 4.5);
+  });
+  assert.deepEqual(weak, [], where + ": words too faint on their color");
+}
+
+// Marked as hidden has to mean hidden, and nothing may stick out of the page.
+async function tidy(page, where) {
+  const found = await page.evaluate(() => ({
+    shown: [...document.querySelectorAll(".area-pasu [hidden]")].filter(node => node.getClientRects().length).map(node => node.outerHTML.slice(0, 120)),
+    wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }));
+  assert.deepEqual(found, {shown: [], wide: 0}, where);
+  await readable(page, where);
 }
 
 async function targetGeometry(page, selector, touch = false) {
@@ -115,26 +146,34 @@ async function verifyNarrowBoard(page, width, column, image) {
   await formClick(page, "#edit-done");
   await page.waitForSelector("#edit-layout", {visible: true});
 
+  // Every column stays in reach, one at a time.
   const geometry = await boardGeometry(page);
-  assert.equal(geometry.tracks, 1, JSON.stringify(geometry));
-  assert.equal(geometry.columns.length, 4, "all task states must remain available");
-  for (const [i, lane] of geometry.columns.entries()) {
-    assert.ok(Math.abs(lane.width - geometry.width) < 1, JSON.stringify(geometry));
-    if (i) assert.ok(lane.top > geometry.columns[i - 1].top, JSON.stringify(geometry));
+  assert.equal(geometry.columns.length, 1, JSON.stringify(geometry));
+  assert.ok(Math.abs(geometry.columns[0].width - geometry.width) < 1, JSON.stringify(geometry));
+  assert.deepEqual(geometry.tabs, STATES, "all task states must remain available");
+  for (const state of [...STATES, "open"]) {
+    await page.click(`[data-board-tabs] [data-state="${state}"]`);
+    assert.deepEqual((await boardGeometry(page)).columns.map(column => column.state), [state]);
   }
 
-  const select = await targetGeometry(page, state);
-  const submit = await targetGeometry(page, button);
-  await page.focus(state);
-  await page.keyboard.press("ArrowDown");
-  assert.equal(await page.$eval(state, node => node.value), "in_progress");
+  await page.focus(tick);
   await page.keyboard.press("Tab");
-  const focus = await page.$eval(button, node => document.activeElement === node &&
-    node.matches(":focus-visible") && getComputedStyle(node).outlineStyle !== "none");
-  assert.ok(focus, "Move task was not visibly reachable by Tab");
+  const focus = await page.$eval(moveButton, node => document.activeElement === node &&
+    node.matches(":focus-visible") && getComputedStyle(node).outlineStyle !== "none" && getComputedStyle(node).opacity !== "0");
+  assert.ok(focus, "Move was not visibly reachable by Tab");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(moveTo("done"), {visible: true});
+  const select = await page.$$eval(card + " .pasu-move-to button", nodes => nodes.map(node => {
+    const box = node.getBoundingClientRect();
+    return {state: node.dataset.state, height: box.height, inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight};
+  }));
+  assert.ok(select.length === 3 && select.every(target => target.height >= 44 && target.inside), JSON.stringify(select));
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(css => !document.querySelector(css), {}, card + " .pasu-move-to:popover-open");
   assert.equal(await page.$eval(card, node => node.dataset.version), "4", "layout check changed the task");
+  await tidy(page, image);
   await page.screenshot({path: path.join(out, image), fullPage: true});
-  return {column, geometry, select, submit, focus};
+  return {column, geometry, select, focus};
 }
 
 // Drag with the real pointer, so the browser itself decides what can be dropped.
@@ -157,6 +196,9 @@ async function dragCard(page, column) {
   assert.equal(moves, 1, "one drop must send one move");
   const landed = await page.$eval(card, node => ({column: node.closest("[data-state]").dataset.state, version: node.dataset.version}));
   assert.deepEqual(landed, {column, version: "3"});
+  // The message says where it went and offers the way back.
+  const said = await page.$eval("[data-board-toast]", node => ({open: node.matches(":popover-open"), text: node.textContent.trim().replace(/\s+/g, " ")}));
+  assert.deepEqual(said, {open: true, text: "Moved to Done. Undo"});
   return landed;
 }
 function middle(node) {
@@ -221,35 +263,33 @@ try {
       await page.setCookie(...cookies.map(cookie => ({...cookie, url: base})));
       const response = await page.goto(base + "/pasu?view=my", {waitUntil: "networkidle0"});
       assert.equal(response.status(), 200);
-      await page.waitForSelector(state, {visible: true});
+      await page.waitForSelector(".pasu-columns[data-one]");
       rec.defaultBoard = await boardGeometry(page);
       assert.equal(rec.defaultBoard.tracks, mobile ? 1 : 4, JSON.stringify(rec.defaultBoard));
+      await tidy(page, method + " board");
       if (mobile) {
         await page.waitForSelector('.tabbar a[href="/pasu"]', {visible: true});
-        await page.select(state, "open");
-        await page.$eval(button, node => node.scrollIntoView({block: "center", inline: "center"}));
-        const hit = await page.$eval(button, node => {
-          const box = node.getBoundingClientRect();
-          const other = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-          const footer = document.querySelector(".tabbar").getBoundingClientRect();
-          return {height: box.height, hit: node.contains(other), aboveFooter: box.bottom < footer.top};
-        });
-        assert.ok(hit.hit && hit.aboveFooter && hit.height >= 44, JSON.stringify(hit));
-        rec.tapTarget = hit;
+        await page.tap('[data-board-tabs] [data-state="done"]');
+        rec.tapTarget = await targetGeometry(page, moveButton, true);
+        await page.tap(moveButton);
+        await page.waitForSelector(moveTo("open"), {visible: true});
         await page.screenshot({path: path.join(out, "pasu-mobile-touch-viewport.png")});
-        await Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.tap(button)]);
+        await Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.tap(moveTo("open"))]);
+        await page.tap('[data-board-tabs] [data-state="open"]');
       } else {
         const picker = 'select#pasu-filter-matter';
         const missing = await page.$eval(picker, (node, id) => ![...node.options].some(option => option.value === id), oldMatter);
         assert.ok(missing, "the older matter must begin beyond the picker cap");
+        await page.click(".pasu-more > summary");
         await page.type('.matter-pick:has(#pasu-filter-matter) input[type="search"]', "Hidden beyond picker cap");
         await page.waitForFunction((css, id) => [...document.querySelector(css).options].some(option => option.value === id),
           {}, picker, oldMatter);
         rec.foundMatterBeyondCap = true;
-        await page.focus(state);
-        await page.keyboard.press("ArrowDown");
-        assert.equal(await page.$eval(state, node => node.value), "in_progress");
-        await page.focus(button);
+        await page.click(".pasu-more > summary");
+        await page.focus(moveButton);
+        await page.keyboard.press("Enter");
+        await page.waitForSelector(moveTo("in_progress"), {visible: true});
+        await page.focus(moveTo("in_progress"));
         await Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.keyboard.press("Enter")]);
       }
       const expected = mobile ? "open" : "in_progress";

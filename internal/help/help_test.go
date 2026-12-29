@@ -103,7 +103,7 @@ func TestPasuGuideCoversNativeWorkspace(t *testing.T) {
 		t.Fatalf("Pasu template resolves to %q, want %q", byTemplate.ID, byPath.ID)
 	}
 	body := string(RenderMarkdown(byPath.Markdown))
-	for _, want := range []string{"<h4>Make, move, assign, or hand off a task</h4>", "<strong>Move task</strong>", "<strong>Accept handoff</strong>", "<strong>Save panel preferences</strong>", "<strong>View workspace</strong>"} {
+	for _, want := range []string{"<h4>Make, move, assign, or hand off a task</h4>", "<strong>Move</strong>", "<h4>Find a task on a board</h4>", "<strong>Accept handoff</strong>", "<strong>Save panel preferences</strong>", "<strong>View workspace</strong>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Pasu guide doesn't render %q", want)
 		}
