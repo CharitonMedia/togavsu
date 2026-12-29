@@ -58,7 +58,7 @@ func TestPGDeadlineReminderTicks(t *testing.T) {
 		if n := bellHas(d.staff, title+" is due "); n != bell {
 			t.Errorf("%s: %d in the bell, want %d", title, n, bell)
 		}
-		if n := strings.Count(d.staff.must(http.StatusOK, "GET", "/calendar", nil).body, "Deadline: "+title); n != bell {
+		if n := strings.Count(d.staff.must(http.StatusOK, "GET", "/calendar", nil).body, `<span class="muted">`+title+" is due "); n != bell {
 			t.Errorf("%s: %d in the Reminders panel, want %d", title, n, bell)
 		}
 		if n := mailed(d.smtp, sam, "Subject: Deadline: "+title); n != mail {
