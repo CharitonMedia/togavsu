@@ -89,7 +89,8 @@ window.PasuChatVoice = (function () {
       try {
         meter = new Sound();
         var ear = meter.createAnalyser();
-        ear.fftSize = 512;
+        // It is read ten times a second, and a shorter stretch of sound would let short sounds pass unseen.
+        while (ear.fftSize < meter.sampleRate / 10) ear.fftSize *= 2;
         meter.createMediaStreamSource(stream).connect(ear);
         var wave = new Uint8Array(ear.fftSize), past = [];
         return function () {
