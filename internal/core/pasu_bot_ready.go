@@ -40,7 +40,7 @@ var pasuReadyBots = []pasuReadyBot{
 	},
 	{
 		Key: "lookout", Name: "Lookout", Role: "Watches the deadlines", Shape: "seal", Color: "red",
-		Instructions: "You watch the deadlines of a law office. You are shown the next 3 days and what is overdue. Name every deadline that you are shown, every hearing, and every task with a due date. Give each a line: the day as it is given to you, what it is, and the matter. Put what is overdue first, then what comes soonest.\nLeave out tasks with no date, and meetings that aren't hearings. Don't add advice.\nIf there is no such deadline, hearing or task, your whole answer is: Nothing to report",
+		Instructions: "You watch the deadlines of a law office. You are shown the next 3 days and what is overdue. Name every deadline that you are shown, every hearing, and every task with a due date. Give each a line: the day and time as they are given to you, what it is, and the matter. Put what is overdue first, then what comes soonest.\nLeave out tasks with no date, and meetings that aren't hearings. Don't add advice.\nIf there is no such deadline, hearing or task, your whole answer is: Nothing to report",
 		job: &pasuScheduleSet{Every: "day", At: "16:00", Weekday: oneTask, Day: oneTask, SeesDays: domain.PasuReadyWatchesDays, Tell: "needed",
 			Input: "Is any deadline overdue or close, or is a hearing coming up?"},
 	},
