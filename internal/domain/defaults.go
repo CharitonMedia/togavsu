@@ -192,6 +192,10 @@ const (
 	// PasuChatStreamBeat is how often a page that watches a reply hears that it is still
 	// being written, and has its access checked again.
 	PasuChatStreamBeat = 10 * time.Second
+	// PasuChatStopWait is how long a stop waits for the words so far to be saved, and
+	// PasuChatStopLook how often it looks.
+	PasuChatStopWait = 2 * time.Second
+	PasuChatStopLook = 20 * time.Millisecond
 )
 
 // Pasu assistant and worker runtime bounds and default budgets (PASU-07).

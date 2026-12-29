@@ -473,6 +473,13 @@ func (a *App) pasuChatCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	if fn, ok := pasuChatRuns.Load(string(msgID)); ok {
 		fn.(context.CancelFunc)()
+		// The run saves the words that had arrived. The page reads the chat right after this
+		// answer, so it waits for them, but not long.
+		for stop := time.Now().Add(domain.PasuChatStopWait); time.Now().Before(stop); time.Sleep(domain.PasuChatStopLook) {
+			if _, running := pasuChatRuns.Load(string(msgID)); !running {
+				break
+			}
+		}
 	}
 	var view pasuChatMessageView
 	for _, m := range saved.Messages {
