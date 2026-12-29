@@ -61,7 +61,7 @@ The bots stand at the left of every Pasu page. Press one to open a chat with it.
 A number beside a bot counts the answers that you haven't seen. **Working on it** means that it is writing. **Needs you** means that a piece of work waits for your yes or no, and pressing the bot takes you there.
 
 ### Make a bot or change one
-Press the plus sign over the list. Give the bot a name and a job, and say what it should do and how. Pick a face and a color, or press **Use a picture** to use one of your own. To change a bot later, open its chat and press **Edit**. **Pause** keeps a bot from answering until you start it again, and **Archive** takes it off the list. Its chats stay either way. Only an administrator can make or change a bot for the whole firm.
+Press the plus sign over the list. Give the bot a name and a job, and say what it should do and how. Pick a face and a color, or press **Use a picture** to use one of your own. To change a bot later, open its chat and press the pencil beside its name. **Pause** keeps a bot from answering until you start it again, and **Archive** takes it off the list. Its chats stay either way. Only an administrator can make or change a bot for the whole firm.
 
 The button beside the plus sign shows only the faces, for more room.
 
