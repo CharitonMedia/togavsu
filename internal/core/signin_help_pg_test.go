@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
@@ -31,8 +32,8 @@ func signInPage(t *testing.T, base, email, password string) (*client, resp) {
 	return c, c.do("POST", "/login", url.Values{"email": {email}, "password": {password}})
 }
 
-// refused reports the error a form was sent back with.
-func refused(t *testing.T, r resp) string {
+// sentBack reports the error a form was sent back with.
+func sentBack(t *testing.T, r resp) string {
 	t.Helper()
 	u, err := url.Parse(r.loc)
 	if err != nil || r.code != http.StatusSeeOther {
@@ -61,10 +62,10 @@ func TestPGTemporaryPasswordForStaff(t *testing.T) {
 	if r := helpWith(d.staff, d.attyID, "temporary_password", own); r.code != http.StatusForbidden {
 		t.Fatalf("staff set a temporary password: %d", r.code)
 	}
-	if msg := refused(t, helpWith(d.admin, d.staffID, "temporary_password", "synthetic-wrong-password")); msg != "your password is not correct" {
+	if msg := sentBack(t, helpWith(d.admin, d.staffID, "temporary_password", "synthetic-wrong-password")); msg != "your password is not correct" {
 		t.Fatalf("wrong admin password: %q", msg)
 	}
-	if msg := refused(t, helpWith(d.admin, d.adminID, "temporary_password", testkit.AdminPassword)); !strings.Contains(msg, "My profile") {
+	if msg := sentBack(t, helpWith(d.admin, d.adminID, "temporary_password", testkit.AdminPassword)); !strings.Contains(msg, "My profile") {
 		t.Fatalf("an admin helped themselves: %q", msg)
 	}
 	d.staff.must(http.StatusOK, "GET", "/api/v1/me", nil) // nothing changed so far
@@ -95,7 +96,7 @@ func TestPGTemporaryPasswordForStaff(t *testing.T) {
 	}
 
 	// An edit that read the user a moment earlier doesn't take the hold off.
-	if err := d.app.Users.Update(context.Background(), before); err != nil {
+	if err := d.app.Users.(dashboard.UserWriter).Update(context.Background(), before); err != nil {
 		t.Fatal(err)
 	}
 	if got := agent.do("GET", "/api/v1/matters", nil); got.code != http.StatusForbidden || got.json["code"] != codePasswordChange {
@@ -189,7 +190,7 @@ func TestPGUnlockStaff(t *testing.T) {
 	for range 5 {
 		signInPage(t, base, samEmail, "synthetic-wrong-password")
 	}
-	if r := helpWith(d.admin, d.staffID, "unlock", testkit.AdminPassword); refused(t, r) != "" {
+	if r := helpWith(d.admin, d.staffID, "unlock", testkit.AdminPassword); sentBack(t, r) != "" {
 		t.Fatalf("unlock: %q", r.loc)
 	}
 	d.staff.must(http.StatusOK, "GET", "/api/v1/me", nil) // still signed in
@@ -214,7 +215,7 @@ func TestPGUnlockStaff(t *testing.T) {
 func TestPGRemoveTwoFactorForStaff(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	base, own := d.srv.URL, testkit.UserPassword("Sam Staff")
-	if msg := refused(t, helpWith(d.admin, d.staffID, "remove_two_factor", testkit.AdminPassword)); !strings.Contains(msg, "isn't on") {
+	if msg := sentBack(t, helpWith(d.admin, d.staffID, "remove_two_factor", testkit.AdminPassword)); !strings.Contains(msg, "isn't on") {
 		t.Fatalf("two-factor was never on: %q", msg)
 	}
 	reset := d.staff.must(http.StatusOK, "POST", "/api/v1/me/totp/reset", map[string]any{"current_password": own})
@@ -224,7 +225,7 @@ func TestPGRemoveTwoFactorForStaff(t *testing.T) {
 	if _, r := signInPage(t, base, samEmail, own); !strings.Contains(r.body, "Authenticator code") {
 		t.Fatalf("two-factor is not on: %d %.300s", r.code, r.body)
 	}
-	if r := helpWith(d.admin, d.staffID, "remove_two_factor", testkit.AdminPassword); refused(t, r) != "" {
+	if r := helpWith(d.admin, d.staffID, "remove_two_factor", testkit.AdminPassword); sentBack(t, r) != "" {
 		t.Fatalf("remove two-factor: %q", r.loc)
 	}
 	if got := d.staff.do("GET", "/api/v1/me", nil); got.code != http.StatusUnauthorized {
