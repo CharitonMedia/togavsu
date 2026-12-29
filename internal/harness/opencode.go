@@ -3,6 +3,7 @@ package harness
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -539,6 +540,65 @@ func (m *Manager) openCodeSignOut(ctx context.Context, mark, provider string) er
 	})
 }
 
+// names returns what OpenCode calls its providers.
+func (s openCodeAPI) names(ctx context.Context) map[string]string {
+	var got struct {
+		Data []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	out := map[string]string{}
+	if s.api(ctx, http.MethodGet, "/api/provider", nil, &got) == nil {
+		for _, v := range got.Data {
+			out[v.ID] = v.Name
+		}
+	}
+	return out
+}
+
+// trouble returns what OpenCode says is wrong with the account of provider, if anything.
+func (s openCodeAPI) trouble(ctx context.Context, provider string) string {
+	var got struct {
+		Data struct {
+			Connections []struct {
+				Status struct {
+					Message string `json:"message"`
+				} `json:"status"`
+			} `json:"connections"`
+		} `json:"data"`
+	}
+	if s.api(ctx, http.MethodGet, "/api/integration/"+url.PathEscape(provider), nil, &got) == nil {
+		for _, c := range got.Data.Connections {
+			if c.Status.Message != "" {
+				return brief(c.Status.Message)
+			}
+		}
+	}
+	return "it reports no problem"
+}
+
+// ownProvider is OpenCode's own service. Its account can also bring other providers with it,
+// such as an OpenCode Go plan or what a workspace set up; their models carry the provider's
+// name in front, see routed.
+const ownProvider = "opencode"
+
+// brings reports whether an account of provider is what offers a model of other.
+func (m *Manager) brings(provider, other string) bool {
+	if other == provider {
+		return true
+	}
+	return provider == ownProvider && other != "" && !slices.ContainsFunc(Services(), func(i Info) bool { return i.Endpoint == openCodeEndpoint+other })
+}
+
+// routed returns the provider and the model that a listed name stands for.
+func (m *Manager) routed(provider, model string) (string, string) {
+	if other, id, ok := strings.Cut(model, "/"); ok && provider == ownProvider && m.brings(provider, other) {
+		return other, id
+	}
+	return provider, model
+}
+
 func (m *Manager) openCodeModels(ctx context.Context, mark, provider string) ([]Model, error) {
 	var out []Model
 	err := m.openCode(ctx, mark, func(s openCodeAPI) error {
@@ -555,8 +615,10 @@ func (m *Manager) openCodeModels(ctx context.Context, mark, provider string) ([]
 		}
 		// The list fills in shortly after the server starts or an account is added. For a moment
 		// it holds every model of the provider, then only the ones this account may use, so wait
-		// until it stays the same.
+		// until it stays the same. OpenCode's own list starts with only the free models, for as
+		// long as the account's settings take to arrive.
 		var before []Model
+		names := map[string]string{}
 		for try, same := int(0), int(0); ; try++ {
 			var got struct {
 				Data []struct {
@@ -564,6 +626,9 @@ func (m *Manager) openCodeModels(ctx context.Context, mark, provider string) ([]
 					Provider string `json:"providerID"`
 					Name     string `json:"name"`
 					Enabled  bool   `json:"enabled"`
+					Cost     []struct {
+						Input float64 `json:"input"`
+					} `json:"cost"`
 					Variants []struct {
 						ID string `json:"id"`
 					} `json:"variants"`
@@ -572,10 +637,21 @@ func (m *Manager) openCodeModels(ctx context.Context, mark, provider string) ([]
 			if err := s.api(ctx, http.MethodGet, "/api/model", nil, &got); err != nil {
 				return err
 			}
+			if provider == ownProvider {
+				names = s.names(ctx)
+			}
 			out = out[:0]
+			onlyFree := provider == ownProvider
 			for _, v := range got.Data {
-				if v.Provider != provider || !v.Enabled {
+				if !v.Enabled || !m.brings(provider, v.Provider) {
 					continue
+				}
+				for _, c := range v.Cost {
+					onlyFree = onlyFree && c.Input <= 0
+				}
+				if v.Provider != provider {
+					onlyFree = false
+					v.ID, v.Name = v.Provider+"/"+v.ID, cmp.Or(v.Name, v.ID)+" ("+cmp.Or(names[v.Provider], v.Provider)+")"
 				}
 				levels := make([]string, 0, len(v.Variants))
 				for _, l := range v.Variants {
@@ -588,11 +664,14 @@ func (m *Manager) openCodeModels(ctx context.Context, mark, provider string) ([]
 			} else {
 				same = 0
 			}
-			if same >= domain.HarnessListSteady {
+			if same >= domain.HarnessListSteady && !onlyFree {
 				return nil
 			}
-			if try >= domain.HarnessListTries {
+			if try >= domain.HarnessListTries && (!onlyFree || try >= domain.HarnessFreeTries) {
 				if len(out) > 0 {
+					if onlyFree {
+						m.logger().Warn("this OpenCode account offers only free models", "models", len(out), "detail", s.trouble(ctx, provider))
+					}
 					return nil
 				}
 				return errors.New("opencode listed no models for " + provider)
@@ -628,7 +707,8 @@ func (m *Manager) openCodeCall(ctx context.Context, mark, provider string, req R
 	}
 	var reply Reply
 	err := m.openCode(ctx, mark, func(s openCodeAPI) error {
-		model := map[string]any{"providerID": provider, "id": req.Model}
+		from, id := m.routed(provider, req.Model)
+		model := map[string]any{"providerID": from, "id": id}
 		if req.Effort != "" && req.Effort != "auto" {
 			model["variant"] = req.Effort
 		}

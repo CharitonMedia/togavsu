@@ -294,3 +294,55 @@ func TestOpenCodeProgramListsOnlyThePlansModels(t *testing.T) {
 		}
 	}
 }
+
+// OpenCode lists only its free models until the account's settings arrive from its Console,
+// which takes longer than the list needs to look finished. A plan the account has, such as
+// OpenCode Go, comes with it as a provider of its own.
+func TestOpenCodeProgramWaitsForTheAccount(t *testing.T) {
+	m := confined(t)
+	m.Programs[programOpenCode] = program(t, "opencode")
+	m.Vault = &memory{}
+	console := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(4 * time.Second)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"providers":{"opencode-go":{"name":"OpenCode Go"}}}`)
+	}))
+	t.Cleanup(console.Close)
+	value, err := json.Marshal(gemini{"type": "oauth", "methodID": "device", "access": "a", "refresh": "r",
+		"expires": time.Now().Add(time.Hour).UnixMilli(), "metadata": gemini{"server": console.URL, "orgID": "o"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The program is already running when the account signs in, as on the AI page.
+	err = m.openCode(t.Context(), "", func(s openCodeAPI) error {
+		if err := s.api(t.Context(), http.MethodGet, "/api/model", nil, nil); err != nil {
+			return err
+		}
+		time.Sleep(2 * time.Second)
+		return s.add(t.Context(), openCodeCredential{ID: "cred_1", Integration: "opencode", Label: "Test", Active: true, Value: value})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	models, err := m.Models(t.Context(), openCodeEndpoint+"opencode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, plan := 0, ""
+	for _, model := range models {
+		if strings.HasPrefix(model.ID, "opencode-go/") {
+			plan = model.Name
+			continue
+		}
+		own++
+	}
+	if own < 30 || !strings.HasSuffix(plan, " (OpenCode Go)") {
+		t.Fatalf("%d models of OpenCode's own, one of the plan's is %q", own, plan)
+	}
+	if provider, model := m.routed("opencode", "opencode-go/glm"); provider != "opencode-go" || model != "glm" {
+		t.Errorf("%s %s", provider, model)
+	}
+	if provider, model := m.routed("xai", "grok/x"); provider != "xai" || model != "grok/x" {
+		t.Errorf("%s %s", provider, model)
+	}
+}
