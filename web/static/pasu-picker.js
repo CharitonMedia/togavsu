@@ -6,6 +6,7 @@
 //     label: "Model",              // accessible name for the trigger
 //     load: function () {...},     // async () => options, or what pages() returns; called on every open
 //     value: null,                 // initial selection object or null
+//     lead: "", rest: "",         // headings that keep the first: true options apart from all others
 //     onChange: function (sel) {}, // fired on explicit model or effort change
 //     onRefresh: function (sel) {}, // fired after open-time catalog refresh reconciles state
 //     onClose: function () {}      // the list closed, with or without a choice
@@ -386,6 +387,13 @@ window.PasuPicker = (function () {
       var words = filter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
       var shown = words.length ? options.filter(function (o) { return matches(o, words); }) : options;
       var out = [];
+      if (opts.lead) {
+        var made = shown.filter(function (o) { return o.first; });
+        shown = shown.filter(function (o) { return !o.first; });
+        if (made.length) out.push({name: opts.lead});
+        made.forEach(function (o) { out.push({option: o, text: optionLabel(o, options)}); });
+        if (shown.length && opts.rest) out.push({name: opts.rest});
+      }
       if (!words.length && options.length > foldOver) {
         var used = recent();
         var rank = function (o) {
@@ -396,9 +404,9 @@ window.PasuPicker = (function () {
         };
         var top = options.filter(function (o) { return rank(o) < Infinity; })
           .sort(function (a, b) { return rank(a) - rank(b); }).slice(0, keepInUse);
-        [["Recommended", options.filter(function (o) { return o.first; })], ["In use", top.filter(function (o) { return !o.first; })]].forEach(function (part) {
+        [["Recommended", opts.lead ? [] : options.filter(function (o) { return o.first; })], ["In use", top.filter(function (o) { return !o.first; })]].forEach(function (part) {
           if (!part[1].length) return;
-          out.push({name: part[0]});
+          if (!opts.rest) out.push({name: part[0]});
           part[1].forEach(function (o) { out.push({option: o, text: optionLabel(o, options)}); });
         });
       }

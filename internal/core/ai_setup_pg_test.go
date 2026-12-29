@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -554,6 +555,54 @@ func TestPGAIEveryConnectedProviderIsInThePicker(t *testing.T) {
 	}
 }
 
+// Any text model can make the decisions. One made for them gets the provider's own question
+// with choices, and every other one gets it in words.
+func TestPGAIAnyModelDecides(t *testing.T) {
+	answer := `{"category":"correspondence","confidence":0.7}`
+	var asked atomic.Value
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		switch {
+		case r.Method == http.MethodGet:
+			fmt.Fprint(w, `{"data":[{"id":"plain-writer"},{"id":"small-decider","type":"decision"}]}`)
+			return
+		case strings.HasSuffix(r.URL.Path, "/decisions"):
+			fmt.Fprint(w, `{"answers":{"category":{"type":"choice","choice":"financial_record","confidence":0.97}}}`)
+		default:
+			text, _ := json.Marshal(answer)
+			fmt.Fprintf(w, `{"model":"plain-writer","choices":[{"message":{"content":%s}}]}`, text)
+		}
+		asked.Store(r.URL.Path + " " + string(raw))
+	}))
+	defer server.Close()
+	f := newFin(t, pasuTestTrust(server))
+	id := f.admin.must(http.StatusOK, "POST", aiPath+"/keys", map[string]any{"card": "local", "address": server.URL, "key": "synthetic-good-key"}).json["connection_id"].(string)
+	choose := func(job, model string) {
+		t.Helper()
+		f.admin.must(http.StatusOK, "PUT", aiPath+"/jobs", map[string]any{"choices": map[string]any{job: map[string]any{"connection_id": id, "model": model, "effort": ""}}, "allow_client_files": []string{id}})
+	}
+	choose("everyday", "plain-writer")
+	try := func() resp { return f.admin.do("POST", aiPath+"/decision/try", map[string]any{}) }
+
+	choose("decision", "small-decider")
+	if got := try(); got.code != http.StatusOK || got.json["category"] != "financial_record" || !strings.Contains(asked.Load().(string), `"questions"`) {
+		t.Fatalf("%d %s %v", got.code, got.body, asked.Load())
+	}
+	choose("decision", "plain-writer")
+	got, sent := try(), asked.Load().(string)
+	if got.code != http.StatusOK || got.json["category"] != "correspondence" || got.json["confidence"] != 0.7 {
+		t.Fatalf("%d %s", got.code, got.body)
+	}
+	if !strings.Contains(sent, "/chat/completions") || !strings.Contains(sent, "- financial_record: Bank statements") || !strings.Contains(sent, "made-up letter") {
+		t.Fatal(sent)
+	}
+	for _, answer = range []string{"It looks like a letter.", `{"category":"correspondence","confidence":95}`} {
+		if got := try(); got.code != http.StatusConflict || !strings.Contains(got.body, "how sure it is") {
+			t.Errorf("%s: %d %s", answer, got.code, got.body)
+		}
+	}
+}
+
 // The decision model and every job of the older settings page can be chosen on the AI page.
 func TestPGAIDecisionModelAndRecordings(t *testing.T) {
 	hang := testkit.HarnessProgram(t, "exec sleep 60")
@@ -624,7 +673,8 @@ func TestPGAIDecisionModelAndRecordings(t *testing.T) {
 		{"everyday", "grok", "grok-4.7", http.StatusOK},
 		{"speech", "grok", harness.GrokSpeechModel, http.StatusOK},
 		{"check_ocr", "grok-2", "grok-4.7", http.StatusOK},
-		{"decision", "opencode", "glm-5", http.StatusConflict},
+		{"decision", "grok", harness.GrokSpeechModel, http.StatusConflict},
+		{"decision", "opencode", "glm-5", http.StatusOK},
 		{"chat", "opencode", "gemini-decision-2", http.StatusConflict},
 		{"decision", "opencode", "gemini-decision-2", http.StatusOK},
 	} {

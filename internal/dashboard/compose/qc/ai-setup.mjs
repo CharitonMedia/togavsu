@@ -205,6 +205,21 @@ try {
   // the firm's own service.
   const decision = '[data-job="decision"]';
   await shows(decision, "Off. The model for sorting documents decides.");
+  await shows(decision, "Any other text model works too, but it estimates its own certainty");
+  // Models made for decisions come first and apart, and every other text model can be picked.
+  await page.click(decision + " .pasu-picker-trigger");
+  await page.waitForSelector(decision + " [role=option]", { visible: true });
+  const listed = await page.$$eval(decision + " .pasu-picker-list > li", (all) => all.map((n) => n.textContent.trim()));
+  check(listed[0] === "Made for decisions" && listed[1].includes("Gemini Decision 2") && listed[2].includes("other-decision-1") && listed[3] === "Other text models", "decision models lead their own part of the list: " + JSON.stringify(listed));
+  await page.evaluate((s) => window.scrollTo(0, window.scrollY + document.querySelector(s).getBoundingClientRect().top - 90), decision);
+  await shot("7-decision-list", false);
+  await page.click(decision + " .pasu-picker-trigger");
+  await choose("decision", "hosted-large", "hosted-large");
+  await shows(decision, "hosted-large wasn't made for decisions. It estimates its own certainty, so its score is less reliable.");
+  await press(decision, "Try it");
+  await shows(decision, "It answers. It filed a made-up letter under correspondence, 90% sure by its own estimate.");
+  await page.$eval(decision, (n) => n.scrollIntoView({ block: "center" }));
+  await shot("7-decision-plain", false);
   await choose("decision", "decision", "Gemini Decision 2", 1);
   await shows("[data-ai-jobs-state]", "Saved: Decision model uses");
   await press(decision, "Try it");
