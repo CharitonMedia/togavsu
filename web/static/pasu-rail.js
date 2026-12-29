@@ -51,6 +51,7 @@
   }
 
   async function refresh() {
+    if (!rail.isConnected) return; // the page was drawn anew, with a list of its own
     if (document.hidden) return; // asked for again when the page shows
     var mine = ++asked;
     try {
