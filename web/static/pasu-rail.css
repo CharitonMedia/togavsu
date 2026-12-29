@@ -100,7 +100,7 @@ img.bot-face { border-radius: 28%; object-fit: cover; }
 /* The box that makes or edits a bot */
 .bot-dialog { inline-size: min(41rem, calc(100vw - 1.5rem)); max-block-size: calc(100dvh - 2rem); padding: 1.25rem 1.4rem; border: 1px solid var(--line); border-radius: 1.1rem; background: var(--surface); color: var(--text); box-shadow: 0 1rem 3rem rgb(0 0 0 / .3); }
 .bot-dialog::backdrop { background: rgb(0 0 0 / .45); }
-.bot-dialog [hidden] { display: none; }
+.bot-dialog [hidden] { display: none !important; }
 .bot-dialog form { display: grid; gap: .9rem; }
 .bot-dialog h2 { font: 600 1.2rem/1.3 var(--font-body); margin: 0; }
 .bot-dialog-note { margin: 0; color: var(--danger); }
