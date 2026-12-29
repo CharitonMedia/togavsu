@@ -166,17 +166,36 @@ func (a *App) pasuChatBotViewOf(ctx context.Context, p domain.Principal, rec pas
 	return v
 }
 
-// pasuChatWith keeps the conversations that belong on one page: the caller's own with one bot,
-// or with "none" everything but those with a bot. What colleagues shared is always on the plain
-// page.
-func pasuChatWith(entries []pasuChatIndexEntry, caller domain.ID, bot string) []pasuChatIndexEntry {
+// pasuChatListed keeps the conversations that belong on one page. The plain page also lists
+// those with a bot that the caller no longer finds at the left.
+func (a *App) pasuChatListed(ctx context.Context, p domain.Principal, entries []pasuChatIndexEntry, bot string) ([]pasuChatIndexEntry, error) {
+	atLeft := map[domain.ID]bool{}
+	if bot == "none" {
+		rows, err := a.pasuBotRows()
+		if err != nil {
+			return nil, err
+		}
+		bots, err := rows.getIndex(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range bots {
+			atLeft[b.ID] = pasuBotIndexVisible(p, b) && !b.Archived
+		}
+	}
+	return pasuChatWith(entries, p.UserID, bot, atLeft), nil
+}
+
+// pasuChatWith keeps the caller's own conversations with one bot, or with "none" everything but
+// those with a bot at the left. What colleagues shared is always on the plain page.
+func pasuChatWith(entries []pasuChatIndexEntry, caller domain.ID, bot string, atLeft map[domain.ID]bool) []pasuChatIndexEntry {
 	if bot == "" {
 		return entries
 	}
 	out := make([]pasuChatIndexEntry, 0, len(entries))
 	for _, e := range entries {
 		mine := e.OwnerID == caller
-		if bot == "none" && (!mine || e.BotID == "") || mine && string(e.BotID) == bot {
+		if bot == "none" && (!mine || !atLeft[e.BotID]) || mine && string(e.BotID) == bot {
 			out = append(out, e)
 		}
 	}
