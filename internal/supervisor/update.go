@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 const updateCleanupTimeout = 30 * time.Second
@@ -197,7 +199,9 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 	}
 	curVer := versionOf(current)
 	if release.Version != "" && curVer != "" {
-		if !newer(release.Version, curVer) {
+		// An older or unreadable version is never installed: a core can't run on a
+		// database a later one has migrated.
+		if !domain.NewerVersion(release.Version, curVer) {
 			return UpdateResult{Status: "up_to_date", From: curVer, To: release.Version}, nil
 		}
 	} else if release.Image == "" || release.Image == current.Image {
@@ -1952,43 +1956,6 @@ func versionOf(c ContainerInfo) string {
 		return c.Labels["togavsu.version"]
 	}
 	return ""
-}
-
-func newer(latest, current string) bool {
-	if latest == "" {
-		return false
-	}
-	if current == "" {
-		return true
-	}
-	lp, okL := parseSemver(latest)
-	cp, okC := parseSemver(current)
-	if !okL || !okC {
-		return latest != current
-	}
-	for i := 0; i < 3; i++ {
-		if lp[i] != cp[i] {
-			return lp[i] > cp[i]
-		}
-	}
-	return false
-}
-
-func parseSemver(v string) ([3]int, bool) {
-	v = strings.TrimPrefix(v, "v")
-	parts := strings.Split(v, ".")
-	if len(parts) != 3 {
-		return [3]int{}, false
-	}
-	var out [3]int
-	for i, part := range parts {
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 {
-			return [3]int{}, false
-		}
-		out[i] = n
-	}
-	return out, true
 }
 
 // CLIVerifier runs cosign against the release public key. Without a key it
