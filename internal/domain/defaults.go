@@ -483,6 +483,7 @@ const (
 	HarnessDownload       = 15 * time.Minute
 	HarnessMinCall        = 3 * time.Minute
 	HarnessListTries      = 10
+	HarnessListSteady     = 2
 	HarnessBeginTries     = 3
 	HarnessCharsPerToken  = 4
 	HarnessFirstAccount   = 1

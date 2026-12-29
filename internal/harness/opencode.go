@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -552,8 +553,11 @@ func (m *Manager) openCodeModels(ctx context.Context, mark, provider string) ([]
 		if !signedIn && len(m.Env) == 0 {
 			return ErrSignedOut
 		}
-		// The list fills in shortly after the server starts or an account is added.
-		for try := int(0); ; try++ {
+		// The list fills in shortly after the server starts or an account is added. For a moment
+		// it holds every model of the provider, then only the ones this account may use, so wait
+		// until it stays the same.
+		var before []Model
+		for try, same := int(0), int(0); ; try++ {
 			var got struct {
 				Data []struct {
 					ID       string `json:"id"`
@@ -579,12 +583,21 @@ func (m *Manager) openCodeModels(ctx context.Context, mark, provider string) ([]
 				}
 				out = append(out, Model{ID: v.ID, Name: v.Name, Efforts: efforts(levels)})
 			}
-			if len(out) > 0 {
+			if len(out) > 0 && reflect.DeepEqual(out, before) {
+				same++
+			} else {
+				same = 0
+			}
+			if same >= domain.HarnessListSteady {
 				return nil
 			}
 			if try >= domain.HarnessListTries {
+				if len(out) > 0 {
+					return nil
+				}
 				return errors.New("opencode listed no models for " + provider)
 			}
+			before = slices.Clone(out)
 			select {
 			case <-time.After(domain.HarnessListPause):
 			case <-ctx.Done():
