@@ -13,6 +13,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // A bot can offer to do something in a chat: put a task on the board, change one, or keep a
@@ -63,6 +64,13 @@ type pasuOfferWas struct {
 	Title string `json:"title"`
 	Due   string `json:"due"`
 	State string `json:"state"`
+}
+
+// pasuOfferMade is what a yes or an undo did to a task.
+type pasuOfferMade struct {
+	TaskID  domain.ID     `json:"task_id"`
+	Version int64         `json:"version"`
+	Was     *pasuOfferWas `json:"was,omitempty"`
 }
 
 type pasuChatOfferView struct {
@@ -505,32 +513,29 @@ func (a *App) pasuChatOfferDecide(w http.ResponseWriter, r *http.Request) {
 }
 
 // pasuOfferTask runs one change of a task once for each offer, however often it is asked for.
-func (a *App) pasuOfferTask(ctx context.Context, p domain.Principal, offer pasuChatOffer, step string, change func(context.Context) (pasutasks.Task, error)) (domain.ID, int64, error) {
+// A second try gets what the first one did, also how the task was before.
+func (a *App) pasuOfferTask(ctx context.Context, p domain.Principal, offer pasuChatOffer, step string, change func(context.Context) (pasutasks.Task, *pasuOfferWas, error)) (pasuOfferMade, error) {
+	var out pasuOfferMade
 	if err := pasu.Require(ctx, a.Settings, pasu.KanbanInbox); err != nil {
-		return "", int64(none), err
-	}
-	type made struct {
-		TaskID  domain.ID `json:"task_id"`
-		Version int64     `json:"version"`
+		return out, err
 	}
 	res, _, err := a.idempotentTx(ctx, p, "pasuChatOffer", string(offer.ID)+"/"+step, []byte(offer.ID), func(ctx context.Context) (idemResult, error) {
-		t, err := change(ctx)
-		return idemResult{Status: http.StatusOK, Body: made{TaskID: t.ID, Version: t.Version}}, err
+		t, was, err := change(ctx)
+		return idemResult{Status: http.StatusOK, Body: pasuOfferMade{TaskID: t.ID, Version: t.Version, Was: was}}, err
 	})
 	if err != nil {
-		return "", int64(none), err
+		return out, err
 	}
 	raw, err := json.Marshal(res.Body)
 	if err != nil {
-		return "", int64(none), err
+		return out, err
 	}
-	var out made
 	err = json.Unmarshal(raw, &out)
-	return out.TaskID, out.Version, err
+	return out, err
 }
 
 func (a *App) doPasuOffer(ctx context.Context, p domain.Principal, rec pasuChatRecord, offer *pasuChatOffer) error {
-	var err error
+	var change func(context.Context) (pasutasks.Task, *pasuOfferWas, error)
 	switch offer.Do {
 	case pasuOfferAddTask:
 		draft := pasutasks.Draft{AssigneeID: &p.UserID, Title: offer.Title, Description: offer.Details, DueOn: offer.Due}
@@ -538,58 +543,66 @@ func (a *App) doPasuOffer(ctx context.Context, p domain.Principal, rec pasuChatR
 			id := domain.ID(rec.MatterID)
 			draft.MatterID = &id
 		}
-		offer.TaskID, offer.Version, err = a.pasuOfferTask(ctx, p, *offer, "yes", func(ctx context.Context) (pasutasks.Task, error) {
-			return a.PasuTasks.Create(ctx, p, draft)
-		})
-		return err
+		change = func(ctx context.Context) (pasutasks.Task, *pasuOfferWas, error) {
+			t, err := a.PasuTasks.Create(ctx, p, draft)
+			return t, nil, err
+		}
 	case pasuOfferChangeTask:
-		t, err := a.PasuTasks.Get(ctx, p, offer.TaskID)
-		if err != nil {
-			return err
-		}
-		edit := pasutasks.Edit{Version: t.Version}
-		for _, part := range []struct {
-			to    **string
-			value string
-		}{{&edit.Title, offer.Title}, {&edit.DueOn, offer.Due}, {&edit.State, offer.TaskState}} {
-			if part.value != "" {
-				*part.to = &part.value
+		change = func(ctx context.Context) (pasutasks.Task, *pasuOfferWas, error) {
+			t, err := a.PasuTasks.Get(ctx, p, offer.TaskID)
+			if err != nil {
+				return t, nil, err
 			}
+			edit := pasutasks.Edit{Version: t.Version}
+			for _, part := range []struct {
+				to    **string
+				value string
+			}{{&edit.Title, offer.Title}, {&edit.DueOn, offer.Due}, {&edit.State, offer.TaskState}} {
+				if part.value != "" {
+					*part.to = &part.value
+				}
+			}
+			was := pasuOfferWas{Title: t.Title, Due: t.DueOn, State: t.State}
+			t, err = a.PasuTasks.Update(ctx, p, offer.TaskID, edit)
+			return t, &was, err
 		}
-		offer.Was = &pasuOfferWas{Title: t.Title, Due: t.DueOn, State: t.State}
-		_, offer.Version, err = a.pasuOfferTask(ctx, p, *offer, "yes", func(ctx context.Context) (pasutasks.Task, error) {
-			return a.PasuTasks.Update(ctx, p, offer.TaskID, edit)
-		})
-		return err
 	case pasuOfferRemember:
+		var err error
 		offer.Added, err = a.pasuRemember(ctx, p, rec, offer.Text, true)
 		return err
+	default:
+		return domain.Invalid("decision", "this offer can't be done any more")
 	}
-	return domain.Invalid("decision", "this offer can't be done any more")
+	made, err := a.pasuOfferTask(ctx, p, *offer, "yes", change)
+	if err == nil {
+		offer.TaskID, offer.Version, offer.Was = made.TaskID, made.Version, made.Was
+	}
+	return err
 }
 
 func (a *App) undoPasuOffer(ctx context.Context, p domain.Principal, rec pasuChatRecord, offer pasuChatOffer) error {
 	if offer.Do == pasuOfferRemember {
 		if !offer.Added {
-			return nil // it stood in the notes before, and stays
+			return domain.Conflict("this was in the notes already, so it stays there; change it on the Bots page")
 		}
 		_, err := a.pasuRemember(ctx, p, rec, offer.Text, false)
 		return err
 	}
-	t, err := a.PasuTasks.Get(ctx, p, offer.TaskID)
-	if err != nil {
-		return err
-	}
-	if t.Version != offer.Version {
-		return domain.Conflict("the task has changed since then, so change it on the board")
-	}
-	waived := "waived"
-	edit := pasutasks.Edit{Version: t.Version, State: &waived} // a task is never deleted
-	if offer.Do == pasuOfferChangeTask && offer.Was != nil {
-		edit = pasutasks.Edit{Version: t.Version, Title: &offer.Was.Title, DueOn: &offer.Was.Due, State: &offer.Was.State}
-	}
-	_, _, err = a.pasuOfferTask(ctx, p, offer, "undo", func(ctx context.Context) (pasutasks.Task, error) {
-		return a.PasuTasks.Update(ctx, p, offer.TaskID, edit)
+	_, err := a.pasuOfferTask(ctx, p, offer, "undo", func(ctx context.Context) (pasutasks.Task, *pasuOfferWas, error) {
+		t, err := a.PasuTasks.Get(ctx, p, offer.TaskID)
+		if err != nil {
+			return t, nil, err
+		}
+		if t.Version != offer.Version {
+			return t, nil, domain.Conflict("the task has changed since then, so change it on the board")
+		}
+		waived := "waived"
+		edit := pasutasks.Edit{Version: t.Version, State: &waived} // a task is never deleted
+		if offer.Do == pasuOfferChangeTask && offer.Was != nil {
+			edit = pasutasks.Edit{Version: t.Version, Title: &offer.Was.Title, DueOn: &offer.Was.Due, State: &offer.Was.State}
+		}
+		t, err = a.PasuTasks.Update(ctx, p, offer.TaskID, edit)
+		return t, nil, err
 	})
 	return err
 }
@@ -609,29 +622,41 @@ func (a *App) pasuRemember(ctx context.Context, p domain.Principal, rec pasuChat
 	if err != nil {
 		return false, err
 	}
-	ns, err := rows.getICMNamespace(ctx, scope)
-	if err != nil {
-		return false, err
-	}
-	doc := ns.Docs[pasuOfferNotes]
-	lines, line := strings.Split(strings.TrimRight(doc.Content, "\n"), "\n"), "- "+text
-	at := slices.Index(lines, line)
-	switch {
-	case keep && at >= none:
-		return false, nil
-	case keep && strings.TrimSpace(doc.Content) == "":
-		lines = []string{line}
-	case keep:
-		lines = append(lines, line)
-	case at < none:
-		return false, domain.Conflict("the note has changed since then, so change it on the Bots page")
-	default:
-		lines = slices.Delete(lines, at, at+oneTask)
-	}
-	content := strings.Join(lines, "\n") + "\n"
-	if len([]rune(content)) > domain.PasuBotICMContentMaxChars {
-		return false, domain.Conflict("the notes are full, so take something out on the Bots page first")
-	}
-	_, err = rows.putICMDoc(ctx, p.UserID, scope, pasuOfferNotes, content, class, doc.Version, nil)
-	return err == nil, err
+	changed := false
+	err = rows.rows.Transact(ctx, func(tx settings.Store) error { // two chats may add to the notes at once
+		changed = false
+		raw, found, err := tx.Get(ctx, pasuBotICMKey(scope))
+		if err != nil {
+			return err
+		}
+		var ns pasuICMNamespaceRecord
+		if found {
+			if err := json.Unmarshal([]byte(raw), &ns); err != nil {
+				return err
+			}
+		}
+		doc := ns.Docs[pasuOfferNotes]
+		lines, line := strings.Split(strings.TrimRight(doc.Content, "\n"), "\n"), "- "+text
+		at := slices.Index(lines, line)
+		switch {
+		case keep && at >= none:
+			return nil
+		case keep && strings.TrimSpace(doc.Content) == "":
+			lines = []string{line}
+		case keep:
+			lines = append(lines, line)
+		case at < none:
+			return domain.Conflict("the note has changed since then, so change it on the Bots page")
+		default:
+			lines = slices.Delete(lines, at, at+oneTask)
+		}
+		content := strings.Join(lines, "\n") + "\n"
+		if len([]rune(content)) > domain.PasuBotICMContentMaxChars {
+			return domain.Conflict("the notes are full, so take something out on the Bots page first")
+		}
+		changed = true
+		_, err = pasuBotPutICMDocTx(ctx, tx, rows, p.UserID, scope, pasuOfferNotes, content, class, doc.Version, nil)
+		return err
+	})
+	return err == nil && changed, err
 }

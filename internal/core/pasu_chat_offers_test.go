@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -136,6 +137,32 @@ func TestPGPasuBotOffers(t *testing.T) {
 	if state := d.staff.must(http.StatusOK, "GET", oldAt, nil).json["state"]; state != "done" {
 		t.Fatalf("the changed task is %v", state)
 	}
+	// When the chat couldn't keep the answer, a second try ends where the first one did.
+	chats, err := d.app.pasuChatRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	forget := func(state string, all bool) {
+		t.Helper()
+		if _, err := chats.mutate(t.Context(), domain.ID(d.staffID), domain.ID(thread[len(base)+1:]), func(c *pasuChatRecord) ([]domain.ID, error) {
+			for i := range c.Messages {
+				for j := range c.Messages[i].Offers {
+					if o := &c.Messages[i].Offers[j]; string(o.ID) == got[1]["id"] {
+						if o.State = state; all {
+							o.Was, o.Version = nil, 0
+						}
+					}
+				}
+			}
+			return nil, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forget(pasuOfferOpen, true)
+	answer(d.staff, http.StatusOK, m, got[1], "yes")
+	answer(d.staff, http.StatusOK, m, got[1], "undo")
+	forget(pasuOfferDone, false)
 	answer(d.staff, http.StatusOK, m, got[1], "undo")
 	now := d.staff.must(http.StatusOK, "GET", oldAt, nil).json
 	if now["state"] != "open" || now["due_on"] != "2027-01-05" {
@@ -164,7 +191,7 @@ func TestPGPasuBotOffers(t *testing.T) {
 	m = say(next, "Again."+block+`{"do":"remember","text":"Letters are signed PLUM."}`+"\n```")
 	d.staff.must(http.StatusOK, "PUT", bots+"/icm", map[string]any{"namespace": "user", "path": "CONTEXT.md", "content": "- Letters are signed PLUM.\n"})
 	answer(d.staff, http.StatusOK, m, offers(m)[0], "yes")
-	answer(d.staff, http.StatusOK, m, offers(m)[0], "undo")
+	answer(d.staff, http.StatusConflict, m, offers(m)[0], "undo")
 	if notes := d.staff.must(http.StatusOK, "GET", bots+"/icm?namespace=user", nil).body; !strings.Contains(notes, `"content":"- Letters are signed PLUM.`) {
 		t.Fatalf("the undo took out a note that was there before: %s", notes)
 	}
@@ -192,6 +219,19 @@ func TestPGPasuBotOffers(t *testing.T) {
 
 	// In a matter's chat a task is the matter's. The matter's notes hold what is remembered.
 	matter, _ := d.matter("Synthetic offer matter", "", nil)
+	me := domain.Principal{UserID: domain.ID(d.staffID), Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceUI}
+	var both sync.WaitGroup
+	for _, note := range []string{"The FIRST note", "The SECOND note"} { // before there are any notes
+		both.Go(func() {
+			if added, err := d.app.pasuRemember(t.Context(), me, pasuChatRecord{MatterID: matter}, note, true); err != nil || !added {
+				t.Errorf("%s: %v %v", note, added, err)
+			}
+		})
+	}
+	both.Wait()
+	if notes := d.staff.must(http.StatusOK, "GET", bots+"/icm?namespace=matter&scope_id="+matter, nil).body; !strings.Contains(notes, "FIRST") || !strings.Contains(notes, "SECOND") {
+		t.Fatalf("two notes at once: %s", notes)
+	}
 	m = say(start(map[string]any{"bot_id": bot, "matter_id": matter}), "Both."+block+`[{"do":"add_task","title":"File the QUINCE notice"},{"do":"remember","text":"The hearing is about QUINCE."}]`+"\n```")
 	if strings.Contains(model.last(), "PEACH") {
 		t.Fatal("a matter's chat was shown tasks that aren't the matter's")
