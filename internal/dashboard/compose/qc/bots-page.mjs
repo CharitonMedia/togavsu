@@ -53,7 +53,9 @@ try {
       const name = (n) => n.tagName.toLowerCase() + (typeof n.className === "string" && n.className ? "." + n.className.split(" ")[0] : "") + " " + (n.innerText || n.value || "").trim().slice(0, 24);
       const seen = (n) => n.getClientRects().length && getComputedStyle(n).visibility !== "hidden" && getComputedStyle(n).opacity !== "0" && !n.closest(".visually-hidden") && !["absolute", "fixed", "sticky"].includes(getComputedStyle(n).position);
       for (const n of root.querySelectorAll("*")) {
-        if (n.closest("svg, option, .pasu-md") || !seen(n)) continue;
+        if (n.closest("svg, option, .pasu-md") || !n.getClientRects().length) continue;
+        if (n.closest("[hidden]")) out.push("hidden, but on view: " + name(n));
+        if (!seen(n)) continue;
         const style = getComputedStyle(n);
         if (style.overflowX === "visible" && style.display !== "inline" && n.scrollWidth > n.clientWidth + 2 && n.clientWidth) out.push("runs out: " + name(n));
         const kids = [...n.children].filter((k) => seen(k) && getComputedStyle(k).display !== "inline" && !k.closest("svg"));
