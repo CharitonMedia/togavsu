@@ -94376,6 +94376,60 @@
                             "format": "date-time",
                             "description": "UTC timestamp."
                           },
+                          "system_prompt": {
+                            "type": "string",
+                            "maxLength": 20000,
+                            "description": "What the owner tells the model in this conversation, in place of their default. Owner only."
+                          },
+                          "settings": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "temperature": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 2
+                              },
+                              "top_p": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1
+                              },
+                              "top_k": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1000
+                              },
+                              "max_tokens": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 1000000
+                              },
+                              "stop": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 100
+                                },
+                                "maxItems": 4
+                              },
+                              "seed": {
+                                "type": "integer"
+                              },
+                              "frequency_penalty": {
+                                "type": "number",
+                                "minimum": -2,
+                                "maximum": 2
+                              },
+                              "presence_penalty": {
+                                "type": "number",
+                                "minimum": -2,
+                                "maximum": 2
+                              }
+                            },
+                            "description": "Only the settings somebody set. A setting left out is not sent, and the provider uses its own. A model is sent only the settings it takes."
+                          },
                           "draft": {
                             "type": "object",
                             "additionalProperties": false,
@@ -94831,6 +94885,60 @@
                       "format": "date-time",
                       "description": "UTC timestamp."
                     },
+                    "system_prompt": {
+                      "type": "string",
+                      "maxLength": 20000,
+                      "description": "What the owner tells the model in this conversation, in place of their default. Owner only."
+                    },
+                    "settings": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "temperature": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 2
+                        },
+                        "top_p": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "top_k": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000
+                        },
+                        "max_tokens": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
+                        },
+                        "stop": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100
+                          },
+                          "maxItems": 4
+                        },
+                        "seed": {
+                          "type": "integer"
+                        },
+                        "frequency_penalty": {
+                          "type": "number",
+                          "minimum": -2,
+                          "maximum": 2
+                        },
+                        "presence_penalty": {
+                          "type": "number",
+                          "minimum": -2,
+                          "maximum": 2
+                        }
+                      },
+                      "description": "Only the settings somebody set. A setting left out is not sent, and the provider uses its own. A model is sent only the settings it takes."
+                    },
                     "draft": {
                       "type": "object",
                       "additionalProperties": false,
@@ -95186,6 +95294,59 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "system_prompt": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "settings": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "temperature": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 2
+                      },
+                      "top_p": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "top_k": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000
+                      },
+                      "max_tokens": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000000
+                      },
+                      "stop": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "maxItems": 4
+                      },
+                      "seed": {
+                        "type": "integer"
+                      },
+                      "frequency_penalty": {
+                        "type": "number",
+                        "minimum": -2,
+                        "maximum": 2
+                      },
+                      "presence_penalty": {
+                        "type": "number",
+                        "minimum": -2,
+                        "maximum": 2
+                      }
+                    },
+                    "description": "Only the settings somebody set. A setting left out is not sent, and the provider uses its own. A model is sent only the settings it takes."
                   }
                 }
               }
@@ -95284,6 +95445,60 @@
                       "type": "string",
                       "format": "date-time",
                       "description": "UTC timestamp."
+                    },
+                    "system_prompt": {
+                      "type": "string",
+                      "maxLength": 20000,
+                      "description": "What the owner tells the model in this conversation, in place of their default. Owner only."
+                    },
+                    "settings": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "temperature": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 2
+                        },
+                        "top_p": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "top_k": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000
+                        },
+                        "max_tokens": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
+                        },
+                        "stop": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100
+                          },
+                          "maxItems": 4
+                        },
+                        "seed": {
+                          "type": "integer"
+                        },
+                        "frequency_penalty": {
+                          "type": "number",
+                          "minimum": -2,
+                          "maximum": 2
+                        },
+                        "presence_penalty": {
+                          "type": "number",
+                          "minimum": -2,
+                          "maximum": 2
+                        }
+                      },
+                      "description": "Only the settings somebody set. A setting left out is not sent, and the provider uses its own. A model is sent only the settings it takes."
                     },
                     "draft": {
                       "type": "object",
@@ -95702,6 +95917,60 @@
                       "type": "string",
                       "format": "date-time",
                       "description": "UTC timestamp."
+                    },
+                    "system_prompt": {
+                      "type": "string",
+                      "maxLength": 20000,
+                      "description": "What the owner tells the model in this conversation, in place of their default. Owner only."
+                    },
+                    "settings": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "temperature": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 2
+                        },
+                        "top_p": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "top_k": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000
+                        },
+                        "max_tokens": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
+                        },
+                        "stop": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100
+                          },
+                          "maxItems": 4
+                        },
+                        "seed": {
+                          "type": "integer"
+                        },
+                        "frequency_penalty": {
+                          "type": "number",
+                          "minimum": -2,
+                          "maximum": 2
+                        },
+                        "presence_penalty": {
+                          "type": "number",
+                          "minimum": -2,
+                          "maximum": 2
+                        }
+                      },
+                      "description": "Only the settings somebody set. A setting left out is not sent, and the provider uses its own. A model is sent only the settings it takes."
                     },
                     "draft": {
                       "type": "object",
@@ -96129,6 +96398,60 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "system_prompt": {
+                    "type": "string",
+                    "maxLength": 20000,
+                    "description": "Empty goes back to the owner's default."
+                  },
+                  "settings": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "temperature": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 2
+                      },
+                      "top_p": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "top_k": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000
+                      },
+                      "max_tokens": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000000
+                      },
+                      "stop": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "maxItems": 4
+                      },
+                      "seed": {
+                        "type": "integer"
+                      },
+                      "frequency_penalty": {
+                        "type": "number",
+                        "minimum": -2,
+                        "maximum": 2
+                      },
+                      "presence_penalty": {
+                        "type": "number",
+                        "minimum": -2,
+                        "maximum": 2
+                      }
+                    },
+                    "description": "Takes the place of all the conversation's settings."
                   }
                 },
                 "required": [
@@ -96267,6 +96590,494 @@
             "bearerAuth": []
           }
         ]
+      }
+    },
+    "/api/v1/pasu/chat/defaults": {
+      "get": {
+        "operationId": "getPasuChatDefaults",
+        "summary": "Read what every new message is asked with",
+        "description": "The firm's system prompt goes first in everyone's messages. After it goes the conversation's own, or the caller's default when the conversation has none. The built-in one is used only while nobody has written any.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "firm_system_prompt": {
+                      "type": "string",
+                      "maxLength": 20000
+                    },
+                    "system_prompt": {
+                      "type": "string",
+                      "maxLength": 20000
+                    },
+                    "settings": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "temperature": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 2
+                        },
+                        "top_p": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "top_k": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000
+                        },
+                        "max_tokens": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000
+                        },
+                        "stop": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100
+                          },
+                          "maxItems": 4
+                        },
+                        "seed": {
+                          "type": "integer"
+                        },
+                        "frequency_penalty": {
+                          "type": "number",
+                          "minimum": -2,
+                          "maximum": 2
+                        },
+                        "presence_penalty": {
+                          "type": "number",
+                          "minimum": -2,
+                          "maximum": 2
+                        }
+                      },
+                      "description": "Only the settings somebody set. A setting left out is not sent, and the provider uses its own. A model is sent only the settings it takes."
+                    },
+                    "built_in_system_prompt": {
+                      "type": "string"
+                    },
+                    "can_edit_firm": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "firm_system_prompt",
+                    "system_prompt",
+                    "settings",
+                    "built_in_system_prompt",
+                    "can_edit_firm"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPasuChatDefaults",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "setPasuChatDefaults",
+        "summary": "Set the caller's own default system prompt and settings",
+        "description": "Applies to the caller's conversations that have none of their own, from the next message on.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "saved": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "saved"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "Pasu chat is private by default. A person's own defaults land in the audit log only; no activity-stream event names them.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "setPasuChatDefaults",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "system_prompt": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "settings": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "temperature": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 2
+                      },
+                      "top_p": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "top_k": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000
+                      },
+                      "max_tokens": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000000
+                      },
+                      "stop": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "maxItems": 4
+                      },
+                      "seed": {
+                        "type": "integer"
+                      },
+                      "frequency_penalty": {
+                        "type": "number",
+                        "minimum": -2,
+                        "maximum": 2
+                      },
+                      "presence_penalty": {
+                        "type": "number",
+                        "minimum": -2,
+                        "maximum": 2
+                      }
+                    },
+                    "description": "Only the settings somebody set. A setting left out is not sent, and the provider uses its own. A model is sent only the settings it takes."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/chat/defaults/firm": {
+      "put": {
+        "operationId": "setPasuChatFirmPrompt",
+        "summary": "Set the firm's system prompt",
+        "description": "Administrators only. It goes first in every message that anyone in the firm sends in chat, and everyone who can use chat can read it.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "saved": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "saved"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "pasu_chat:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "A firm setting, not a firm record. The change lands in the audit log only.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "setPasuChatFirmPrompt",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "system_prompt": {
+                    "type": "string",
+                    "maxLength": 20000
+                  }
+                },
+                "required": [
+                  "system_prompt"
+                ]
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/pasu/chat/conversations/{conversation_id}/restore": {

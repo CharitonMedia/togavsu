@@ -25784,6 +25784,103 @@
       }
     },
     {
+      "name": "getPasuChatDefaults",
+      "method": "GET",
+      "path": "/api/v1/pasu/chat/defaults",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "setPasuChatDefaults",
+      "method": "PUT",
+      "path": "/api/v1/pasu/chat/defaults",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "setPasuChatFirmPrompt",
+      "method": "PUT",
+      "path": "/api/v1/pasu/chat/defaults/firm",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:write"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
       "name": "restorePasuChatConversation",
       "method": "POST",
       "path": "/api/v1/pasu/chat/conversations/{conversation_id}/restore",

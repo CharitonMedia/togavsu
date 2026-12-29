@@ -57,6 +57,8 @@ type pasuChatRecord struct {
 	DraftModel              string                  `json:"draft_model,omitempty"`
 	DraftEffort             string                  `json:"draft_effort,omitempty"`
 	DraftConnectionRevision int64                   `json:"draft_connection_revision,omitempty"`
+	SystemPrompt            string                  `json:"system_prompt,omitempty"`
+	Settings                pasuChatSettings        `json:"settings"`
 	Version                 int64                   `json:"version"`
 	CreatedBy               domain.ID               `json:"created_by"`
 	CreatedAt               int64                   `json:"created_at"`

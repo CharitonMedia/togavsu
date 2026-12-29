@@ -1144,6 +1144,13 @@ EVENT_EXEMPTIONS = {
         "Pasu chat is private by default. Restoring a conversation lands in the audit log only; no "
         "activity-stream event names it."
     ),
+    "setPasuChatDefaults": (
+        "Pasu chat is private by default. A person's own defaults land in the audit log only; no "
+        "activity-stream event names them."
+    ),
+    "setPasuChatFirmPrompt": (
+        "A firm setting, not a firm record. The change lands in the audit log only."
+    ),
     "sendPasuChatMessage": (
         "Pasu chat is private by default. The message and the recorded route land in the chat tables and the "
         "audit log only; no activity-stream event carries message content, a prompt, or a provider endpoint."

@@ -36,6 +36,18 @@ _SHARE = _obj({"id": _ID, "conversation_id": _ID, "user_id": _ID, "created_at": 
 _FILING = _obj({"file_id": _ID, "version_id": _ID, "destination": {"type": "string", "enum": ["matter", "office"]},
                 "matter_id": _ID, "folder_id": _ID, "created_at": _STAMP},
                ["file_id", "version_id", "destination", "created_at"])
+_PROMPT = {"type": "string", "maxLength": 20000}
+_SETTINGS = _obj({
+    "temperature": {"type": "number", "minimum": 0, "maximum": 2},
+    "top_p": {"type": "number", "minimum": 0, "maximum": 1},
+    "top_k": {"type": "integer", "minimum": 1, "maximum": 1000},
+    "max_tokens": {"type": "integer", "minimum": 1, "maximum": 1000000},
+    "stop": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 100}, "maxItems": 4},
+    "seed": {"type": "integer"},
+    "frequency_penalty": {"type": "number", "minimum": -2, "maximum": 2},
+    "presence_penalty": {"type": "number", "minimum": -2, "maximum": 2},
+})
+_SETTINGS["description"] = "Only the settings somebody set. A setting left out is not sent, and the provider uses its own. A model is sent only the settings it takes."
 _CONVERSATION = _obj({
     "id": _ID, "owner_id": _ID,
     "title": {"type": "string", "maxLength": 120, "description": "The start of the first message until the owner renames it; empty while nothing has been sent."},
@@ -45,6 +57,8 @@ _CONVERSATION = _obj({
     "trashed_at": {**_STAMP, "description": "When the owner deleted it. Only in the trash."},
     "version": {"type": "integer", "minimum": 1},
     "created_at": _STAMP, "updated_at": _STAMP,
+    "system_prompt": {**_PROMPT, "description": "What the owner tells the model in this conversation, in place of their default. Owner only."},
+    "settings": _SETTINGS,
     "draft": _DRAFT, "messages": {"type": "array", "items": _MESSAGE},
     "shares": {"type": "array", "items": _SHARE}, "filing": _FILING,
     "task_links": {"type": "array", "items": _ID},
@@ -115,7 +129,7 @@ def add_pasu_chat_routes(api) -> None:
     api.add("post", "/api/v1/pasu/chat/conversations", operation_id="createPasuChatConversation",
             summary="Start a private chat conversation",
             description="Creates a conversation, private by default. A matter_id binds it to a matter the caller can already see and moves it to protected classification.",
-            body_schema=_obj({"matter_id": _null(_ID)}),
+            body_schema=_obj({"matter_id": _null(_ID), "system_prompt": _PROMPT, "settings": _SETTINGS}),
             response_schema=_CONVERSATION, success="201", **write)
     api.add("get", "/api/v1/pasu/chat/conversations/{conversation_id}", operation_id="getPasuChatConversation",
             summary="Read one conversation",
@@ -134,8 +148,28 @@ def add_pasu_chat_routes(api) -> None:
                                                     "description": "The exact connection revision the picker showed for the saved selection. A changed or revoked revision keeps the selection blocked until an explicit new choice."}),
                 "draft_model": _null({"type": "string"}),
                 "draft_effort": _null(_EFFORT),
+                "system_prompt": {**_PROMPT, "description": "Empty goes back to the owner's default."},
+                "settings": {**_SETTINGS, "description": "Takes the place of all the conversation's settings."},
             }, ["version"]),
             response_schema=_CONVERSATION, **write)
+    api.add("get", "/api/v1/pasu/chat/defaults", operation_id="getPasuChatDefaults",
+            summary="Read what every new message is asked with",
+            description="The firm's system prompt goes first in everyone's messages. After it goes the conversation's own, or the caller's default when the conversation has none. The built-in one is used only while nobody has written any.",
+            response_schema=_obj({
+                "firm_system_prompt": _PROMPT, "system_prompt": _PROMPT, "settings": _SETTINGS,
+                "built_in_system_prompt": {"type": "string"}, "can_edit_firm": {"type": "boolean"},
+            }, ["firm_system_prompt", "system_prompt", "settings", "built_in_system_prompt", "can_edit_firm"]), **read)
+    saved = _obj({"saved": {"type": "boolean"}}, ["saved"])
+    api.add("put", "/api/v1/pasu/chat/defaults", operation_id="setPasuChatDefaults",
+            summary="Set the caller's own default system prompt and settings",
+            description="Applies to the caller's conversations that have none of their own, from the next message on.",
+            body_schema=_obj({"system_prompt": _PROMPT, "settings": _SETTINGS}),
+            response_schema=saved, **write)
+    api.add("put", "/api/v1/pasu/chat/defaults/firm", operation_id="setPasuChatFirmPrompt",
+            summary="Set the firm's system prompt",
+            description="Administrators only. It goes first in every message that anyone in the firm sends in chat, and everyone who can use chat can read it.",
+            body_schema=_obj({"system_prompt": _PROMPT}, ["system_prompt"]),
+            response_schema=saved, **{**write, "roles": ["admin"]})
     trashed = _obj({"id": _ID, "trashed": {"type": "boolean"}}, ["id", "trashed"])
     api.add("delete", "/api/v1/pasu/chat/conversations/{conversation_id}", operation_id="trashPasuChatConversation",
             summary="Move a conversation to the trash",

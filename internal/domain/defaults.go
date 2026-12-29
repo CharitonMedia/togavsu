@@ -158,6 +158,18 @@ const (
 	PasuChatAutoTitleChars = 60
 	// PasuChatSearchMaxChars bounds what one search of the conversations may ask for.
 	PasuChatSearchMaxChars = 200
+	// PasuChatSystemPromptMaxChars bounds what a chat, a person or the firm tells the model
+	// before every message.
+	PasuChatSystemPromptMaxChars = 20000
+	// The widest range that any provider takes for each setting of a chat. A provider with a
+	// narrower one refuses the message itself.
+	PasuChatTemperatureMax = 2.0
+	PasuChatTopPMax        = 1.0
+	PasuChatPenaltyMax     = 2.0
+	PasuChatTopKMax        = 1000
+	PasuChatMaxTokensMax   = 1000000
+	PasuChatStopMax        = 4
+	PasuChatStopMaxChars   = 100
 )
 
 // Pasu assistant and worker runtime bounds and default budgets (PASU-07).
