@@ -770,7 +770,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 func (h *Handler) pageErr(w http.ResponseWriter, r *http.Request, err error) {
 	var api *domain.APIError
 	code := http.StatusInternalServerError
-	msg := "Togavsu hit an unexpected error. Try again. If it keeps happening, tell an admin. On a wider screen you can also send a report with Report a problem near the bottom of the sidebar; if the sidebar is collapsed, click the menu button first."
+	msg := "Togavsu hit an unexpected error. Try again. If it keeps happening, tell an admin. You can also send a report with Report a problem near the bottom of the sidebar; on a phone, or if the sidebar is collapsed, click the menu button first."
 	if errors.As(err, &api) {
 		code, msg = api.HTTPStatus(), api.Message
 	}

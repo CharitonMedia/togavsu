@@ -197,6 +197,9 @@ func TestUIVisualQC(t *testing.T) {
 		add(qcPage{Name: "billing-" + b.name + "-phone-arrange", Role: "attorney", Path: b.path + sep + "edit=1", Width: 390, Height: 844, Full: true})
 	}
 	add(qcPage{Name: "09-collapsed-sidebar", Role: "staff", Path: "/", Action: "collapse"})
+	// The menu shows whole on a phone although the sidebar was just shrunk on a computer.
+	add(qcPage{Name: "14-phone-menu", Role: "staff", Path: "/practice/matters", Action: "menu", Width: 390, Height: 844,
+		Texts: []string{"Contacts", "Trust", "Report a problem", "What went wrong?"}})
 	add(qcPage{Name: "10-deadlines-click-through", Role: "staff", Path: "/calendar/deadlines?from_date=" + today + "&to_date=" + time.Now().AddDate(0, 0, 7).Format("2006-01-02") + "&status=open&include_overdue=true"})
 	add(qcPage{Name: "01-home", Role: "accountant", Path: "/", Full: true})
 	add(qcPage{Name: "02-help", Role: "accountant", Path: "/help"})

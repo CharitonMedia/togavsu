@@ -68,10 +68,12 @@ A module can put its own count beside its link, such as unread messages.
 Click a subgroup heading such as **Trust** to fold it up or open it. The menu button at the left of the header shrinks the whole sidebar to icons, and brings it back. Both choices are saved to your account and follow you to any computer.
 
 ### Use Togavsu on a phone
-On a phone the sidebar is hidden. A bar at the bottom holds Home, Pasu, Matters, Calendar, and Time. Matters opens a search of matters. To reach anything else, use the search box or the links on Home, or open Togavsu on a wider screen.
+On a phone the sidebar is hidden until you tap the menu button at the left of the header. It opens over the page with every link you have on a computer, and **Report a problem** near the bottom. Tap a link, or tap beside the menu to close it.
+
+A bar at the bottom of the screen holds Home, Pasu, Matters, Calendar, and Time. Matters opens a search of matters.
 
 ### Report a problem
-1. Click **Report a problem** near the bottom of the sidebar. If the sidebar is shrunk to icons, click the menu button first.
+1. Click **Report a problem** near the bottom of the sidebar. On a phone, or if the sidebar is shrunk to icons, click the menu button at the left of the header first.
 2. Type what went wrong, up to 5,000 characters, and click **Send report**.
 
 Togavsu saves the report with your name and the page you were on, and emails it to the firm's admins, or to whoever an admin picked under **Problem report recipients**. It goes to your own firm, not to Togavsu's makers. If the email can't go out, Togavsu says so; the report is still saved on [Administrative > System](/admin?tab=system).

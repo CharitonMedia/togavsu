@@ -120,6 +120,36 @@ for (const pg of plan.pages) {
         labels.some(label => label.scrollWidth > label.clientWidth + 1));
       if (overflow) problems.push("A permission label overflows its column");
       await page.click(first + ' [data-approve-all]');
+    } else if (pg.action === "menu") {
+      const state = () => page.evaluate(() => {
+        const box = document.querySelector("#sidebar").getBoundingClientRect();
+        return { open: box.width > 200 && box.left === 0, inert: document.querySelector("main").inert,
+          said: document.querySelector("#sidebar-toggle").getAttribute("aria-expanded"),
+          focus: document.activeElement.closest("#sidebar") ? "menu" : document.activeElement.id };
+      });
+      const want = (when, now, open) => {
+        if (now.open !== open || now.inert !== open || now.said !== String(open)) problems.push(`the phone menu ${when}: ${JSON.stringify(now)}`);
+      };
+      let saved = 0;
+      page.on("request", (r) => { if (r.url().endsWith("/api/v1/me/sidebar")) saved++; });
+      want("before a tap", await state(), false);
+      await page.click("#sidebar-toggle");
+      const opened = await state();
+      want("after a tap", opened, true);
+      if (opened.focus !== "menu") problems.push("opening the phone menu did not move the focus into it");
+      await page.keyboard.press("Escape");
+      const escaped = await state();
+      want("after Escape", escaped, false);
+      if (escaped.focus !== "sidebar-toggle") problems.push("closing the phone menu lost the focus");
+      await page.click("#sidebar-toggle");
+      await page.mouse.click(380, 400);
+      want("after a tap beside it", await state(), false);
+      if (saved) problems.push("the phone menu saved a sidebar choice for the computer");
+      await page.click("#sidebar-toggle");
+      await page.click(".report summary");
+      await page.$eval(".report", (el) => el.scrollIntoView({ block: "end" }));
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+      if (wide > 390) problems.push(`the page is ${wide}px wide with the menu open`);
     } else if (pg.action === "collapse") {
       await page.click("#sidebar-toggle");
       await new Promise((r) => setTimeout(r, 400));

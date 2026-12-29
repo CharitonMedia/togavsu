@@ -62,9 +62,48 @@
     return { collapsed: document.body.classList.contains("sidebar-collapsed"), subgroups: subs };
   }
   var toggle = document.getElementById("sidebar-toggle");
+  // On a phone (app.css hides the sidebar at this width) the same button opens the sidebar
+  // over the page as a menu. That isn't saved: the saved choice is the computer's.
+  var phone = window.matchMedia("(max-width:700px)");
+  var sidebar = document.getElementById("sidebar"), navScrim = document.getElementById("nav-scrim");
+  function menuOpen() { return document.body.classList.contains("nav-open"); }
+  function setMenu(open) {
+    if (!toggle || !sidebar || open === menuOpen()) return;
+    document.body.classList.toggle("nav-open", open);
+    toggle.setAttribute("aria-expanded", String(open));
+    if (navScrim) navScrim.hidden = !open;
+    document.querySelectorAll("main, .tabbar").forEach(function (el) { el.inert = open; });
+    if (open) {
+      document.querySelectorAll("details.menu[open]").forEach(function (d) { d.open = false; });
+      var first = sidebar.querySelector(".nav a.active") || sidebar.querySelector(".nav a");
+      if (first) first.focus();
+    }
+  }
+  function toggleFits() {
+    setMenu(false);
+    if (!toggle) return;
+    toggle.setAttribute("aria-label", phone.matches ? "Menu" : "Collapse or expand the sidebar");
+    if (phone.matches) {
+      toggle.removeAttribute("aria-pressed");
+      toggle.setAttribute("aria-expanded", "false");
+    } else {
+      toggle.removeAttribute("aria-expanded");
+      toggle.setAttribute("aria-pressed", document.body.classList.contains("sidebar-collapsed"));
+    }
+  }
+  toggleFits();
+  phone.addEventListener("change", toggleFits);
+  if (navScrim) navScrim.addEventListener("click", function () { setMenu(false); });
+  if (sidebar) sidebar.addEventListener("click", function (e) { if (e.target.closest("a")) setMenu(false); });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && menuOpen()) { setMenu(false); toggle.focus(); }
+  });
+  // Back must not bring the page back with its menu still open.
+  window.addEventListener("pagehide", function () { setMenu(false); });
   if (toggle) {
     toggle.addEventListener("click", function (e) {
       e.preventDefault();
+      if (phone.matches) { setMenu(!menuOpen()); return; }
       document.body.classList.toggle("sidebar-collapsed");
       toggle.setAttribute("aria-pressed", document.body.classList.contains("sidebar-collapsed"));
       api("PUT", "/api/v1/me/sidebar", sidebarState());
