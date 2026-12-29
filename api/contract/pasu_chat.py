@@ -224,7 +224,7 @@ def add_pasu_chat_routes(api) -> None:
             response_schema=_ATTACHED, success="201", **{**write, "scopes": ["pasu_chat:write", "files:write"]})
     api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/messages", operation_id="sendPasuChatMessage",
             summary="Send a message to the firm's Pasu assistant",
-            description="Owner only. The selection must be an approved catalog key at the revision the picker showed; a blocked or stale choice is a conflict before anything is stored and the draft stays intact. There is no fallback route. The exact route, provider and privacy marker are recorded on the message. Attachments are validated under the caller's own file access: a picture goes to the model as it is, and a PDF, Word file, spreadsheet or text as its words. The files of earlier messages go along again, as far as eight files and the size limit allow.",
+            description="Owner only. The selection must be an approved catalog key at the revision the picker showed; a blocked or stale choice is a conflict before anything is stored and the draft stays intact. There is no fallback route. The exact route, provider and privacy marker are recorded on the message. Attachments are validated under the caller's own file access: a picture goes to the model as it is, and a PDF, Word file, spreadsheet or text as its words. The files of earlier messages go along again, as far as eight files and the size limit allow. Every file counts as a client's: a message with one, and the rest of its conversation, goes only to a connection that may read client files.",
             body_schema=_obj({
                 "text": {"type": "string", "maxLength": 16000},
                 "connection_id": {"type": "string"},
@@ -247,7 +247,9 @@ def add_pasu_chat_routes(api) -> None:
             }, {"in": "query", "name": "conversation_id", "required": False, "schema": _ID,
                 "description": "Ask for the authorized classification of this conversation (matter, inherited protected project sources, or protected history) instead of general."},
                {"in": "query", "name": "matter_id", "required": False, "schema": _ID,
-                "description": "Ask for the protected classification of this matter instead of general."}],
+                "description": "Ask for the protected classification of this matter instead of general."},
+               {"in": "query", "name": "files", "required": False, "schema": {"type": "boolean", "default": False},
+                "description": "The next message has files. Every file counts as a client's, so this asks for the protected classification."}],
             **read)
     api.add("get", "/api/v1/pasu/chat/oversight", operation_id="listPasuChatOversight",
             summary="List shared conversations for oversight",

@@ -73,7 +73,8 @@ try {
   await shows("[data-chat-matter-button]", "Office");
 
   await page.click("[data-chat-picker] .pasu-picker-trigger");
-  await (await visible("[data-chat-picker] [role=option]")).click();
+  const model = async (name) => (await visible(`[data-chat-picker] ::-p-xpath(.//*[@role="option"][contains(normalize-space(), "${name}")])`)).click();
+  await model("office-model");
   await page.click(box);
   await page.keyboard.type("What does a pour-over will need");
   await page.keyboard.down("Shift");
@@ -197,6 +198,15 @@ try {
   await page.waitForFunction(() => !document.querySelector("[data-files-list] small"));
   await empty();
   await page.type(box, "What is the rent?");
+  await shows("[data-chat-blocked]", "office-model may not read client files, and every file counts as one.");
+  check(await page.$eval("[data-chat-send]", (b) => b.disabled), "a file is held back from a model that may not read client files");
+  await shot("a-file-held");
+  await page.click("[data-chat-picker] .pasu-picker-trigger");
+  await shows("[data-chat-picker]", "isn't allowed to read client files, so it's left out here.");
+  await shot("a-file-models");
+  await model("client-model");
+  await page.waitForFunction(() => document.querySelector("[data-chat-blocked]").hidden);
+  await page.click(box);
   await shot("a-file");
   await page.keyboard.press("Enter");
   await replies(4);

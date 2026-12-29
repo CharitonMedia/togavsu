@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
 
 // chatModel is a stand-in model that keeps what it was asked. Its answers count up.
@@ -123,10 +125,108 @@ func TestPGPasuChatEditAndAnotherAnswer(t *testing.T) {
 	}
 }
 
+// pasuChatFileModels sets up two connections. Only the one it answers with may read client files.
+func pasuChatFileModels(t *testing.T, d *docs, server *httptest.Server) pasuConnectionView {
+	t.Helper()
+	var conns []pasuConnectionView
+	var approvals []inference.Approval
+	for _, id := range []string{"files-no", "files-yes"} {
+		conns = append(conns, pasuConnectionView{ID: id, Revision: 1, Provider: inference.Local, EndpointID: id, BaseURL: server.URL + "/v1", AccountID: id, Mode: "local", Enabled: true})
+		approvals = append(approvals, inference.Approval{Revision: 1, Approved: true, AllowGeneral: true, AllowProtected: id == "files-yes",
+			Route: inference.Key{ConnectionID: id, ConnectionRevision: 1, Model: "refresh-model", Operation: inference.Chat}})
+	}
+	d.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": 1, "revision": 2, "connections": conns, "approvals": approvals})
+	d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/chat/models", nil)
+	return conns[1]
+}
+
+// TestPGPasuChatFilesNeedAClearedModel holds the rule that every file counts as a client's:
+// from the moment one is attached, no connection that may not read those is asked anything.
+func TestPGPasuChatFilesNeedAClearedModel(t *testing.T) {
+	for _, file := range []struct{ name, mediaType, data string }{
+		{"lease.txt", "text/plain", "The rent is 912 QUINCE dollars."},
+		{"scan.png", "image/png", "\x89PNG synthetic"},
+	} {
+		t.Run(file.name, func(t *testing.T) {
+			model := newChatModel(t)
+			d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(model.Server))
+			pasuChatFileModels(t, d, model.Server)
+			const base, models = "/api/v1/pasu/chat/conversations", "/api/v1/pasu/chat/models"
+			id := str(t, d.staff.must(http.StatusCreated, "POST", base, map[string]any{}).json, "id")
+			thread := base + "/" + id
+			offers := func(query string) string {
+				t.Helper()
+				got := d.staff.must(http.StatusOK, "GET", models+query, nil).json
+				var out []string
+				for _, m := range got["models"].([]any) {
+					out = append(out, m.(map[string]any)["connection_id"].(string))
+				}
+				for _, m := range got["missing"].([]any) {
+					out = append(out, "not:"+m.(map[string]any)["reason"].(string))
+				}
+				return strings.Join(out, " ")
+			}
+			say := func(conn, text string, refs ...any) resp {
+				body := map[string]any{"text": text, "connection_id": conn, "connection_revision": 1, "model": "refresh-model"}
+				if len(refs) > 0 {
+					body["attachments"] = refs
+				}
+				return d.staff.do("POST", thread+"/messages", body)
+			}
+			if got := offers("?conversation_id=" + id); got != "files-no files-yes" {
+				t.Fatalf("before a file the picker offers %q", got)
+			}
+			if got := say("files-no", "Hello"); got.code != http.StatusCreated {
+				t.Fatalf("a message without a file: %d %s", got.code, got.body)
+			}
+			pasuChatWaitBody(t, d.staff, thread, "Answer 1")
+			if got := offers("?files=true&conversation_id=" + id); got != "files-yes not:no_client_files" {
+				t.Fatalf("with a file attached the picker offers %q", got)
+			}
+
+			up := str(t, d.staff.must(http.StatusCreated, "POST", "/api/v1/file-uploads", map[string]any{"file_name": file.name, "size_bytes": len(file.data), "media_type": file.mediaType}).json, "id")
+			d.staff.raw("PUT", "/api/v1/file-uploads/"+up, []byte(file.data), "Content-Type", "application/octet-stream", "Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(file.data)-1, len(file.data)))
+			d.staff.must(http.StatusOK, "POST", "/api/v1/file-uploads/"+up+"/complete", map[string]any{})
+			kept := d.staff.must(http.StatusCreated, "POST", thread+"/files", map[string]any{"upload_id": up}).json
+			ref := map[string]any{"file_id": kept["file_id"], "version_id": kept["version_id"]}
+			me, err := d.app.pasuFileIsProtected(context.Background(), domain.Principal{UserID: d.staffID, Roles: []domain.Role{domain.RoleStaff}}, domain.ID(str(t, kept, "file_id")))
+			if err != nil || !me {
+				t.Fatalf("an upload doesn't count as a client's file: %v %v", me, err)
+			}
+			refused := func(got resp, what string) {
+				t.Helper()
+				if got.code != http.StatusConflict || !strings.Contains(got.body, "client files") {
+					t.Fatalf("%s: %d %s", what, got.code, got.body)
+				}
+			}
+			refused(say("files-no", "Read it", ref), "the file went to a connection that may not read it")
+			if got := say("files-yes", "Read it", ref); got.code != http.StatusCreated {
+				t.Fatalf("the cleared connection: %d %s", got.code, got.body)
+			}
+			view := pasuChatWaitBody(t, d.staff, thread, "Answer 2")
+
+			// What is said after a file is about it: a switch of model is held to the same rule.
+			refused(say("files-no", "And now you"), "a later message")
+			all := chatMessages(view)
+			reply := "/api/v1/pasu/chat/messages/" + str(t, all[3], "id") + "/retry"
+			refused(d.staff.do("POST", reply, map[string]any{"connection_id": "files-no", "connection_revision": 1, "model": "refresh-model"}), "another answer")
+			edit := map[string]any{"text": "No file now", "replaces": all[2]["id"], "connection_id": "files-no", "connection_revision": 1, "model": "refresh-model"}
+			refused(d.staff.do("POST", thread+"/messages", edit), "an edit that drops the file")
+			if got := offers("?conversation_id=" + id); got != "files-yes not:no_client_files" {
+				t.Fatalf("after the file the picker offers %q", got)
+			}
+			d.staff.must(http.StatusCreated, "POST", reply, nil)
+			pasuChatWaitBody(t, d.staff, thread, "Answer 3")
+			d.staff.must(http.StatusOK, "POST", "/api/v1/files/"+str(t, kept, "file_id")+"/trash", nil)
+			refused(say("files-no", "The file is gone"), "a message after the file was deleted")
+		})
+	}
+}
+
 func TestPGPasuChatFiles(t *testing.T) {
 	model := newChatModel(t)
 	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(model.Server))
-	conn := pasuChatRefreshModels(t, d, model.Server)
+	conn := pasuChatFileModels(t, d, model.Server)
 	peer, _ := enrollUser(t, d.app, d.srv.URL, d.admin, "Synthetic files peer", "chat-files@firm.example", domain.RoleStaff)
 	const base = "/api/v1/pasu/chat/conversations"
 	id := str(t, d.staff.must(http.StatusCreated, "POST", base, map[string]any{}).json, "id")

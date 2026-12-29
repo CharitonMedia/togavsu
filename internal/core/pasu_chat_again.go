@@ -36,6 +36,21 @@ func (rec *pasuChatRecord) replaceFrom(id domain.ID, role string, at int64) erro
 	return nil
 }
 
+// stepAside marks one failed or stopped reply as replaced. Two retries at once make one reply.
+func (rec *pasuChatRecord) stepAside(id domain.ID, at int64) error {
+	for i := range rec.Messages {
+		if rec.Messages[i].ID != id {
+			continue
+		}
+		if rec.Messages[i].replaced() {
+			return domain.Conflict("this reply is already being asked for again")
+		}
+		rec.Messages[i].ReplacedAt = at
+		return nil
+	}
+	return domain.NotFound("message")
+}
+
 // pasuChatRetryPick reads the model that a retry asks for. A retry with no body has none.
 func pasuChatRetryPick(r *http.Request) (*pasuChatSendInput, error) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, int64(domain.PasuChatTextMaxChars)))
