@@ -97,7 +97,12 @@ A job that broke off has a button to try again or to carry on where it stopped. 
 Under **Jobs in steps**, say what you need and press **Show me the steps**. You get steps to look over: summing up a document, suggesting dates, or writing a draft. Press **Yes, use these steps**, then **Start the job**, and start each step when you are ready. A step that needs your check waits until you say that it is right.
 
 ### What a bot knows and may do
-The last part of the page says what the bot in **Who** reads, where it can save, and what it learned from your corrections. You can make it forget a lesson or go back to an earlier one. The notes that it reads are there too, and you can change them.
+The last part of the page says what the bot in **Who** reads, where it can save, and what it learned from your corrections. You can make it forget a lesson or go back to an earlier one.
+
+### Notes
+**Notes** holds what bots go by. Pick whose: yours, the firm's, or one matter's. Bots read two of them before every answer: **What to know** is for facts and wishes, and **How to work** is for ways of doing things. The others are what jobs saved, for you to read.
+
+Press **Change** to correct a note and **Take it out** to empty it. **How it was before** shows the last five versions, and **Go back to this** brings one back. Only an administrator changes the firm's notes.
 
 **Archived bots** lists the bots that were taken off the list. **Bring back** returns one with its history.
 

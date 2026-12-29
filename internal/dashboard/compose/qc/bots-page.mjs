@@ -226,10 +226,28 @@ try {
   await press(jobs, "Yes, save it");
   await shows(jobs + " .is-complete .bots-state", "Done");
   await page.click("[data-bot-about] > summary");
-  await shows("[data-bot-icm-list]", "outputs/hearing-steps.md");
   await shows("[data-bot-effective]", "It can save something in your notes and the matter's notes, and only after you say yes.");
   await shot("f-about");
   await tidy("[data-pasu-bots]", "what a bot knows");
+
+  // Notes can be read, changed, and brought back.
+  const notes = "[data-bot-icm-list]";
+  await page.click("[data-bot-notes] > summary");
+  await shows(notes, "hearing steps");
+  await press(notes + " li:first-child", "Write it");
+  await page.type(notes + " textarea", "Hearings are on Tuesdays.");
+  await press(notes, "Save");
+  await shows(notes + " li:first-child .pasu-md", "Hearings are on Tuesdays.");
+  await press(notes + " li:first-child", "Change");
+  await page.type(notes + " textarea", " Always.");
+  await press(notes, "Save");
+  await shows(notes + " li:first-child .pasu-md", "Always.");
+  await page.click(notes + " li:first-child details > summary");
+  await shot("i-notes");
+  await tidy("[data-pasu-bots]", "the notes");
+  await press(notes + " li:first-child", "Go back to this");
+  await page.waitForFunction((q) => { const n = document.querySelector(q + " li:first-child > .pasu-md"); return n && n.innerText.trim() === "Hearings are on Tuesdays."; }, {}, notes);
+  check(true, "a note goes back to what it was");
 
   // A bot that is archived leaves the list and can come back.
   page.once("dialog", (d) => d.accept());

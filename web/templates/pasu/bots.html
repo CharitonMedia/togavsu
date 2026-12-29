@@ -43,17 +43,16 @@
       <p data-learned-status role="status"></p>
       <div class="bots-learned" data-learned-items></div>
     </section>
-    <section data-bot-icm>
-      <h4>Notes that it reads</h4>
-      <label>Whose <select data-bot-icm-ns>
-        <option value="user">Yours</option><option value="firm">The firm's</option><option value="matter">The matter's, picked under About</option></select></label>
-      <ul class="bots-notes" data-bot-icm-list role="list"></ul>
-      <form class="bots-note-form" data-bot-icm-form>
-        <label>Name <input name="path" value="CONTEXT.md" maxlength="180" required></label>
-        <label>What it says <textarea name="content" rows="5" maxlength="32000"></textarea></label>
-        <button type="submit">Save the note</button>
-      </form>
-    </section>
+  </details>
+
+  <details class="bots-about" id="bot-notes" data-bot-notes>
+    <summary>Notes</summary>
+    <div class="bots-job-row">
+      <label>Whose <select data-bot-icm-ns><option value="user">Mine</option><option value="firm">The firm's</option><option value="matter">A matter's</option></select></label>
+      <label data-bot-icm-about hidden>Which matter <select data-bot-icm-matter><option value="">Pick a matter</option></select></label>
+    </div>
+    <p class="muted" data-bot-icm-says></p>
+    <ul class="bots-notes" data-bot-icm-list role="list"></ul>
   </details>
 
   <details class="bots-archived" data-bots-archived hidden>

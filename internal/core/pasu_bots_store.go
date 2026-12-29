@@ -295,6 +295,8 @@ type pasuICMVersionRef struct {
 	SHA256    string    `json:"sha256"`
 	UpdatedBy domain.ID `json:"updated_by"`
 	UpdatedAt int64     `json:"updated_at"`
+	// Content is kept for the newest few, so that a note can be read as it was and brought back.
+	Content string `json:"content,omitempty"`
 }
 
 type pasuICMDocRecord struct {
@@ -938,8 +940,11 @@ func pasuBotPutICMDocTx(ctx context.Context, tx settings.Store, s *pasuBotStore,
 	if exists {
 		nextVersion = cur.Version + int64(oneTask)
 		history = append(slices.Clone(cur.History), pasuICMVersionRef{
-			Version: cur.Version, SHA256: cur.SHA256, UpdatedBy: cur.UpdatedBy, UpdatedAt: cur.UpdatedAt,
+			Version: cur.Version, SHA256: cur.SHA256, UpdatedBy: cur.UpdatedBy, UpdatedAt: cur.UpdatedAt, Content: cur.Content,
 		})
+		for i := range history[:max(none, len(history)-domain.PasuBotICMKeptVersions)] {
+			history[i].Content = ""
+		}
 		if len(history) > domain.PasuBotICMHistoryMax {
 			history = history[len(history)-domain.PasuBotICMHistoryMax:]
 		}
