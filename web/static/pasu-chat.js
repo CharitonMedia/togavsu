@@ -1370,7 +1370,7 @@
 
   async function saveDraft(forceVersion) {
     if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
-    if (tuneSave) await tuneSave.catch(function () {}); // two saves at once would look like two tabs
+    while (tuneSave) await tuneSave.catch(function () {}); // two saves at once would look like two tabs
     if (draftSave) return draftSave;
     if (!isOwner || !current) return true;
     if (draftConflict && forceVersion == null) return false;
@@ -1441,7 +1441,8 @@
   // saveTuning sends what the controls changed, before the next message goes out with it.
   async function saveTuning() {
     if (tuneTimer) { clearTimeout(tuneTimer); tuneTimer = null; }
-    if (tuneSave) await tuneSave.catch(function () {});
+    // Another caller that waited too may have started the next save, which counts here as well.
+    while (tuneSave) await tuneSave.catch(function () {});
     if (!current || !isOwner || !Object.keys(tuneWaits).length) return;
     var id = current.id;
     var path = "/conversations/" + encodeURIComponent(id);
@@ -1476,6 +1477,28 @@
       }
     })();
     return tuneSave;
+  }
+
+  // A message that was refused after the person went on to another chat waits for them in its own.
+  var refused = {}; // chat ID -> {text, files}; a reload finds the text in the session's store
+  function refusedKey(id) { return "togavsu-chat-refused " + id; }
+
+  function holdRefused(id, text, held) {
+    var had = refused[id] || {text: kept("sessionStorage", refusedKey(id)) || "", files: []};
+    refused[id] = {text: had.text ? had.text + "\n" + text : text, files: had.files.concat(held)};
+    keep("sessionStorage", refusedKey(id), refused[id].text);
+  }
+
+  function takeRefused() {
+    var id = current.id;
+    var had = refused[id] || {text: kept("sessionStorage", refusedKey(id)) || "", files: []};
+    var text = had.text;
+    keep("sessionStorage", refusedKey(id), "");
+    delete refused[id];
+    if (had.files.length && files) files.put(had.files);
+    if (!text) return;
+    setText(textEl.value ? text + "\n" + textEl.value : text);
+    markDraftDirty();
   }
 
   async function flushDraft() {
@@ -1618,6 +1641,7 @@
           await applyDraftSelection(view.draft || {}, opening, id);
           if (opening !== openSequence || !current || current.id !== id) return;
           takeUnsaved();
+          takeRefused();
         }
         searchTaskCards();
       }
@@ -1887,8 +1911,11 @@
     var here = (current ? current.id : "") === mine.id && !threadEl.hidden;
     if (here && files && mine.files.length) files.put(mine.files);
     if (!here) {
-      notice("A message was not sent: " + e.message);
-      if (mine.id) return;
+      notice("A message was not sent: " + e.message + (mine.id ? " Its words are back in that chat." : ""));
+      if (mine.id) {
+        holdRefused(mine.id, mine.text, mine.files);
+        return;
+      }
       keep("sessionStorage", newTextKey(), mine.text);
       if (!current && !textEl.value) setText(mine.text);
       return;
