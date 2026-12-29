@@ -3,6 +3,12 @@
 case "${TOGAVSU_TLS:-auto}" in
   internal|public) ;;
   auto)
+    if [ -n "${TOGAVSU_TRUSTED_PROXY:-}" ]; then
+      # The web server in front holds the public certificate and the challenge ports.
+      TOGAVSU_TLS=internal
+      export TOGAVSU_TLS
+      return 0
+    fi
     tls_host=$(printf '%s' "${TOGAVSU_DOMAIN:-localhost}" | tr '[:upper:]' '[:lower:]')
     tls_host=${tls_host%.}
     case "$tls_host" in

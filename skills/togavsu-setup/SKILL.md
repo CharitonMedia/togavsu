@@ -25,7 +25,7 @@ Work through steps 1 to 11 in order. Read [reference/api.md](reference/api.md) b
 Ask these in one message before you start, and note the answers:
 
 1. Which computer is this, and does it stay on overnight? By default, backups run at 1:00 a.m. and updates install between 2:00 and 4:00 a.m., in the firm's time zone from question 3. An admin can change both on the admin page later.
-2. The address staff will use: `localhost` for this computer only, the computer's IPv4 address on the office network, or a domain such as `togavsu.yourfirm.com`. An IPv6 address won't work. Tell the person the address is fixed at the first start; starting later under a different one stops the stack with "domain file does not match TOGAVSU_DOMAIN". A public domain needs its DNS pointed at this computer and host ports 80 and 443 reachable from the internet; it then gets a public certificate on its own. Ask whether Togavsu should publish on every IPv4 address (`TOGAVSU_BIND_ADDRESS=0.0.0.0`, the default) or on one local address, and whether HTTP and HTTPS should use host ports other than 80 and 443 (`TOGAVSU_HTTP_PORT`, `TOGAVSU_HTTPS_PORT`).
+2. The address staff will use: `localhost` for this computer only, the computer's IPv4 address on the office network, or a domain such as `togavsu.yourfirm.com`. An IPv6 address won't work. Tell the person the address is fixed at the first start; starting later under a different one stops the stack with "domain file does not match TOGAVSU_DOMAIN". A public domain needs its DNS pointed at this computer and host ports 80 and 443 reachable from the internet; it then gets a public certificate on its own. Ask whether Togavsu should publish on every IPv4 address (`TOGAVSU_BIND_ADDRESS=0.0.0.0`, the default) or on one local address, and whether HTTP and HTTPS should use host ports other than 80 and 443 (`TOGAVSU_HTTP_PORT`, `TOGAVSU_HTTPS_PORT`). If another web server on the computer already answers on 80 and 443, ask whether it should pass Togavsu's name along; the settings are in Behind a web server you already run, in the install guide (`TOGAVSU_PUBLIC_HTTPS_PORT`, `TOGAVSU_TRUSTED_PROXY`).
 3. The firm's name and time zone (an IANA name such as `America/Chicago`).
 4. The first admin's name and email.
 5. How to handle the admin password and the backup passphrase:
@@ -125,7 +125,7 @@ Source route, only when no release is published: `git clone https://github.com/C
 
 ## 5. Start the stack
 
-If the folder has no `.env`, write the settings later restarts must keep: `TOGAVSU_DOMAIN=<address>` when the address isn't `localhost`, plus `TOGAVSU_BIND_ADDRESS`, `TOGAVSU_HTTP_PORT`, and `TOGAVSU_HTTPS_PORT` when they are not the defaults. If `.env` already exists, leave it alone and pass the same names on the command line each time.
+If the folder has no `.env`, write the settings later restarts must keep: `TOGAVSU_DOMAIN=<address>` when the address isn't `localhost`, plus `TOGAVSU_BIND_ADDRESS`, `TOGAVSU_HTTP_PORT`, and `TOGAVSU_HTTPS_PORT` when they are not the defaults. Behind another web server, add `TOGAVSU_PUBLIC_HTTPS_PORT` and `TOGAVSU_TRUSTED_PROXY`, and change that server's own settings only with the person's yes. If `.env` already exists, leave it alone and pass the same names on the command line each time.
 
 Run port preflight before the first start. It reads `.env`, refuses invalid bind or port values, and stops if a host port is already taken on that address. It does not edit shipped files or the other listener.
 
@@ -139,7 +139,7 @@ Start it:
 - Linux: `TOGAVSU_DOMAIN=<address> docker compose up -d --wait --pull never`
 - Windows PowerShell: `$env:TOGAVSU_DOMAIN="<address>"; docker compose up -d --wait --pull never`
 
-Pass the same bind and port values on that command when they are not in `.env`. The setup page is `https://<address>/setup` on HTTPS port 443, or `https://<address>:<https-port>/setup` when `TOGAVSU_HTTPS_PORT` is not 443.
+Pass the same bind and port values on that command when they are not in `.env`. The setup page is `https://<address>/setup` on HTTPS port 443, or `https://<address>:<port>/setup` when the port staff type (`TOGAVSU_PUBLIC_HTTPS_PORT`, or `TOGAVSU_HTTPS_PORT` without it) is not 443.
 
 On the source route, leave `--pull never` off; the stack builds every image it runs from the Dockerfiles in the repository, including the database (`togavsu-postgres`) and the web server (`togavsu-caddy`), and those builds download their base images. A source build takes about ten minutes the first time.
 

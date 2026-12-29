@@ -22,9 +22,53 @@ To publish on one address, or on other host ports, put these names in `.env` (or
 |---|---|---|
 | `TOGAVSU_BIND_ADDRESS` | `0.0.0.0` | IPv4 address Caddy publishes on. Use `127.0.0.1` to stay on this computer, or another local address when a wildcard bind would collide with a listener on a different address. |
 | `TOGAVSU_HTTP_PORT` | `80` | Host port for HTTP. Caddy still listens on 80 inside the container. |
-| `TOGAVSU_HTTPS_PORT` | `443` | Host port for HTTPS. Setup links, HTTP-to-HTTPS redirects, and other generated `https://` links include this port when it is not 443. |
+| `TOGAVSU_HTTPS_PORT` | `443` | Host port for HTTPS. |
+| `TOGAVSU_PUBLIC_HTTPS_PORT` | same as `TOGAVSU_HTTPS_PORT` | The port in the address staff type. Setup links, HTTP-to-HTTPS redirects, and other generated `https://` links include it when it is not 443. Set it only when another web server passes requests to Togavsu. |
+| `TOGAVSU_TRUSTED_PROXY` | none | Whose word Togavsu takes for a visitor's address: `host` for a web server on this computer, or the IP addresses or CIDR ranges of one elsewhere, separated by spaces. |
 
-Staff then open `https://<address>/` on the default HTTPS port, or `https://<address>:<TOGAVSU_HTTPS_PORT>/` when that port is not 443.
+Staff then open `https://<address>/`, or `https://<address>:<port>/` when the public HTTPS port is not 443.
+
+### Behind a web server you already run
+
+If nginx, Apache, IIS or another web server already answers on ports 80 and 443, leave it in place and have it pass one name to Togavsu. Point a name such as `togavsu.yourfirm.com` at the computer, and put this in `.env` before the first start:
+
+```sh
+TOGAVSU_DOMAIN=togavsu.yourfirm.com
+TOGAVSU_BIND_ADDRESS=127.0.0.1
+TOGAVSU_HTTP_PORT=18080
+TOGAVSU_HTTPS_PORT=18443
+TOGAVSU_PUBLIC_HTTPS_PORT=443
+TOGAVSU_TRUSTED_PROXY=host
+```
+
+Togavsu then listens only on this computer, on 18080 and 18443, and staff still open `https://togavsu.yourfirm.com/`. Your web server holds the public certificate for that name; Togavsu uses its own local certificate behind it. With nginx, once it has a certificate for the name:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name togavsu.yourfirm.com;
+    ssl_certificate     /etc/letsencrypt/live/togavsu.yourfirm.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/togavsu.yourfirm.com/privkey.pem;
+
+    client_max_body_size 0;
+    location / {
+        proxy_pass https://127.0.0.1:18443;
+        proxy_ssl_server_name on;
+        proxy_ssl_name $host;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+```
+
+Pass requests to the HTTPS port, not the HTTP one, which only redirects. Send the name along as shown (`Host` and the TLS server name), because Togavsu answers only to its own address. On `127.0.0.1` the traffic never leaves the computer, so nginx doesn't need to check Togavsu's local certificate. When the web server is on another computer, bind Togavsu to a private address, put that server's address in `TOGAVSU_TRUSTED_PROXY`, and have it check the certificate with the file from Copying the certificate out, below.
+
+Use `TOGAVSU_TRUSTED_PROXY=host` only with `TOGAVSU_BIND_ADDRESS=127.0.0.1`. On an address other computers can reach, they could pass for your web server and give any address they like. Without `TOGAVSU_TRUSTED_PROXY`, Togavsu records every visitor under your web server's address, and the limits on public pages count all of them as one.
 
 ## Install
 
@@ -32,7 +76,7 @@ Staff then open `https://<address>/` on the default HTTPS port, or `https://<add
    - From a release: download `togavsu-install-<tag>.zip` from the release page and unzip it. You get a folder named `togavsu` holding `compose.yaml` and the `deploy/` files it needs.
    - From source: `git clone https://github.com/CharitonMedia/togavsu`, then `cd togavsu`.
 2. Open a terminal in that folder.
-3. Skip the domain line for `localhost`. For any other address, make a file named `.env` in the folder with `TOGAVSU_DOMAIN=togavsu.yourfirm.com`. Add `TOGAVSU_BIND_ADDRESS`, `TOGAVSU_HTTP_PORT`, or `TOGAVSU_HTTPS_PORT` when you are not using the defaults. Docker Compose reads `.env` every time it runs. Togavsu records the address on its first start and won't start under a different one later.
+3. Skip the domain line for `localhost`. For any other address, make a file named `.env` in the folder with `TOGAVSU_DOMAIN=togavsu.yourfirm.com`. Add the bind address and ports when you are not using the defaults, or the six lines above when Togavsu sits behind another web server. Docker Compose reads `.env` every time it runs. Togavsu records the address on its first start and won't start under a different one later.
 4. On a release, follow [Check a release's signatures](#check-a-releases-signatures) before the first start. A source build has no signatures to check.
 5. Check the bind address and host ports, then start the stack and print the setup link. The same commands work in PowerShell when you use `python` in place of `python3`.
 
@@ -110,7 +154,7 @@ To use a different marketplace, change **Marketplace address** on that tab. A sa
 
 Setting up optional Pasu models? See [Pasu HTTPS setup for one computer or a small office](PASU-HTTPS.md). The model connection uses its own HTTPS endpoint and does not have to be available to install Togavsu.
 
-Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate, and so does any address when `TOGAVSU_TLS=internal` is set, in `.env` (below) or in the shell that starts Togavsu. Browsers show Not secure on a local certificate until the computer trusts it.
+Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate, and so does any address when `TOGAVSU_TRUSTED_PROXY` or `TOGAVSU_TLS=internal` is set, in `.env` (below) or in the shell that starts Togavsu. Browsers show Not secure on a local certificate until the computer trusts it.
 
 Trust it once on each computer staff use. Copy `deploy/trust/trust-local-certificate.ps1` (Windows) or `deploy/trust/trust-local-certificate.sh` (Mac and Linux) to the staff computer and run it as administrator with the address staff type, the HTTP host port (`TOGAVSU_HTTP_PORT`, or 80 when that name is unset), and the SHA-256 fingerprint from install step 6. On Windows, in PowerShell opened as administrator:
 
@@ -238,7 +282,7 @@ The service receives `POST /v1/categorize` with JSON fields `name` and `text`. R
 Follow these steps on every install whose `compose.yaml` and `deploy/` files come from an earlier release, v1.0.0-alpha.1 included. The nightly update replaces only the core, so those files stay as they were until you replace them. Module installs and updates, module network limits, and the optional decision service all need the new files.
 
 1. Take a backup and schedule a maintenance window with no update or restore running. Record the version the firm is serving. If the firm uses an optional decision service, pause Doc Tender in **Administrative > Doc Tender** before maintenance and keep it paused until you verify that service again. This avoids sending queued files to the AI fallback while the service is offline. Keep a copy of the old install files and keep the existing volumes.
-2. Copy the new release's `compose.yaml` and matching `deploy/` files from the install zip into the existing project folder. [Pull and verify the new images](#check-a-releases-signatures). Make sure the release you copied is not older than the version already serving.
+2. Copy the new release's `compose.yaml` and matching `deploy/` files from the install zip into the existing project folder. Leave `.env` and any `compose.override.yaml` as they are. If you edited `deploy/caddy/Caddyfile` by hand so Togavsu would trust a web server in front, the copy undoes that: add `TOGAVSU_TRUSTED_PROXY` to `.env` instead (Behind a web server you already run, above). [Pull and verify the new images](#check-a-releases-signatures). Make sure the release you copied is not older than the version already serving.
 3. From the same Compose project, run `sh deploy/upgrade/recompose-core.sh` (use WSL on Windows and include your usual Compose project options if you use them). Requests pause during this step. A plain `docker compose up` can start a second core after a nightly update. The maintenance script stops the current serving core even if Compose did not create it, clears Caddy's saved upstream, and starts one Compose core on the new networks. It keeps any supervisor-owned core stopped for diagnosis, along with the backups and all volumes. If it stops with an error, fix the reported step and run the script again. It carries on from where it stopped. Don't start a core any other way.
 4. Open the site and confirm `/api/v1/health` shows the expected version. Future core updates keep the private decision network attached.
 5. v1.0.0-alpha.1 ran a Laya container by default. Laya is optional now, and the new Compose file can't start while that container holds the old network, so the maintenance script stops and removes it. It removes only the container. Your mounted models and every volume stay. If you are keeping Laya, follow [the optional Laya setup steps](#enable-the-optional-laya-runtime) to start it on the new network. If you aren't, clear the category model address. If Doc Tender was on before maintenance, turn it back on only after the service you are keeping passes its health check, or after you have cleared the optional address and confirmed the desired categorizing model on the AI tab.
@@ -334,7 +378,8 @@ The backup carries the key to the firm's saved secrets (the mail server password
 ## Troubleshooting
 
 - **The browser warns about the certificate.** On a local certificate, that computer doesn't trust it yet; see Certificates, above. If it did before, Togavsu may have been reinstalled with new data, which makes a new certificate: run the trust script again. For a public domain, check DNS, inbound ports 80 and 443, and `docker compose logs caddy`. Public mode gets and renews the certificate on its own.
-- **Preflight or `docker compose up` says a host port is in use.** Leave the other listener running. Set `TOGAVSU_BIND_ADDRESS` to a free local address, or set `TOGAVSU_HTTP_PORT` and `TOGAVSU_HTTPS_PORT` to free ports, in `.env`. Run `python3 deploy/install/preflight.py` again, then start Togavsu. Do not edit `compose.yaml`. A public certificate still needs host ports 80 and 443 reachable from the internet.
+- **Preflight or `docker compose up` says a host port is in use.** Leave the other listener running. Set `TOGAVSU_BIND_ADDRESS` to a free local address, or set `TOGAVSU_HTTP_PORT` and `TOGAVSU_HTTPS_PORT` to free ports, in `.env`. Run `python3 deploy/install/preflight.py` again, then start Togavsu. Do not edit `compose.yaml`. A public certificate still needs host ports 80 and 443 reachable from the internet. If the other listener is a web server you want to keep, see Behind a web server you already run, above.
+- **Links or redirects carry a port staff can't reach.** Togavsu is behind another web server and `TOGAVSU_PUBLIC_HTTPS_PORT` isn't set. Put `TOGAVSU_PUBLIC_HTTPS_PORT=443` in `.env` and run `docker compose up -d --wait`. If the nightly update has replaced the core since the install, wait for a maintenance window and follow Upgrade an older install, above.
 - **Preflight says a bind address or port is invalid.** Use an IPv4 address for `TOGAVSU_BIND_ADDRESS` and whole numbers from 1 to 65535 for the two ports. HTTP and HTTPS must use different host ports.
 - **Startup fails with "domain file does not match TOGAVSU_DOMAIN".** It shows in `docker compose logs bootstrap`. You started with a different address than the first time. Put the original address back in `.env`.
 - **The core keeps restarting.** Run `docker compose logs core`. If it says "the append-only tables are not sealed", the `migrate` step didn't run or failed. Read `docker compose logs migrate`, fix what it reports, then run `docker compose up -d --wait` again.

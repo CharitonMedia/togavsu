@@ -105,9 +105,14 @@ services:
       - "${TOGAVSU_BIND_ADDRESS:-0.0.0.0}:${TOGAVSU_HTTPS_PORT:-443}:443"
     environment:
       TOGAVSU_TLS: ${TOGAVSU_TLS:-auto}
+      # Set when another web server on the way in passes requests to this one
+      # (docs/release/INSTALL.md, Behind a web server you already run).
+      TOGAVSU_TRUSTED_PROXY: ${TOGAVSU_TRUSTED_PROXY:-}
       CORE_UPSTREAM: core:8080
       TOGAVSU_DOMAIN: ${TOGAVSU_DOMAIN:-localhost}
-      TOGAVSU_HTTPS_PORT: ${TOGAVSU_HTTPS_PORT:-443}
+      # Inside the containers this is the port in the address staff type: it goes into
+      # links and redirects. Only the ports: line above uses the host port itself.
+      TOGAVSU_HTTPS_PORT: ${TOGAVSU_PUBLIC_HTTPS_PORT:-${TOGAVSU_HTTPS_PORT:-443}}
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./deploy/caddy/tls-mode.sh:/etc/caddy/tls-mode.sh:ro
@@ -134,7 +139,7 @@ services:
       # The supervisor restores and measures the database as the superuser.
       ADMIN_DATABASE_URL_FILE: /adminsecrets/admin_database_url
       TOGAVSU_DOMAIN: ${TOGAVSU_DOMAIN:-localhost}
-      TOGAVSU_HTTPS_PORT: ${TOGAVSU_HTTPS_PORT:-443}
+      TOGAVSU_HTTPS_PORT: ${TOGAVSU_PUBLIC_HTTPS_PORT:-${TOGAVSU_HTTPS_PORT:-443}}
       CADDY_ADMIN_SOCKET: /run/caddy-admin/admin.sock
       UPSTREAM_FILE: /runtime/upstream
       DOCKER_SOCKET: /var/run/docker.sock
@@ -202,7 +207,7 @@ services:
     user: "65532:65532"
     environment:
       TOGAVSU_DOMAIN: ${TOGAVSU_DOMAIN:-localhost}
-      TOGAVSU_HTTPS_PORT: ${TOGAVSU_HTTPS_PORT:-443}
+      TOGAVSU_HTTPS_PORT: ${TOGAVSU_PUBLIC_HTTPS_PORT:-${TOGAVSU_HTTPS_PORT:-443}}
       SUPERVISOR_URL: http://supervisor:8081
     volumes:
       # Read-only, and never adminsecrets: the serving core cannot read the superuser URL
