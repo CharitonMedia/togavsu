@@ -131,6 +131,15 @@
   var listedAt = 0;
   var lastDay = "";
   var renaming = "";
+  var files = null; // what goes with the next message, of pasu-chat-files.js
+  var prompts = null; // the saved prompts, of pasu-chat-prompts.js
+  var addBtn = root.querySelector("[data-chat-add]");
+  var folderForm = root.querySelector("[data-chat-folder]");
+  var folders = []; // the names of the caller's folders
+  var openFolders = {}; // the folders that show their chats, by name
+  var editing = ""; // the message that is being rewritten
+  var asking = null; // the reply that gets another answer from the model picked next
+  var shownOld = {}; // the replaced messages on view, by the first one's id
   var narrow = "(max-width: 55rem)";
   var zone = document.documentElement.getAttribute("data-time-zone") || undefined; // the firm's
 
@@ -453,7 +462,8 @@
   function updateSendState() {
     var sel = selection();
     // Without a model, Send stays on and says that one is needed.
-    sendBtn.disabled = !!sending || blocked || needsPick || !!(sel && sel.blocked) || !textEl.value.trim();
+    var holds = !!files && files.count() > 0;
+    sendBtn.disabled = !!sending || blocked || needsPick || !!(sel && sel.blocked) || !(textEl.value.trim() || holds);
     var waiting = !sending && !!current && isOwner && pendingIds(current).length > 0;
     if (stopBtn) stopBtn.hidden = !waiting;
     sendBtn.hidden = !!stopBtn && waiting;
@@ -534,10 +544,136 @@
     return body;
   }
 
+  // askAgain gets another answer in place of m: from the same model, or from the one given.
+  async function askAgain(m, sel) {
+    if (sending || !current || !isOwner) return;
+    if (pendingIds(current).length) { notice("Wait for the reply, or stop it first."); return; }
+    var id = current.id;
+    var body = sel ? {connection_id: sel.connection_id, connection_revision: sel.connection_revision, model: sel.model, effort: sel.effort || ""} : undefined;
+    try {
+      await saveTuning();
+      await api("POST", "/messages/" + encodeURIComponent(m.id) + "/retry", body);
+      notice("");
+      if (current && current.id === id) { await refreshThread(); toEnd(); }
+      loadList(true, false);
+    } catch (e) {
+      notice(e.message);
+    }
+  }
+
+  function openAgain(anchor, m) {
+    var sel = selection();
+    var items = [{text: "Same model", icon: "again", run: function () { askAgain(m); }}];
+    if (sel && !sel.blocked && !(sel.connection_id === m.connection_id && sel.model === m.model)) {
+      items.push({text: sel.model_name || sel.model, icon: "again", run: function () { askAgain(m, sel); }});
+    }
+    items.push({text: "Another model…", icon: "more", run: function () {
+      // The list of models closes on any press outside it, this one included, so it opens after.
+      setTimeout(function () {
+        var trigger = pickerMount.querySelector("button");
+        if (!trigger || !current) return;
+        asking = {id: current.id, message: m};
+        trigger.focus();
+        trigger.click();
+      }, 0);
+    }});
+    openMenu(anchor, items);
+  }
+
+  // editNode is a message of the owner's while they rewrite it.
+  function editNode(m) {
+    var li = document.createElement("li");
+    li.className = "pasu-chat-message is-user is-editing";
+    li.setAttribute("data-message-id", m.id);
+    var form = document.createElement("form");
+    form.className = "pasu-chat-edit";
+    var box = document.createElement("textarea");
+    box.value = m.body;
+    box.maxLength = 16000;
+    box.setAttribute("aria-label", "Edit your message");
+    var fit = function () { if (box.style) { box.style.height = "auto"; box.style.height = box.scrollHeight + "px"; } };
+    var stop = function () { editing = ""; renderMessages(); textEl.focus(); };
+    var foot = document.createElement("p");
+    foot.className = "pasu-chat-message-actions";
+    var back = document.createElement("button");
+    back.type = "button";
+    back.textContent = "Cancel";
+    back.addEventListener("click", stop);
+    var go = document.createElement("button");
+    go.type = "submit";
+    go.textContent = "Send";
+    foot.appendChild(back);
+    foot.appendChild(go);
+    form.appendChild(box);
+    form.appendChild(foot);
+    li.appendChild(form);
+    box.addEventListener("input", fit);
+    box.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { e.preventDefault(); stop(); }
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); }
+    });
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      if (!box.value.trim() && !(m.attachments || []).length) return;
+      go.disabled = true;
+      if (!await sendEdit(m, box.value)) go.disabled = false;
+    });
+    setTimeout(function () { fit(); box.focus(); }, 0);
+    return li;
+  }
+
+  // sendEdit sends new words in place of an earlier message. The chat goes on from there, and
+  // what stood there before stays to be read.
+  async function sendEdit(m, text) {
+    var sel = selection();
+    if (!sel || needsPick || blocked || sel.blocked) { notice("Choose a model before sending."); return false; }
+    if (sending || !current || !isOwner) return false;
+    if (pendingIds(current).length) { notice("Wait for the reply, or stop it first."); return false; }
+    var id = current.id;
+    var body = {text: text, connection_id: sel.connection_id, connection_revision: sel.connection_revision, model: sel.model, effort: sel.effort, replaces: m.id};
+    if (m.attachments) body.attachments = m.attachments.map(function (a) { return {file_id: a.file_id, version_id: a.version_id}; });
+    try {
+      await saveTuning();
+      await api("POST", "/conversations/" + encodeURIComponent(id) + "/messages", body);
+      editing = "";
+      notice("");
+      if (current && current.id === id) { await refreshThread(); toEnd(); }
+      loadList(true, false);
+      return true;
+    } catch (e) {
+      notice(e.message);
+      return false;
+    }
+  }
+
+  // oldNode stands for messages that an edit or another answer replaced.
+  function oldNode(first, count) {
+    var li = document.createElement("li");
+    li.className = "pasu-chat-old";
+    var b = document.createElement("button");
+    b.type = "button";
+    var open = !!shownOld[first];
+    b.setAttribute("aria-expanded", String(open));
+    b.appendChild(icon("open") || document.createTextNode(""));
+    b.appendChild(document.createTextNode("Earlier version, " + count + (count === 1 ? " message" : " messages")));
+    b.addEventListener("click", function () {
+      shownOld[first] = !open;
+      renderMessages();
+    });
+    li.appendChild(b);
+    return li;
+  }
+
+  function took(m) {
+    var ms = new Date(m.updated_at) - new Date(m.created_at);
+    if (!(ms > 0) || m.state !== "complete") return "";
+    return "took " + (ms < 10000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)) + " seconds";
+  }
+
   function messageNode(m) {
     var mine = m.role === "user";
     var li = document.createElement("li");
-    li.className = "pasu-chat-message " + (mine ? "is-user" : "is-reply") + " is-" + m.state;
+    li.className = "pasu-chat-message " + (mine ? "is-user" : "is-reply") + " is-" + m.state + (m.replaced ? " is-replaced" : "");
     li.setAttribute("data-message-id", m.id);
     if (m.state === "pending") li.setAttribute("aria-busy", "true"); // read out once it is whole
     var head = document.createElement("header");
@@ -553,9 +689,11 @@
     (m.attachments || []).forEach(function (ref) {
       var att = document.createElement("p");
       att.className = "pasu-chat-attachment";
-      var file = document.createElement("a");
-      file.href = "/files/" + encodeURIComponent(ref.file_id);
-      file.textContent = "Attached file";
+      var file = document.createElement(ref.file_id ? "a" : "span");
+      if (ref.file_id) file.href = "/files/" + encodeURIComponent(ref.file_id);
+      var clip = icon("clip");
+      if (clip) file.appendChild(clip);
+      file.appendChild(document.createTextNode(ref.name || "Attached file"));
       att.appendChild(file);
       li.appendChild(att);
     });
@@ -575,7 +713,9 @@
       if (m.provider) parts.push("provider " + m.provider);
       if (m.marker) parts.push("privacy " + m.marker);
       parts.push(fmtTime(m.updated_at));
-      if (m.retry_of) parts.push("a second try");
+      if (took(m)) parts.push(took(m));
+      if (m.input_tokens || m.output_tokens) parts.push((m.input_tokens || 0).toLocaleString() + " tokens read, " + (m.output_tokens || 0).toLocaleString() + " written");
+      if (m.retry_of) parts.push("asked again");
       route.textContent = parts.join(" · ");
       route.hidden = true;
       li.appendChild(route);
@@ -583,12 +723,24 @@
     var actions = document.createElement("p");
     actions.className = "pasu-chat-message-actions";
     if (m.body) actions.appendChild(copyTool(m.body));
-    if (isOwner && m.id && (m.state === "failed" || m.state === "cancelled")) {
+    if (isOwner && m.id && mine && !m.replaced) {
+      actions.appendChild(tool("new", "Edit and send again", function () {
+        editing = m.id;
+        renderMessages();
+      }));
+    }
+    if (isOwner && m.id && !m.replaced && (m.state === "failed" || m.state === "cancelled")) {
       var again = document.createElement("button");
       again.type = "button";
       again.textContent = "Try again";
       again.addEventListener("click", actOn(m, "retry", again));
       actions.appendChild(again);
+    }
+    if (isOwner && m.id && !mine && !m.replaced && m.state !== "pending") {
+      var anew = tool("again", "Ask for another answer", function () { openAgain(anew, m); });
+      anew.setAttribute("aria-haspopup", "menu");
+      anew.setAttribute("aria-expanded", "false");
+      actions.appendChild(anew);
     }
     if (route && m.state !== "pending") {
       var about = tool("info", "How this was answered", function () {
@@ -604,12 +756,12 @@
 
   // showSending puts the message on the page before the server has it. The page is drawn
   // again from what the server answers, or as it was when the message is refused.
-  function showSending(text, sel) {
+  function showSending(text, sel, held) {
     var now = new Date().toISOString();
     threadEl.hidden = false;
     threadEmptyEl.hidden = true;
     [
-      {id: "", role: "user", body: text, state: "complete", created_at: now, updated_at: now},
+      {id: "", role: "user", body: text, state: "complete", created_at: now, updated_at: now, attachments: held.map(function (f) { return {name: f.name}; })},
       {id: "", role: "assistant", body: "", state: "pending", model: sel.model, model_name: sel.model_name, created_at: now, updated_at: now}
     ].forEach(function (m) { messagesEl.appendChild(messageNode(m)); });
     toEnd();
@@ -621,18 +773,34 @@
 
   function renderMessages() {
     var messages = (current && current.messages) || [];
+    var rows = [];
+    var old = null;
+    messages.forEach(function (m) {
+      if (!m.replaced) {
+        old = null;
+        rows.push({key: JSON.stringify([m, isOwner, editing === m.id]), draw: function () { return editing === m.id ? editNode(m) : messageNode(m); }});
+        return;
+      }
+      if (!old) {
+        var run = old = {first: m.id, count: 0};
+        rows.push(run);
+        run.draw = function () { return oldNode(run.first, run.count); };
+      }
+      old.count++;
+      old.key = JSON.stringify([old.first, old.count, !!shownOld[old.first]]);
+      if (shownOld[old.first]) rows.push({key: JSON.stringify([m]), draw: function () { return messageNode(m); }});
+    });
     // A message that didn't change keeps its place on the page, or each refresh would undo
     // a selection and jump the reader.
-    messages.forEach(function (m, i) {
-      var key = JSON.stringify([m, isOwner]);
+    rows.forEach(function (row, i) {
       var there = messagesEl.children[i];
-      if (there && there.dataset.key === key) return;
-      var node = messageNode(m);
-      node.dataset.key = key;
+      if (there && there.dataset.key === row.key) return;
+      var node = row.draw();
+      node.dataset.key = row.key;
       if (there) there.replaceWith(node);
       else messagesEl.appendChild(node);
     });
-    while (messagesEl.children.length > messages.length) messagesEl.children[messages.length].remove();
+    while (messagesEl.children.length > rows.length) messagesEl.children[rows.length].remove();
     threadEmptyEl.hidden = messages.length > 0 || isOwner;
   }
 
@@ -970,6 +1138,9 @@
     showBlocked("");
     if (picker) picker.reset();
     messagesEl.replaceChildren();
+    editing = "";
+    asking = null;
+    if (files) files.take();
     threadTitleEl.textContent = "New chat";
     threadMetaEl.textContent = "";
     threadEmptyEl.hidden = true;
@@ -1112,6 +1283,7 @@
     textEl.focus();
     if (current || row.id === newMatterEl.value) return;
     newMatterEl.value = row.id;
+    if (files) files.draw();
     showMatter(row.id ? row.name : "");
     showBlocked("");
     needsPick = false;
@@ -1403,8 +1575,11 @@
       isOwner = viewIsOwner(view);
       needsPick = false;
       showBlocked("");
+      editing = "";
+      asking = null;
       if (!fresh) {
         messagesEl.replaceChildren();
+        if (files) files.take();
         setText(view.draft ? view.draft.text : "");
         picker.reset();
       }
@@ -1474,6 +1649,7 @@
     if (isShared(c)) about.push("Shared with you");
     if (c.matter_id) about.push(c.matter_name || "Linked matter");
     if (c.draft && c.draft.text) about.push("Draft");
+    if (c.folder && searchEl && searchEl.value.trim()) about.push(c.folder);
     if (about.length) {
       var line = document.createElement("small");
       line.textContent = about.join(" · ");
@@ -1483,8 +1659,10 @@
     if (trashView) {
       li.appendChild(tool("again", "Restore " + name.textContent, function () { restoreChat(c.id); }));
     } else if (!isShared(c)) {
-      var more = tool("more", "Rename or delete " + name.textContent, function () {
+      var more = tool("more", "More for " + name.textContent, function () {
         openMenu(more, [
+          pinItem(c),
+          {text: "Move to a folder", icon: "file", run: function () { openMove(c); }},
           {text: "Rename", icon: "new", run: function () { openRename(c.id, c.title); }},
           {text: "Delete", icon: "trash", danger: true, run: function () { trashChat(c.id); }}
         ]);
@@ -1496,15 +1674,63 @@
     return li;
   }
 
+  function heading(text) {
+    var head = document.createElement("li");
+    head.className = "pasu-chat-day";
+    head.textContent = text;
+    listEl.appendChild(head);
+  }
+
+  // addPlaces lists what is pinned, and the folders, above the days.
+  function addPlaces(pinned, inside, keepSelection) {
+    if (pinned.length) {
+      heading("Pinned");
+      pinned.forEach(function (c) { listEl.appendChild(conversationListItem(c, keepSelection)); });
+    }
+    if (!folders.length) return;
+    heading("Folders");
+    folders.forEach(function (name) {
+      var li = document.createElement("li");
+      li.className = "pasu-chat-item pasu-chat-folder";
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "pasu-chat-row";
+      b.setAttribute("aria-expanded", String(!!openFolders[name]));
+      b.appendChild(icon("open"));
+      var label = document.createElement("span");
+      label.className = "pasu-chat-name";
+      label.textContent = name;
+      b.appendChild(label);
+      b.addEventListener("click", function () {
+        openFolders[name] = !openFolders[name];
+        keep("localStorage", "togavsu-chat-folders", JSON.stringify(folders.filter(function (n) { return openFolders[n]; })));
+        loadList(true, false);
+      });
+      li.appendChild(b);
+      var more = tool("more", "More for the folder " + name, function () {
+        openMenu(more, [
+          {text: "Rename the folder", icon: "new", run: function () { renameFolder(name); }},
+          {text: "Take all chats out", icon: "file", run: function () { moveFolder(name, ""); }}
+        ]);
+      });
+      more.setAttribute("aria-haspopup", "menu");
+      more.setAttribute("aria-expanded", "false");
+      li.appendChild(more);
+      listEl.appendChild(li);
+      (inside[name] || []).forEach(function (c) {
+        var item = conversationListItem(c, keepSelection);
+        item.className += " is-inside";
+        listEl.appendChild(item);
+      });
+    });
+  }
+
   function addRows(rows, keepSelection) {
     rows.forEach(function (c) {
       if (!trashView && isBlank(c)) return;
       var day = dayGroup(trashView ? c.trashed_at : c.updated_at);
       if (day !== lastDay) {
-        var head = document.createElement("li");
-        head.className = "pasu-chat-day";
-        head.textContent = day;
-        listEl.appendChild(head);
+        heading(day);
         lastDay = day;
       }
       listEl.appendChild(conversationListItem(c, keepSelection));
@@ -1519,11 +1745,20 @@
       var q = searchEl ? searchEl.value.trim() : "";
       if (q) params.push("q=" + encodeURIComponent(q));
       if (trashView) params.push("trashed=true");
+      var placed = !q && !trashView;
+      if (placed) params.push("place=loose");
       if (append) {
         if (!listNextCursor || listNextBefore == null) return;
         params.push("before=" + encodeURIComponent(String(listNextBefore)), "cursor=" + encodeURIComponent(listNextCursor));
       }
-      var out = await api("GET", "/conversations" + (params.length ? "?" + params.join("&") : ""));
+      // ponytail: 200 chats in one folder or pinned is the most that is listed
+      var wide = Object.keys(openFolders).filter(function (n) { return openFolders[n]; });
+      var got = await Promise.all([
+        api("GET", "/conversations" + (params.length ? "?" + params.join("&") : ""))
+      ].concat(!placed || append ? [] : [api("GET", "/conversations?place=pinned&limit=200")].concat(wide.map(function (n) {
+        return api("GET", "/conversations?limit=200&folder=" + encodeURIComponent(n));
+      }))));
+      var out = got[0];
       // A refresh that started or finished after this request must win. Load
       // more reuses listSequence, so listEpoch is what discards an append that
       // began while Refresh list was already in flight.
@@ -1533,6 +1768,12 @@
         listEl.replaceChildren();
         lastDay = "";
         listedAt = Date.now();
+        folders = out.folders || [];
+        if (placed) {
+          var inside = {};
+          wide.forEach(function (n, i) { inside[n] = (got[i + 2] || {}).conversations || []; });
+          addPlaces((got[1] || {}).conversations || [], inside, keepSelection);
+        }
       }
       addRows(rows, keepSelection);
       var page = out.page || {};
@@ -1564,6 +1805,7 @@
   }
 
   textEl.addEventListener("input", function () {
+    if (textEl.value === "/" && prompts) { textEl.value = ""; prompts.open(); }
     grow();
     markDraftDirty();
     updateSendState();
@@ -1597,7 +1839,9 @@
   async function send() {
     if (sending) return;
     var text = textEl.value;
-    if (!text.trim()) return;
+    if (!text.trim() && !(files && files.count())) return;
+    if (files && files.busy()) { notice("Wait until the files are uploaded."); return; }
+    if (files && files.failed()) { notice("Leave out the file that was not uploaded, or add it again."); return; }
     var sel = selection();
     if (!sel || needsPick) { notice("Choose a model before sending."); return; }
     if (sel.blocked) { showBlocked(sel.blocked_reason + " Your draft text is kept."); return; }
@@ -1612,18 +1856,18 @@
       model: sel.model,
       effort: sel.effort
     };
-    var mine = sending = {id: current ? current.id : "", text: text};
+    var mine = sending = {id: current ? current.id : "", text: text, files: files ? files.take() : []};
     if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
     draftDirty = false;
     setText("");
     keep("sessionStorage", current ? unsavedKey(current.id) : newTextKey(), "");
     notice("");
-    showSending(text, sel);
+    showSending(text, sel, mine.files);
     if (!current) setState("sending");
     updateSendState();
     try {
-      if (current) await sendTo(current.id, body);
-      else await sendFirst(body);
+      if (current) await sendTo(current.id, body, mine.files);
+      else await sendFirst(body, mine.files);
     } catch (e) {
       sending = null;
       sendRefused(mine, e);
@@ -1637,6 +1881,7 @@
   // refused choice needs a new pick first.
   function sendRefused(mine, e) {
     var here = (current ? current.id : "") === mine.id && !threadEl.hidden;
+    if (here && files && mine.files.length) files.put(mine.files);
     if (!here) {
       notice("A message was not sent: " + e.message);
       if (mine.id) return;
@@ -1657,11 +1902,12 @@
     textEl.focus();
   }
 
-  async function sendTo(threadID, body) {
+  async function sendTo(threadID, body, held) {
     var endpoint = "/conversations/" + encodeURIComponent(threadID);
     if (draftSave) await draftSave;
     await saveTuning();
     var sel = selection();
+    if (held.length) body.attachments = await files.bind(held, threadID);
     var out = await api("POST", endpoint + "/messages", body);
     var still = function () { return current && current.id === threadID; };
     if (!still()) { loadList(true, false); return; }
@@ -1698,7 +1944,7 @@
   }
 
   // sendFirst makes the chat and sends its first message.
-  async function sendFirst(body) {
+  async function sendFirst(body, held) {
     var nav = navSequence;
     var matter = newMatterEl.value;
     var begin = Object.assign({}, tuning);
@@ -1706,6 +1952,7 @@
     var like = JSON.stringify(begin);
     if (!unsent || unsent.like !== like) unsent = {id: (await api("POST", "/conversations", begin)).id, like: like};
     var id = unsent.id;
+    if (held.length) body.attachments = await files.bind(held, id);
     await api("POST", "/conversations/" + encodeURIComponent(id) + "/messages", body);
     unsent = null;
     if (nav === navSequence) {
@@ -1868,10 +2115,14 @@
       var reason = sel ? sel.blocked_reason : "";
       showBlocked(reason ? reason + " Your draft text is kept." : "");
       if (!current) pickedModel = true;
+      if (asking && sel && !reason && current && current.id === asking.id) askAgain(asking.message, sel);
+      asking = null;
       markDraftDirty();
       updateSendState();
       if (controls) controls.model();
     },
+    // A list that closes without a choice asks nobody again.
+    onClose: function () { setTimeout(function () { asking = null; }, 0); },
     onRefresh: function (sel) {
       var reason = sel ? sel.blocked_reason : "";
       if (reason) {
@@ -1988,12 +2239,205 @@
     menuBtn.addEventListener("click", function () {
       if (!current || !isOwner) return;
       openMenu(menuBtn, [
+        pinItem(current),
+        {text: "Move to a folder", icon: "file", run: function () { openMove(current); }},
         {text: "Rename", icon: "new", run: function () { openRename(current.id, current.title); }},
         {text: "Share with colleagues", icon: "share", run: function () { openDialog("share"); }},
         {text: "File the transcript", icon: "file", run: function () { openDialog("filing"); }},
         {text: "Link a board task", icon: "task", run: function () { openDialog("tasklink"); }},
         {text: "Delete", icon: "trash", danger: true, run: function () { trashChat(current.id); }}
       ]);
+    });
+  }
+
+  // tidy changes a chat's name or where it is kept, open or not.
+  async function tidy(id, fields) {
+    if (current && current.id === id) await flushDraft();
+    var path = "/conversations/" + encodeURIComponent(id);
+    saving++;
+    try {
+      var now = await api("GET", path);
+      var updated = await api("PATCH", path, Object.assign({version: now.version}, fields));
+      if (current && current.id === id) {
+        if (draftVersion === now.version) draftVersion = updated.version;
+        current = updated;
+        renderThread();
+      }
+    } finally {
+      saving--;
+    }
+  }
+
+  async function tidyAndList(id, fields) {
+    try {
+      await tidy(id, fields);
+      loadList(true, false);
+    } catch (e) {
+      notice(e.message);
+    }
+  }
+
+  function pinItem(c) {
+    return {text: c.pinned ? "Unpin" : "Pin", icon: "pin", run: function () { tidyAndList(c.id, {pinned: !c.pinned}); }};
+  }
+
+  var foldering = null; // {chat} that is moved, or {folder} that is renamed
+
+  function openFolderDialog(what, title, label) {
+    foldering = what;
+    root.querySelector("[data-chat-folder-title]").textContent = title;
+    root.querySelector("[data-chat-folder-label]").textContent = label;
+    var list = root.querySelector("[data-chat-folder-list]");
+    var name = root.querySelector("[data-chat-folder-name]");
+    name.value = what.folder || "";
+    list.replaceChildren();
+    if (what.chat) {
+      folders.concat(what.chat.folder ? [""] : []).forEach(function (n) {
+        if (n === what.chat.folder) return;
+        var li = document.createElement("li");
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "pasu-chat-row";
+        var drawn = icon(n ? "file" : "close");
+        if (drawn) b.appendChild(drawn);
+        b.appendChild(document.createTextNode(n || "Take it out of " + what.chat.folder));
+        b.addEventListener("click", function () { closeDialogs(); tidyAndList(what.chat.id, {folder: n}); });
+        li.appendChild(b);
+        list.appendChild(li);
+      });
+    }
+    openDialog("folder");
+    if (what.folder || !list.children.length) name.focus();
+  }
+
+  function openMove(c) { openFolderDialog({chat: c}, "Move to a folder", "New folder"); }
+
+  function renameFolder(name) { openFolderDialog({folder: name}, "Rename the folder", "Name"); }
+
+  // moveFolder gives every chat in a folder another folder, or none.
+  async function moveFolder(from, to) {
+    try {
+      var out = await api("GET", "/conversations?limit=200&folder=" + encodeURIComponent(from));
+      for (var i = 0; i < (out.conversations || []).length; i++) await tidy(out.conversations[i].id, {folder: to});
+      if (to && openFolders[from]) openFolders[to] = true;
+    } catch (e) {
+      notice(e.message);
+    }
+    delete openFolders[from];
+    loadList(true, false);
+  }
+
+  if (folderForm) {
+    folderForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var name = root.querySelector("[data-chat-folder-name]").value.trim().replace(/\s+/g, " ");
+      if (!name) return;
+      closeDialogs();
+      if (foldering.chat) {
+        openFolders[name] = true;
+        tidyAndList(foldering.chat.id, {folder: name});
+      } else if (name !== foldering.folder) moveFolder(foldering.folder, name);
+    });
+    try { JSON.parse(kept("localStorage", "togavsu-chat-folders") || "[]").forEach(function (n) { openFolders[n] = true; }); } catch (e) { /* none are open then */ }
+  }
+
+  // ---------------------------------------------------------------- files and saved prompts
+
+  // insert puts a saved prompt in the box, after what is written there.
+  function insert(text) {
+    setText(textEl.value.trim() ? textEl.value.replace(/\s+$/, "") + "\n\n" + text : text);
+    markDraftDirty();
+    updateSendState();
+    textEl.focus();
+  }
+
+  function chatMatter() { return current ? current.matter_id || "" : newMatterEl.value; }
+
+  if (window.PasuChatFiles && root.querySelector("[data-chat-files]")) {
+    files = window.PasuChatFiles.create({
+      root: root.querySelector("[data-chat-files]"), api: api, csrf: csrf, matter: chatMatter, changed: updateSendState, say: notice
+    });
+    // Files dropped anywhere on the chat, or pasted into the box, are attached.
+    var takesFiles = function (e) { return !composerEl.hidden && e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") !== -1; };
+    root.addEventListener("dragover", function (e) {
+      if (!takesFiles(e)) return;
+      e.preventDefault();
+      root.setAttribute("data-chat-drop", "");
+    });
+    root.addEventListener("dragleave", function (e) { if (!root.contains(e.relatedTarget)) root.removeAttribute("data-chat-drop"); });
+    root.addEventListener("drop", function (e) {
+      root.removeAttribute("data-chat-drop");
+      if (!takesFiles(e)) return;
+      e.preventDefault();
+      files.add(e.dataTransfer.files);
+      textEl.focus();
+    });
+    textEl.addEventListener("paste", function (e) {
+      if (!e.clipboardData || !e.clipboardData.files.length || e.clipboardData.getData("text/plain")) return;
+      e.preventDefault();
+      files.add(e.clipboardData.files);
+    });
+  }
+
+  if (window.PasuChatPrompts && root.querySelector('[data-chat-dialog="prompts"]')) {
+    prompts = window.PasuChatPrompts.create({
+      root: root.querySelector('[data-chat-dialog="prompts"]'), api: api,
+      written: function () { return textEl.value.trim(); }, use: insert, open: function () { openDialog("prompts"); }
+    });
+  }
+
+  var fileSearchEl = root.querySelector("[data-chat-file-search]");
+  var fileListEl = root.querySelector("[data-chat-file-list]");
+  var fileSearch = 0;
+
+  async function findFiles() {
+    var mine = ++fileSearch;
+    try {
+      var out = await api("GET", "/files?limit=50&matter_id=" + encodeURIComponent(chatMatter()) + "&q=" + encodeURIComponent(fileSearchEl.value.trim()), undefined, "/api/v1");
+      if (mine !== fileSearch) return;
+      fileListEl.replaceChildren();
+      (out.data || []).forEach(function (f) {
+        if (!f.current_version_id) return;
+        var li = document.createElement("li");
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "pasu-chat-row";
+        b.appendChild(icon("clip"));
+        b.appendChild(document.createTextNode(f.name));
+        b.addEventListener("click", function () {
+          closeDialogs();
+          files.addKnown({file_id: f.id, version_id: f.current_version_id, name: f.name});
+          textEl.focus();
+        });
+        li.appendChild(b);
+        fileListEl.appendChild(li);
+      });
+      if (!fileListEl.children.length) fileListEl.textContent = "No file matches.";
+    } catch (e) {
+      if (mine === fileSearch) notice(e.message);
+    }
+  }
+  if (fileSearchEl) {
+    var fileTimer = null;
+    fileSearchEl.addEventListener("input", function () {
+      if (fileTimer) clearTimeout(fileTimer);
+      fileTimer = setTimeout(findFiles, 200);
+    });
+  }
+
+  if (addBtn) {
+    addBtn.addEventListener("click", function () {
+      var items = [];
+      if (files) items.push({text: "Attach files", icon: "clip", run: function () { files.choose(); }});
+      if (files && chatMatter()) {
+        items.push({text: "Choose from the matter's files", icon: "file", run: function () {
+          fileSearchEl.value = "";
+          openDialog("matterfile");
+          findFiles();
+        }});
+      }
+      if (prompts) items.push({text: "Saved prompts", icon: "prompt", run: function () { prompts.open(); }});
+      openMenu(addBtn, items);
     });
   }
 
@@ -2011,20 +2455,7 @@
       var title = renameTextEl.value.trim();
       if (!title) return;
       try {
-        if (current && current.id === id) await flushDraft();
-        var path = "/conversations/" + encodeURIComponent(id);
-        saving++;
-        try {
-          var now = await api("GET", path);
-          var updated = await api("PATCH", path, {version: now.version, title: title});
-          if (current && current.id === id) {
-            if (draftVersion === now.version) draftVersion = updated.version;
-            current = updated;
-            renderThread();
-          }
-        } finally {
-          saving--;
-        }
+        await tidy(id, {title: title});
         closeDialogs();
         loadList(true, false);
       } catch (err) {
