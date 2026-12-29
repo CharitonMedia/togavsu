@@ -65,8 +65,17 @@ Press the plus sign over the list. Give the bot a name and a job, and say what i
 
 The button beside the plus sign shows only the faces, for more room.
 
+### When a bot offers to do something
+Ask a bot to put something on your list, to mark a task as done, or to remember how you like things, and it answers with a card. The card shows exactly what would happen. **Yes** does it, **No** leaves everything as it is, and nothing happens without your answer.
+
+- **A task** goes on your board. In a matter's chat it is on that matter.
+- **A change** marks a task as done, moves its due date or renames it.
+- **Something to remember** goes in your own notes, which all your bots read. In a matter's chat it goes in the matter's notes instead. A chat with a client's file in it, outside a matter, makes no such offer.
+
+**Undo** takes it back. A task that was added is then marked as waived, because tasks are never deleted. If somebody changed the task in the meantime, change it on the board instead.
+
 ### What a bot can see and do
-A bot reads the firm's notes, your own notes and, in a matter's chat, that matter's notes. It sees nothing that you couldn't open yourself. In a chat it only writes to you: it can't change a task, a file or a record. Work about a matter goes only to connections that may read client files, which an administrator sets in [AI and inference](/admin?tab=ai).
+A bot reads the firm's notes, your own notes and, in a matter's chat, that matter's notes. In a matter's chat it also sees that matter's open tasks. In an office chat it sees your own open office tasks, if the model that you picked may read client files. It sees nothing that you couldn't open yourself. Work about a matter goes only to connections that may read client files, which an administrator sets in [AI and inference](/admin?tab=ai).
 
 ### If there are no bots
 An administrator switches **Bots** on in [AI and inference](/admin?tab=ai). Chats with them need **Chat** as well.

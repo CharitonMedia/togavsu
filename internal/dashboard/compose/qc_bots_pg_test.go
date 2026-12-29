@@ -45,6 +45,11 @@ func TestBotsInBrowser(t *testing.T) {
 			fmt.Fprintf(w, "data: %s\n\n", raw)
 			_ = http.NewResponseController(w).Flush()
 		}
+		if bytes.Contains(asked, []byte("Put the call on my list.")) {
+			say("I can put that on your list.\n\n```offer\n{\"do\": \"add_task\", \"title\": \"Call the client", "")
+			say(" about Tuesday\", \"due\": \"2027-01-15\"}\n```", "stop")
+			return
+		}
 		say("Here is a **short letter** about the hearing.\n\n", "")
 		time.Sleep(2 * time.Second) // long enough for the page to show the bot at work
 		say("Dear Ms. Example,\n\nThe hearing is on Tuesday at 9:00 in Courtroom B. Please bring the two forms we talked about.", "stop")

@@ -53,6 +53,20 @@ func pasuChatWaitBody(t *testing.T, c *client, path, want string) map[string]any
 	return nil
 }
 
+// pasuChatWaitMessage waits until one answer is over.
+func pasuChatWaitMessage(t *testing.T, c *client, thread, id string) map[string]any {
+	t.Helper()
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+		for _, raw := range c.must(http.StatusOK, "GET", thread, nil).json["messages"].([]any) {
+			if m := raw.(map[string]any); m["id"] == id && m["state"] != "pending" {
+				return m
+			}
+		}
+	}
+	t.Fatalf("the answer %s was never over", id)
+	return nil
+}
+
 func pasuChatListIDs(t *testing.T, c *client, path string) []string {
 	t.Helper()
 	resp := c.must(http.StatusOK, "GET", path, nil).json

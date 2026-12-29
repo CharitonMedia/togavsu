@@ -94680,6 +94680,79 @@
                                   },
                                   "maxItems": 8
                                 },
+                                "offers": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "description": "UUIDv7."
+                                      },
+                                      "do": {
+                                        "type": "string",
+                                        "enum": [
+                                          "add_task",
+                                          "change_task",
+                                          "remember"
+                                        ]
+                                      },
+                                      "state": {
+                                        "type": "string",
+                                        "enum": [
+                                          "open",
+                                          "done",
+                                          "declined",
+                                          "undone"
+                                        ]
+                                      },
+                                      "title": {
+                                        "type": "string",
+                                        "description": "A new task's title, or the new title of a changed one."
+                                      },
+                                      "due": {
+                                        "type": "string",
+                                        "format": "date"
+                                      },
+                                      "details": {
+                                        "type": "string"
+                                      },
+                                      "text": {
+                                        "type": "string",
+                                        "description": "What the bot offers to remember."
+                                      },
+                                      "task_id": {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "description": "UUIDv7."
+                                      },
+                                      "task_title": {
+                                        "type": "string"
+                                      },
+                                      "task_due": {
+                                        "type": "string",
+                                        "format": "date"
+                                      },
+                                      "task_state": {
+                                        "type": "string",
+                                        "enum": [
+                                          "open",
+                                          "done",
+                                          "waived"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "do",
+                                      "state"
+                                    ]
+                                  },
+                                  "maxItems": 3,
+                                  "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                                },
                                 "replaced": {
                                   "type": "boolean",
                                   "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
@@ -95296,6 +95369,79 @@
                               ]
                             },
                             "maxItems": 8
+                          },
+                          "offers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                },
+                                "do": {
+                                  "type": "string",
+                                  "enum": [
+                                    "add_task",
+                                    "change_task",
+                                    "remember"
+                                  ]
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "done",
+                                    "declined",
+                                    "undone"
+                                  ]
+                                },
+                                "title": {
+                                  "type": "string",
+                                  "description": "A new task's title, or the new title of a changed one."
+                                },
+                                "due": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "details": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "description": "What the bot offers to remember."
+                                },
+                                "task_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                },
+                                "task_title": {
+                                  "type": "string"
+                                },
+                                "task_due": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "task_state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "done",
+                                    "waived"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "do",
+                                "state"
+                              ]
+                            },
+                            "maxItems": 3,
+                            "description": "What a bot offered to do. Nothing is done before the owner says yes."
                           },
                           "replaced": {
                             "type": "boolean",
@@ -95963,6 +96109,79 @@
                             },
                             "maxItems": 8
                           },
+                          "offers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                },
+                                "do": {
+                                  "type": "string",
+                                  "enum": [
+                                    "add_task",
+                                    "change_task",
+                                    "remember"
+                                  ]
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "done",
+                                    "declined",
+                                    "undone"
+                                  ]
+                                },
+                                "title": {
+                                  "type": "string",
+                                  "description": "A new task's title, or the new title of a changed one."
+                                },
+                                "due": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "details": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "description": "What the bot offers to remember."
+                                },
+                                "task_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                },
+                                "task_title": {
+                                  "type": "string"
+                                },
+                                "task_due": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "task_state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "done",
+                                    "waived"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "do",
+                                "state"
+                              ]
+                            },
+                            "maxItems": 3,
+                            "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                          },
                           "replaced": {
                             "type": "boolean",
                             "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
@@ -96534,6 +96753,79 @@
                               ]
                             },
                             "maxItems": 8
+                          },
+                          "offers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                },
+                                "do": {
+                                  "type": "string",
+                                  "enum": [
+                                    "add_task",
+                                    "change_task",
+                                    "remember"
+                                  ]
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "done",
+                                    "declined",
+                                    "undone"
+                                  ]
+                                },
+                                "title": {
+                                  "type": "string",
+                                  "description": "A new task's title, or the new title of a changed one."
+                                },
+                                "due": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "details": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "description": "What the bot offers to remember."
+                                },
+                                "task_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                },
+                                "task_title": {
+                                  "type": "string"
+                                },
+                                "task_due": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "task_state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "done",
+                                    "waived"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "do",
+                                "state"
+                              ]
+                            },
+                            "maxItems": 3,
+                            "description": "What a bot offered to do. Nothing is done before the owner says yes."
                           },
                           "replaced": {
                             "type": "boolean",
@@ -98707,6 +98999,79 @@
                           },
                           "maxItems": 8
                         },
+                        "offers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "do": {
+                                "type": "string",
+                                "enum": [
+                                  "add_task",
+                                  "change_task",
+                                  "remember"
+                                ]
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "done",
+                                  "declined",
+                                  "undone"
+                                ]
+                              },
+                              "title": {
+                                "type": "string",
+                                "description": "A new task's title, or the new title of a changed one."
+                              },
+                              "due": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "details": {
+                                "type": "string"
+                              },
+                              "text": {
+                                "type": "string",
+                                "description": "What the bot offers to remember."
+                              },
+                              "task_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "task_title": {
+                                "type": "string"
+                              },
+                              "task_due": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "task_state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "done",
+                                  "waived"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "do",
+                              "state"
+                            ]
+                          },
+                          "maxItems": 3,
+                          "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                        },
                         "replaced": {
                           "type": "boolean",
                           "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
@@ -98838,6 +99203,79 @@
                             ]
                           },
                           "maxItems": 8
+                        },
+                        "offers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "do": {
+                                "type": "string",
+                                "enum": [
+                                  "add_task",
+                                  "change_task",
+                                  "remember"
+                                ]
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "done",
+                                  "declined",
+                                  "undone"
+                                ]
+                              },
+                              "title": {
+                                "type": "string",
+                                "description": "A new task's title, or the new title of a changed one."
+                              },
+                              "due": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "details": {
+                                "type": "string"
+                              },
+                              "text": {
+                                "type": "string",
+                                "description": "What the bot offers to remember."
+                              },
+                              "task_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "task_title": {
+                                "type": "string"
+                              },
+                              "task_due": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "task_state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "done",
+                                  "waived"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "do",
+                              "state"
+                            ]
+                          },
+                          "maxItems": 3,
+                          "description": "What a bot offered to do. Nothing is done before the owner says yes."
                         },
                         "replaced": {
                           "type": "boolean",
@@ -100682,6 +101120,79 @@
                       },
                       "maxItems": 8
                     },
+                    "offers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "do": {
+                            "type": "string",
+                            "enum": [
+                              "add_task",
+                              "change_task",
+                              "remember"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "declined",
+                              "undone"
+                            ]
+                          },
+                          "title": {
+                            "type": "string",
+                            "description": "A new task's title, or the new title of a changed one."
+                          },
+                          "due": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "details": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string",
+                            "description": "What the bot offers to remember."
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "task_title": {
+                            "type": "string"
+                          },
+                          "task_due": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "task_state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "waived"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "do",
+                          "state"
+                        ]
+                      },
+                      "maxItems": 3,
+                      "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                    },
                     "replaced": {
                       "type": "boolean",
                       "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
@@ -100927,6 +101438,79 @@
                       },
                       "maxItems": 8
                     },
+                    "offers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "do": {
+                            "type": "string",
+                            "enum": [
+                              "add_task",
+                              "change_task",
+                              "remember"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "declined",
+                              "undone"
+                            ]
+                          },
+                          "title": {
+                            "type": "string",
+                            "description": "A new task's title, or the new title of a changed one."
+                          },
+                          "due": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "details": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string",
+                            "description": "What the bot offers to remember."
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "task_title": {
+                            "type": "string"
+                          },
+                          "task_due": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "task_state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "waived"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "do",
+                          "state"
+                        ]
+                      },
+                      "maxItems": 3,
+                      "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                    },
                     "replaced": {
                       "type": "boolean",
                       "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
@@ -101071,6 +101655,368 @@
                   "connection_id",
                   "connection_revision",
                   "model"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/chat/messages/{message_id}/offers/{offer_id}": {
+      "post": {
+        "operationId": "answerPasuChatOffer",
+        "summary": "Answer what a bot offered to do",
+        "description": "Owner only, and only in a signed-in session: an API token is refused, because a person has to answer. Yes does it as the caller, with the caller's own rights: it adds or changes a task, or adds a line to the notes that the caller's bots read. Undo takes it back after a yes, unless the task or note has changed since; a task that was added is waived, never deleted. Repeating an answer does nothing more.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter message_id."
+          },
+          {
+            "name": "offer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter offer_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "seq": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "assistant"
+                      ]
+                    },
+                    "body": {
+                      "type": "string",
+                      "maxLength": 16000
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "complete",
+                        "cancelled",
+                        "failed"
+                      ]
+                    },
+                    "retry_of": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "connection_id": {
+                      "type": "string"
+                    },
+                    "connection_revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "effort": {
+                      "type": "string",
+                      "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "marker": {
+                      "type": "string"
+                    },
+                    "connection_name": {
+                      "type": "string",
+                      "description": "The connection's name, for people."
+                    },
+                    "model_name": {
+                      "type": "string",
+                      "description": "The model's name, for people."
+                    },
+                    "attachments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "file_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "version_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "media_type": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "file_id",
+                          "version_id"
+                        ]
+                      },
+                      "maxItems": 8
+                    },
+                    "offers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "do": {
+                            "type": "string",
+                            "enum": [
+                              "add_task",
+                              "change_task",
+                              "remember"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "declined",
+                              "undone"
+                            ]
+                          },
+                          "title": {
+                            "type": "string",
+                            "description": "A new task's title, or the new title of a changed one."
+                          },
+                          "due": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "details": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string",
+                            "description": "What the bot offers to remember."
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          },
+                          "task_title": {
+                            "type": "string"
+                          },
+                          "task_due": {
+                            "type": "string",
+                            "format": "date"
+                          },
+                          "task_state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "done",
+                              "waived"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "do",
+                          "state"
+                        ]
+                      },
+                      "maxItems": 3,
+                      "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                    },
+                    "replaced": {
+                      "type": "boolean",
+                      "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
+                    },
+                    "input_tokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "output_tokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "project_manifest": {
+                      "type": "object"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "UTC timestamp."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "seq",
+                    "role",
+                    "body",
+                    "state",
+                    "created_at",
+                    "updated_at"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "pasu_task.created",
+          "pasu_task.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "answerPasuChatOffer",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "yes",
+                      "no",
+                      "undo"
+                    ]
+                  }
+                },
+                "required": [
+                  "decision"
                 ]
               }
             }

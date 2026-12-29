@@ -34,10 +34,11 @@ Personal layout changes do not alter chat scope or filing permissions. Check aut
 ### Chats with a bot
 A conversation can carry a `bot_id`. It is stored, shared, filed and searched like any other (`internal/core/pasu_chat_bots.go`); the bot decides what the model is told and which model is offered first.
 
-- **Told:** the firm's prompt, then `pasuBotChatRules`, the bot's instructions, and the person's own prompt. The ICM notes and skills that the person may read through that bot come first in the message, in their untrusted frame. A chat gives a bot no tools.
+- **Told:** the firm's prompt, then `pasuBotChatRules`, the bot's instructions, and the person's own prompt. The ICM notes and skills that the person may read through that bot come first in the message, in their untrusted frame. A chat gives a bot no tools of its own; see offers below.
 - **Model:** the chat's own pick, then what the person picked for the bot, the bot's default, the `assistant` job, and the `chat` job. The operation is still `inference.Chat`.
 - **Class:** a matter, a file, or one note marked protected makes the whole conversation protected. It is checked at send, at retry and again before the call.
 - **Stopped:** a paused, archived or hidden bot, or one without the matter scope in a matter's chat, refuses new messages. The conversation stays readable.
+- **Offers:** `internal/core/pasu_chat_offers.go`. A bot can end an answer with up to three `offer` blocks: `add_task`, `change_task` or `remember`. They are plain text, so any model can write them. They are taken out of the answer, checked against what the bot may offer, and stored with the message. `POST /api/v1/pasu/chat/messages/{message_id}/offers/{offer_id}` answers one with `yes`, `no` or `undo`. A yes runs through the task service or the ICM notes as the person who pressed it, once for each offer. Tasks need the `task.read` tool, and remembering needs `icm.write`. To add a kind, extend `accept`, `prompt`, `doPasuOffer` and `undoPasuOffer`, the contract, and `offerNode` in `pasu-chat.js`.
 - **Lists:** `bot_id=<id>` lists the caller's chats with one bot and `bot_id=none` the rest. `POST .../seen` clears the count of new answers without changing the conversation's version.
 
 ## Validation

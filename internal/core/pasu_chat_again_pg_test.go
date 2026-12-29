@@ -23,6 +23,14 @@ type chatModel struct {
 	*httptest.Server
 	mu    sync.Mutex
 	asked []string
+	next  string
+}
+
+// answer sets what the model says from now on, in place of its count.
+func (m *chatModel) answer(text string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.next = text
 }
 
 func newChatModel(t *testing.T) *chatModel {
@@ -36,8 +44,12 @@ func newChatModel(t *testing.T) *chatModel {
 		raw, _ := io.ReadAll(r.Body)
 		m.mu.Lock()
 		m.asked = append(m.asked, string(raw))
-		n := len(m.asked)
+		n, text := len(m.asked), m.next
 		m.mu.Unlock()
+		if text != "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"model": "refresh-model", "choices": []any{map[string]any{"message": map[string]any{"content": text}}}})
+			return
+		}
 		_, _ = fmt.Fprintf(w, `{"model":"refresh-model","choices":[{"message":{"content":"Answer %d"}}],"usage":{"prompt_tokens":21,"completion_tokens":%d}}`, n, n)
 	}))
 	t.Cleanup(m.Close)
