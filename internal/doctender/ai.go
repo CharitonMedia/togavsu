@@ -16,6 +16,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/harness"
 )
 
 // Doc Tender's model tasks (PRD 8.7 AI tab). Each has a model and a check model.
@@ -138,6 +139,9 @@ type Request struct {
 	// lands on that side's configured model, and its caller refuses the comparison when
 	// both answers came from one model, whatever route each side took.
 	Compared bool
+	// Choices are the answers a decision model may pick from. It answers with a category and
+	// a confidence, in JSON.
+	Choices []harness.Choice
 	// noLogging asks a broker for upstream providers that keep nothing. Set for client files.
 	noLogging bool
 	FileID    domain.ID

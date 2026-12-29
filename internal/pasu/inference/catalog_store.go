@@ -21,6 +21,8 @@ type CatalogModelMeta struct {
 	Efforts      []string
 	// Speech marks a model that turns recordings into text, and does nothing else.
 	Speech bool
+	// Decision marks a model that picks one of the choices it is given, and does nothing else.
+	Decision bool
 }
 
 // Listing is what a provider said about its models. Complete means that a model it left out
@@ -30,6 +32,7 @@ type Listing struct {
 	Efforts  map[string][]string
 	Names    map[string]string
 	Speech   map[string]bool
+	Decision map[string]bool
 	Complete bool
 }
 
@@ -97,7 +100,21 @@ type savedCatalog struct {
 	Efforts  map[string][]string `json:"Efforts,omitempty"`
 	Names    map[string]string   `json:"Names,omitempty"`
 	Speech   map[string]bool     `json:"Speech,omitempty"`
+	Decision map[string]bool     `json:"Decision,omitempty"`
 	Complete bool
+}
+
+// marked keeps only the models that have a mark.
+func marked(all map[string]bool, model string, on bool) map[string]bool {
+	if !on {
+		delete(all, model)
+		return all
+	}
+	if all == nil {
+		all = make(map[string]bool)
+	}
+	all[model] = true
+	return all
 }
 
 func readCatalog(ctx context.Context, rows settings.Store, id string) (savedCatalog, error) {
@@ -139,6 +156,7 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 			past.Efforts = cloneEfforts(past.Efforts)
 			past.Names = maps.Clone(past.Names)
 			past.Speech = maps.Clone(past.Speech)
+			past.Decision = maps.Clone(past.Decision)
 		}
 		if past.Models == nil {
 			past.Models = make(map[string]bool, len(ids))
@@ -148,13 +166,8 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 				return ErrProvider
 			}
 			past.Models[model] = true
-			delete(past.Speech, model)
-			if list.Speech[model] {
-				if past.Speech == nil {
-					past.Speech = make(map[string]bool)
-				}
-				past.Speech[model] = true
-			}
+			past.Speech = marked(past.Speech, model, list.Speech[model])
+			past.Decision = marked(past.Decision, model, list.Decision[model])
 			// A provider that sends no name keeps the one an OpenCode settings file gave.
 			name := names[model]
 			if (name == "" || name == model) && original.Revision == c.Revision {
@@ -185,7 +198,8 @@ func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Princi
 			return ErrProvider
 		}
 		if original.Revision == past.Revision && original.Complete == past.Complete &&
-			maps.Equal(original.Models, past.Models) && equalEfforts(original.Efforts, past.Efforts) && maps.Equal(original.Names, past.Names) && maps.Equal(original.Speech, past.Speech) {
+			maps.Equal(original.Models, past.Models) && equalEfforts(original.Efforts, past.Efforts) && maps.Equal(original.Names, past.Names) && maps.Equal(original.Speech, past.Speech) &&
+			maps.Equal(original.Decision, past.Decision) {
 			return nil
 		}
 		raw, err := json.Marshal(past)
@@ -293,7 +307,7 @@ func (s *Store) Catalog(ctx context.Context, c Connection) (map[string]CatalogMo
 	}
 	out := make(map[string]CatalogModelMeta, len(saved.Models))
 	for id := range saved.Models {
-		out[id] = CatalogModelMeta{Availability: ModelAvailable, Name: saved.Names[id], Efforts: saved.Efforts[id], Speech: saved.Speech[id]}
+		out[id] = CatalogModelMeta{Availability: ModelAvailable, Name: saved.Names[id], Efforts: saved.Efforts[id], Speech: saved.Speech[id], Decision: saved.Decision[id]}
 	}
 	return out, nil
 }

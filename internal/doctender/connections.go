@@ -14,7 +14,9 @@ const (
 	JobSpeech   = "speech"
 	// JobSpeechAgain hears a recording once more, when the first transcript left a gap.
 	JobSpeechAgain = "speech_again"
-	JobModules     = "modules"
+	// JobDecision picks a document's folder before a language model is asked.
+	JobDecision = "decision"
+	JobModules  = "modules"
 )
 
 // connectionPrefix marks a route to a connection from the AI screen, apart from the four

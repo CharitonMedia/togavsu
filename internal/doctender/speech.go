@@ -25,6 +25,7 @@ import (
 const (
 	openRouterBase = "https://openrouter.ai/api/v1"
 	nvidiaBase     = "https://integrate.api.nvidia.com/v1"
+	openCodeBase   = "https://opencode.ai/inference/openai/v1"
 	// openAIDiarize is OpenAI's one model that tells speakers apart.
 	openAIDiarize = "gpt-4o-transcribe-diarize"
 )
@@ -111,7 +112,8 @@ func withSpeech(ctx context.Context, client *http.Client, base string, list infe
 	case base == nvidiaBase: // its hosted service has no transcription
 	default:
 		for _, id := range list.IDs {
-			if base == wire().OpenAIBaseURL && !slices.Contains(openAISpeech, id) || !speechNames.MatchString(id) {
+			if base == wire().OpenAIBaseURL && !slices.Contains(openAISpeech, id) || !speechNames.MatchString(id) ||
+				base == openCodeBase && !strings.HasPrefix(id, "whisper-") {
 				continue
 			}
 			list.Speech[id] = true

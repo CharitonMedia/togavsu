@@ -2,10 +2,14 @@ package core
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/doctender"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/harness"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
@@ -67,6 +71,34 @@ func (a *App) putAIDecision(w http.ResponseWriter, r *http.Request) {
 		}
 		return aiSaved(""), nil
 	})
+}
+
+// tryAIDecision puts one made-up letter to the chosen decision model, so an administrator
+// sees whether the account behind it covers the model before a real document needs it.
+func (a *App) tryAIDecision(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.aiAdmin(r); err != nil {
+		writeErr(w, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), domain.PasuInferenceTryLimit)
+	defer cancel()
+	resp, err := a.aiRouter().Decide(ctx, doctender.Request{Task: doctender.TaskCategorizing, System: "Which category does this law firm document belong in?",
+		Parts:   []doctender.Part{{Text: "Dear Ms. Sample, this made-up letter confirms our meeting on Tuesday at ten. Sincerely, Alex Example"}},
+		Choices: []harness.Choice{{Key: "correspondence", About: "Letters and email"}, {Key: "financial_record", About: "Bank statements, bills and pay stubs"}}})
+	var pick doctender.CategoryAnswer
+	switch {
+	case errors.Is(err, doctender.ErrNoAI):
+		writeErr(w, domain.Conflict("Choose a decision model first."))
+		return
+	case err == nil:
+		err = json.Unmarshal([]byte(resp.Text), &pick)
+	}
+	if err != nil {
+		log.Printf("core: the decision model did not answer a test: %v", err)
+		writeErr(w, domain.Conflict("It didn't answer. The account behind this connection may not cover it. Pick another model or connection."))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"category": pick.Category, "confidence": pick.Confidence})
 }
 
 // aiNoSpeech says why a connection has no model for recordings, and what would help.

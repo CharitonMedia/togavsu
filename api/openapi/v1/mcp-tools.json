@@ -25316,6 +25316,34 @@
       }
     },
     {
+      "name": "tryDecisionModel",
+      "method": "POST",
+      "path": "/api/v1/ai/setup/decision/try",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
       "name": "addAiKey",
       "method": "POST",
       "path": "/api/v1/ai/setup/keys",

@@ -79,9 +79,15 @@ Any connection can do any job. The administrator decides.
   xAI key always has it. OpenRouter's transcription models come from its separate list and
   only the ones that give times are shown. Providers with smaller limits get pieces, and a
   speaker's name then says which part it belongs to.
-- **Decision model.** It has a row among the jobs: off, this install's own service, or another
-  one inside the install. It writes `doctender.laya_url` and `doctender.review_confidence`, the
-  settings Doc Tender already reads, and the row says whether the service answers.
+- **Decision model.** The job `decision` takes a model that answers a question with one of the
+  choices it gets and a confidence, such as Gemini Decision 2. Providers mark them in their
+  lists (OpenCode `type`, NVIDIA `supported_endpoints`, OpenRouter's list for `decisions`).
+  OpenCode's program asks for a sign-in; keys go to the provider's own address, in System One's
+  form or OpenAI's (`internal/doctender/decision.go`). The model goes before the service in
+  `doctender.laya_url`, has no fallback, and below `doctender.review_confidence` the language
+  model decides. **Try it** asks about a made-up letter.
+- **Transcription through OpenCode.** Its service passes on times for Whisper models alone, so
+  only those are listed; a Grok sign-in or an xAI key gives Grok's own, with speakers.
 
 ## Acceptance
 

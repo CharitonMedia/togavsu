@@ -140,7 +140,7 @@ Connect a provider once. Then choose which of its models does each job.
 **Connect.** Under **Add a connection**, pick a provider and use one of these:
 - **Sign in** opens the provider's own sign-in page: Gemini, Claude, ChatGPT, Grok, OpenCode, OpenRouter, and GitHub Copilot. The first sign-in downloads the provider's own program, which can take a minute or two.
 - **Use a key** takes an API key from Gemini, Claude, OpenAI, Grok, OpenCode, OpenRouter, NVIDIA, or any OpenAI-compatible service. Togavsu tests the key before it saves it.
-- **Bring in my setup** reads your OpenCode settings file and connects every model server in it, local ones too.
+- **Bring in my setup**, on the OpenCode card, reads your OpenCode settings file and connects every model server in it, local ones too. A sign-in to OpenCode brings only the models that OpenCode sells. A server that is off comes in too, says so on its row, and works once it is on.
 - **Your own server** takes the address of a model server on your network.
 
 Keys and sign-ins are stored encrypted or in Togavsu's private storage, and never shown. Modules never see them. After a restore onto a new computer, sign in to Gemini and Claude again.
@@ -151,7 +151,7 @@ Keys and sign-ins are stored encrypted or in Togavsu's private storage, and neve
 
 **Recordings.** Grok is the first choice: it hears a whole recording at once and tells the speakers apart, with times. If xAI doesn't let your Grok sign-in transcribe, press **Add an xAI key** in that row. OpenRouter, OpenAI, and your own speech server work too. The row lists the connections that can't take recordings, and why.
 
-**Decision model.** Your own small model can pick a document's folder before any language model is asked. Choose it, see whether it answers, set how sure it must be, or turn it off so that the model for sorting documents decides. [Train a decision model](/help/topics/doc-tender-category-model) has the steps.
+**Decision model.** A decision model picks a document's folder before any language model is asked, and says how sure it is. Pick one from your connections, such as Gemini Decision 2, which comes with an OpenCode account, an OpenRouter key, or a Gemini key. For client files, use a Gemini key from a paid plan: Google uses what the free plan sends to improve its products. **Try it** sends a made-up letter. **How sure** sets when its pick counts; below that, the model for sorting documents decides. **Use my own service** takes a model inside your install instead. [Train a decision model](/help/topics/doc-tender-category-model) has the steps.
 
 **Change or remove a connection.** Each connection has its buttons on its own row, and says whose account it is when the provider tells Togavsu:
 - **Switch account** signs in with another account. The one you have stays in use until the new one is in. The connection keeps its name and its jobs. If the provider's page opens with the wrong account, copy the link and open it in a private window.

@@ -296,7 +296,7 @@ func TestPGAIOpenCodeImport(t *testing.T) {
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.timeout", map[string]any{"value": "1s"})
 	got := f.admin.must(http.StatusOK, "POST", aiPath+"/opencode", map[string]any{"settings": settings})
 	raw, _ := json.Marshal(got.json["results"])
-	for _, want := range []string{`"connection_id":"office-one"`, `"connection_id":"office-off"`, "does not answer from this server right now", "only works on the computer the file came from"} {
+	for _, want := range []string{`"connection_id":"office-one"`, `"connection_id":"office-off"`, "is off or can't be reached right now", "only works on the computer the file came from"} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("missing %s in %s", want, raw)
 		}
@@ -305,6 +305,9 @@ func TestPGAIOpenCodeImport(t *testing.T) {
 	row := aiRow(t, state.json, "connections", "office-one")
 	if row["name"] != "Office one" || row["client_files"] != true || row["card"] != "local" || !strings.Contains(state.body, `"Office model"`) || !strings.Contains(state.body, `"sleeping-model"`) {
 		t.Fatalf("%s", state.body)
+	}
+	if off := aiRow(t, state.json, "connections", "office-off"); off["problem"] != aiServerOff {
+		t.Fatalf("a server that is off doesn't say so: %v", off["problem"])
 	}
 	f.admin.must(http.StatusOK, "POST", aiPath+"/opencode", map[string]any{"settings": settings})
 	if again := f.admin.must(http.StatusOK, "GET", aiPath, nil); len(again.json["connections"].([]any)) != 2 {
@@ -555,7 +558,7 @@ func TestPGAIEveryConnectedProviderIsInThePicker(t *testing.T) {
 func TestPGAIDecisionModelAndRecordings(t *testing.T) {
 	hang := testkit.HarnessProgram(t, "exec sleep 60")
 	f := newFin(t, func(c *Config) {
-		c.HarnessPrograms = map[string]string{"antigravity": hang, "claude": hang, "opencode": hang}
+		c.HarnessPrograms = map[string]string{"antigravity": hang, "claude": hang, "opencode": testkit.HarnessProgram(t, "exit 1")}
 	})
 	actor := domain.Principal{UserID: domain.ID(f.admin.must(http.StatusOK, "GET", "/api/v1/me", nil).json["id"].(string)), Roles: []domain.Role{domain.RoleAdmin}}
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -600,6 +603,7 @@ func TestPGAIDecisionModelAndRecordings(t *testing.T) {
 		}
 	}
 	sign("grok", "Grok", "opencode.xai", inference.Listing{IDs: []string{"grok-4.7", harness.GrokSpeechModel}, Speech: map[string]bool{harness.GrokSpeechModel: true}})
+	sign("opencode", "OpenCode", "opencode.opencode", inference.Listing{IDs: []string{"gemini-decision-2", "glm-5"}, Decision: map[string]bool{"gemini-decision-2": true}})
 	sign("grok-2", "Grok 2", "opencode.xai_2", inference.Listing{IDs: []string{"grok-4.7"}})
 	state := f.admin.must(http.StatusOK, "GET", aiPath, nil).json
 	if one, two := aiRow(t, state, "connections", "grok"), aiRow(t, state, "connections", "grok-2"); one["no_speech"] != "" || !strings.Contains(two["no_speech"].(string), "An xAI key does") {
@@ -620,6 +624,9 @@ func TestPGAIDecisionModelAndRecordings(t *testing.T) {
 		{"everyday", "grok", "grok-4.7", http.StatusOK},
 		{"speech", "grok", harness.GrokSpeechModel, http.StatusOK},
 		{"check_ocr", "grok-2", "grok-4.7", http.StatusOK},
+		{"decision", "opencode", "glm-5", http.StatusConflict},
+		{"chat", "opencode", "gemini-decision-2", http.StatusConflict},
+		{"decision", "opencode", "gemini-decision-2", http.StatusOK},
 	} {
 		if got := choose(tc.job, tc.connection, tc.model); got.code != tc.code {
 			t.Errorf("%s with %s: %d %s", tc.job, tc.model, got.code, got.body)
@@ -630,8 +637,14 @@ func TestPGAIDecisionModelAndRecordings(t *testing.T) {
 			t.Errorf("%s: %v %v", task, rt, err)
 		}
 	}
-	// A model that only transcribes is no choice in chat.
-	if picker := f.admin.must(http.StatusOK, "GET", "/api/v1/pasu/chat/models", nil); strings.Contains(picker.body, harness.GrokSpeechModel) || !strings.Contains(picker.body, "grok-4.7") {
+	if got := f.staff.do("POST", aiPath+"/decision/try", map[string]any{}); got.code != http.StatusForbidden {
+		t.Errorf("staff: %d", got.code)
+	}
+	if got := f.admin.do("POST", aiPath+"/decision/try", map[string]any{}); got.code != http.StatusConflict || !strings.Contains(got.body, "didn't answer") {
+		t.Errorf("an account that does not answer: %d %s", got.code, got.body)
+	}
+	// A model that only transcribes or decides is no choice in chat.
+	if picker := f.admin.must(http.StatusOK, "GET", "/api/v1/pasu/chat/models", nil); strings.Contains(picker.body, harness.GrokSpeechModel) || strings.Contains(picker.body, "gemini-decision-2") || !strings.Contains(picker.body, "grok-4.7") || !strings.Contains(picker.body, "glm-5") {
 		t.Fatal(picker.body)
 	}
 }

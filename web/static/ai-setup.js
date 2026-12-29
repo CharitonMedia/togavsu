@@ -19,7 +19,7 @@
   var opener = null; // where the keyboard was when the dialog opened
   var flow = null; // the sign-in that the dialog shows
   var looks = 3; // how often the screen looks again for names and lists still on their way
-  var mainJobs = ["everyday", "check", "backup", "chat", "assistant", "speech"];
+  var mainJobs = ["everyday", "check", "backup", "chat", "assistant", "speech", "decision"];
 
   async function api(method, path, body) {
     var options = { method: method, credentials: "same-origin", headers: { Accept: "application/json" } };
@@ -141,16 +141,20 @@
     menu.addEventListener("keydown", function (e) { if (e.key === "Escape") { menu.open = false; menu.firstChild.focus(); } });
     var actions = el("div", { "class": "ai-actions" }, c.replace.map(function (way, i) {
       return act(ways[way][0], ways[way][1], c.problem && i === 0 ? "primary" : "");
-    }).concat(act("Remove", function () { removeDialog(c); }, "danger"), menu));
+    }).concat(c.card === "opencode" && c.signed_in ? act("Bring in local models", function () { importDialog(); }) : [], act("Remove", function () { removeDialog(c); }, "danger"), menu));
     return el("li", { "data-connection": c.id }, [
       el("div", {}, [
         el("div", { "class": "ai-name", text: c.name }),
         c.account ? el("p", { "class": "ai-account" }, ["Account: ", el("strong", { text: c.account })]) : null,
         el("p", { "class": "ai-sub", text: [c.how, count(c.models.length), c.jobs.length ? "Does: " + c.jobs.join(", ") : ""].filter(Boolean).join(" · ") })
       ]),
-      actions, note, filesChoice(c, show)
+      actions, note, c.card === "opencode" && c.signed_in && !broughtIn() ? el("p", { "class": "ai-sub ai-hint", text: localHint }) : null, filesChoice(c, show)
     ]);
   }
+
+  // A sign-in brings only what OpenCode itself sells, which is easy to mistake for all of it.
+  var localHint = "The sign-in brings OpenCode's own models. Model servers of your own come from OpenCode's settings file: press Bring in local models.";
+  function broughtIn() { return setup.connections.some(function (c) { return c.replace[0] === "file"; }); }
 
   // The one choice about client files, the same wherever it shows.
   function filesChoice(c, show) {
@@ -226,7 +230,9 @@
       twin ? el("p", { "class": "ai-error", role: "alert", text: (twin === c ? "This is the same account as before." : "This is the same account as " + twin.name + ".") + " The provider's page remembered it. To use another one, switch the account and open the page in a private window." }) : null,
       el("p", { text: c ? count(c.models.length) + (c.models.length === 1 ? " is ready." : " are ready.") + " Choose what each one does under Which model does what." : "It is ready." }),
       c ? filesChoice(c, line.show) : null, line.node,
+      c && c.card === "opencode" && c.signed_in && !broughtIn() ? el("p", { "class": "ai-sub", text: localHint }) : null,
       el("div", { "class": "ai-actions" }, [
+        c && c.card === "opencode" && c.signed_in && !broughtIn() ? button("Bring in local models", function () { importDialog(); }) : null,
         twin ? button("Switch account", function () { signIn(cardOf(c.card), c); }, true) : null, button("Done", close, !twin)
       ])
     ].filter(Boolean));
@@ -241,6 +247,7 @@
     var go = el("button", { type: "submit", "class": "primary", text: existing ? "Save key" : "Connect" });
     var form = el("form", { novalidate: true }, [
       existing && existing.replace.indexOf("add_key") === -1 ? el("p", { text: "The new key takes the place of the saved one. The connection keeps its name and its jobs." }) : null,
+      c.id === "gemini" ? el("p", { text: "For client files, use a key from a paid Gemini plan. Google uses what the free plan sends to improve its products." }) : null,
       c.key_page ? el("p", {}, [el("a", { href: c.key_page, target: "_blank", rel: "noopener noreferrer", text: "Get a key from " + c.name })]) : null,
       asksAddress ? el("label", {}, ["Address", address]) : null,
       el("label", {}, [c.key ? "API key" : "API key, if the server asks for one", key]),
@@ -306,7 +313,7 @@
     var form = el("form", { novalidate: true }, [
       el("p", { text: "Choose OpenCode's settings file from the computer that runs it. Every model server in it comes in, local ones too." +
         (existing ? " " + existing.name + " takes its new address and models from it, and keeps its name and its jobs." : "") }),
-      el("p", { "class": "ai-sub" }, ["It is ", el("code", { text: "opencode.jsonc" }), " (or .json), in the folder ", el("code", { text: ".config/opencode" }), " of your user folder."]),
+      el("p", { "class": "ai-sub" }, ["It is ", el("code", { text: "opencode.jsonc" }), " (or .json), in the folder ", el("code", { text: ".config/opencode" }), " of your user folder. On Windows that is ", el("code", { text: "C:\\Users\\you\\.config\\opencode" }), ". A server that is off comes in too, and works once it is on."]),
       el("label", {}, ["Settings file", file]), el("label", {}, ["Or paste what is in it", text]), line.node,
       el("div", { "class": "ai-actions" }, [go, button("Cancel", close)])
     ]);
@@ -321,7 +328,7 @@
           missing ? el("p", { text: existing.name + " is not in this file, so it stays as it was. Remove it if you no longer use it." }) : null,
           el("ul", {}, out.results.map(function (r) {
             var c = setup.connections.find(function (x) { return x.id === r.connection_id; });
-            return el("li", { text: (c ? c.name + ": " + count(c.models.length) + "." : r.name + ": not added.") + (r.note ? " " + r.note : "") });
+            return el("li", { text: (c ? c.name + ": " + count(c.models.length) + ". Added." : r.name + ": not added.") + (r.note ? " " + r.note : "") });
           })),
           el("div", { "class": "ai-actions" }, [button("Done", close, true)])
         ].filter(Boolean));
@@ -421,8 +428,9 @@
     setup.connections.forEach(function (c) {
       c.models.forEach(function (m) {
         // A server with one model may give it any name, so nothing is hidden there.
-        var fits = c.card === "local" || (hears(job) ? m.speech : !m.speech && !other(m.id));
-        if (fits) out.push({ connection_id: c.id, connection_revision: 1, connection_name: c.name, model: m.id, model_name: m.name, efforts: m.efforts, availability: "available", assigned: used(c.id, m.id), first: hears(job) && /^(x-ai\/)?grok-/.test(m.id) });
+        var fits = job.id === "decision" ? m.decision : c.card === "local" ? m.writes || hears(job) : hears(job) ? m.speech : m.writes && !other(m.id);
+        if (fits) out.push({ connection_id: c.id, connection_revision: 1, connection_name: c.name, model: m.id, model_name: m.name, efforts: m.efforts, availability: "available", assigned: used(c.id, m.id), 
+          first: hears(job) ? /^(x-ai\/)?grok-/.test(m.id) : job.id === "decision" && /(^|\/)gemini-decision-2$/.test(m.id) });
       });
     });
     // Grok's own service hears a whole recording at once, so it goes before a reseller of it.
@@ -450,17 +458,62 @@
 
   // ------------------------------------------------------- the decision model
 
-  function decisionRow() {
+  var answer = ""; // what a test of the decision model came to, kept when the page redraws
+
+  function said(text) {
+    answer = text;
+    var line = root.querySelector("[data-ai-tried]");
+    if (line) { line.hidden = !text; line.textContent = text; }
+  }
+
+  // decisionHelp says what decides now, and holds what goes with the job: how sure the model
+  // must be, and the service of the firm's own that can do it in place of a connection's model.
+  function decisionHelp(chosen) {
     var d = setup.decision;
-    var state = !d.address ? "Off. The model for sorting documents decides." :
-      d.answers ? "On: " + d.model + " answers at " + d.address + "." : "";
-    return el("div", { "class": "ai-job", "data-job": "decision" }, [
-      el("div", {}, [el("h3", { text: "Decision model" }), el("p", { "class": "ai-sub", text: "Your own small model picks a document's folder first. When it isn't sure enough, the model for sorting documents decides." })]),
-      el("div", { "class": "ai-job-pick" }, [state ? el("span", { text: state }) : null, button(d.address ? "Change" : "Choose", decisionDialog),
-        d.address && !d.answers ? button("Check again", load) : null,
-        el("a", { href: "/admin/doc-tender#decision-model", text: "Train one with your AI" })]),
-      d.address && !d.answers ? el("p", { "class": "ai-problem", text: "Nothing answers at " + d.address + ". Until it does, the model for sorting documents decides." }) : null
+    var state = chosen ? "" :
+      !d.address ? "Off. The model for sorting documents decides." :
+      d.answers ? "Your own service is on: " + d.model + " answers at " + d.address + "." : "";
+    var card = setup.cards.find(function (c) { return c.id === "gemini"; });
+    var gemini = options({ id: "decision" }).some(function (o) { return o.first; });
+    var tried = el("p", { "class": "ai-sub", role: "status", "data-ai-tried": true, hidden: !chosen || !answer, text: answer });
+    var ask = button("Try it", null);
+    ask.addEventListener("click", busy(ask, said, async function () {
+      ask.textContent = "Trying…";
+      try {
+        var out = await api("POST", "/decision/try", {});
+        said("It answers. It filed a made-up letter under " + out.category.replace(/_/g, " ") + ", " + Math.round(out.confidence * 100) + "% sure.");
+      } finally { ask.textContent = "Try it"; }
+    }));
+    return el("div", { "class": "ai-job-help" }, [
+      state ? el("p", { text: state }) : null,
+      tried,
+      !chosen && d.address && !d.answers ? el("p", { "class": "ai-problem", text: "Nothing answers at " + d.address + ". Until it does, the model for sorting documents decides." }) : null,
+      !gemini && card ? el("p", { "class": "ai-sub", text: "Gemini Decision 2 comes with an OpenCode account, an OpenRouter key, or a Gemini key from a paid plan." }) : null,
+      !gemini && card ? button("Add a Gemini key", function () { keyDialog(card); }) : null,
+      el("div", { "class": "ai-actions" }, [
+        chosen ? ask : null,
+        chosen || d.address ? button("How sure: " + d.confidence, sureDialog) : null,
+        button(d.address && !chosen ? "Change my own service" : "Use my own service", decisionDialog),
+        d.address && !d.answers && !chosen ? button("Check again", load) : null,
+        el("a", { href: "/admin/doc-tender#decision-model", text: "Train one with your AI" })
+      ].filter(Boolean))
+    ].filter(Boolean));
+  }
+
+  function sureDialog() {
+    var line = errorLine();
+    var sure = el("input", { name: "confidence", type: "number", min: "0", max: "1", step: "any", required: true, value: setup.decision.confidence });
+    var save = el("button", { type: "submit", "class": "primary", text: "Save" });
+    var form = el("form", {}, [
+      el("p", { text: "The decision model's pick counts when it is at least this sure. Below that, the model for sorting documents decides." }),
+      el("label", {}, ["How sure it must be, from 0 to 1", sure]), line.node, el("div", { "class": "ai-actions" }, [save, button("Cancel", close)])
     ]);
+    form.addEventListener("submit", busy(save, line.show, async function () {
+      await api("PUT", "/decision", { confidence: sure.value });
+      await load();
+      close();
+    }));
+    open("Decision model", [form]);
   }
 
   function decisionDialog() {
@@ -471,13 +524,12 @@
     }
     var address = el("input", { name: "address", type: "url", autocomplete: "off", placeholder: "https://…" });
     var where = el("label", {}, ["Address", address]);
-    var sure = el("input", { name: "confidence", type: "number", min: "0", max: "1", step: "any", required: true, value: d.confidence });
     var save = el("button", { type: "submit", "class": "primary", text: "Save" });
     var form = el("form", {}, [
-      choice("off", "Off", "The model for sorting documents decides alone."),
+      choice("off", "No service of my own", "A model from your connections decides, or the model for sorting documents."),
       choice("own", "Togavsu's own decision model", "The laya service of this install, once it is started with a trained model."),
       choice("other", "Another service inside this install", "One that answers the same way."),
-      where, el("label", {}, ["How sure it must be, from 0 to 1", sure]), line.node,
+      where, line.node,
       el("div", { "class": "ai-actions" }, [save, button("Cancel", close)])
     ]);
     var now = !d.address ? "off" : d.address === d.own ? "own" : "other";
@@ -489,11 +541,13 @@
     sync();
     form.addEventListener("submit", busy(save, line.show, async function () {
       var use = picked();
-      await api("PUT", "/decision", { address: use === "off" ? "" : use === "own" ? d.own : address.value.trim(), confidence: sure.value });
+      await api("PUT", "/decision", { address: use === "off" ? "" : use === "own" ? d.own : address.value.trim() });
+      // Only one of them decides, so the service takes the place of a connection's model.
+      if (use !== "off" && setup.choices.decision) await api("PUT", "/jobs", { choices: { decision: null }, allow_client_files: [] });
       await load();
       close();
     }));
-    open("Decision model", [form]);
+    open("Your own decision service", [form]);
   }
 
   function renderJobs() {
@@ -508,7 +562,6 @@
     var checks = el("div", {});
     setup.jobs.forEach(function (job) {
       (mainJobs.indexOf(job.id) !== -1 ? main : /^check_/.test(job.id) ? checks : more).append(jobRow(job));
-      if (job.id === "speech") main.append(decisionRow());
     });
     more.append(el("details", {}, [el("summary", { text: "Second opinions, job by job" }), checks]));
   }
@@ -531,13 +584,13 @@
     var row = el("div", { "class": "ai-job", "data-job": job.id }, [
       el("div", {}, [el("h3", { text: job.name }), el("p", { "class": "ai-sub", text: job.about })]), pick,
       lost ? el("p", { "class": "ai-problem", text: lost }) : null,
-      job.id === "speech" ? speechHelp() : null
+      job.id === "speech" ? speechHelp() : job.id === "decision" ? decisionHelp(!!choice) : null
     ]);
     var picker = window.PasuPicker.create({
       mount: pick, label: "Model for " + job.name,
       empty: follows || /^check_/.test(job.id) ? "Same as " + followed : "Choose a model",
       loading: "Loading models…",
-      none: hears(job) ? "No connection here can take recordings yet." : "Connect a provider first.",
+      none: hears(job) ? "No connection here can take recordings yet." : job.id === "decision" ? "No connection here has a decision model yet." : "Connect a provider first.",
       load: function () { return options(job); },
       onChange: function (sel) {
         if (sel) save(job, { connection_id: sel.connection_id, model: sel.model, effort: sel.effort || "" });
@@ -568,8 +621,9 @@
       undo = true;
       open("Let " + c.name + " read client files?", [
         el("p", { text: job.name + " reads client files. Using " + c.name + " for it sends them to that provider." }),
+        c.card === "gemini" && c.how === "API key" ? el("p", { text: "Allow this only if the key is from a paid Gemini plan. Google uses what the free plan sends to improve its products." }) : null,
         line.node, el("div", { "class": "ai-actions" }, [go, button("Cancel", close)])
-      ]);
+      ].filter(Boolean));
       return;
     }
     put(job, choice, []).catch(function (e) { jobsState.textContent = e.message; renderJobs(); });
@@ -578,6 +632,7 @@
   async function put(job, choice, allow) {
     var choices = {};
     choices[job.id] = choice;
+    if (job.id === "decision") answer = "";
     await api("PUT", "/jobs", { choices: choices, allow_client_files: allow });
     await load();
     jobsState.textContent = "Saved: " + job.name + (choice ? " uses " + describe(choice) + "." : " has no model of its own now.");

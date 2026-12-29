@@ -333,13 +333,13 @@ func TestPasuDiscoveryReadsDocumentedAnthropicCursor(t *testing.T) {
 	defer server.Close()
 	wire := &pasuRoundTripper{}
 	ctx := t.Context()
-	ids, _, _, complete, err := discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderAnthropic)
-	if err != nil || !complete || strings.Join(ids, ",") != "first,second" || requests.Load() != 2 {
-		t.Fatalf("expected complete two-page inventory: %v %v %v", ids, complete, err)
+	got, err := discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderAnthropic)
+	if err != nil || !got.Complete || strings.Join(got.IDs, ",") != "first,second" || requests.Load() != 2 {
+		t.Fatalf("expected complete two-page inventory: %v %v %v", got.IDs, got.Complete, err)
 	}
-	ids, _, _, complete, err = discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderCompatible)
-	if err != nil || complete || strings.Join(ids, ",") != "first" || requests.Load() != 3 {
-		t.Fatalf("unknown provider pagination should stay partial: %v %v %v", ids, complete, err)
+	got, err = discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderCompatible)
+	if err != nil || got.Complete || strings.Join(got.IDs, ",") != "first" || requests.Load() != 3 {
+		t.Fatalf("unknown provider pagination should stay partial: %v %v %v", got.IDs, got.Complete, err)
 	}
 }
 

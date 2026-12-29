@@ -590,6 +590,7 @@
     "testMail",
     "testStorageBackend",
     "trashFile",
+    "tryDecisionModel",
     "uninstallModule",
     "unlinkPasuProjectRelatedMatter",
     "unmatchTrustEntries",

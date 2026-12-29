@@ -92075,13 +92075,23 @@
                                 "speech": {
                                   "type": "boolean",
                                   "description": "This model turns recordings into text and does nothing else."
+                                },
+                                "decision": {
+                                  "type": "boolean",
+                                  "description": "This model picks one of the choices it is given and says how sure it is."
+                                },
+                                "writes": {
+                                  "type": "boolean",
+                                  "description": "This model writes text, so it can do the other jobs."
                                 }
                               },
                               "required": [
                                 "id",
                                 "name",
                                 "efforts",
-                                "speech"
+                                "speech",
+                                "decision",
+                                "writes"
                               ]
                             }
                           },
@@ -92479,7 +92489,7 @@
       "put": {
         "operationId": "chooseDecisionModel",
         "summary": "Choose the decision model, or turn it off",
-        "description": "The decision model is a small model inside this install that picks a document's category first. An empty address turns it off. Changes only the fields sent; the address has to be inside the install.",
+        "description": "The firm's own decision model is a small model inside this install that picks a document's category first. An empty address turns it off. A decision model of a connection is chosen with chooseAiModels, as the job decision, and goes before it. Changes only the fields sent; the address has to be inside the install.",
         "tags": [
           "AI"
         ],
@@ -92613,6 +92623,122 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/ai/setup/decision/try": {
+      "post": {
+        "operationId": "tryDecisionModel",
+        "summary": "Try the chosen decision model with a made-up letter",
+        "description": "Asks the connection's decision model one question about a made-up letter and returns its pick. No client data is sent. It answers 409 when no model is chosen or the model doesn't answer.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "category": {
+                      "type": "string"
+                    },
+                    "confidence": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "category",
+                    "confidence"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "tryDecisionModel",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/ai/setup/keys": {

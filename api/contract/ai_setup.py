@@ -13,7 +13,9 @@ _CARD = _obj({
     "through": {"type": "string", "description": "The provider's own program that does the sign-in."},
     "key": _BOOL, "key_page": _TEXT, "address": _BOOL, "import": _BOOL,
 }, ["id", "name", "about", "sign_in", "through", "key", "key_page", "address", "import"])
-_MODEL = _obj({"id": _ID, "name": _ID, "efforts": _LIST, "speech": {"type": "boolean", "description": "This model turns recordings into text and does nothing else."}}, ["id", "name", "efforts", "speech"])
+_MODEL = _obj({"id": _ID, "name": _ID, "efforts": _LIST, "speech": {"type": "boolean", "description": "This model turns recordings into text and does nothing else."},
+    "decision": {"type": "boolean", "description": "This model picks one of the choices it is given and says how sure it is."},
+    "writes": {"type": "boolean", "description": "This model writes text, so it can do the other jobs."}}, ["id", "name", "efforts", "speech", "decision", "writes"])
 _CONNECTION = _obj({
     "id": _ID, "name": _ID, "card": _ID, "how": _TEXT, "signed_in": _BOOL,
     "account": {"type": "string", "description": "Whose sign-in this is, such as an email address; empty when the provider has not said."},
@@ -78,8 +80,12 @@ def add_ai_setup_routes(api) -> None:
             }, ["choices"]), **changed)
     api.add("put", "/api/v1/ai/setup/decision", operation_id="chooseDecisionModel",
             summary="Choose the decision model, or turn it off",
-            description="The decision model is a small model inside this install that picks a document's category first. An empty address turns it off. Changes only the fields sent; the address has to be inside the install.",
+            description="The firm's own decision model is a small model inside this install that picks a document's category first. An empty address turns it off. A decision model of a connection is chosen with chooseAiModels, as the job decision, and goes before it. Changes only the fields sent; the address has to be inside the install.",
             body_schema=_obj({"address": _TEXT, "confidence": _TEXT}, []), **changed)
+    api.add("post", "/api/v1/ai/setup/decision/try", operation_id="tryDecisionModel",
+            summary="Try the chosen decision model with a made-up letter",
+            description="Asks the connection's decision model one question about a made-up letter and returns its pick. No client data is sent. It answers 409 when no model is chosen or the model doesn't answer.",
+            response_schema=_obj({"category": _TEXT, "confidence": {"type": "number"}}, ["category", "confidence"]), writes=False, **common)
     api.add("post", "/api/v1/ai/setup/keys", operation_id="addAiKey",
             summary="Connect a provider with an API key",
             description="Asks the provider for its models with the key before anything is saved. card is a card ID from getAiSetup. Cards with address take the server's address. connection_id replaces the key of a connection that exists. The key is sealed and never returned.",

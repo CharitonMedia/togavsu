@@ -614,7 +614,11 @@ func TestAISetupInBrowser(t *testing.T) {
 			return
 		}
 		time.Sleep(2 * time.Second)
-		_, _ = io.WriteString(w, `{"data":[{"id":"hosted-large"},{"id":"google/gemini-resold"},{"id":"whisper-large"}`+many.String()+`]}`)
+		if strings.HasSuffix(r.URL.Path, "/decisions") {
+			_, _ = io.WriteString(w, `{"answers":{"category":{"type":"choice","choice":"correspondence","confidence":0.97}}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"hosted-large"},{"id":"google/gemini-resold"},{"id":"whisper-large"},{"id":"other-decision-1","type":"decision"},{"id":"google/gemini-decision-2","name":"Gemini Decision 2","type":"decision"}`+many.String()+`]}`)
 	}))
 	defer keyed.Close()
 	sorter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

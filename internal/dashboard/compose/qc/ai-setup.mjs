@@ -40,8 +40,11 @@ try {
   const shot = async (name, whole = true) => { if (out) await page.screenshot({ path: path.join(out, "ai-" + name + ".png"), fullPage: whole }); };
   const dialog = "[data-ai-dialog][open]";
   const press = async (within, label) => {
-    const button = await page.waitForSelector(`${within} ::-p-xpath(.//button[normalize-space()="${label}"])`, { visible: true });
-    await button.click();
+    for (let again = 3; ; again--) {
+      const button = await page.waitForSelector(`${within} ::-p-xpath(.//button[normalize-space()="${label}"])`, { visible: true });
+      // The page can redraw between finding a button and pressing it.
+      try { return await button.click(); } catch (e) { if (!again) throw e; }
+    }
   };
   const shows = (within, text) => page.waitForFunction((s, t) => [...document.querySelectorAll(s)].some((n) => n.innerText.includes(t)), {}, within, text);
   const card = (id) => `[data-card="${id}"]`;
@@ -184,26 +187,38 @@ try {
   await page.waitForSelector(dialog + ' [name="key"]', { visible: true });
   await press(dialog, "Cancel");
 
-  // The decision model: choose it, see that it answers, change it, and switch it off.
+  // The decision model: Gemini's leads the list, answers a made-up letter, and can give way to
+  // the firm's own service.
   const decision = '[data-job="decision"]';
   await shows(decision, "Off. The model for sorting documents decides.");
-  await press(decision, "Choose");
+  await choose("decision", "decision", "Gemini Decision 2", 1);
+  await shows("[data-ai-jobs-state]", "Saved: Decision model uses");
+  await press(decision, "Try it");
+  await shows(decision, "It answers. It filed a made-up letter under correspondence, 97% sure.");
+  await page.$eval(decision, (n) => n.scrollIntoView({ block: "center" }));
+  await shot("7-decision", false);
+  await press(decision, "How sure: 0.955");
+  await page.$eval(dialog + ' [name="confidence"]', (i) => { i.value = "0.9"; });
+  await press(dialog, "Save");
+  await shows(decision, "How sure: 0.9");
+  await press(decision, "Use my own service");
   await page.click(dialog + ' [value="other"]');
   await page.type(dialog + ' [name="address"]', plan.sorter);
-  await shot("7-decision", false);
+  await shot("7-own-service", false);
   await press(dialog, "Save");
-  await shows(decision, "On: office-sorter answers at " + plan.sorter);
-  await press(decision, "Change");
+  await shows(decision, "Your own service is on: office-sorter answers at " + plan.sorter);
+  await shows(decision + " .pasu-picker-trigger", "Choose a model");
+  await press(decision, "Change my own service");
   await page.click(dialog + ' [value="own"]');
   await press(dialog, "Save");
   await shows(decision, "Nothing answers at http://laya:8000.");
   await shot("7-decision-silent", false);
-  await press(decision, "Change");
+  await press(decision, "Change my own service");
   check(await page.$eval(dialog + ' [value="own"]', (n) => n.checked), "the choice in use is marked");
   await page.click(dialog + ' [value="off"]');
   await press(dialog, "Save");
   await shows(decision, "Off. The model for sorting documents decides.");
-  const guide = await page.$eval(decision + " a", (a) => a.href);
+  const guide = await page.$eval(decision + " .ai-job-help a", (a) => a.href);
 
   // Every job of the older settings has a place, a second opinion of its own included.
   for (const job of ["speech_again", "check_ocr", "check_photo_description", "check_photo_grouping", "check_labeling", "check_categorizing"]) check(!!(await page.$(`[data-job="${job}"]`)), job + " can be chosen");

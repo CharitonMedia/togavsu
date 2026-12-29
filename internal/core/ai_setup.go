@@ -110,6 +110,7 @@ func aiJobs() []aiJobInfo {
 		{ID: doctender.TaskCategorizing, Name: "Sorting documents", About: "Picks the folder a document belongs in.", Follows: doctender.JobEveryday, ClientFiles: true},
 		{ID: doctender.JobSpeech, Name: "Recordings", About: "Turns recordings and the sound of videos into text, with who spoke and when.", ClientFiles: true},
 		{ID: doctender.JobSpeechAgain, Name: "Recordings, second listen", About: "Hears a recording again when the first transcript has a gap. A different model catches more.", ClientFiles: true},
+		{ID: doctender.JobDecision, Name: "Decision model", About: "Picks a document's folder first. When it isn't sure enough, the model for sorting documents decides.", ClientFiles: true},
 		{ID: doctender.JobModules, Name: "Modules", About: "Work that your modules ask for.", Follows: doctender.JobEveryday, ClientFiles: true},
 	}
 	for _, job := range slices.Clone(jobs) {
@@ -125,8 +126,11 @@ type aiModelView struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	Efforts []string `json:"efforts"`
-	// Speech marks a model for recordings alone.
-	Speech bool `json:"speech"`
+	// Speech marks a model for recordings alone, and Decision one that only picks a choice.
+	Speech   bool `json:"speech"`
+	Decision bool `json:"decision"`
+	// Writes marks a decision model that can do the other jobs too.
+	Writes bool `json:"writes"`
 }
 
 type aiConnectionView struct {
@@ -168,6 +172,7 @@ func (a *App) aiSetupRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/ai/setup", a.getAISetup)
 	m.HandleFunc("PUT /api/v1/ai/setup/jobs", a.putAIJobs)
 	m.HandleFunc("PUT /api/v1/ai/setup/decision", a.putAIDecision)
+	m.HandleFunc("POST /api/v1/ai/setup/decision/try", a.tryAIDecision)
 	m.HandleFunc("POST /api/v1/ai/setup/keys", a.addAIKey)
 	m.HandleFunc("POST /api/v1/ai/setup/opencode", a.importOpenCode)
 	m.HandleFunc("POST /api/v1/ai/setup/sign-ins", a.startAISignIn)
@@ -210,6 +215,9 @@ func (a *App) noteConnection(id string, err error) {
 		a.aiProblems.Store(id, "The provider refused the saved key. Replace it with a new one.")
 	}
 }
+
+// aiServerOff is said of a model server on the firm's network that gives no answer.
+const aiServerOff = "This server is off or can't be reached right now. It works again as soon as it answers."
 
 func (a *App) aiProblem(id string) string {
 	v, _ := a.aiProblems.Load(id)
@@ -309,7 +317,7 @@ func (a *App) aiSetup(ctx context.Context) (aiSetupView, error) {
 			if levels == nil {
 				levels = []string{}
 			}
-			row.Models = append(row.Models, aiModelView{ID: id, Name: cmp.Or(m.Name, id), Efforts: levels, Speech: m.Speech})
+			row.Models = append(row.Models, aiModelView{ID: id, Name: cmp.Or(m.Name, id), Efforts: levels, Speech: m.Speech, Decision: m.Decision, Writes: !m.Speech && (!m.Decision || doctender.DecidesAndWrites(id))})
 			heard = heard || m.Speech
 		}
 		if !heard {
@@ -828,6 +836,9 @@ func (a *App) importOpenCode(w http.ResponseWriter, r *http.Request) {
 				}
 				note = shown.Message
 			}
+			if id != "" && note == aiServerOff {
+				a.aiProblems.Store(id, note)
+			}
 			results = append(results, result{Name: p.Name, ConnectionID: id, Models: len(p.Models), Note: note})
 		}
 		return map[string]any{"results": results}, nil
@@ -873,7 +884,7 @@ func (a *App) addOpenCodeProvider(ctx context.Context, actor domain.Principal, p
 		// The file already names the models, so a server that is off can be added.
 		c.ID, c.AccountID, c.Revision = "new", "new", domain.PasuEmptyRegistryRevision
 		n = aiNew{key: p.Key, conn: c, list: inference.Listing{Names: map[string]string{}, Efforts: map[string][]string{}}}
-		note = "Added, but it does not answer from this server right now."
+		note = aiServerOff
 	}
 	for _, m := range p.Models {
 		if !inference.ValidModelID(m.ID) {
@@ -1171,6 +1182,9 @@ func (a *App) refreshAI(ctx context.Context, actor domain.Principal, id string) 
 		})
 	})
 	a.noteConnection(id, err)
+	if c.Provider == inference.Local && errors.Is(err, inference.ErrProvider) && !errors.Is(err, doctender.ErrKeyRefused) {
+		a.aiProblems.Store(id, aiServerOff)
+	}
 	return err
 }
 
@@ -1331,11 +1345,8 @@ func (a *App) putAIJobs(w http.ResponseWriter, r *http.Request) {
 				if pick.Effort != "" && !slices.Contains(model.Efforts, pick.Effort) {
 					return nil, domain.Conflict(job.Name + ": that model has no such thinking level.")
 				}
-				if hears := job.ID == doctender.JobSpeech || job.ID == doctender.JobSpeechAgain; hears != model.Speech && c.Provider != inference.Local {
-					if hears {
-						return nil, domain.Conflict(job.Name + ": that model doesn't transcribe. Pick one that does.")
-					}
-					return nil, domain.Conflict(job.Name + ": that model only transcribes recordings. Pick another.")
+				if why := aiMisfit(job.ID, c, pick.Model, model); why != "" {
+					return nil, domain.Conflict(job.Name + ": " + why)
 				}
 				files := reg.ClientFiles(c)
 				if job.ClientFiles && !files {
@@ -1357,6 +1368,25 @@ func (a *App) putAIJobs(w http.ResponseWriter, r *http.Request) {
 		})
 		return aiSaved(""), err
 	})
+}
+
+// aiMisfit says why a model can't do a job that it wasn't made for. A model on the firm's
+// own server may have any name, so a recording can go to each of those.
+func aiMisfit(job string, c inference.Connection, id string, m inference.CatalogModelMeta) string {
+	hears, picks := job == doctender.JobSpeech || job == doctender.JobSpeechAgain, job == doctender.JobDecision
+	switch {
+	case picks && !m.Decision:
+		return "that model doesn't pick from choices with a confidence. Pick a decision model."
+	case !picks && m.Decision && !doctender.DecidesAndWrites(id):
+		return "that is a decision model, which writes nothing. Pick another."
+	case c.Provider == inference.Local:
+		return ""
+	case hears && !m.Speech:
+		return "that model doesn't transcribe. Pick one that does."
+	case !hears && m.Speech:
+		return "that model only transcribes recordings. Pick another."
+	}
+	return ""
 }
 
 // aiConnections serves Doc Tender, court notices, speech and modules from the AI screen.
@@ -1401,7 +1431,10 @@ func (c aiConnections) Address(ctx context.Context, id string) string {
 	case err != nil:
 		return ""
 	case conn.Provider == inference.Harness:
-		return harness.GrokSpeechBase // the one sign-in that transcribes
+		if own, _ := harness.ForEndpoint(conn.EndpointID); own.Service == harness.Grok {
+			return harness.GrokSpeechBase
+		}
+		return "" // OpenCode's service, with the usual limits
 	}
 	return conn.BaseURL
 }

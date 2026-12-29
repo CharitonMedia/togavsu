@@ -6,6 +6,7 @@
 .ai-connected .ai-account{margin:0;overflow-wrap:anywhere}
 .ai-setup .ai-sub{color:var(--muted);font-size:.9rem;overflow-wrap:anywhere;margin:0}
 .ai-connected .ai-problem,.ai-job .ai-problem{grid-column:1/-1;margin:0;border-inline-start:4px solid var(--danger);padding:.3rem .7rem}
+.ai-connected .ai-hint{grid-column:1/-1;margin:0}
 .ai-connected .ai-files{grid-column:1/-1;display:flex;gap:.55rem;align-items:center;min-height:2.75rem;cursor:pointer}
 .ai-files input[type=checkbox]{inline-size:1.25rem;block-size:1.25rem;appearance:auto;flex:none;margin:0}
 .ai-cards{grid-template-columns:repeat(auto-fill,minmax(min(15rem,100%),1fr))}

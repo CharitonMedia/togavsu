@@ -162,7 +162,7 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 					chosen := slices.ContainsFunc([]string{aiJobChat, aiJobAssistant}, func(job string) bool {
 						return registry.Jobs[job].ConnectionID == c.ID && registry.Jobs[job].Model == model
 					})
-					if chosen || !catalog[model].Speech && textModel(c.Provider, model) {
+					if chosen || !catalog[model].Speech && (!catalog[model].Decision || doctender.DecidesAndWrites(model)) && textModel(c.Provider, model) {
 						models = append(models, model)
 					}
 				}

@@ -500,4 +500,6 @@ const (
 	// goes on for up to PickerRefreshLimit after that.
 	PickerRefreshWait  = 800 * time.Millisecond
 	PickerRefreshLimit = 2 * time.Minute
+	// PasuInferenceTryLimit is how long a test question may take.
+	PasuInferenceTryLimit = time.Minute
 )

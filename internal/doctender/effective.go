@@ -39,6 +39,9 @@ func (r *Router) EffectiveStages(ctx context.Context) ([]StageChoice, error) {
 	tasks := Tasks()
 	out := make([]StageChoice, zero, len(tasks)*two)
 	layaProvider, layaModel, layaOn := r.layaCategorizing(ctx)
+	if a, on, err := r.decision(ctx); err == nil && on {
+		layaProvider, layaModel, layaOn = a.Provider, a.Model, true
+	}
 	for _, task := range tasks {
 		for _, check := range []bool{false, true} {
 			choice := StageChoice{Task: task, Check: check}
@@ -75,6 +78,11 @@ func (s *Service) EffectiveStages(ctx context.Context) ([]StageChoice, error) {
 }
 
 func (r *Router) choiceSource(ctx context.Context, task string, check, layaOn bool) (string, string) {
+	if task == TaskCategorizing && !check && layaOn {
+		if _, on, err := r.decision(ctx); err == nil && on {
+			return ChoiceOverride, "ai.jobs." + JobDecision
+		}
+	}
 	if jobs, on, err := r.jobs(ctx); on && err == nil && !(task == TaskCategorizing && !check && layaOn) {
 		job := jobFor(jobs, task, check)
 		if job == task {
