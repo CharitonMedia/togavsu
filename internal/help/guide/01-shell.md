@@ -167,7 +167,7 @@ Your email stays the same until you confirm. The token works once and expires af
 ### Change your password
 On My profile, type your current password, then the new one twice, and click **Change password**. It needs at least 12 characters and can't be a repeated character, a common guess, or your email. Your other sessions get signed out. If you've forgotten the current one, see [When something goes wrong](/help/topics/problem).
 
-### Turn on two-factor or move it to a new phone
+### Turn on two-factor sign-in for yourself, or move it to a new phone
 1. On My profile, under **Set up two-factor**, type your password and click the button.
 2. Scan the QR code with your authenticator app, or type in the key shown under it.
 3. Type the six-digit code the app shows and click **Confirm**.

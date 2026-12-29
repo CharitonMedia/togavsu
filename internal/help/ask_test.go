@@ -316,6 +316,25 @@ func TestHelpDeskFollowsAModulesScreenThatMoved(t *testing.T) {
 	}
 }
 
+// Turning two-factor on for oneself and requiring it of everyone are two screens. The one
+// that the question means comes first.
+func TestHelpDeskTellsOnesOwnTwoFactorFromTheFirmsRule(t *testing.T) {
+	svc := newSvc(t, fakeSettings{})
+	for text, topic := range map[string]string{
+		"How do I turn on two-factor sign-in?":     "profile",
+		"how do i turn on two factor":              "profile",
+		"set up mfa":                               "profile",
+		"enable 2fa":                               "profile",
+		"require two-factor for all the attorneys": "admin-security",
+		"make everyone use two factor":             "admin-security",
+	} {
+		b, err := svc.Brief(context.Background(), admin, Question{Text: text})
+		if err != nil || len(b.Passages) == 0 || b.Passages[0].TopicID != topic {
+			t.Errorf("%q: want %s first, got %+v (%v)", text, topic, b.Passages, err)
+		}
+	}
+}
+
 // A bot that can offer to do a thing does so, and isn't told to recite the steps for it.
 func TestHelpDeskLeavesWhatABotCanDoToTheBot(t *testing.T) {
 	ctx := context.Background()

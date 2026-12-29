@@ -86,8 +86,8 @@ An admin can't see or set another user's password on the user page. The person c
 <!-- tab: security | path: /admin?tab=security | where: Administrative > Security | roles: admin | keywords: two-factor, idle, lockout, rate limit, 2fa, mfa, authenticator, locked out, signed out too soon, timeout, password rules, client access, closed matter access | summary: Require two-factor, and set sign-out, lockout, and client access after closing. -->
 This tab sets how people sign in and how long they stay signed in. The line at the top says which roles need two-factor now. Passwords always need at least 12 characters and can't be a repeated character, a common guess, or the account's email.
 
-### Require two-factor sign-in
-Two-factor starts out optional for everyone. On [Administrative > Security](/admin?tab=security), turn on **Require two-factor for admins**, or the setting for attorneys, staff, accountants, or clients, and click **Save changes**. Someone with several roles needs it if any of their roles does. They set it up with an authenticator app at their next sign-in.
+### Require two-factor for everyone in a role
+Two-factor starts out optional for everyone. On [Administrative > Security](/admin?tab=security), turn on **Require two-factor for admins**, or the setting for attorneys, staff, accountants, or clients, and click **Save changes**. Someone with several roles needs it if any of their roles does. They set it up with an authenticator app at their next sign-in. To turn it on only for yourself, use **Set up two-factor** on [My profile](/me/profile).
 
 ### Change sign-out and lockout times
 These are on [Administrative > Security](/admin?tab=security):
