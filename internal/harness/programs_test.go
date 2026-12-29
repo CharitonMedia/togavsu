@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // These tests run the pinned programs themselves against stand-in model servers, with no
@@ -265,4 +266,31 @@ func TestOpenCodeProgram(t *testing.T) {
 		t.Errorf("the sign-in is still saved: %s", left)
 	}
 	noTrace(t, m)
+}
+
+// OpenAI sells far more models than a ChatGPT plan can use, and OpenCode lists all of them
+// until it has read the account.
+func TestOpenCodeProgramListsOnlyThePlansModels(t *testing.T) {
+	m := confined(t)
+	m.Programs[programOpenCode] = program(t, "opencode")
+	raw, err := json.Marshal([]gemini{{"id": "cred_1", "integrationID": "openai", "label": "Test", "active": true, "value": gemini{
+		"type": "oauth", "methodID": "chatgpt-browser", "access": "a", "refresh": "r", "expires": time.Now().Add(time.Hour).UnixMilli(), "metadata": gemini{"accountID": "test"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault := memory{}
+	if err := vault.Save(t.Context(), "", raw); err != nil {
+		t.Fatal(err)
+	}
+	m.Vault = &vault
+	models, err := m.Models(t.Context(), openCodeEndpoint+"openai")
+	if err != nil || len(models) == 0 {
+		t.Fatalf("%+v %v", models, err)
+	}
+	for _, model := range models {
+		if strings.HasPrefix(model.ID, "gpt-4") || strings.HasPrefix(model.ID, "o1") || strings.HasPrefix(model.ID, "text-") {
+			t.Errorf("%s is not in a ChatGPT plan", model.ID)
+		}
+	}
 }

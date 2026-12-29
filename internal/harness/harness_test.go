@@ -407,7 +407,7 @@ func TestCancelDuringTheCheck(t *testing.T) {
 func fakeOpenCode(t *testing.T, m *Manager) {
 	t.Helper()
 	var mu sync.Mutex
-	list, made := []openCodeCredential{}, 0
+	list, made, loading := []openCodeCredential{}, 0, false
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/credential", func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
@@ -418,7 +418,7 @@ func fakeOpenCode(t *testing.T, m *Manager) {
 		for i := range list {
 			list[i].Active = list[i].Active && !c.Active
 		}
-		list = append(list, c)
+		list, loading = append(list, c), true
 	}
 	mux.HandleFunc("POST /api/credential", func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -446,7 +446,14 @@ func fakeOpenCode(t *testing.T, m *Manager) {
 		list = slices.DeleteFunc(list, func(c openCodeCredential) bool { return c.ID == r.PathValue("id") })
 	})
 	mux.HandleFunc("GET /api/model", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"data":[{"id":"grok-test","providerID":"xai","name":"Grok Test","enabled":true}]}`)
+		mu.Lock()
+		defer mu.Unlock()
+		// Right after an account is added OpenCode lists every model of the provider.
+		more := ""
+		if loading {
+			loading, more = false, `,{"id":"not-in-this-plan","providerID":"xai","name":"Not in this plan","enabled":true}`
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"grok-test","providerID":"xai","name":"Grok Test","enabled":true}`+more+`]}`)
 	})
 	mux.HandleFunc("POST /api/integration/xai/connect/oauth", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"data":{"attemptID":"a","url":"https://accounts.x.ai/device","mode":"auto"}}`)
@@ -533,6 +540,17 @@ func TestOpenCodeSavesOnlyProvenAccounts(t *testing.T) {
 	signIn(Succeeded, nil)
 	if got := saved(); !slices.Equal(got, []string{"account-4true"}) {
 		t.Fatalf("saved %v", got)
+	}
+}
+
+// Another plan's models never reach a picker, not even the ones OpenCode lists for a moment.
+func TestOpenCodeListsOnlyTheAccountsModels(t *testing.T) {
+	m := manager(t)
+	fakeOpenCode(t, m)
+	first := signedIn(t, m, Grok, 1, "")
+	models, err := m.Models(t.Context(), first)
+	if err != nil || len(models) != 1 || models[0].ID != "grok-test" {
+		t.Fatalf("%+v %v", models, err)
 	}
 }
 
