@@ -25754,6 +25754,95 @@
       }
     },
     {
+      "name": "trashPasuChatConversation",
+      "method": "DELETE",
+      "path": "/api/v1/pasu/chat/conversations/{conversation_id}",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
+      "name": "restorePasuChatConversation",
+      "method": "POST",
+      "path": "/api/v1/pasu/chat/conversations/{conversation_id}/restore",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
+      "name": "startPasuChat",
+      "method": "GET",
+      "path": "/api/v1/pasu/chat/start",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
       "name": "sendPasuChatMessage",
       "method": "POST",
       "path": "/api/v1/pasu/chat/conversations/{conversation_id}/messages",

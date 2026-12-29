@@ -1136,6 +1136,14 @@ EVENT_EXEMPTIONS = {
         "Pasu chat is private by default. Visibility and draft changes land in the audit log only; no "
         "activity-stream event carries chat content."
     ),
+    "trashPasuChatConversation": (
+        "Pasu chat is private by default. Moving a conversation to the trash lands in the audit log only; no "
+        "activity-stream event names it."
+    ),
+    "restorePasuChatConversation": (
+        "Pasu chat is private by default. Restoring a conversation lands in the audit log only; no "
+        "activity-stream event names it."
+    ),
     "sendPasuChatMessage": (
         "Pasu chat is private by default. The message and the recorded route land in the chat tables and the "
         "audit log only; no activity-stream event carries message content, a prompt, or a provider endpoint."

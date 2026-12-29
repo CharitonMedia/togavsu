@@ -152,6 +152,12 @@ const (
 	PasuChatContextMaxChars = 60000
 	// PasuChatHistoryMessages caps how many recent messages the prompt may span.
 	PasuChatHistoryMessages = 40
+	// PasuChatTitleMaxChars bounds a conversation's name.
+	PasuChatTitleMaxChars = 120
+	// PasuChatAutoTitleChars is how much of the first message names a conversation.
+	PasuChatAutoTitleChars = 60
+	// PasuChatSearchMaxChars bounds what one search of the conversations may ask for.
+	PasuChatSearchMaxChars = 200
 )
 
 // Pasu assistant and worker runtime bounds and default budgets (PASU-07).
