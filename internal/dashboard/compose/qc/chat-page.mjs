@@ -215,9 +215,17 @@ try {
 
   // Other words for an earlier message, and another answer to the same one.
   const last = async (label) => {
-    const all = await page.$$(`.pasu-chat-message [aria-label="${label}"]`);
-    await all[all.length - 1].hover();
-    await all[all.length - 1].click();
+    // The buttons may be drawn again while the pointer is on its way, when an answer has just ended.
+    for (let turn = 1; ; turn++) {
+      try {
+        const all = await page.$$(`.pasu-chat-message [aria-label="${label}"]`);
+        await all[all.length - 1].hover();
+        await all[all.length - 1].click();
+        return;
+      } catch (err) {
+        if (turn === 3 || !/detached/.test(String(err))) throw err;
+      }
+    }
   };
   await last("Edit and send again");
   const rewrite = await visible(".pasu-chat-edit textarea");
