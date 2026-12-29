@@ -386,9 +386,12 @@ func pasuBoardColumns(order string) []string {
 	if order == "" {
 		order = "open,done,waived"
 	}
-	columns := strings.Split(order, ",")
-	if at := slices.Index(columns, "open"); at >= 0 {
-		columns = slices.Insert(columns, at+1, pasuInProgress)
+	var columns []string
+	for _, state := range strings.Split(order, ",") {
+		columns = append(columns, state)
+		if state == "open" {
+			columns = append(columns, pasuInProgress)
+		}
 	}
 	return columns
 }
@@ -568,9 +571,9 @@ func pasuPreference(key, value string, firm bool) bool {
 		if value == "" {
 			return true
 		}
-		items := strings.Split(value, ",")
-		return len(items) == 3 &&
-			slices.Contains(items, "open") && slices.Contains(items, "done") && slices.Contains(items, "waived")
+		columns := pasuBoardColumns(value)
+		return len(columns) == len(pasuBoardOptions()) && !slices.ContainsFunc(pasuBoardOptions(),
+			func(o pasuOption) bool { return !slices.Contains(columns, o.ID) })
 	}
 	return false
 }
