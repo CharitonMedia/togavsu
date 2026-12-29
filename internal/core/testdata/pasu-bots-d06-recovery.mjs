@@ -159,7 +159,8 @@ async function fetchImpl(url, options = {}) {
     return jsonResponse({ bots: [fixture.bot] });
   }
   if (path === "/api/v1/pasu/bots/" + fixture.bot.id) return jsonResponse(fixture.bot);
-  if (path.startsWith("/api/v1/pasu/bots/runs?")) return jsonResponse({ runs: fixture.runs });
+  if (path.startsWith("/api/v1/pasu/bots/runs?")) return jsonResponse({ runs: fixture.runs, more: !!fixture.more });
+  if (method === "GET" && path.startsWith("/api/v1/pasu/bots/runs/")) return jsonResponse(fixture.now);
   if (path.startsWith("/api/v1/pasu/bots/icm")) return jsonResponse({ documents: [] });
   if (method === "POST") {
     posts.push({ path, body: options.body || "" });
@@ -262,5 +263,27 @@ for (const expect of fixture.expect) {
     assert.equal(posts[0].path, "/api/v1/pasu/bots/runs/" + expect.id + expect.path);
   }
 }
+
+// An older job that was opened shows what became of it, though the newest page doesn't hold it.
+const wait = () => new Promise((resolve) => setTimeout(resolve, 10));
+const fresh = { ...fixture.runs[0], id: "newest", state: "complete", pending_approval: null, checkpoints: [] };
+const old = { ...fresh, id: "older", state: "awaiting_approval", pending_approval: { status: "pending", target_namespace: "user", target_path: "a.md" } };
+fixture.runs = [fresh];
+fixture.more = true;
+await nodes.filter.dispatch("change");
+await wait();
+fixture.runs = [old];
+await nodes.runsMore.dispatch("click");
+await wait();
+fixture.runs = [fresh];
+fixture.now = { ...old, state: "complete", pending_approval: null };
+const card = nodes.runs.children.find((c) => collectText(c).includes("Needs you"));
+assert.ok(card, "the older job asks");
+const yes = [];
+(function visit(n) { if (n.tag === "button" && n.textContent === "Yes, save it") yes.push(n); (n.children || []).forEach(visit); })(card);
+await yes[0].dispatch("click");
+await wait();
+assert.equal(nodes.runs.children.length, 2, "the older job stays in the list");
+assert.ok(!collectText(nodes.runs).includes("Needs you"), "an older job that was answered no longer asks");
 
 console.log("pasu-bots paused recovery controls ok");
