@@ -48,6 +48,7 @@
   var picker = null;
   var poll = null;
   var opening = 0;
+  var coming = false; // another bot was picked and isn't here yet, so nothing starts
 
   async function api(method, path, body, from) {
     var options = {method: method, credentials: "same-origin", headers: {Accept: "application/json"}};
@@ -127,7 +128,7 @@
   }
 
   function ready() {
-    startBtn.disabled = !bot || !bot.enabled || bot.archived || !picker || !picker.getSelection() || held();
+    startBtn.disabled = coming || !bot || !bot.enabled || bot.archived || !picker || !picker.getSelection() || held();
   }
 
   function when(value) {
@@ -176,9 +177,22 @@
   }
 
   async function openBot(id) {
-    var mine = ++opening;
-    var next = await api("GET", "/" + encodeURIComponent(id));
+    var mine = ++opening, next;
+    coming = true;
+    pickEl.value = id;
+    ready();
+    try {
+      next = await api("GET", "/" + encodeURIComponent(id));
+    } catch (e) {
+      if (mine === opening) {
+        coming = false;
+        pickEl.value = bot ? bot.id : ""; // the one that a job still goes to
+        ready();
+      }
+      throw e;
+    }
     if (mine !== opening) return;
+    coming = false;
     bot = next;
     pickEl.value = bot.id;
     drawSave();
@@ -272,9 +286,10 @@
     if (!denied && (r.state === "failed" || r.state === "paused" || r.state === "cancelled")) {
       var midway = r.state !== "cancelled" && (r.checkpoints || []).some(function (c) { return c && c.status === "started"; });
       acts.appendChild(button(midway ? "Carry on where it stopped" : "Try again", async function () {
-        if (bot && r.bot_id && r.bot_id !== bot.id) {
+        if (r.bot_id && (coming || !bot || r.bot_id !== bot.id)) {
           if (changing) empty(); // the form no longer changes the other bot's regular job
           await openBot(r.bot_id);
+          if (!bot || bot.id !== r.bot_id) return; // somebody picked another one meanwhile
         }
         if (held()) { notice(blockedEl.textContent || "Pick a model first."); return; }
         var sel = picker.getSelection();
@@ -345,7 +360,8 @@
 
   form.addEventListener("submit", async function (e) {
     e.preventDefault();
-    if (!bot) return;
+    if (!bot || coming) return;
+    var who = bot; // another one may be picked while this job is sent
     var sel = picker.getSelection();
     if (!sel) { notice("Pick a model first."); return; }
     if (sel.blocked) { hold(sel.blocked_reason); return; }
@@ -371,16 +387,16 @@
     }
     startBtn.disabled = true;
     try {
-      if (everyEl && everyEl.value) { await setUp(body); return; }
-      var run = await api("POST", "/" + encodeURIComponent(bot.id) + "/runs", body);
+      if (everyEl && everyEl.value) { await setUp(body, who); return; }
+      var run = await api("POST", "/" + encodeURIComponent(who.id) + "/runs", body);
       empty();
-      notice((run.state === "queued" ? bot.name + " starts as soon as it is its turn." : bot.name + " is working on it.") + (run.warnings && run.warnings.length ? " " + run.warnings.join(" ") : ""));
-      if (filterEl.value && filterEl.value !== bot.id) filterEl.value = "";
+      notice((run.state === "queued" ? who.name + " starts as soon as it is its turn." : who.name + " is working on it.") + (run.warnings && run.warnings.length ? " " + run.warnings.join(" ") : ""));
+      if (filterEl.value && filterEl.value !== who.id) filterEl.value = "";
       await loadJobs();
       if (window.PasuRail) window.PasuRail.refresh();
     } catch (err) {
       notice(err.message); // what was written stays, and nothing else is tried
-      if (err.status === 409) hold(err.message);
+      if (err.status === 409 && bot === who) hold(err.message);
     } finally {
       ready();
     }
@@ -416,10 +432,12 @@
     grant.replaceChildren();
     if (grant.hidden) return;
     grant.append(bot.name + " may not work by itself yet. ");
-    if (mayEdit(bot)) grant.append(button("Allow it", async function () {
-      bot = await api("PATCH", "/" + encodeURIComponent(bot.id), {version: bot.version, background_grant: true});
+    var of = bot;
+    if (mayEdit(of)) grant.append(button("Allow it", async function () {
+      var now = await api("PATCH", "/" + encodeURIComponent(of.id), {version: of.version, background_grant: true});
+      if (bot === of) bot = now; // unless another one was picked meanwhile
       drawEvery();
-      notice(bot.name + " may do regular jobs now.");
+      notice(now.name + " may do regular jobs now.");
     }));
     else grant.append("An administrator can allow it.");
   }
@@ -441,15 +459,15 @@
     return set;
   }
 
-  async function setUp(job) {
+  async function setUp(job, who) {
     var set = Object.assign(job, {
-      bot_id: bot.id, every: everyEl.value, weekday: Number(at("bot-weekday").value), day: Number(at("bot-day").value),
+      bot_id: who.id, every: everyEl.value, weekday: Number(at("bot-weekday").value), day: Number(at("bot-day").value),
       at: at("bot-at").value, tell: at("bot-tell").value, paused: false
     });
     var saved = changing ? await api("PUT", "/" + encodeURIComponent(changing.id), Object.assign({version: changing.version}, set), schedules) :
       await api("POST", "", set, schedules);
     empty();
-    notice(bot.name + " does this " + often(saved).replace("Every", "every") + ". Next: " + when(saved.next_at) + ".");
+    notice(who.name + " does this " + often(saved).replace("Every", "every") + ". Next: " + when(saved.next_at) + ".");
     await loadRegular();
   }
 
@@ -500,6 +518,7 @@
   // change puts a regular job back in the form.
   async function change(s) {
     await openBot(s.bot_id);
+    if (!bot || bot.id !== s.bot_id) return; // somebody picked another one meanwhile
     if (s.matter_id) await fillMatters();
     changing = s;
     // The list of matters may not go back to an older one.
@@ -718,7 +737,7 @@
     },
     onChange: async function (sel) {
       picked(sel);
-      if (!bot || !sel) return;
+      if (!bot || coming || !sel) return;
       try {
         await api("PUT", "/" + encodeURIComponent(bot.id) + "/selection", {
           connection_id: sel.connection_id, connection_revision: sel.connection_revision, model: sel.model, effort: sel.effort});
