@@ -286,6 +286,21 @@ try {
   await shows(".pasu-chat-message", "Dear Ms. Example");
   check(true, "a bot that is brought back has its chats");
 
+  // A ready-made bot fills the box, and one with a regular job goes on to set it up.
+  await page.click("[data-bot-new]");
+  await visible("[data-bot-dialog][open]");
+  await page.select("[data-bot-ready]", "estate");
+  check(await page.$eval('[data-bot-form] [name="name"]', (n) => n.value) === "Estate planning", "a ready-made bot fills the box");
+  await page.select("[data-bot-ready]", "planner");
+  await tidy("[data-bot-dialog]", "the box with a ready-made bot");
+  await shot("l-ready");
+  await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click(".bot-dialog-save")]);
+  await visible(bot("Planner"));
+  await shows("[data-bots-notice]", "Planner is ready");
+  await shows("[data-bot-grant]", "Planner may not work by itself yet.");
+  check(await page.$eval("[data-bot-every]", (n) => n.value) === "weekday" && await page.$eval("[data-bot-sees]", (n) => n.value) === "7", "its regular job stands in the form");
+  await shot("m-ready-job");
+
   if (out) {
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
     await page.evaluate(() => { document.documentElement.dataset.mode = "dark"; });

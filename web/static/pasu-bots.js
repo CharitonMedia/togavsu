@@ -486,6 +486,15 @@
     await openBot(s.bot_id);
     if (s.matter_id) await fillMatters();
     changing = s;
+    fill(s);
+    picker.setSavedSelection({connection_id: s.connection_id, connection_revision: s.connection_revision, model: s.model, effort: s.effort || ""}, null);
+    drawEvery();
+    ready();
+    form.scrollIntoView({block: "center"});
+    inputEl.focus();
+  }
+
+  function fill(s) {
     matterEl.value = s.matter_id || "";
     seesEl.value = String(s.sees_days || 0);
     everyEl.value = s.every;
@@ -500,11 +509,7 @@
     saveName.value = (s.action_path || "").replace(/\/SKILL\.md$/, "").replace(/\.md$/, "").replace(/^.*\//, "").replace(/-/g, " ");
     drawSave();
     if (s.action_namespace) namespaceEl.value = s.action_namespace;
-    picker.setSavedSelection({connection_id: s.connection_id, connection_revision: s.connection_revision, model: s.model, effort: s.effort || ""}, null);
     drawEvery();
-    ready();
-    form.scrollIntoView({block: "center"});
-    inputEl.focus();
   }
 
   if (everyEl) {
@@ -715,6 +720,12 @@
       var named = bots.find(function (b) { return b.id === wanted; });
       if (named) filterEl.value = named.id;
       if (bots.length) await openBot((named || bots.find(function (b) { return b.enabled; }) || bots[0]).id);
+      var from = new URLSearchParams((window.location || {}).search || "").get("ready");
+      var option = named && everyEl && from && document.querySelector('[data-bot-ready] option[value="' + from.replace(/[^a-z]/g, "") + '"]');
+      if (option && option.dataset.job) { // a bot that was made from a ready one, with the job that suits it
+        fill(JSON.parse(option.dataset.job));
+        notice(named.name + " is ready, and here is its regular job. Change what you like and press Set it up, or press the bot at the left to talk.");
+      }
       await Promise.all([loadJobs(), loadRegular()]);
     } catch (e) { notice(e.message); }
   })();

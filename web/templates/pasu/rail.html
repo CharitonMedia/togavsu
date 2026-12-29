@@ -30,6 +30,8 @@
   <form data-bot-form>
     <h2 id="bot-dialog-title" data-bot-dialog-title>New bot</h2>
     <p class="bot-dialog-note" data-bot-note role="status"></p>
+    <label data-bot-ready-made>Start from
+      <select data-bot-ready><option value="">An empty bot</option>{{range .Ready}}<option value="{{.Key}}" data-name="{{.Name}}" data-role="{{.Role}}" data-shape="{{.Shape}}" data-color="{{.Color}}" data-instructions="{{.Instructions}}" data-job="{{.Job}}">{{.Name}}: {{.Role}}</option>{{end}}</select></label>
     <div class="bot-looks">
       <div class="bot-look-now" data-bot-look></div>
       <fieldset class="bot-shapes"><legend class="visually-hidden">Face</legend>

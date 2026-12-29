@@ -63,6 +63,17 @@ A number beside a bot counts the answers that you haven't seen. **Working on it*
 ### Make a bot or change one
 Press the plus sign over the list. Give the bot a name and a job, and say what it should do and how. Pick a face and a color, or press **Use a picture** to use one of your own. To change a bot later, open its chat and press the pencil beside its name. **Pause** keeps a bot from answering until you start it again, and **Archive** takes it off the list. Its chats stay either way. Only an administrator can make or change a bot for the whole firm.
 
+### Start from a ready-made bot
+In the box for a new bot, **Start from** offers bots for a law office. Picking one fills in its name, its face and how it works. Change what you like, then press **Save**.
+
+- **Planner** plans your day, and **Lookout** speaks up only when a deadline or a hearing is close. Each comes with a regular job that you still set up yourself, on the page that opens.
+- **Letters** drafts letters to clients in plain words. **Second reader** lists what doesn't agree in a draft.
+- **Intake** sorts out the notes of a first call, with the names to check for a conflict.
+- **Estate planning** and **Family law** put the facts in order and list what to ask.
+- **Time notes** words your time entries.
+
+They mark what a lawyer has to confirm with [check]. Read their work before you use it, as you would a new assistant's.
+
 The button beside the plus sign shows only the faces, for more room.
 
 ### When a bot offers to do something
