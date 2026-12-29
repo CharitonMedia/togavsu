@@ -221,7 +221,8 @@ try {
   await page.$eval(decision, (n) => n.scrollIntoView({ block: "center" }));
   await shot("7-decision-plain", false);
   await choose("decision", "decision", "Gemini Decision 2", 1);
-  await shows("[data-ai-jobs-state]", "Saved: Decision model uses");
+  // Said once the page shows the new choice; before that, Try it would still ask the last one.
+  await shows("[data-ai-jobs-state]", "Saved: Decision model uses Hosted · Gemini Decision 2.");
   await press(decision, "Try it");
   await shows(decision, "It answers. It filed a made-up letter under correspondence, 97% sure.");
   await page.$eval(decision, (n) => n.scrollIntoView({ block: "center" }));
