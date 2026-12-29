@@ -339,39 +339,45 @@ func (a *App) reviewBotTurn(ctx context.Context, id domain.ID) {
 	timeout := pasuBotEffectiveRunSeconds(run.MaxRunSeconds, bot.MaxRunSeconds, pol.MaxRunSeconds)
 	wait, stop := context.WithTimeout(ctx, time.Duration(timeout)*domain.PasuBotSecond)
 	defer stop()
-	call, release, slotErr := a.acquirePasuBotSlot(wait, pol, run.ConnectionID, timeout)
-	for slotErr != nil && wait.Err() == nil {
-		select {
-		case <-wait.Done():
-		case <-time.After(domain.PasuLearningSlotRetry):
-		}
-		if wait.Err() == nil {
-			call, release, slotErr = a.acquirePasuBotSlot(wait, pol, run.ConnectionID, timeout)
-		}
-	}
-	if slotErr != nil {
-		_ = rows.changeLearning(ctx, run.ActorID, run.BotID, func(v *botLearning, _ pasuBotPolicy) error {
-			if v.Version != version {
-				return errPasuBotSkip
-			}
-			v.Status = "Review skipped. No runtime capacity."
-			return nil
-		})
-		return
-	}
-	defer release()
 	prompt := doctender.Request{Task: "pasu_bot_stage", System: lessonPrompt, Parts: []doctender.Part{{Text: snapshot}}, MaxTokens: min(reviewTokens, run.MaxTokens, pol.MaxTokensPerRun)}
 	if bot.MaxTokens > none {
 		prompt.MaxTokens = min(prompt.MaxTokens, bot.MaxTokens)
 	}
-	response, _, callErr := a.callPasuInference(call, actor, inference.Request{Primary: key, Class: inference.General}, prompt, func(c context.Context, k inference.Key, class inference.DataClass) error {
+	authorize := func(c context.Context, k inference.Key, class inference.DataClass) error {
 		_, b, p, e := a.pasuBotRunActor(c, run)
 		if e != nil || k != key || class != inference.General || p.Version != pol.Version || b.Version != bot.Version || !learnable(run, b, p) {
 			return inference.ErrDenied
 		}
 		_, e = a.pasuBotCheckResourceBudgets(c, p, run.ConnectionID)
 		return e
-	})
+	}
+	var response doctender.Response
+	var callErr error
+	for again := true; again; {
+		call, release, slotErr := a.takePasuBotSlot(wait, pol, run.ConnectionID, timeout, true)
+		for slotErr != nil && wait.Err() == nil {
+			select {
+			case <-wait.Done():
+			case <-time.After(domain.PasuLearningSlotRetry):
+			}
+			if wait.Err() == nil {
+				call, release, slotErr = a.takePasuBotSlot(wait, pol, run.ConnectionID, timeout, true)
+			}
+		}
+		if slotErr != nil {
+			_ = rows.changeLearning(ctx, run.ActorID, run.BotID, func(v *botLearning, _ pasuBotPolicy) error {
+				if v.Version != version {
+					return errPasuBotSkip
+				}
+				v.Status = "Review skipped. No runtime capacity."
+				return nil
+			})
+			return
+		}
+		response, _, callErr = a.callPasuInference(call, actor, inference.Request{Primary: key, Class: inference.General}, prompt, authorize)
+		again = callErr != nil && call.Err() != nil && wait.Err() == nil // someone's own work took the slot
+		release()
+	}
 	_, b, p, e := a.pasuBotRunActor(ctx, run)
 	if e != nil || !learnable(run, b, p) || b.Version != bot.Version {
 		return
