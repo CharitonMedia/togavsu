@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -165,7 +166,7 @@ func (a *App) pasuVoiceErr(v pasuVoice, err error) error {
 		if errors.As(err, &why) {
 			return domain.Conflict(v.name + " could not type that. " + why.Error())
 		}
-		return domain.Conflict(v.name + " did not answer. Try again in a moment.")
+		return domain.Conflict(cmp.Or(a.aiProblem(v.key.ConnectionID), v.name+" did not answer. Try again in a moment."))
 	}
 	return pasuInferenceErr(err)
 }
