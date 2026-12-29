@@ -176,14 +176,16 @@ func TestPGPasuBotOffers(t *testing.T) {
 
 	// A connection that may not read client files isn't told the tasks, and an API token,
 	// which can't say yes, is offered nothing. Both still get an answer.
+	firm := str(t, d.admin.must(http.StatusCreated, "POST", bots, map[string]any{"name": "Ledger", "kind": "firm", "published": true}).json["bot"].(map[string]any), "id")
+	program = d.token(map[string]any{"name": "Asks", "scopes": []string{"pasu_chat:read", "pasu_chat:write", "pasu_bots:read", "pasu_bots:write"}})
 	for _, by := range []struct {
-		who  *client
-		conn string
-	}{{d.staff, "files-no"}, {d.token(map[string]any{"name": "Asks", "scopes": []string{"pasu_chat:read", "pasu_chat:write", "pasu_bots:read", "pasu_bots:write"}}), "files-yes"}} {
-		at := start(map[string]any{"bot_id": bot})
+		who          *client
+		conn, untold string
+	}{{d.staff, "files-no", "PEACH"}, {program, "files-yes", "you can offer to"}} {
+		at := base + "/" + str(t, by.who.must(http.StatusCreated, "POST", base, map[string]any{"bot_id": firm}).json, "id")
 		model.answer("Fine.")
 		id := str(t, by.who.must(http.StatusCreated, "POST", at+"/messages", map[string]any{"text": "Go on", "connection_id": by.conn, "connection_revision": 1, "model": "refresh-model"}).json["assistant"].(map[string]any), "id")
-		if m := pasuChatWaitMessage(t, d.staff, at, id); m["body"] != "Fine." || strings.Contains(model.last(), "PEACH") {
+		if m := pasuChatWaitMessage(t, by.who, at, id); m["body"] != "Fine." || strings.Contains(model.last(), by.untold) {
 			t.Fatalf("over %s: %v, %s", by.conn, m, model.last())
 		}
 	}
