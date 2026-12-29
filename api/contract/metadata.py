@@ -1151,6 +1151,17 @@ EVENT_EXEMPTIONS = {
     "setPasuChatFirmPrompt": (
         "A firm setting, not a firm record. The change lands in the audit log only."
     ),
+    "setPasuChatPrompts": (
+        "Pasu chat is private by default. A person's own saved prompts land in the audit log only; no "
+        "activity-stream event names them."
+    ),
+    "setPasuChatFirmPrompts": (
+        "A firm setting, not a firm record. The change lands in the audit log only."
+    ),
+    "addPasuChatFile": (
+        "Keeps an upload through the file store's own rules; the file's own events cover the file. Nothing "
+        "in the activity stream names a private conversation."
+    ),
     "sendPasuChatMessage": (
         "Pasu chat is private by default. The message and the recorded route land in the chat tables and the "
         "audit log only; no activity-stream event carries message content, a prompt, or a provider endpoint."
@@ -1160,8 +1171,8 @@ EVENT_EXEMPTIONS = {
         "activity-stream event is emitted."
     ),
     "retryPasuChatMessage": (
-        "Pasu chat is private by default. A retry re-runs the recorded selection and lands in the audit log "
-        "only; no activity-stream event is emitted."
+        "Pasu chat is private by default. A retry re-runs the recorded selection, or the one the owner picked, "
+        "and lands in the audit log only; no activity-stream event is emitted."
     ),
     "sharePasuChatConversation": (
         "Pasu chat is private by default. A share row lands in the audit log only; no activity-stream event "
