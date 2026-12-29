@@ -94693,7 +94693,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Only the caller's conversations with this bot. none: everything but the caller's conversations with a bot."
+            "description": "Only the caller's conversations with this bot. none: everything but the caller's conversations with a bot that they still have."
           }
         ],
         "responses": {

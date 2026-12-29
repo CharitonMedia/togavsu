@@ -426,7 +426,7 @@
   }
 
   // newTextKey is empty until the page knows whose words these are.
-  function newTextKey() { return me && me.id ? "togavsu-chat-new " + me.id : ""; }
+  function newTextKey() { return me && me.id ? "togavsu-chat-new " + me.id + (bot ? " " + bot : "") : ""; }
 
   // unsavedKey is where words wait that a closed or reloaded page had no time to save.
   function unsavedKey(id) { return "togavsu-chat-unsaved " + id; }

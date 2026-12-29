@@ -146,7 +146,7 @@ def add_pasu_chat_routes(api) -> None:
                 "description": "Only the caller's conversations in this folder.",
             }, {
                 "in": "query", "name": "bot_id", "required": False, "schema": {"type": "string"},
-                "description": "Only the caller's conversations with this bot. none: everything but the caller's conversations with a bot.",
+                "description": "Only the caller's conversations with this bot. none: everything but the caller's conversations with a bot that they still have.",
             }], **read)
     api.add("post", "/api/v1/pasu/chat/conversations", operation_id="createPasuChatConversation",
             summary="Start a private chat conversation",
