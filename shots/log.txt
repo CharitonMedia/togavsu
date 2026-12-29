@@ -1,17 +1,17 @@
 === RUN   TestChatPageInBrowser
-2026/12/29 03:33:15 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
+2026/12/29 03:39:22 modules: release stale backup pins: Get "http://supervisor:8081/v1/backups": dial tcp: lookup supervisor on 127.0.0.53:53: server misbehaving
 ok   the page opens with the box ready to type in
 ok   a new chat fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
 ok   Shift and Enter start a new line
 ok   Enter sends, and the box is empty at once
 ok   the reply shows as it is written
-2026/12/29 03:33:27 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
+2026/12/29 03:39:37 core: a chat reply from office-model: first words after 0.0 s, all of it after 2.0 s
 ok   the reply's table and list are drawn
 ok   the address keeps the open chat
-2026/12/29 03:33:27 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+2026/12/29 03:39:37 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
 ok   the newest reply is in view
 ok   a long chat fits the window: {"stretched":0,"wide":0,"bottom":16,"top":780}
-2026/12/29 03:33:27 core: a chat reply from office-model failed after 0.1 s: context canceled
+2026/12/29 03:39:38 core: a chat reply from office-model failed after 0.3 s: context canceled
 ok   the next message is still in the box
 ok   a reload comes back to the chat and its draft
 ok   sharing, filing and task links open from the menu
@@ -20,19 +20,24 @@ ok   a search finds a chat by what was said in it
 ok   a deleted chat leaves the list
 ok   Undo brings the chat back
 ok   the slider follows the number
-2026/12/29 03:33:31 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
+2026/12/29 03:39:41 core: a chat reply from office-model: first words after 0.0 s, all of it after 0.0 s
 ok   a chat beside its controls fits the window: {"stretched":0,"wide":0,"bottom":342,"top":454}
 ok   a file is held back from a model that may not read client files
-FAIL TimeoutError: Waiting for selector `[[["[data-chat-picker] ",{"name":"xpath","value":".//*[@role=\"option\"][contains(normalize-space(), \"client-model\")]"}]]]` failed: Waiting failed: 15000ms exceeded
-    at new WaitTask (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/common/WaitTask.js:48:34)
-    at IsolatedWorld.waitForFunction (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Realm.js:25:26)
-    at PQueryHandler.waitFor (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/common/QueryHandler.js:178:95)
-    at async CdpFrame.waitForSelector (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Frame.js:532:21)
-    at async CdpPage.waitForSelector (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/Page.js:1373:20)
-    at async model (file:///home/runner/work/togavsu/togavsu/internal/dashboard/compose/qc/chat-page.mjs:76:34)
-    at async file:///home/runner/work/togavsu/togavsu/internal/dashboard/compose/qc/chat-page.mjs:207:3
-    qc_pg_test.go:768: chat page browser case failed: exit status 1
---- FAIL: TestChatPageInBrowser (32.52s)
+2026/12/29 03:39:42 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+ok   a file goes with a message
+2026/12/29 03:39:42 core: a chat reply from client-model: first words after 0.1 s, all of it after 0.1 s
+ok   an edited message is sent again
+FAIL Error: Node is detached from document
+    at CdpElementHandle.assertConnectedElement (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/ElementHandle.js:1266:23)
+    at async CdpElementHandle.isIntersectingViewport (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/ElementHandle.js:1291:17)
+    at async CdpElementHandle.<anonymous> (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/ElementHandle.js:121:20)
+    at async CdpElementHandle.scrollIntoViewIfNeeded (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/ElementHandle.js:1273:17)
+    at async CdpElementHandle.hover (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/ElementHandle.js:713:13)
+    at async CdpElementHandle.<anonymous> (/home/runner/work/_temp/e2e/node_modules/puppeteer-core/lib/cjs/puppeteer/api/ElementHandle.js:132:24)
+    at async last (file:///home/runner/work/togavsu/togavsu/internal/dashboard/compose/qc/chat-page.mjs:219:5)
+    at async file:///home/runner/work/togavsu/togavsu/internal/dashboard/compose/qc/chat-page.mjs:231:3
+    qc_pg_test.go:771: chat page browser case failed: exit status 1
+--- FAIL: TestChatPageInBrowser (22.52s)
 FAIL
-FAIL	github.com/CharitonMedia/togavsu/internal/dashboard/compose	32.549s
+FAIL	github.com/CharitonMedia/togavsu/internal/dashboard/compose	22.545s
 FAIL
