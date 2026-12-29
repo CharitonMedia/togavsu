@@ -102806,7 +102806,7 @@
         }
       }
     },
-    "/api/v1/pasu/bots/{bot_id}/picture": {
+    "/api/v1/pasu/bots/pictures/{bot_id}": {
       "get": {
         "operationId": "getPasuBotPicture",
         "summary": "Read the picture that is a bot's face",

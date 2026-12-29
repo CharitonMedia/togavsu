@@ -49,6 +49,28 @@ While a model is answering, the arrow turns into a stop button. Under each answe
 
 An administrator can also write a prompt for the whole firm there. It goes first in everyone's chats, before their own.
 
+## Your bots {#pasu-bot-chats}
+<!-- template: pasu/rail.html | path: /pasu?view=chat | where: Pasu > the left side of every page | keywords: bot, bots, assistant, avatar, face, picture, chat with a bot, pause a bot -->
+The bots stand at the left of every Pasu page. Press one to open a chat with it. Under **Mine** are the bots that only you can use. Under **Firm** are the ones that everyone can.
+
+### Steps
+1. Press a bot. Its last chat opens, or a new one if you haven't talked yet. Write what you need and press **Enter**.
+2. To give work about a matter, press **Office** under the box before the first message and choose the matter.
+3. **New chat** starts over with the same bot. Your chats with a bot stay with that bot. The other chats are under **Chat** at the top.
+
+A number beside a bot counts the answers that you haven't seen. **Working on it** means that it is writing. **Needs you** means that a piece of work waits for your yes or no, and pressing the bot takes you there.
+
+### Make a bot or change one
+Press the plus sign over the list. Give the bot a name and a job, and say what it should do and how. Pick a face and a color, or press **Use a picture** to use one of your own. To change a bot later, open its chat and press **Edit**. **Pause** keeps a bot from answering until you start it again, and **Archive** takes it off the list. Its chats stay either way. Only an administrator can make or change a bot for the whole firm.
+
+The button beside the plus sign shows only the faces, for more room.
+
+### What a bot can see and do
+A bot reads the firm's notes, your own notes and, in a matter's chat, that matter's notes. It sees nothing that you couldn't open yourself. In a chat it only writes to you: it can't change a task, a file or a record. Work about a matter goes only to connections that may read client files, which an administrator sets in [AI and inference](/admin?tab=ai).
+
+### If there are no bots
+An administrator switches **Bots** on in [AI and inference](/admin?tab=ai). Chats with them need **Chat** as well.
+
 ## Pasu notice history {#pasu-notice-history}
 <!-- template: trust/pasu-history.html | path: /pasu/notices, /pasu/notices/{notification_id} | where: Notifications > My Pasu notice history | keywords: historical notices, dismissed, audit, archive -->
 Open **My Pasu notice history** from Notifications to find a notice after it leaves your bell. The archive shows the original notice and its recorded actions. The current item link still follows today's permissions. Administrators can inspect the firm's notices without changing anyone's read state.

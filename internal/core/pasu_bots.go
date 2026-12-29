@@ -47,7 +47,7 @@ func (a *App) pasuBotRoutes(m *http.ServeMux) {
 	m.HandleFunc("PUT /api/v1/pasu/bots/icm", a.pasuBotICMPut)
 	m.HandleFunc("GET /api/v1/pasu/bots/{bot_id}", a.pasuBotGet)
 	m.HandleFunc("PATCH /api/v1/pasu/bots/{bot_id}", a.pasuBotUpdate)
-	m.HandleFunc("GET /api/v1/pasu/bots/{bot_id}/picture", a.pasuBotPicture)
+	m.HandleFunc("GET /api/v1/pasu/bots/pictures/{bot_id}", a.pasuBotPicture)
 	m.HandleFunc("PUT /api/v1/pasu/bots/{bot_id}/selection", a.pasuBotSelectionPut)
 	m.HandleFunc("POST /api/v1/pasu/bots/{bot_id}/runs", a.pasuBotRunStart)
 }

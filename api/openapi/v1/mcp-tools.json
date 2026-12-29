@@ -26610,7 +26610,7 @@
     {
       "name": "getPasuBotPicture",
       "method": "GET",
-      "path": "/api/v1/pasu/bots/{bot_id}/picture",
+      "path": "/api/v1/pasu/bots/pictures/{bot_id}",
       "features": [
         "pasu-bots"
       ],

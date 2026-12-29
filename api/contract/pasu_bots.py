@@ -274,7 +274,7 @@ def add_pasu_bots_routes(api) -> None:
             }, ["version"]),
             response_schema=_BOT, **write)
 
-    api.add("get", "/api/v1/pasu/bots/{bot_id}/picture", operation_id="getPasuBotPicture",
+    api.add("get", "/api/v1/pasu/bots/pictures/{bot_id}", operation_id="getPasuBotPicture",
             summary="Read the picture that is a bot's face",
             description="A PNG or JPEG picture, for whoever can see the bot. A bot with a drawn face has none.",
             response_schema={"type": "string", "format": "binary"}, content_type="image/png", **read)

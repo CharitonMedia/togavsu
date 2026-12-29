@@ -55,7 +55,7 @@ func pasuBotFaceOf(id domain.ID, f pasuBotFace) pasuBotFaceView {
 		v.Color = pasuBotColors[n/len(pasuBotShapes)%len(pasuBotColors)]
 	}
 	if f.Picture != "" {
-		v.Picture = "/api/v1/pasu/bots/" + string(id) + "/picture?v=" + f.Picture
+		v.Picture = "/api/v1/pasu/bots/pictures/" + string(id) + "?v=" + f.Picture
 	}
 	return v
 }

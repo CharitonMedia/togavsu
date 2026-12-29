@@ -647,7 +647,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-bots | `POST` | `/api/v1/pasu/bots` | `createPasuBot` | required:createPasuBot | admin, attorney, staff | pasu_bots:write |
 | pasu-bots | `GET` | `/api/v1/pasu/bots/{bot_id}` | `getPasuBot` | required:getPasuBot | admin, attorney, staff | pasu_bots:read |
 | pasu-bots | `PATCH` | `/api/v1/pasu/bots/{bot_id}` | `updatePasuBot` | required:updatePasuBot | admin, attorney, staff | pasu_bots:write |
-| pasu-bots | `GET` | `/api/v1/pasu/bots/{bot_id}/picture` | `getPasuBotPicture` | required:getPasuBotPicture | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/pictures/{bot_id}` | `getPasuBotPicture` | required:getPasuBotPicture | admin, attorney, staff | pasu_bots:read |
 | pasu-bots | `PUT` | `/api/v1/pasu/bots/{bot_id}/selection` | `setPasuBotSelection` | required:setPasuBotSelection | admin, attorney, staff | pasu_bots:write |
 | pasu-bots | `GET` | `/api/v1/pasu/bots/models` | `listPasuBotModels` | required:listPasuBotModels | admin, attorney, staff | pasu_bots:read |
 | pasu-bots | `GET` | `/api/v1/pasu/bots/runtime` | `getPasuBotRuntime` | required:getPasuBotRuntime | admin, attorney, staff | pasu_bots:read |
