@@ -36,7 +36,7 @@
     if (column) column.classList.add("is-over");
   }
   board.addEventListener("dragstart", function (e) {
-    // A link or selected text inside a card keeps its own drag.
+    // Selected text inside a card keeps its own drag.
     if (!e.target.matches || !e.target.matches(".pasu-card[draggable]")) return;
     dragged = e.target;
     e.dataTransfer.effectAllowed = "move";

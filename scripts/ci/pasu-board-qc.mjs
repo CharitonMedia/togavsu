@@ -9,7 +9,9 @@ const [planName, out] = process.argv.slice(2);
 const {base, cookies} = JSON.parse(fs.readFileSync(planName, "utf8"));
 const require = createRequire(path.join(process.env.PUPPETEER_CORE, "package.json"));
 const puppeteer = require("puppeteer-core");
-const browser = await puppeteer.launch({executablePath: process.env.CHROME, headless: true, args: ["--no-sandbox"]});
+const browser = await puppeteer.launch({executablePath: process.env.CHROME, headless: true,
+  // A mouse that hovers, as on an office computer; the phone below brings its own finger.
+  args: ["--no-sandbox", "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4"]});
 const problems = [];
 let page;
 
@@ -25,7 +27,7 @@ async function saved(act) {
   await page.waitForFunction(() => { const b = document.querySelector("[data-pasu-board]"); return b && !b.dataset.old && document.querySelector(".pasu-columns[data-one]"); });
   await page.waitForNetworkIdle();
 }
-const said = () => page.$eval("[data-board-toast]", node => node.matches(":popover-open") ? node.textContent.trim().replace(/\s+/g, " ") : "");
+const said = () => page.$eval("[data-board-toast]", node => node.matches(":popover-open") ? node.innerText.trim().replace(/\s+/g, " ") : "");
 async function whole(where) {
   const wide = await page.evaluate(() => {
     const over = [];

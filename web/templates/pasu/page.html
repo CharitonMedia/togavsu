@@ -15,7 +15,7 @@
 </section>
 {{else if eq .Selection.Tab "chat"}}{{template "pasu-chat" .}}
 {{else}}
-{{if .IsBoard}}<details class="pasu-setup"{{if or .Layout.Editing .Inspecting}} open{{end}}><summary aria-label="Set up this board" title="Set up this board"><svg class="board-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></summary>
+{{if .IsBoard}}<details class="pasu-setup"{{if or .Layout.Editing .Inspecting}} open{{end}}><summary aria-label="Set up this board" title="Set up this board"><svg class="board-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></summary>
 <div class="pasu-setup-tools card">{{template "pasu-inspect" .}}{{.Layout.Tools}}</div></details>
 {{else}}{{template "pasu-inspect" .}}{{.Layout.Tools}}{{end}}
 <div class="pasu-panels{{if .Side}} with-side{{end}}">
@@ -452,8 +452,8 @@
       <div class="pasu-move-to" id="move-{{.ID}}" popover><b>Move this task</b><p>{{.Title}}</p>{{range $v.Columns}}{{if ne $task.Column .State}}<button type="submit" name="new_state" value="{{.State}}" data-state="{{.State}}"><svg class="board-i" aria-hidden="true"><use href="#board-{{.State}}"/></svg>{{.Label}}</button>{{end}}{{end}}</div>
     </form>{{end}}
     <div class="pasu-card-text">
-      <h4><a href="{{$v.CardPath .ID}}" data-board-open="{{.ID}}">{{.Title}}</a></h4>
-      <p class="pasu-card-matter">{{if .MatterID}}<a href="/practice/matters/{{.MatterID}}">{{.MatterName}}</a>{{else}}{{.MatterName}}{{end}}</p>
+      <h4><a draggable="false" href="{{$v.CardPath .ID}}" data-board-open="{{.ID}}">{{.Title}}</a></h4>
+      <p class="pasu-card-matter">{{if .MatterID}}<a draggable="false" href="/practice/matters/{{.MatterID}}">{{.MatterName}}</a>{{else}}{{.MatterName}}{{end}}</p>
       <div class="pasu-card-facts">
         {{with .Due.Label}}<time class="pasu-due" data-tone="{{$task.Due.Tone}}" datetime="{{$task.DueOn}}"><svg class="board-i" aria-hidden="true"><use href="#board-{{$task.Due.Tone}}"/></svg>{{.}}</time>{{end}}
         {{if and (not .Finished) (ne .Priority "normal")}}<span class="pasu-priority" data-priority="{{.Priority}}">{{if ne .Priority "low"}}<svg class="board-i" aria-hidden="true"><use href="#board-flag"/></svg>{{end}}{{$v.PriorityName .Priority}}</span>{{end}}

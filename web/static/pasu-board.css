@@ -86,15 +86,15 @@
 .pasu-board .pasu-card:hover { box-shadow: 0 2px 8px rgb(20 33 61 / .2); }
 .pasu-board .pasu-card.is-dragging { opacity: .5; }
 .pasu-board .pasu-card[aria-current="true"] { outline: 3px solid var(--text); outline-offset: 1px; }
-.pasu-card-text { grid-column: 2; grid-row: 1; min-inline-size: 0; }
+.pasu-card-text { grid-column: 2 / -1; grid-row: 1; min-inline-size: 0; }
 .pasu-card h4 { margin: 0; font: 600 1rem/1.35 var(--font-body); }
 .pasu-card h4 a { text-decoration: none; }
 .pasu-card h4 a:hover { text-decoration: underline; }
 .pasu-card-matter { margin-block-start: .1rem !important; color: var(--muted); font-size: .85rem; }
 .pasu-card-matter a { text-decoration: none; }
 .pasu-card-matter a:hover { text-decoration: underline; }
-.pasu-card-facts { display: flex; flex-wrap: wrap; gap: .35rem; }
-.pasu-card-facts:has(> *) { margin-block-start: .5rem; }
+/* The last row of a card leaves room for the person at its end. */
+.pasu-card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; min-block-size: 1.75rem; margin-block-start: .4rem; padding-inline-end: 2.1rem; }
 .pasu-card-who { grid-column: 3; grid-row: 1; }
 .pasu-card > .pasu-card-action { display: contents; }
 .pasu-column:is([data-state="done"], [data-state="waived"]) .pasu-card h4 { color: var(--muted); }
@@ -115,7 +115,7 @@
 .pasu-column[data-state="done"] .pasu-tick { background: var(--col); border-color: var(--col); color: #fff; }
 
 /* Move stays out of the way until the card is under the pointer or in reach of the keyboard. */
-.pasu-board .pasu-move { position: absolute; inset-block-start: .4rem; inset-inline-end: .4rem; display: inline-flex; align-items: center; gap: .3rem; min-block-size: 2rem; padding: .15rem .6rem; border-radius: .5rem; font-size: .85rem; opacity: 0; }
+.pasu-board .pasu-move { position: absolute; inset-block-end: .55rem; inset-inline-end: 2.9rem; white-space: nowrap; display: inline-flex; align-items: center; gap: .3rem; min-block-size: 2rem; padding: .15rem .6rem; border-radius: .5rem; font-size: .85rem; opacity: 0; }
 .pasu-card:is(:hover, :focus-within) .pasu-move { opacity: 1; }
 .pasu-move .board-i { inline-size: .95rem; block-size: .95rem; }
 .pasu-move-to { inline-size: 15rem; margin: auto; padding: .8rem; border: 1px solid var(--line); border-radius: .9rem; background: var(--surface); color: var(--text); box-shadow: 0 .8rem 2rem rgb(0 0 0 / .28); }
@@ -206,7 +206,9 @@
 /* Fingers have no hover, so Move is always there, at the end of the card. */
 @media (hover: none), (max-width: 700px) {
   .pasu-board .pasu-move { position: static; grid-column: 2; grid-row: 2; justify-self: start; min-block-size: 2.75rem; margin-block-start: .5rem; padding-inline: .9rem; opacity: 1; }
-  .pasu-card-who { grid-row: 1 / span 2; }
+  .pasu-card-who { grid-row: 2; }
+  .pasu-card-facts { min-block-size: 0; margin-block-start: 0; padding-inline-end: 0; }
+  .pasu-card-facts:has(> *) { margin-block-start: .45rem; }
   .pasu-tick::after { inset: -.75rem; }
   .pasu-board .pasu-days button { min-block-size: 2.4rem; }
 }
