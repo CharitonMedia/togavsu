@@ -19,7 +19,10 @@ const card = title => `::-p-xpath(//article[contains(@class, "pasu-card")][.//h4
 const inCard = async (title, css) => (await page.waitForSelector(card(title))).$(css);
 const columnOf = async title => (await page.waitForSelector(card(title))).evaluate(node => node.closest(".pasu-column").dataset.state);
 const seen = () => page.$$eval(".pasu-card", all => all.filter(node => node.getClientRects().length).map(node => node.querySelector("h4").textContent.trim()));
-const shot = name => page.screenshot({path: path.join(out, "board-" + name + ".png")});
+async function shot(name) {
+  await new Promise(done => setTimeout(done, 400)); // the browser's own flash under a finger fades first
+  await page.screenshot({path: path.join(out, "board-" + name + ".png")});
+}
 // The shell answers a form by drawing the next page in place, so wait for the page's script.
 async function saved(act) {
   await page.evaluate(() => { document.querySelector("[data-pasu-board]").dataset.old = "1"; });

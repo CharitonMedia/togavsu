@@ -328,6 +328,7 @@ try {
     const response = await page.goto(base + "/pasu?view=my&edit=1", {waitUntil: "networkidle0"});
     assert.equal(response.status(), 200);
     rec.main = await verifyNarrowBoard(page, 4, "main", "pasu-desktop-narrow.png");
+    await page.click(".pasu-setup > summary");
     await formClick(page, "#edit-layout");
     await page.waitForSelector("#edit-done", {visible: true});
     await formClick(page, board + ' form[action="/pages/pasu/panels/my-board/side"] button');

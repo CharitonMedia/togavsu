@@ -53,7 +53,7 @@
 .pasu-more > .pasu-filter > label[for] { margin-block-end: -.6rem; }
 .pasu-more > .pasu-filter > :is(label[for], .matter-pick, button, .button) { grid-column: 1 / -1; }
 .pasu-more > .pasu-filter > .matter-pick { display: grid; }
-.pasu-more > .pasu-filter :is(select, input) { box-sizing: border-box; inline-size: 100%; }
+.pasu-more > .pasu-filter :is(select, input) { box-sizing: border-box; inline-size: 100%; font-weight: 400; }
 .pasu-board :is(.pasu-new-open, .pasu-save, .pasu-more button[type="submit"]) { background: var(--strong); color: var(--strong-text); border-color: var(--strong); font-weight: 600; }
 .pasu-board-none { padding: .4rem 0 1rem; }
 
@@ -210,6 +210,7 @@
   .pasu-columns[data-one] > .pasu-column:not(.is-shown), .pasu-columns[data-one] > .pasu-column > h3 { display: none; }
   .pasu-find { flex: 1 1 9rem; }
   .pasu-board-space { display: none; }
+  .pasu-board .pasu-new-open { flex: 1 1 auto; justify-content: center; }
   .pasu-board .pasu-card { padding: .8rem; }
 }
 /* Fingers have no hover, so Move is always there, at the end of the card. */
