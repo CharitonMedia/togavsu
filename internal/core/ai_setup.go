@@ -97,7 +97,7 @@ const (
 )
 
 func aiJobs() []aiJobInfo {
-	return []aiJobInfo{
+	jobs := []aiJobInfo{
 		{ID: doctender.JobEveryday, Name: "Everyday work", About: "Reads and files documents, and does any job below that has no model of its own.", ClientFiles: true},
 		{ID: doctender.JobCheck, Name: "Second opinion", About: "Checks the everyday model's reading. A different model catches more.", Follows: doctender.JobEveryday, ClientFiles: true},
 		{ID: doctender.JobBackup, Name: "Backup", About: "Takes over when the everyday model doesn't answer.", ClientFiles: true},
@@ -108,15 +108,25 @@ func aiJobs() []aiJobInfo {
 		{ID: doctender.TaskGrouping, Name: "Grouping photos", About: "Puts photos of one thing together.", Follows: doctender.JobEveryday, ClientFiles: true},
 		{ID: doctender.TaskLabeling, Name: "Naming documents", About: "Also reads court notices for dates.", Follows: doctender.JobEveryday, ClientFiles: true},
 		{ID: doctender.TaskCategorizing, Name: "Sorting documents", About: "Picks the folder a document belongs in.", Follows: doctender.JobEveryday, ClientFiles: true},
-		{ID: doctender.JobSpeech, Name: "Recordings", About: "Turns speech into text. Needs a speech model, such as Whisper.", ClientFiles: true},
+		{ID: doctender.JobSpeech, Name: "Recordings", About: "Turns recordings and the sound of videos into text, with who spoke and when.", ClientFiles: true},
+		{ID: doctender.JobSpeechAgain, Name: "Recordings, second listen", About: "Hears a recording again when the first transcript has a gap. A different model catches more.", ClientFiles: true},
 		{ID: doctender.JobModules, Name: "Modules", About: "Work that your modules ask for.", Follows: doctender.JobEveryday, ClientFiles: true},
 	}
+	for _, job := range slices.Clone(jobs) {
+		if job.ID != doctender.TaskTranscription && slices.Contains(doctender.Tasks(), job.ID) {
+			jobs = append(jobs, aiJobInfo{ID: doctender.CheckJob(job.ID), Name: "Second opinion: " + strings.ToLower(job.Name),
+				About: "Checks this job instead of the usual second opinion.", Follows: doctender.JobCheck, ClientFiles: true})
+		}
+	}
+	return jobs
 }
 
 type aiModelView struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	Efforts []string `json:"efforts"`
+	// Speech marks a model for recordings alone.
+	Speech bool `json:"speech"`
 }
 
 type aiConnectionView struct {
@@ -133,7 +143,9 @@ type aiConnectionView struct {
 	ClientFiles bool          `json:"client_files"`
 	Problem     string        `json:"problem"`
 	Models      []aiModelView `json:"models"`
-	Jobs        []string      `json:"jobs"`
+	// NoSpeech says why this connection can't take recordings; empty when it can.
+	NoSpeech string   `json:"no_speech"`
+	Jobs     []string `json:"jobs"`
 }
 
 type aiSetupView struct {
@@ -144,7 +156,8 @@ type aiSetupView struct {
 	Choices     map[string]inference.Job `json:"choices"`
 	// Waiting lists the jobs whose connection was removed. They go nowhere until someone
 	// chooses again.
-	Waiting []string `json:"waiting"`
+	Waiting  []string   `json:"waiting"`
+	Decision aiDecision `json:"decision"`
 	// Older is what still decides until an everyday model is chosen here.
 	Older string `json:"older"`
 	// Refreshing means that some model lists are still being read; look again shortly.
@@ -154,6 +167,7 @@ type aiSetupView struct {
 func (a *App) aiSetupRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/ai/setup", a.getAISetup)
 	m.HandleFunc("PUT /api/v1/ai/setup/jobs", a.putAIJobs)
+	m.HandleFunc("PUT /api/v1/ai/setup/decision", a.putAIDecision)
 	m.HandleFunc("POST /api/v1/ai/setup/keys", a.addAIKey)
 	m.HandleFunc("POST /api/v1/ai/setup/opencode", a.importOpenCode)
 	m.HandleFunc("POST /api/v1/ai/setup/sign-ins", a.startAISignIn)
@@ -289,12 +303,17 @@ func (a *App) aiSetup(ctx context.Context) (aiSetupView, error) {
 				go a.harness.AskWhose(late, at) // the next load shows it
 			}
 		}
+		heard := c.Provider == inference.Local // a server's own names say too little
 		for id, m := range catalog {
 			levels := m.Efforts
 			if levels == nil {
 				levels = []string{}
 			}
-			row.Models = append(row.Models, aiModelView{ID: id, Name: cmp.Or(m.Name, id), Efforts: levels})
+			row.Models = append(row.Models, aiModelView{ID: id, Name: cmp.Or(m.Name, id), Efforts: levels, Speech: m.Speech})
+			heard = heard || m.Speech
+		}
+		if !heard {
+			row.NoSpeech = aiNoSpeech(c, row.Name)
 		}
 		slices.SortFunc(row.Models, func(a, b aiModelView) int {
 			return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.ID, b.ID))
@@ -304,6 +323,9 @@ func (a *App) aiSetup(ctx context.Context) (aiSetupView, error) {
 	slices.SortFunc(v.Connections, func(a, b aiConnectionView) int {
 		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
+	if v.Decision, err = a.aiDecisionModel(ctx); err != nil {
+		return aiSetupView{}, err
+	}
 	if _, decided := r.Jobs[doctender.JobEveryday]; !decided {
 		// The older settings, read the way processing reads them.
 		if rt, err := (&doctender.Router{Settings: a.Settings, BaseURLs: a.providerURLs}).Route(ctx, doctender.TaskOCR, false); err == nil {
@@ -484,11 +506,8 @@ type aiNew struct {
 	conn    inference.Connection
 	key     string
 	// files is the first choice about client files; an existing connection keeps its own.
-	files    bool
-	models   []string
-	names    map[string]string
-	efforts  map[string][]string
-	complete bool
+	files bool
+	list  inference.Listing
 	// keep, for a sign-in, runs before anything is saved and stops one that was cancelled.
 	keep func() error
 }
@@ -564,7 +583,7 @@ func (a *App) saveAIConnection(ctx context.Context, actor domain.Principal, n ai
 		return "", err
 	}
 	a.noteConnection(saved.ID, nil)
-	_, err = store.RememberCatalogMetadata(ctx, actor, saved, n.models, n.efforts, n.names, n.complete)
+	_, err = store.RememberCatalogMetadata(ctx, actor, saved, n.list)
 	return saved.ID, err
 }
 
@@ -596,12 +615,12 @@ func (a *App) probeAI(ctx context.Context, c inference.Connection, key string) (
 		return n, err
 	}
 	give := func(context.Context) (string, error) { return key, nil }
-	n.models, n.efforts, n.names, n.complete, err = transport.DiscoverCatalogMetadata(ctx, c, give)
+	n.list, err = transport.DiscoverCatalogMetadata(ctx, c, give)
 	if err != nil {
 		return n, err
 	}
-	if len(n.models) > domain.PasuInferenceCatalogMaxModels {
-		n.models, n.complete = n.models[:domain.PasuInferenceCatalogMaxModels], false
+	if len(n.list.IDs) > domain.PasuInferenceCatalogMaxModels {
+		n.list.IDs, n.list.Complete = n.list.IDs[:domain.PasuInferenceCatalogMaxModels], false
 	}
 	c.CredentialRef = ""
 	n.conn = c
@@ -853,22 +872,22 @@ func (a *App) addOpenCodeProvider(ctx context.Context, actor domain.Principal, p
 		}
 		// The file already names the models, so a server that is off can be added.
 		c.ID, c.AccountID, c.Revision = "new", "new", domain.PasuEmptyRegistryRevision
-		n = aiNew{key: p.Key, conn: c, names: map[string]string{}, efforts: map[string][]string{}}
+		n = aiNew{key: p.Key, conn: c, list: inference.Listing{Names: map[string]string{}, Efforts: map[string][]string{}}}
 		note = "Added, but it does not answer from this server right now."
 	}
 	for _, m := range p.Models {
 		if !inference.ValidModelID(m.ID) {
 			continue
 		}
-		if !slices.Contains(n.models, m.ID) {
-			n.models = append(n.models, m.ID)
+		if !slices.Contains(n.list.IDs, m.ID) {
+			n.list.IDs = append(n.list.IDs, m.ID)
 		}
-		n.names[m.ID] = cmp.Or(m.Name, n.names[m.ID])
+		n.list.Names[m.ID] = cmp.Or(m.Name, n.list.Names[m.ID])
 		if len(m.Efforts) > 0 {
-			n.efforts[m.ID] = m.Efforts
+			n.list.Efforts[m.ID] = m.Efforts
 		}
 	}
-	n.complete = false
+	n.list.Complete = false
 	n.id, n.name, n.files = aiID(p.ID), p.Name, c.Provider == inference.Local
 	// Bringing in the same file again refreshes the connection it made before, whatever it is
 	// called by now, and so does a server that someone added by hand.
@@ -886,7 +905,7 @@ func (a *App) addOpenCodeProvider(ctx context.Context, actor domain.Principal, p
 		}
 		if old.Enabled && old.Provider == c.Provider && old.BaseURL == c.BaseURL && (old.ID == n.id || !ids[old.ID]) {
 			if n.key == "" {
-				_, err := store.RememberCatalogMetadata(ctx, actor, old, n.models, n.efforts, n.names, false)
+				_, err := store.RememberCatalogMetadata(ctx, actor, old, n.list)
 				return old.ID, note, err
 			}
 			n.replace = old.ID
@@ -1312,8 +1331,11 @@ func (a *App) putAIJobs(w http.ResponseWriter, r *http.Request) {
 				if pick.Effort != "" && !slices.Contains(model.Efforts, pick.Effort) {
 					return nil, domain.Conflict(job.Name + ": that model has no such thinking level.")
 				}
-				if job.ID == doctender.JobSpeech && c.Provider == inference.Harness {
-					return nil, domain.Conflict("Recordings need a speech model from a key or your own server.")
+				if hears := job.ID == doctender.JobSpeech || job.ID == doctender.JobSpeechAgain; hears != model.Speech && c.Provider != inference.Local {
+					if hears {
+						return nil, domain.Conflict(job.Name + ": that model doesn't transcribe. Pick one that does.")
+					}
+					return nil, domain.Conflict(job.Name + ": that model only transcribes recordings. Pick another.")
 				}
 				files := reg.ClientFiles(c)
 				if job.ClientFiles && !files {
@@ -1370,6 +1392,18 @@ func (c aiConnections) find(ctx context.Context, id string) (inference.Connectio
 		return inference.Connection{}, "", errors.New("the AI connection " + id + " is not there any more")
 	}
 	return r.Connections[at], r.Name(id), nil
+}
+
+// Address is where a connection sends recordings.
+func (c aiConnections) Address(ctx context.Context, id string) string {
+	conn, _, err := c.find(audit.Detach(ctx), id)
+	switch {
+	case err != nil:
+		return ""
+	case conn.Provider == inference.Harness:
+		return harness.GrokSpeechBase // the one sign-in that transcribes
+	}
+	return conn.BaseURL
 }
 
 // Health asks a connection for its model list, as the older providers are asked.

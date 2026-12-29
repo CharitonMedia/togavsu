@@ -405,7 +405,8 @@ func TestPasuTransportEffortMetadataAndDispatch(t *testing.T) {
 	c := inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}
 	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
 	auth := func(context.Context) (string, error) { return "", nil }
-	ids, efforts, _, complete, err := tr.DiscoverCatalogMetadata(t.Context(), c, auth)
+	list, err := tr.DiscoverCatalogMetadata(t.Context(), c, auth)
+	ids, efforts, complete := list.IDs, list.Efforts, list.Complete
 	if err != nil || !complete || len(ids) != 3 {
 		t.Fatalf("DiscoverCatalogMetadata = %v, %v, %v, %v", ids, efforts, complete, err)
 	}

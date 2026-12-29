@@ -62,6 +62,7 @@
     "checkAiProvider",
     "checkPasuAiConnection",
     "chooseAiModels",
+    "chooseDecisionModel",
     "closeMatter",
     "commentOnPasuTask",
     "completeFileUpload",

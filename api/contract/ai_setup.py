@@ -13,7 +13,7 @@ _CARD = _obj({
     "through": {"type": "string", "description": "The provider's own program that does the sign-in."},
     "key": _BOOL, "key_page": _TEXT, "address": _BOOL, "import": _BOOL,
 }, ["id", "name", "about", "sign_in", "through", "key", "key_page", "address", "import"])
-_MODEL = _obj({"id": _ID, "name": _ID, "efforts": _LIST}, ["id", "name", "efforts"])
+_MODEL = _obj({"id": _ID, "name": _ID, "efforts": _LIST, "speech": {"type": "boolean", "description": "This model turns recordings into text and does nothing else."}}, ["id", "name", "efforts", "speech"])
 _CONNECTION = _obj({
     "id": _ID, "name": _ID, "card": _ID, "how": _TEXT, "signed_in": _BOOL,
     "account": {"type": "string", "description": "Whose sign-in this is, such as an email address; empty when the provider has not said."},
@@ -22,13 +22,21 @@ _CONNECTION = _obj({
     "client_files": {"type": "boolean", "description": "Whether this connection may read client files."},
     "problem": {"type": "string", "description": "What only an administrator can fix, such as a refused key; empty when there is nothing."},
     "models": {"type": "array", "items": _MODEL}, "jobs": _LIST,
-}, ["id", "name", "card", "how", "signed_in", "account", "replace", "client_files", "problem", "models", "jobs"])
+    "no_speech": {"type": "string", "description": "Why this connection can't take recordings; empty when it can."},
+}, ["id", "name", "card", "how", "signed_in", "account", "replace", "client_files", "problem", "models", "jobs", "no_speech"])
 _JOB = _obj({
     "id": _ID, "name": _ID, "about": _TEXT,
     "follows": {"type": "string", "description": "The job whose model this one uses while it has none of its own."},
     "client_files": {"type": "boolean", "description": "This job reads client files."},
 }, ["id", "name", "about", "follows", "client_files"])
 _CHOICE = _obj({"connection_id": _ID, "model": _ID, "effort": _TEXT}, ["connection_id", "model"])
+_DECISION = _obj({
+    "address": {"type": "string", "description": "The decision model's service inside this install; empty when it is off."},
+    "own": {"type": "string", "description": "The address of the service that comes with Togavsu."},
+    "answers": {"type": "boolean", "description": "Whether it answered just now."},
+    "model": {"type": "string", "description": "The name that the service gives its model."},
+    "confidence": {"type": "string", "description": "How sure it must be, from 0 to 1. Below that the language model decides."},
+}, ["address", "own", "answers", "model", "confidence"])
 _VIEW = _obj({
     "revision": {"type": "integer", "minimum": 1},
     "cards": {"type": "array", "items": _CARD},
@@ -37,8 +45,9 @@ _VIEW = _obj({
     "choices": {"type": "object", "additionalProperties": _CHOICE},
     "waiting": {"type": "array", "items": _ID, "description": "Jobs whose connection was removed. They use no model until one is chosen."},
     "older": {"type": "string", "description": "The older settings that still choose models, until Everyday work has one here."},
+    "decision": _DECISION,
     "refreshing": {"type": "boolean", "description": "Some connections are still being asked for their current models. Read this again shortly."},
-}, ["revision", "cards", "connections", "jobs", "choices", "waiting", "older", "refreshing"])
+}, ["revision", "cards", "connections", "jobs", "choices", "waiting", "older", "decision", "refreshing"])
 _SAVED = _obj({"connection_id": _TEXT}, ["connection_id"])
 _SIGN_IN = _obj({
     "id": _ID, "service": _SERVICE,
@@ -67,6 +76,10 @@ def add_ai_setup_routes(api) -> None:
                 "choices": {"type": "object", "additionalProperties": {"anyOf": [_CHOICE, {"type": "null"}]}},
                 "allow_client_files": {"type": "array", "items": _ID},
             }, ["choices"]), **changed)
+    api.add("put", "/api/v1/ai/setup/decision", operation_id="chooseDecisionModel",
+            summary="Choose the decision model, or turn it off",
+            description="The decision model is a small model inside this install that picks a document's category first. An empty address turns it off. Changes only the fields sent; the address has to be inside the install.",
+            body_schema=_obj({"address": _TEXT, "confidence": _TEXT}, []), **changed)
     api.add("post", "/api/v1/ai/setup/keys", operation_id="addAiKey",
             summary="Connect a provider with an API key",
             description="Asks the provider for its models with the key before anything is saved. card is a card ID from getAiSetup. Cards with address take the server's address. connection_id replaces the key of a connection that exists. The key is sealed and never returned.",

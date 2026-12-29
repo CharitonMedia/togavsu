@@ -147,7 +147,11 @@ Keys and sign-ins are stored encrypted or in Togavsu's private storage, and neve
 
 **Client files.** Each connection has one checkbox that decides whether it may read client files. Your own servers may from the start. A job that reads client files asks you first when its connection may not.
 
-**Which model does what.** Pick a model for **Everyday work**, and it does every job that has no model of its own. A second opinion checks its reading, and a backup takes over when it doesn't answer. AI Chat, assistants, and recordings have their own choice. Any connection can do any job, except that recordings need a speech model from a key or your own server.
+**Which model does what.** Pick a model for **Everyday work**, and it does every job that has no model of its own. A second opinion checks its reading, and a backup takes over when it doesn't answer. AI Chat, assistants, and recordings have their own choice. Any connection can do any job, except that recordings need a model that transcribes. **More jobs** holds the rest, with a second listen for recordings and a second opinion for one job alone.
+
+**Recordings.** Grok is the first choice: it hears a whole recording at once and tells the speakers apart, with times. If xAI doesn't let your Grok sign-in transcribe, press **Add an xAI key** in that row. OpenRouter, OpenAI, and your own speech server work too. The row lists the connections that can't take recordings, and why.
+
+**Decision model.** Your own small model can pick a document's folder before any language model is asked. Choose it, see whether it answers, set how sure it must be, or turn it off so that the model for sorting documents decides. [Train a decision model](/help/topics/doc-tender-category-model) has the steps.
 
 **Change or remove a connection.** Each connection has its buttons on its own row, and says whose account it is when the provider tells Togavsu:
 - **Switch account** signs in with another account. The one you have stays in use until the new one is in. The connection keeps its name and its jobs. If the provider's page opens with the wrong account, copy the link and open it in a private window.

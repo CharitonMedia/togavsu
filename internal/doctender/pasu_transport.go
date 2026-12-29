@@ -43,6 +43,7 @@ type PasuTransport struct {
 type Harness interface {
 	Models(ctx context.Context, endpoint string) ([]harness.Model, error)
 	Call(ctx context.Context, endpoint string, req harness.Request) (harness.Reply, error)
+	Transcribe(ctx context.Context, endpoint string, r harness.Recording) ([]byte, error)
 }
 
 // ErrKeyRefused means the provider turned the saved key away.
@@ -100,16 +101,17 @@ func (p PasuTransport) callHarness(ctx context.Context, d inference.Dispatch, au
 	if demo.Enabled || p.Harness == nil || authorize == nil {
 		return Response{}, facts, inference.ErrDenied
 	}
+	wait := p
 	if req.Task == TaskTranscription {
-		return Response{}, facts, inference.ErrConfig
+		wait.Timeout = max(p.Timeout, domain.SpeechMinCall)
 	}
-	ctx, cancel := p.harnessContext(ctx)
+	ctx, cancel := wait.harnessContext(ctx)
 	defer cancel()
 	if _, err := authorize(ctx); err != nil {
 		return Response{}, facts, err
 	}
 	var stopped error
-	ask := harness.Request{Model: d.Model, Effort: req.Effort, System: req.System, Sending: func(ctx context.Context) error {
+	sending := func(ctx context.Context) error {
 		if intent != nil {
 			if stopped = intent(ctx); stopped != nil {
 				return stopped
@@ -120,7 +122,27 @@ func (p PasuTransport) callHarness(ctx context.Context, d inference.Dispatch, au
 		}
 		facts.Sent, facts.WireState = true, "request_written"
 		return nil
-	}}
+	}
+	if req.Task == TaskTranscription {
+		sound := recorded(req)
+		raw, err := p.Harness.Transcribe(ctx, d.Connection.EndpointID, harness.Recording{Model: d.Model, Sending: sending,
+			Audio: harness.Part{MediaType: sound.MediaType, Name: sound.Name, Data: sound.Data}})
+		var got Response
+		if err == nil {
+			got, err = readSpeech(raw)
+		}
+		switch {
+		case stopped != nil:
+			return Response{}, facts, stopped
+		case ctx.Err() != nil:
+			return Response{}, facts, ctx.Err()
+		case err != nil:
+			return Response{}, facts, errors.Join(inference.ErrProvider, err)
+		}
+		got.Provider, got.Model = string(inference.Harness), d.Model
+		return got, facts, nil
+	}
+	ask := harness.Request{Model: d.Model, Effort: req.Effort, System: req.System, Sending: sending}
 	if req.JSON {
 		ask.System += "\nAnswer with one JSON object and nothing else."
 	}
@@ -505,7 +527,11 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	if err != nil {
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
+	limit := p.Timeout
+	if req.Task == TaskTranscription {
+		limit = max(limit, domain.SpeechMinCall)
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	base, client, err := p.client(ctx, d.Connection, d.Connection.CredentialRef != "")
 	if err != nil {
@@ -584,20 +610,20 @@ func (p PasuTransport) Discover(ctx context.Context, c inference.Connection, aut
 // DiscoverCatalog also reports whether absence from this response can be
 // treated as evidence that a model is unavailable.
 func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, bool, error) {
-	ids, _, _, complete, err := p.DiscoverCatalogMetadata(ctx, c, authorize)
-	return ids, complete, err
+	list, err := p.DiscoverCatalogMetadata(ctx, c, authorize)
+	return list.IDs, list.Complete, err
 }
 
 // DiscoverCatalogMetadata discovers model IDs alongside any provider-advertised
-// effort options per model ID. Only valid, explicitly advertised effort tokens
-// are retained; nothing is inferred or synthesized.
-func (p PasuTransport) DiscoverCatalogMetadata(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, map[string][]string, map[string]string, bool, error) {
+// effort options per model ID, and which models only transcribe. Only valid, explicitly
+// advertised effort tokens are retained; nothing is inferred or synthesized.
+func (p PasuTransport) DiscoverCatalogMetadata(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) (inference.Listing, error) {
 	if c.Provider == inference.Harness {
 		return p.discoverHarness(ctx, c, authorize)
 	}
 	provider, err := pasuProvider(c)
 	if err != nil {
-		return nil, nil, nil, false, err
+		return inference.Listing{}, err
 	}
 	caller := ctx
 	ctx, cancel := context.WithTimeout(caller, p.Timeout)
@@ -606,49 +632,56 @@ func (p PasuTransport) DiscoverCatalogMetadata(ctx context.Context, c inference.
 	base, client, err := p.client(ctx, c, expectKey)
 	if err != nil {
 		if caller.Err() != nil {
-			return nil, nil, nil, false, caller.Err()
+			return inference.Listing{}, caller.Err()
 		}
 		if ctx.Err() != nil {
-			return nil, nil, nil, false, inference.ErrProvider
+			return inference.Listing{}, inference.ErrProvider
 		}
-		return nil, nil, nil, false, err
+		return inference.Listing{}, err
 	}
 	wire := &pasuRoundTripper{plainHTTP: strings.HasPrefix(base, "http://"), transport: client.Transport.(*http.Transport), authorize: authorize, provider: provider, expectKey: expectKey, rootCAs: p.RootCAs}
 	client.Transport = wire
-	ids, efforts, names, complete, err := discoverPasuPages(caller, ctx, client, wire, base, provider)
+	var list inference.Listing
+	list.IDs, list.Efforts, list.Names, list.Complete, err = discoverPasuPages(caller, ctx, client, wire, base, provider)
 	if err == nil && listsToEveryone[c.BaseURL] {
 		err = p.CheckKey(caller, c, authorize)
 	}
-	return ids, efforts, names, complete, err
+	if err == nil {
+		list = withSpeech(ctx, client, base, list)
+	}
+	return list, err
 }
 
 // listsToEveryone are the providers whose model list says nothing about the key.
 var listsToEveryone = map[string]bool{"https://integrate.api.nvidia.com/v1": true, "https://opencode.ai/inference/openai/v1": true}
 
-func (p PasuTransport) discoverHarness(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, map[string][]string, map[string]string, bool, error) {
+func (p PasuTransport) discoverHarness(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) (inference.Listing, error) {
 	if demo.Enabled || p.Harness == nil || authorize == nil {
-		return nil, nil, nil, false, inference.ErrDenied
+		return inference.Listing{}, inference.ErrDenied
 	}
 	if _, err := authorize(ctx); err != nil {
-		return nil, nil, nil, false, err
+		return inference.Listing{}, err
 	}
 	wait, cancel := p.harnessContext(ctx)
 	defer cancel()
 	models, err := p.Harness.Models(wait, c.EndpointID)
 	if ctx.Err() != nil {
-		return nil, nil, nil, false, ctx.Err()
+		return inference.Listing{}, ctx.Err()
 	}
 	if err != nil {
-		return nil, nil, nil, false, errors.Join(inference.ErrProvider, err)
+		return inference.Listing{}, errors.Join(inference.ErrProvider, err)
 	}
-	ids, efforts, names := []string{}, map[string][]string{}, map[string]string{}
+	list := inference.Listing{IDs: []string{}, Efforts: map[string][]string{}, Names: map[string]string{}, Speech: map[string]bool{}, Complete: true}
 	for _, m := range models {
 		if !inference.ValidModelID(m.ID) || m.ID == inference.AnyModel {
 			continue
 		}
-		ids, efforts[m.ID], names[m.ID] = append(ids, m.ID), m.Efforts, m.Name
+		list.IDs, list.Efforts[m.ID], list.Names[m.ID] = append(list.IDs, m.ID), m.Efforts, m.Name
+		if m.Speech {
+			list.Speech[m.ID] = true
+		}
 	}
-	return ids, efforts, names, true, nil
+	return list, nil
 }
 
 // catalogAddress is where a provider lists its models. Most list them beside the calls.

@@ -408,24 +408,92 @@
 
   // -------------------------------------------------------------------- jobs
 
-  function speech(id) { return /whisper|transcribe|speech|voxtral|parakeet|canary/i.test(id); }
   function other(id) { return /embed|tts|dall-e|image|imagen|veo|sora|moderation|realtime|rerank|guard/i.test(id); }
 
   function used(connection, model) {
     return Object.keys(setup.choices).some(function (j) { return setup.choices[j].connection_id === connection && setup.choices[j].model === model; });
   }
 
+  function hears(job) { return job.id === "speech" || job.id === "speech_again"; }
+
   function options(job) {
     var out = [];
     setup.connections.forEach(function (c) {
-      if (job.id === "speech" && c.signed_in) return;
       c.models.forEach(function (m) {
         // A server with one model may give it any name, so nothing is hidden there.
-        var fits = c.card === "local" || (job.id === "speech" ? speech(m.id) : !speech(m.id) && !other(m.id));
-        if (fits) out.push({ connection_id: c.id, connection_revision: 1, connection_name: c.name, model: m.id, model_name: m.name, efforts: m.efforts, availability: "available", assigned: used(c.id, m.id) });
+        var fits = c.card === "local" || (hears(job) ? m.speech : !m.speech && !other(m.id));
+        if (fits) out.push({ connection_id: c.id, connection_revision: 1, connection_name: c.name, model: m.id, model_name: m.name, efforts: m.efforts, availability: "available", assigned: used(c.id, m.id), first: hears(job) && /^(x-ai\/)?grok-/.test(m.id) });
       });
     });
-    return out;
+    // Grok's own service hears a whole recording at once, so it goes before a reseller of it.
+    return out.sort(function (a, b) { return a.first && b.first ? /^x-ai/.test(a.model) - /^x-ai/.test(b.model) : 0; });
+  }
+
+  // speechHelp says which connections can't take recordings, and offers what is missing.
+  // Grok comes first: it hears a whole recording at once and keeps its speakers apart.
+  function speechHelp() {
+    var grok = setup.connections.some(function (c) { return c.card === "grok" && c.models.some(function (m) { return m.speech; }); });
+    var card = setup.cards.find(function (c) { return c.id === "grok"; });
+    var any = setup.connections.some(function (c) { return !c.no_speech; });
+    var out = [];
+    if (!grok && card) {
+      out.push(el("p", { "class": "ai-sub", text: "Best for recordings: Grok itself, which hears a whole recording at once and tells the speakers apart. It takes an xAI key." }));
+      out.push(button("Add an xAI key", function () { keyDialog(card); }));
+    }
+    var not = setup.connections.filter(function (c) { return c.no_speech; });
+    if (not.length) {
+      out.push(el("details", { open: !any }, [el("summary", { text: "Connections that can't take recordings" }),
+        el("ul", {}, not.map(function (c) { return el("li", { text: c.no_speech }); }))]));
+    }
+    return out.length ? el("div", { "class": "ai-job-help" }, out) : null;
+  }
+
+  // ------------------------------------------------------- the decision model
+
+  function decisionRow() {
+    var d = setup.decision;
+    var state = !d.address ? "Off. The model for sorting documents decides." :
+      d.answers ? "On: " + d.model + " answers at " + d.address + "." : "";
+    return el("div", { "class": "ai-job", "data-job": "decision" }, [
+      el("div", {}, [el("h3", { text: "Decision model" }), el("p", { "class": "ai-sub", text: "Your own small model picks a document's folder first. When it isn't sure enough, the model for sorting documents decides." })]),
+      el("div", { "class": "ai-job-pick" }, [state ? el("span", { text: state }) : null, button(d.address ? "Change" : "Choose", decisionDialog),
+        d.address && !d.answers ? button("Check again", load) : null,
+        el("a", { href: "/admin/doc-tender#decision-model", text: "Train one with your AI" })]),
+      d.address && !d.answers ? el("p", { "class": "ai-problem", text: "Nothing answers at " + d.address + ". Until it does, the model for sorting documents decides." }) : null
+    ]);
+  }
+
+  function decisionDialog() {
+    var d = setup.decision;
+    var line = errorLine();
+    function choice(value, text, hint) {
+      return el("label", { "class": "ai-radio" }, [el("input", { type: "radio", name: "use", value: value }), el("span", {}, [text, el("span", { "class": "ai-sub", text: hint })])]);
+    }
+    var address = el("input", { name: "address", type: "url", autocomplete: "off", placeholder: "https://…" });
+    var where = el("label", {}, ["Address", address]);
+    var sure = el("input", { name: "confidence", type: "number", min: "0", max: "1", step: "any", required: true, value: d.confidence });
+    var save = el("button", { type: "submit", "class": "primary", text: "Save" });
+    var form = el("form", {}, [
+      choice("off", "Off", "The model for sorting documents decides alone."),
+      choice("own", "Togavsu's own decision model", "The laya service of this install, once it is started with a trained model."),
+      choice("other", "Another service inside this install", "One that answers the same way."),
+      where, el("label", {}, ["How sure it must be, from 0 to 1", sure]), line.node,
+      el("div", { "class": "ai-actions" }, [save, button("Cancel", close)])
+    ]);
+    var now = !d.address ? "off" : d.address === d.own ? "own" : "other";
+    form.querySelector('[value="' + now + '"]').checked = true;
+    if (now === "other") address.value = d.address;
+    function picked() { return form.querySelector('[name="use"]:checked').value; }
+    function sync() { where.hidden = picked() !== "other"; address.required = picked() === "other"; }
+    form.addEventListener("change", sync);
+    sync();
+    form.addEventListener("submit", busy(save, line.show, async function () {
+      var use = picked();
+      await api("PUT", "/decision", { address: use === "off" ? "" : use === "own" ? d.own : address.value.trim(), confidence: sure.value });
+      await load();
+      close();
+    }));
+    open("Decision model", [form]);
   }
 
   function renderJobs() {
@@ -437,7 +505,12 @@
     var more = root.querySelector("[data-ai-more-jobs]");
     main.replaceChildren();
     more.replaceChildren();
-    setup.jobs.forEach(function (job) { (mainJobs.indexOf(job.id) !== -1 ? main : more).append(jobRow(job)); });
+    var checks = el("div", {});
+    setup.jobs.forEach(function (job) {
+      (mainJobs.indexOf(job.id) !== -1 ? main : /^check_/.test(job.id) ? checks : more).append(jobRow(job));
+      if (job.id === "speech") main.append(decisionRow());
+    });
+    more.append(el("details", {}, [el("summary", { text: "Second opinions, job by job" }), checks]));
   }
 
   function describe(choice) {
@@ -454,26 +527,28 @@
     var lost = waits ? "Waits for a model: you removed the connection it used." :
       from && !from.models.some(function (m) { return m.id === choice.model; }) ? from.name + " no longer offers this model. Choose another." : "";
     var pick = el("div", { "class": "ai-job-pick" });
+    var followed = job.follows && setup.jobs.find(function (x) { return x.id === job.follows; }).name;
     var row = el("div", { "class": "ai-job", "data-job": job.id }, [
       el("div", {}, [el("h3", { text: job.name }), el("p", { "class": "ai-sub", text: job.about })]), pick,
-      lost ? el("p", { "class": "ai-problem", text: lost }) : null
+      lost ? el("p", { "class": "ai-problem", text: lost }) : null,
+      job.id === "speech" ? speechHelp() : null
     ]);
     var picker = window.PasuPicker.create({
       mount: pick, label: "Model for " + job.name,
-      empty: follows ? "Same as Everyday work" : "Choose a model",
+      empty: follows || /^check_/.test(job.id) ? "Same as " + followed : "Choose a model",
       loading: "Loading models…",
-      none: job.id === "speech" ? "No connection offers a speech model. Add one with a key, or your own server." : "Connect a provider first.",
+      none: hears(job) ? "No connection here can take recordings yet." : "Connect a provider first.",
       load: function () { return options(job); },
       onChange: function (sel) {
         if (sel) save(job, { connection_id: sel.connection_id, model: sel.model, effort: sel.effort || "" });
       }
     });
     if (waits && job.follows && setup.choices[job.follows]) {
-      pick.append(button("Use Everyday work's", function () { save(job, null); }));
+      pick.append(button("Use " + followed + "'s", function () { save(job, null); }));
     }
     if (choice) {
       picker.setSavedSelection({ connection_id: choice.connection_id, connection_revision: 1, model: choice.model, effort: choice.effort }, options(job));
-      if (job.id !== "everyday") pick.append(button(job.follows ? "Use Everyday work's" : "Clear", function () { save(job, null); }));
+      if (job.id !== "everyday") pick.append(button(job.follows ? "Use " + followed + "'s" : "Clear", function () { save(job, null); }));
     } else if (follows) {
       pick.append(el("span", { "class": "ai-sub", text: describe(follows) }));
     }

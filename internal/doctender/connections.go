@@ -12,7 +12,9 @@ const (
 	JobCheck    = "check"
 	JobBackup   = "backup"
 	JobSpeech   = "speech"
-	JobModules  = "modules"
+	// JobSpeechAgain hears a recording once more, when the first transcript left a gap.
+	JobSpeechAgain = "speech_again"
+	JobModules     = "modules"
 )
 
 // connectionPrefix marks a route to a connection from the AI screen, apart from the four
@@ -40,6 +42,8 @@ type Connections interface {
 	// the older provider settings still decide.
 	Jobs(ctx context.Context) (map[string]Assigned, error)
 	Health(ctx context.Context, connection string) error
+	// Address is where a connection sends recordings; empty when it can't say.
+	Address(ctx context.Context, connection string) string
 	Call(ctx context.Context, to Assigned, req Request) (Response, error)
 }
 
@@ -57,13 +61,18 @@ func Tasks() []string {
 	return []string{TaskOCR, TaskPhoto, TaskGrouping, TaskTranscription, TaskLabeling, TaskCategorizing}
 }
 
+// CheckJob is the job that gives one task its own second opinion.
+func CheckJob(task string) string { return JobCheck + "_" + task }
+
 // jobFor finds the job that decides a task: the task's own, or the one it follows. Speech
 // needs a speech model, so it follows nothing.
 func jobFor(jobs map[string]Assigned, task string, check bool) string {
 	has := func(job string) bool { _, ok := jobs[job]; return ok }
 	switch {
+	case check && task == TaskTranscription:
+		return JobSpeechAgain
 	case check:
-		for _, job := range []string{JobCheck, JobBackup} {
+		for _, job := range []string{CheckJob(task), JobCheck, JobBackup} {
 			if has(job) {
 				return job
 			}
@@ -82,10 +91,10 @@ func jobFor(jobs map[string]Assigned, task string, check bool) string {
 // assigned resolves a task from the AI screen's jobs alone. It never falls through to the
 // older provider settings.
 func assigned(jobs map[string]Assigned, task string, check bool) (Assigned, error) {
-	if check && task == TaskTranscription {
+	a := jobs[jobFor(jobs, task, check)]
+	if check && task == TaskTranscription && a.Model == "" {
 		return Assigned{}, ErrNoCheckModel
 	}
-	a := jobs[jobFor(jobs, task, check)]
 	if a.Model == "" {
 		return Assigned{}, ErrNoAI
 	}

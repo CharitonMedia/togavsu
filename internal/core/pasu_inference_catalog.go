@@ -80,7 +80,7 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 		return nil, err
 	}
 	ids, err := a.pasuModelCatalog.Refresh(ctx, c.ID, c.Revision, a.now, func() ([]string, bool, error) {
-		found, efforts, names, complete, discoveryErr := transport.DiscoverCatalogMetadata(ctx, c, credential)
+		list, discoveryErr := transport.DiscoverCatalogMetadata(ctx, c, credential)
 		apply := func(ctx context.Context, locked *inference.Store) error {
 			if err := read(ctx, locked, func(string) error { return nil }); err != nil {
 				return err
@@ -88,7 +88,7 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 			if discoveryErr != nil {
 				return discoveryErr
 			}
-			changed, err := locked.RememberCatalogMetadata(ctx, actor, c, found, efforts, names, complete)
+			changed, err := locked.RememberCatalogMetadata(ctx, actor, c, list)
 			if err != nil || !changed {
 				return err
 			}
@@ -96,14 +96,14 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 		}
 		var err error
 		if persist != nil && discoveryErr == nil {
-			err = persist(found, apply)
+			err = persist(list.IDs, apply)
 		} else {
 			err = a.withPasuConnectionRecord(ctx, apply)
 		}
 		if err != nil {
 			return nil, false, err
 		}
-		return found, complete, nil
+		return list.IDs, list.Complete, nil
 	})
 	if checkErr := check(); checkErr != nil {
 		return nil, checkErr
@@ -162,7 +162,7 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 					chosen := slices.ContainsFunc([]string{aiJobChat, aiJobAssistant}, func(job string) bool {
 						return registry.Jobs[job].ConnectionID == c.ID && registry.Jobs[job].Model == model
 					})
-					if chosen || textModel(c.Provider, model) {
+					if chosen || !catalog[model].Speech && textModel(c.Provider, model) {
 						models = append(models, model)
 					}
 				}

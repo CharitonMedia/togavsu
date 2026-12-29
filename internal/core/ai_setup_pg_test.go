@@ -486,7 +486,7 @@ func TestPGAIEveryConnectedProviderIsInThePicker(t *testing.T) {
 	actor := domain.Principal{UserID: domain.ID(f.admin.must(http.StatusOK, "GET", "/api/v1/me", nil).json["id"].(string)), Roles: []domain.Role{domain.RoleAdmin}}
 	connect := func(id, name string, conn inference.Connection, files bool, models ...string) {
 		t.Helper()
-		if _, err := f.app.saveAIConnection(t.Context(), actor, aiNew{id: id, name: name, conn: conn, files: files, models: models, complete: true}); err != nil {
+		if _, err := f.app.saveAIConnection(t.Context(), actor, aiNew{id: id, name: name, conn: conn, files: files, list: inference.Listing{IDs: models, Complete: true}}); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -548,5 +548,90 @@ func TestPGAIEveryConnectedProviderIsInThePicker(t *testing.T) {
 		if staff := f.staff.must(http.StatusOK, "GET", "/api/v1/pasu/"+surface+"/models", nil); staff.json["manage"] != "" {
 			t.Error("a page that only an administrator can open is offered to staff")
 		}
+	}
+}
+
+// The decision model and every job of the older settings page can be chosen on the AI page.
+func TestPGAIDecisionModelAndRecordings(t *testing.T) {
+	hang := testkit.HarnessProgram(t, "exec sleep 60")
+	f := newFin(t, func(c *Config) {
+		c.HarnessPrograms = map[string]string{"antigravity": hang, "claude": hang, "opencode": hang}
+	})
+	actor := domain.Principal{UserID: domain.ID(f.admin.must(http.StatusOK, "GET", "/api/v1/me", nil).json["id"].(string)), Roles: []domain.Role{domain.RoleAdmin}}
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"data":[{"id":"office-sorter"}],"model":"office-sorter","status":"ok"}`)
+	}))
+	defer model.Close()
+	decision := func() map[string]any {
+		t.Helper()
+		return f.admin.must(http.StatusOK, "GET", aiPath, nil).json["decision"].(map[string]any)
+	}
+	was := decision()
+	if was["address"] != "" || was["answers"] != false || was["confidence"] == "" || was["own"] != ownDecisionModel {
+		t.Fatalf("%v", was)
+	}
+	f.admin.must(http.StatusOK, "PUT", aiPath+"/decision", map[string]any{"address": model.URL})
+	if got := decision(); got["address"] != model.URL || got["answers"] != true || got["confidence"] != was["confidence"] {
+		t.Fatalf("%v", got)
+	}
+	f.admin.must(http.StatusOK, "PUT", aiPath+"/decision", map[string]any{"confidence": "0.9"})
+	if got := decision(); got["address"] != model.URL || got["confidence"] != "0.9" {
+		t.Fatalf("%v", got)
+	}
+	for _, bad := range []map[string]any{{"address": "https://example.com"}, {"confidence": "2"}, {"model": "x"}} {
+		if got := f.admin.do("PUT", aiPath+"/decision", bad); got.code < 400 || got.code >= 500 {
+			t.Errorf("%v: %d %s", bad, got.code, got.body)
+		}
+	}
+	if got := f.staff.do("PUT", aiPath+"/decision", map[string]any{"address": ""}); got.code != http.StatusForbidden {
+		t.Errorf("staff: %d", got.code)
+	}
+	f.admin.must(http.StatusOK, "PUT", aiPath+"/decision", map[string]any{"address": ""})
+	if got := decision(); got["address"] != "" || got["answers"] != false {
+		t.Fatalf("%v", got)
+	}
+
+	sign := func(id, name, endpoint string, list inference.Listing) {
+		t.Helper()
+		list.Complete = true
+		if _, err := f.app.saveAIConnection(t.Context(), actor, aiNew{id: id, name: name, files: true, list: list, conn: inference.Connection{Provider: inference.Harness, Mode: "sign_in", EndpointID: endpoint}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sign("grok", "Grok", "opencode.xai", inference.Listing{IDs: []string{"grok-4.7", harness.GrokSpeechModel}, Speech: map[string]bool{harness.GrokSpeechModel: true}})
+	sign("grok-2", "Grok 2", "opencode.xai_2", inference.Listing{IDs: []string{"grok-4.7"}})
+	state := f.admin.must(http.StatusOK, "GET", aiPath, nil).json
+	if one, two := aiRow(t, state, "connections", "grok"), aiRow(t, state, "connections", "grok-2"); one["no_speech"] != "" || !strings.Contains(two["no_speech"].(string), "An xAI key does") {
+		t.Fatalf("%v / %v", one["no_speech"], two["no_speech"])
+	}
+	for _, job := range []string{"speech_again", "check_ocr", "check_categorizing"} {
+		aiRow(t, state, "jobs", job)
+	}
+	choose := func(job, connection, model string) resp {
+		return f.admin.do("PUT", aiPath+"/jobs", map[string]any{"choices": map[string]any{job: map[string]any{"connection_id": connection, "model": model, "effort": ""}}})
+	}
+	for _, tc := range []struct {
+		job, connection, model string
+		code                   int
+	}{
+		{"speech", "grok-2", "grok-4.7", http.StatusConflict},
+		{"everyday", "grok", harness.GrokSpeechModel, http.StatusConflict},
+		{"everyday", "grok", "grok-4.7", http.StatusOK},
+		{"speech", "grok", harness.GrokSpeechModel, http.StatusOK},
+		{"check_ocr", "grok-2", "grok-4.7", http.StatusOK},
+	} {
+		if got := choose(tc.job, tc.connection, tc.model); got.code != tc.code {
+			t.Errorf("%s with %s: %d %s", tc.job, tc.model, got.code, got.body)
+		}
+	}
+	for task, want := range map[string]string{doctender.TaskTranscription: harness.GrokSpeechModel, doctender.TaskOCR: "grok-4.7"} {
+		if rt, err := f.app.aiRouter().Route(t.Context(), task, false); err != nil || rt.Model != want {
+			t.Errorf("%s: %v %v", task, rt, err)
+		}
+	}
+	// A model that only transcribes is no choice in chat.
+	if picker := f.admin.must(http.StatusOK, "GET", "/api/v1/pasu/chat/models", nil); strings.Contains(picker.body, harness.GrokSpeechModel) || !strings.Contains(picker.body, "grok-4.7") {
+		t.Fatal(picker.body)
 	}
 }

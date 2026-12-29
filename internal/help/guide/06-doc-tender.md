@@ -12,7 +12,7 @@ It reads nothing while an admin has **Doc Tender on** switched off under Adminis
 - Spreadsheets (XLSX, XLS and CSV) become one table per sheet.
 - PDFs are read one page at a time. A page with a usable text layer is kept as it is. A scanned page goes to the OCR model on the AI tab. On its last try it goes to Tesseract, then to the second vision model. A damaged PDF gets a repair pass before it's called damaged. A failed page is retried by itself, so a long PDF never starts over at page 1.
 - Photos are read and described, and keep their own date, camera and place. Once a matter goes 10 minutes with no new photos (the default), photos of one multi-page document are combined into one PDF, a photo to a page, and the photos stay linked to it as its sources. If grouping keeps failing, each photo is filed on its own.
-- Audio gets a transcript with timestamps, checked for gaps. Video is read in 2-minute stretches and written up as an overview, a timeline, the key moments and any gaps. The transcript and the write-up are saved as PDFs next to the recording.
+- Audio gets a transcript with timestamps, and with who spoke when the model can tell, checked for gaps. An admin picks that model under **Recordings** on the AI tab. Video is read in 2-minute stretches and written up as an overview, a timeline, the key moments and any gaps. The transcript and the write-up are saved as PDFs next to the recording.
 - Anything else is flagged as unsupported and stays in the matter.
 
 Every file it reads gets a Markdown copy saved next to the original, with the same name and the .md extension. Search and modules read that copy. A reprocess adds a new copy and keeps the old one. The copies are deleted only when an admin empties the file from the trash.

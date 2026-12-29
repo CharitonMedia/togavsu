@@ -2,6 +2,7 @@
 (function () {
   "use strict";
   document.querySelectorAll("[data-decision-setup]").forEach(function (root) {
+    if (root.id && window.location.hash === "#" + root.id) { root.open = true; root.scrollIntoView(); }
     const field = name => root.querySelector("[data-" + name + "]");
     const keys = Array.from(root.querySelectorAll("[data-active-key]"), el => el.dataset.activeKey);
     const status = field("status");

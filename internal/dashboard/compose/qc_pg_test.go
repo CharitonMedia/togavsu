@@ -617,6 +617,11 @@ func TestAISetupInBrowser(t *testing.T) {
 		_, _ = io.WriteString(w, `{"data":[{"id":"hosted-large"},{"id":"google/gemini-resold"},{"id":"whisper-large"}`+many.String()+`]}`)
 	}))
 	defer keyed.Close()
+	sorter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"office-sorter","status":"ok"}`)
+	}))
+	defer sorter.Close()
 	e := newEnvConfig(t, Options{}, func(c *core.Config) {
 		c.PasuTLSRoots = x509.NewCertPool()
 		c.PasuTLSRoots.AddCert(keyed.Certificate())
@@ -637,7 +642,7 @@ func TestAISetupInBrowser(t *testing.T) {
   },
 }`, one+"/v1", two+"/v1")
 	raw, _ := json.Marshal(map[string]any{"base": e.srv.URL, "cookies": cookies, "google": testkit.GoogleSignInPage, "opencode": settings,
-		"address": keyed.URL + "/v1", "key": "synthetic-browser-key"})
+		"address": keyed.URL + "/v1", "key": "synthetic-browser-key", "sorter": sorter.URL})
 	planFile := filepath.Join(t.TempDir(), "plan.json")
 	if err := os.WriteFile(planFile, raw, 0o600); err != nil {
 		t.Fatal(err)

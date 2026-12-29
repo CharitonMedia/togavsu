@@ -606,6 +606,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | ai | `POST` | `/api/v1/ai/connections/check` | `checkPasuAiConnection` | required:checkPasuAiConnection | admin | ai:admin |
 | ai | `GET` | `/api/v1/ai/setup` | `getAiSetup` | required:getAiSetup | admin | ai:admin |
 | ai | `PUT` | `/api/v1/ai/setup/jobs` | `chooseAiModels` | required:chooseAiModels | admin | ai:admin |
+| ai | `PUT` | `/api/v1/ai/setup/decision` | `chooseDecisionModel` | required:chooseDecisionModel | admin | ai:admin |
 | ai | `POST` | `/api/v1/ai/setup/keys` | `addAiKey` | required:addAiKey | admin | ai:admin |
 | ai | `POST` | `/api/v1/ai/setup/opencode` | `importOpenCodeSettings` | required:importOpenCodeSettings | admin | ai:admin |
 | ai | `POST` | `/api/v1/ai/setup/sign-ins` | `startAiSignIn` | required:startAiSignIn | admin | ai:admin |
@@ -665,4 +666,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 659.
+Operations: 660.

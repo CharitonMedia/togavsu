@@ -18,7 +18,7 @@
     <thead><tr><th scope="col">Key</th><th scope="col">Covers</th><th scope="col">Tier</th><th scope="col">Folder</th><th scope="col">Active</th></tr></thead>
     <tbody>{{range .Cats}}<tr><td><code>{{.Key}}</code></td><td>{{.Description}}</td><td>{{.Tier}}</td><td>{{.Folder}}</td><td>{{if .Active}}yes{{else}}retired{{end}}</td></tr>{{end}}</tbody>
   </table></div>
-  <details data-decision-setup>
+  <details data-decision-setup id="decision-model">
     <summary>Set up a decision model with your AI</summary>
     <p>Use generic examples only. Leave out client names, documents and keys. This wizard runs in your browser. You choose what to share with your approved AI. Nothing is installed or sent automatically.</p>
     <noscript>Enable JavaScript to build a training configuration.</noscript>

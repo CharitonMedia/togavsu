@@ -123,6 +123,17 @@ func checkSetting(task string) string {
 	return "ai.secondary_strong_model"
 }
 
+// DecisionModel reports whether the category model answers now, and the name it gives.
+func (r *Router) DecisionModel(ctx context.Context) (string, bool) {
+	base, err := r.get(ctx, "doctender.laya_url")
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if err != nil || base == "" || !settings.InternalAddress(base) {
+		return "", false
+	}
+	model := r.peekLayaModel(ctx, base)
+	return model, model != ""
+}
+
 // layaCategorizing reports the category model processing asks first when
 // doctender.laya_url is set. The language-model route is the fallback.
 func (r *Router) layaCategorizing(ctx context.Context) (string, string, bool) {

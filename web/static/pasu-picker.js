@@ -25,7 +25,7 @@
 // - Every connected provider has its own heading in the list, in plain view.
 //   A long list stays folded until its heading is chosen or a search finds
 //   something in it; browsing never changes the current selection.
-// - Models in use come first: the current one, the ones that do a job for the
+// - An option with first: true is recommended and leads the list. Models in use come next: the current one, the ones that do a job for the
 //   firm, and the ones last chosen in this browser.
 // - A connected provider with nothing to offer says so, and an administrator
 //   gets a link to where that is changed.
@@ -395,10 +395,11 @@ window.PasuPicker = (function () {
         };
         var top = options.filter(function (o) { return rank(o) < Infinity; })
           .sort(function (a, b) { return rank(a) - rank(b); }).slice(0, keepInUse);
-        if (top.length) {
-          out.push({name: "In use"});
-          top.forEach(function (o) { out.push({option: o, text: optionLabel(o, options)}); });
-        }
+        [["Recommended", options.filter(function (o) { return o.first; })], ["In use", top.filter(function (o) { return !o.first; })]].forEach(function (part) {
+          if (!part[1].length) return;
+          out.push({name: part[0]});
+          part[1].forEach(function (o) { out.push({option: o, text: optionLabel(o, options)}); });
+        });
       }
       var groups = {};
       shown.forEach(function (o) {

@@ -92071,12 +92071,17 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "speech": {
+                                  "type": "boolean",
+                                  "description": "This model turns recordings into text and does nothing else."
                                 }
                               },
                               "required": [
                                 "id",
                                 "name",
-                                "efforts"
+                                "efforts",
+                                "speech"
                               ]
                             }
                           },
@@ -92085,6 +92090,10 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "no_speech": {
+                            "type": "string",
+                            "description": "Why this connection can't take recordings; empty when it can."
                           }
                         },
                         "required": [
@@ -92098,7 +92107,8 @@
                           "client_files",
                           "problem",
                           "models",
-                          "jobs"
+                          "jobs",
+                          "no_speech"
                         ]
                       }
                     },
@@ -92173,6 +92183,39 @@
                       "type": "string",
                       "description": "The older settings that still choose models, until Everyday work has one here."
                     },
+                    "decision": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "address": {
+                          "type": "string",
+                          "description": "The decision model's service inside this install; empty when it is off."
+                        },
+                        "own": {
+                          "type": "string",
+                          "description": "The address of the service that comes with Togavsu."
+                        },
+                        "answers": {
+                          "type": "boolean",
+                          "description": "Whether it answered just now."
+                        },
+                        "model": {
+                          "type": "string",
+                          "description": "The name that the service gives its model."
+                        },
+                        "confidence": {
+                          "type": "string",
+                          "description": "How sure it must be, from 0 to 1. Below that the language model decides."
+                        }
+                      },
+                      "required": [
+                        "address",
+                        "own",
+                        "answers",
+                        "model",
+                        "confidence"
+                      ]
+                    },
                     "refreshing": {
                       "type": "boolean",
                       "description": "Some connections are still being asked for their current models. Read this again shortly."
@@ -92186,6 +92229,7 @@
                     "choices",
                     "waiting",
                     "older",
+                    "decision",
                     "refreshing"
                   ]
                 }
@@ -92425,6 +92469,146 @@
                 "required": [
                   "choices"
                 ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/setup/decision": {
+      "put": {
+        "operationId": "chooseDecisionModel",
+        "summary": "Choose the decision model, or turn it off",
+        "description": "The decision model is a small model inside this install that picks a document's category first. An empty address turns it off. Changes only the fields sent; the address has to be inside the install.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "connection_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "connection_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "setting.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "chooseDecisionModel",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "type": "string"
+                  },
+                  "confidence": {
+                    "type": "string"
+                  }
+                }
               }
             }
           }

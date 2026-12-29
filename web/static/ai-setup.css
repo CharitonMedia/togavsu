@@ -30,7 +30,15 @@
 .ai-dialog .ai-code{font:700 1.5rem/1.3 ui-monospace,monospace;letter-spacing:.08em;user-select:all;overflow-wrap:anywhere}
 .ai-dialog .ai-error{border-inline-start:4px solid var(--danger);padding:.4rem .7rem;margin:.5rem 0}
 .ai-dialog .ai-files{display:flex;gap:.55rem;align-items:center;min-height:2.75rem}
+.ai-dialog .ai-radio{display:flex;gap:.6rem;align-items:start;margin-block:.4rem}
+.ai-dialog .ai-radio input{inline-size:1.2rem;min-block-size:1.2rem;flex:none;margin-block-start:.15rem}
+.ai-radio .ai-sub{display:block}
+.ai-job-help{grid-column:2;display:grid;gap:.4rem;justify-items:start}
+.ai-job-help summary,.ai-more-jobs summary{cursor:pointer;min-block-size:2.75rem;align-content:center}
+.ai-job-help ul{margin:0;padding-inline-start:1.2rem;color:var(--muted);font-size:.9rem}
+.ai-job-pick a{min-block-size:2.75rem;align-content:center}
 @media(max-width:700px){
+  .ai-job-help{grid-column:auto}
   .ai-connected>li,.ai-job{grid-template-columns:minmax(0,1fr)}
   .ai-connected>li>.ai-actions{justify-content:flex-start}
   .ai-menu .panel{inset-inline:0 auto}

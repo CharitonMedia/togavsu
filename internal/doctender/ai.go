@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"strings"
 	"sync"
@@ -84,6 +83,14 @@ type wireFacts struct {
 	// ffmpeg cuts for it.
 	TranscriptionRequestBytes int64 `json:"transcription_request_bytes"`
 	SpeechSampleRate          int   `json:"speech_sample_rate"`
+	// Grok takes a recording of SpeechWholeBytes in one go (its limit is 500 MB), and
+	// OpenRouter SpeechBrokerBytes (25 MB, once written as text). A line of a transcript ends
+	// when nobody spoke for SpeechPauseSeconds, or at the end of a sentence after
+	// SpeechLineSeconds.
+	SpeechWholeBytes   int64   `json:"speech_whole_bytes"`
+	SpeechBrokerBytes  int64   `json:"speech_broker_bytes"`
+	SpeechPauseSeconds float64 `json:"speech_pause_seconds"`
+	SpeechLineSeconds  float64 `json:"speech_line_seconds"`
 	// FrameMaxWidth and FrameJPEGQuality are how ffmpeg writes a video frame for the
 	// vision model (-q:v is ffmpeg's JPEG scale, lower is better).
 	FrameMaxWidth    int `json:"frame_max_width"`
@@ -430,7 +437,7 @@ func (r *Router) Health(ctx context.Context, provider string) error {
 	if err := r.absentConfig(provider, base, key); err != nil {
 		return err
 	}
-	ctx, cancel, err := r.withTimeout(ctx)
+	ctx, cancel, err := r.withTimeout(ctx, "")
 	if err != nil {
 		return err
 	}
@@ -498,7 +505,7 @@ func (r *Router) client() *http.Client {
 	return http.DefaultClient
 }
 
-func (r *Router) withTimeout(ctx context.Context) (context.Context, context.CancelFunc, error) {
+func (r *Router) withTimeout(ctx context.Context, task string) (context.Context, context.CancelFunc, error) {
 	raw, err := r.get(ctx, "ai.timeout")
 	if err != nil {
 		return nil, nil, err
@@ -506,6 +513,9 @@ func (r *Router) withTimeout(ctx context.Context) (context.Context, context.Canc
 	d, err := time.ParseDuration(raw)
 	if err != nil {
 		return nil, nil, err
+	}
+	if task == TaskTranscription {
+		d = max(d, domain.SpeechMinCall)
 	}
 	c, cancel := context.WithTimeout(ctx, d)
 	return c, cancel, nil
@@ -596,7 +606,7 @@ func (r *Router) callRoute(ctx context.Context, rt Route, req Request) (Response
 	if err := r.absentConfig(rt.Provider, base, key); err != nil {
 		return Response{}, err
 	}
-	ctx, cancel, err := r.withTimeout(ctx)
+	ctx, cancel, err := r.withTimeout(ctx, req.Task)
 	if err != nil {
 		return Response{}, err
 	}
@@ -964,52 +974,6 @@ func (r *Router) anthropic(ctx context.Context, base, key string, rt Route, req 
 		}
 	}
 	return Response{Text: b.String(), PromptTokens: out.Usage.InputTokens, CompletionTokens: out.Usage.OutputTokens}, nil
-}
-
-// transcribe speaks the OpenAI audio transcription wire with segment timestamps.
-func (r *Router) transcribe(ctx context.Context, base, key string, rt Route, req Request) (Response, error) {
-	var audio Part
-	for _, p := range req.Parts {
-		if p.Data != nil {
-			audio = p
-		}
-	}
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	fw, err := mw.CreateFormFile("file", audio.Name)
-	if err != nil {
-		return Response{}, err
-	}
-	if _, err := fw.Write(audio.Data); err != nil {
-		return Response{}, err
-	}
-	for k, v := range map[string]string{"model": rt.Model, "response_format": "verbose_json", "timestamp_granularities[]": "segment"} {
-		if err := mw.WriteField(k, v); err != nil {
-			return Response{}, err
-		}
-	}
-	if err := mw.Close(); err != nil {
-		return Response{}, err
-	}
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/audio/transcriptions", &buf)
-	if err != nil {
-		return Response{}, err
-	}
-	hreq.Header.Set("Content-Type", mw.FormDataContentType())
-	r.auth(hreq, rt.Provider, key)
-	var out struct {
-		Text     string    `json:"text"`
-		Duration float64   `json:"duration"`
-		Segments []Segment `json:"segments"`
-		Usage    struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
-		} `json:"usage"`
-	}
-	if err := r.do(hreq, &out); err != nil {
-		return Response{}, err
-	}
-	return Response{Text: out.Text, Segments: out.Segments, Duration: out.Duration, PromptTokens: out.Usage.InputTokens, CompletionTokens: out.Usage.OutputTokens}, nil
 }
 
 func (r *Router) postJSON(ctx context.Context, url, provider, key string, body, out any) error {

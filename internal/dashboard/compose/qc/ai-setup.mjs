@@ -3,7 +3,7 @@
 //
 //   node ai-setup.mjs plan.json [screenshot-folder]
 //
-// plan.json comes from TestAISetupInBrowser: {base, cookies, google, opencode, address, key}.
+// plan.json comes from TestAISetupInBrowser: {base, cookies, google, opencode, address, key, sorter}.
 // Exit 1 on any failed step.
 import fs from "node:fs";
 import path from "node:path";
@@ -171,6 +171,49 @@ try {
   await shows("[data-ai-jobs-state]", "whisper-large");
   await page.$eval("#ai-jobs", (n) => n.scrollIntoView());
   await shot("7-jobs", false);
+
+  // Recordings: Grok is offered first, and a connection that can't take them says why.
+  const speech = '[data-job="speech"]';
+  await shows(speech, "Best for recordings: Grok itself");
+  await page.click(speech + " details > summary");
+  await shows(speech, "Gemini: a sign-in here can't take recordings.");
+  await page.$eval(speech, (n) => n.scrollIntoView());
+  await shot("7-recordings", false);
+  await press(speech, "Add an xAI key");
+  await shows(dialog + " h2", "Grok");
+  await page.waitForSelector(dialog + ' [name="key"]', { visible: true });
+  await press(dialog, "Cancel");
+
+  // The decision model: choose it, see that it answers, change it, and switch it off.
+  const decision = '[data-job="decision"]';
+  await shows(decision, "Off. The model for sorting documents decides.");
+  await press(decision, "Choose");
+  await page.click(dialog + ' [value="other"]');
+  await page.type(dialog + ' [name="address"]', plan.sorter);
+  await shot("7-decision", false);
+  await press(dialog, "Save");
+  await shows(decision, "On: office-sorter answers at " + plan.sorter);
+  await press(decision, "Change");
+  await page.click(dialog + ' [value="own"]');
+  await press(dialog, "Save");
+  await shows(decision, "Nothing answers at http://laya:8000.");
+  await shot("7-decision-silent", false);
+  await press(decision, "Change");
+  check(await page.$eval(dialog + ' [value="own"]', (n) => n.checked), "the choice in use is marked");
+  await page.click(dialog + ' [value="off"]');
+  await press(dialog, "Save");
+  await shows(decision, "Off. The model for sorting documents decides.");
+  const guide = await page.$eval(decision + " a", (a) => a.href);
+
+  // Every job of the older settings has a place, a second opinion of its own included.
+  for (const job of ["speech_again", "check_ocr", "check_photo_description", "check_photo_grouping", "check_labeling", "check_categorizing"]) check(!!(await page.$(`[data-job="${job}"]`)), job + " can be chosen");
+  await page.evaluate(() => document.querySelectorAll("#ai-jobs details").forEach((d) => { d.open = true; }));
+  await shows('[data-job="check_ocr"] .pasu-picker-trigger', "Same as Second opinion");
+  await shot("7-all-jobs");
+  await page.goto(guide, { waitUntil: "networkidle0" });
+  await page.waitForSelector("#decision-model", { visible: true });
+  check(true, "the guide to train a decision model opens from the AI page");
+  await shot("7-guide", false);
 
   // The choices are still there after a reload, and the chat opens on its model.
   await page.goto(plan.base + "/admin?tab=ai", { waitUntil: "networkidle0" });

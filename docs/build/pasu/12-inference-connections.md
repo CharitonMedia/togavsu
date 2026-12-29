@@ -68,7 +68,20 @@ Any connection can do any job. The administrator decides.
   stored key by surprise.
 - **Going back a version.** Once a sign-in or a job is saved, an older release can't read the
   connections. Going back needs the backup from before the update.
-- **Speech.** Recordings need a speech model from a key or a model server.
+- **An account's own list.** OpenCode shows a provider's list before the account applies to it:
+  every ChatGPT model, or only OpenCode's free ones. The list is read once it stays the same,
+  and an OpenCode list of free models alone gets longer to change. Other providers that an
+  OpenCode account brings, such as a Go plan, are listed as `opencode-go/<model>`.
+- **Speech.** Recordings and the sound of videos go to a model that transcribes. Each
+  connection's saved list marks those models, and `no_speech` says why a connection has none.
+  Grok comes first: `POST /v1/stt` takes the whole recording, so one speaker keeps one name.
+  A Grok sign-in lists it only after xAI accepted one second of silence from that account; an
+  xAI key always has it. OpenRouter's transcription models come from its separate list and
+  only the ones that give times are shown. Providers with smaller limits get pieces, and a
+  speaker's name then says which part it belongs to.
+- **Decision model.** It has a row among the jobs: off, this install's own service, or another
+  one inside the install. It writes `doctender.laya_url` and `doctender.review_confidence`, the
+  settings Doc Tender already reads, and the row says whether the service answers.
 
 ## Acceptance
 
