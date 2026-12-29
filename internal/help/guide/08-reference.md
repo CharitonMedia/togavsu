@@ -283,6 +283,26 @@ An administrator installs these on [Modules and marketplace](/admin?tab=modules)
 
 An administrator installs these on [Modules and marketplace](/admin?tab=modules). Then, on Home, click **Edit layout**, pick the widget under **Add widget**, and click **Add**. Many other modules have Home widgets too, such as unread texts, unfiled email, and discovery due.
 
+## What Togavsu doesn't do {#not-here}
+<!-- where: Any screen | roles: admin, attorney, staff, accountant | keywords: missing feature, not included, no such button, alternative, other program, integration | summary: Things people look for in Togavsu that it doesn't have, and what to use in their place. -->
+### Payroll, bills the firm owes, and taxes
+Togavsu keeps the money side of your matters: time, invoices, payments, and trust. It has no payroll, no 1099s, no bills from the firm's own vendors, no check printing, and no tax returns. Use your accounting program for those. The QuickBooks Sync module sends invoices, payments, and trust entries to QuickBooks Online. To record what you paid for one matter, such as a filing fee, use [Expenses](/billing/expenses).
+
+### Filing with a court, legal research, and legal answers
+Togavsu doesn't file anything with a court. It makes the pleading as a Word file, and you file it through your court's own system. It has no legal research and doesn't look up cases or statutes. It doesn't work out a deadline from a court rule either: you enter the due date on [Deadlines](/calendar/deadlines).
+
+### Faxes, desk phones, and paper mail
+Togavsu can't send or receive a fax. A contact can hold a fax number, for your records only. It doesn't control your desk phone: ring tones and voicemail greetings are set with your phone company. The Phone and meetings module can log calls from Zoom Phone or Google Voice. Togavsu doesn't mail paper; download the PDF and print it.
+
+### Phone apps, working offline, and other languages
+Togavsu has no app in the App Store or Google Play. Open its address in the browser on your phone; the screens fit themselves to it. It needs a connection to the firm's server, so it doesn't work offline. The screens are in English only.
+
+### Clio, MyCase, and other practice programs
+Togavsu doesn't sync with another practice management program. When you switch, an admin can bring in the invoice balances clients still owe on [Migration import](/admin?tab=migration). Matters, contacts, time, and files don't come over that way.
+
+### Time off, staff hours, and hiring
+Togavsu has no time clock for employees, no vacation or sick days, and no hiring tools. Time entries are the work you do on a matter. To show that you're away, add an event to the [Calendar](/calendar).
+
 ## When something goes wrong {#problem}
 <!-- where: Any screen | roles: admin, attorney, staff, accountant | keywords: error, broken, not working, bug, help, support, locked out, forgot password, can't log in, can't sign in, lost phone, 2fa, access denied, 404, not saving, down, offline, slow, kicked out, logged out, keeps signing me out | summary: What to do when you can't sign in, a page refuses you or won't load, or a save fails. -->
 ### Togavsu signed me out

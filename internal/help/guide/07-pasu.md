@@ -89,5 +89,5 @@ On Pasu's Bots tab, an administrator has two more sections. **Firm skills librar
 - The run is queued. Bots share a limit on jobs at one time, so it starts when another one ends.
 
 ## Pasu notice history {#pasu-notice-history}
-<!-- template: trust/pasu-history.html | path: /pasu/notices, /pasu/notices/{notification_id} | where: Notifications > My Pasu notice history | roles: admin, attorney, staff | keywords: historical notices, old notifications, dismissed, audit, archive | summary: Find a Pasu notice after it leaves your bell. -->
+<!-- template: trust/pasu-history.html | path: /pasu/notices, /pasu/notices/{notification_id} | where: Notifications > My Pasu notice history | roles: admin, attorney, staff, accountant | keywords: historical notices, old notifications, dismissed, audit, archive | summary: Find a Pasu notice after it leaves your bell. -->
 Open **My Pasu notice history** from Notifications to find a notice after it leaves your bell. The archive shows the original notice and its recorded actions. The current item link still follows today's permissions. Administrators can inspect the firm's notices without changing anyone's read state.

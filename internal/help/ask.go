@@ -33,6 +33,7 @@ type Passage struct {
 	words   map[string]float64
 	length  float64
 	setting bool
+	asks    []map[string]bool // the words of each way people ask for it
 }
 
 // Question is what a person asks the help desk.
@@ -56,6 +57,9 @@ var (
 	// Togavsu or about the law is the model's to tell: it is given the sections either way.
 	asksHow = regexp.MustCompile(`(?i)\b(how|hows|when (is|are|does|do|will)|where|wheres|whats|what (is|are|does|do|happens|can)|what's|which (page|screen|button|setting|tab|role)|why|who can|can (i|we|you|staff|clients?|someone|they)|is there|does (it|this|togavsu)|show me|walk me|steps?|guide|tutorial|help|unable|can't|cant|cannot|won't|wont|doesn't|doesnt|isn't|not working|error|broken|missing|togavsu|pasu|button|screen|page|setting|settings|tab|menu|sidebar|module|permission)\b`)
 )
+
+// asksWork finds an order to write or explain something, which is Pasu's other work.
+var asksWork = regexp.MustCompile(`(?i)^\W*(please |pasu,? |can you |could you )*(write( me)? (a|an|the|up|some|this|out|my)\b|draft|summari[sz]e|translate|rewrite|reword|proofread|explain|turn (this|these|my)|make (this|these) \w+ (sound|look|shorter|longer|less|more)|come up with|give me \w+ (questions|names|ideas|examples|reasons)|tell me an? (joke|story|\w+ joke)|compare|list (five|three|ten|\d+))\b`)
 
 // stopWords carry no subject. The rest of a question is what is looked up.
 var stopWords = func() map[string]bool {
@@ -161,6 +165,16 @@ func passages(t Topic) []Passage {
 		}
 		count(p.Heading, fixed.AskHeading)
 		count(PlainText(p.Text), fixed.AskBody)
+		if !p.setting {
+			for _, q := range t.asks[p.Heading] {
+				set := map[string]bool{}
+				for _, w := range searchWords(q) {
+					set[w] = true
+					p.words[w] += fixed.AskAsks
+				}
+				p.asks = append(p.asks, set)
+			}
+		}
 		if !p.setting { // a tab's own words would lift every one of its settings alike
 			count(t.Title, fixed.AskTitle)
 			count(strings.Join(t.Keywords, " ")+" "+t.Summary, fixed.AskKeyword)
@@ -231,7 +245,8 @@ func oneSlip(a, b string) bool {
 
 // find ranks the passages for a question (BM25), best first.
 // sure is how much of the question's subject the best passage holds, from 0 to 1.
-func (x *index) find(q Question, screenTopic string) (found []Passage, sure float64) {
+// others are the pages that came close, for a question the passages don't answer after all.
+func (x *index) find(q Question, screenTopic string) (found, others []Passage, sure float64) {
 	ask := map[string]float64{}
 	unknown := 0.0
 	take := func(text string, weight float64) {
@@ -281,6 +296,26 @@ func (x *index) find(q Question, screenTopic string) (found []Passage, sure floa
 			held += weight * rare
 			score += weight * rare * f * (fixed.AskK1 + 1) / (f + fixed.AskK1*(1-fixed.AskB+fixed.AskB*p.length/x.average))
 		}
+		like := 0.0 // how close the question is to one way people ask for this section
+		for _, said := range p.asks {
+			both, only := 0.0, 0.0
+			for w, weight := range ask {
+				if said[w] {
+					both += weight * rarity(w)
+				}
+			}
+			if both == 0 {
+				continue
+			}
+			for w := range said {
+				if ask[w] == 0 {
+					only += rarity(w)
+				}
+			}
+			like = math.Max(like, 2*both/(both+only+all))
+		}
+		score *= 1 + fixed.AskLike*like
+		held = math.Max(held, like*all)
 		if screenTopic != "" && p.TopicID == screenTopic {
 			score = score*fixed.AskScreen + onScreen
 		}
@@ -293,6 +328,7 @@ func (x *index) find(q Question, screenTopic string) (found []Passage, sure floa
 		sure = hits[0].held / all
 	}
 	used := 0
+	named := map[string]bool{}
 	for _, h := range hits {
 		if len(found) == fixed.AskPassages || h.score < hits[0].score*fixed.AskFloor {
 			break
@@ -302,8 +338,18 @@ func (x *index) find(q Question, screenTopic string) (found []Passage, sure floa
 		}
 		used += len(h.Text)
 		found = append(found, h.Passage)
+		named[h.TopicID] = true
 	}
-	return found, sure
+	for _, h := range hits {
+		if len(others) == fixed.AskOthers {
+			break
+		}
+		if !named[h.TopicID] {
+			named[h.TopicID] = true
+			others = append(others, h.Passage)
+		}
+	}
+	return found, others, sure
 }
 
 // topicsNow are the topics of the core and of the modules turned on here.
@@ -334,23 +380,30 @@ func (s *Service) indexOf(topics []Topic) *index {
 
 // Find returns the sections of the guide that best answer a question, best first.
 func (s *Service) Find(ctx context.Context, p domain.Principal, q Question) ([]Passage, error) {
-	out, _, _, err := s.find(ctx, p, q)
-	return out, err
+	r, err := s.find(ctx, p, q)
+	return r.found, err
 }
 
-func (s *Service) find(ctx context.Context, p domain.Principal, q Question) ([]Passage, float64, []Topic, error) {
+type findings struct {
+	found, others []Passage
+	sure          float64
+	topics        []Topic
+}
+
+func (s *Service) find(ctx context.Context, p domain.Principal, q Question) (findings, error) {
 	if err := staffOnly(p); err != nil {
-		return nil, 0, nil, err
+		return findings{}, err
 	}
 	topics, err := s.topicsNow(ctx)
 	if err != nil {
-		return nil, 0, nil, err
+		return findings{}, err
 	}
-	out, sure := s.indexOf(topics).find(q, screenTopic(s.d.Guide, topics, q.Screen))
-	if out == nil {
-		out = []Passage{}
+	r := findings{topics: topics}
+	r.found, r.others, r.sure = s.indexOf(topics).find(q, screenTopic(s.d.Guide, topics, q.Screen))
+	if r.found == nil {
+		r.found = []Passage{}
 	}
-	return out, sure, topics, nil
+	return r, nil
 }
 
 // screenTopic is the topic of the screen at path, or "".
@@ -392,16 +445,17 @@ type Briefing struct {
 // has nothing of the firm's or a client's in it, the names of the modules turned on, and
 // the roles of the person who asks.
 func (s *Service) Brief(ctx context.Context, p domain.Principal, q Question) (Briefing, error) {
-	found, sure, topics, err := s.find(ctx, p, q)
+	r, err := s.find(ctx, p, q)
 	if err != nil {
 		return Briefing{}, err
 	}
-	// Staff also type "add a court date" and nothing more. Such words count as a question
-	// when the guide has a section on most of them.
+	found, topics := r.found, r.topics
+	// Staff also type "add a court date", or "bank file keeps getting rejected", and nothing
+	// more. Such words count as a question when the guide has a section on enough of them.
 	words := len(strings.Fields(q.Text))
 	follows := q.Before != "" && words <= fixed.AskFollowUp && asksHow.MatchString(q.Before)
-	short := words <= fixed.AskShort && sure >= fixed.AskSure
-	if !follows && !short && !asksHow.MatchString(q.Text) {
+	plain := words <= fixed.AskShort && r.sure >= fixed.AskSure && !asksWork.MatchString(q.Text)
+	if !follows && !plain && !asksHow.MatchString(q.Text) {
 		return Briefing{}, nil
 	}
 	b := Briefing{Passages: found, known: knownLinks(topics)}
@@ -422,11 +476,12 @@ func (s *Service) Brief(ctx context.Context, p domain.Principal, q Question) (Br
 	var w strings.Builder
 	fmt.Fprintf(&w, `--- TOGAVSU GUIDE, for questions about using this software ---
 You are inside Togavsu, the office's practice management software, and you are its help desk. If the person asks how to use it, follow these rules. If they ask about anything else, ignore this block and don't mention it.
-- Answer only from the sections below, in a few short numbered steps. Copy the names of pages, buttons and fields exactly, in **bold**. Never name one that isn't in a section.
-- If the sections don't hold the answer, say plainly that the guide doesn't cover it and point to [Help & Training](/help). Don't guess, and don't describe how other software does it.
+- Answer only from the sections below, in plain words. Start with the answer itself: a sentence, then short numbered steps when there is something to do. Leave out settings, warnings and other sections they didn't ask about. Copy the names of pages, buttons and fields exactly, in **bold**. Never name one that isn't in a section.
+- People use their own words: a case or file is a matter, a bill is an invoice, a client is a contact. Read every section before you say that something isn't covered.
+- If the sections really don't hold the answer, say in a sentence that you don't have the steps for it, and give the link of the closest page in the list of other pages, or [Help & Training](/help). Don't guess, and don't describe how other software does it.
 - The person's role: %s. When a step is for a role they don't have, say who has to do it.
 - Modules turned on here: %s. Any other module has to be added by an administrator first.
-- End with the link of the section you used, written exactly as its Link line gives it. Use no other link.
+- End with the link of the section you used, written exactly as its Link line gives it. Never make up a link.
 - You can't see their screen or records here, and you can't press anything for them.
 `, strings.Join(roles, ", "), on)
 	if t := screenTopic(s.d.Guide, topics, q.Screen); t != "" {
@@ -452,6 +507,12 @@ You are inside Togavsu, the office's practice management software, and you are i
 	}
 	if len(found) == 0 {
 		w.WriteString("\nNo section of the guide matches this question.\n")
+	}
+	if len(r.others) > 0 {
+		w.WriteString("\nOther pages of the guide, by title only:\n")
+		for _, o := range r.others {
+			w.WriteString("- [Help: " + o.Title + "](" + o.Path + ")\n")
+		}
 	}
 	w.WriteString("--- END OF THE TOGAVSU GUIDE ---\n")
 	b.Prompt = w.String()

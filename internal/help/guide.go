@@ -40,7 +40,8 @@ type Topic struct {
 	// Roles are the staff roles that can open the screen.
 	Roles []string `json:"-"`
 	// Settings are an admin tab's settings, from the settings registry (settings.go).
-	Settings []Setting `json:"-"`
+	Settings []Setting           `json:"-"`
+	asks     map[string][]string // the ways people ask for each section (asks.go)
 	// Module is the owning module for a module page; empty for core topics.
 	Module string `json:"module,omitempty"`
 }
@@ -82,7 +83,7 @@ func LoadGuide() (*Guide, error) {
 		return nil, err
 	}
 	g.addSettings(settings.Definitions())
-	return g, nil
+	return g, g.addAsks(asksFS, "asks")
 }
 
 // ParseGuide parses every .md file in dir of fsys, in file name order.

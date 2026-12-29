@@ -109,7 +109,7 @@ Under **Case number formats**, type one real case number per line for each forma
 On [Administrative > Practice](/admin?tab=practice), **Lowest conflict score shown** is 60 out of 100 by default. Raise it to see fewer weak matches, or lower it to see more. A check takes up to 20 extra names of up to 200 characters each; both limits are on this tab too.
 
 ### Change party roles, markers, or practice areas
-**Party roles** and **Matter markers** on [Administrative > Practice](/admin?tab=practice) hold the choices offered on a matter, one per line. Practice areas have no screen here. They're set through the API (`/api/v1/practice-areas`).
+**Party roles** and **Matter markers** on [Administrative > Practice](/admin?tab=practice) hold the choices offered on a matter, one per line. Practice areas aren't on this tab. Add one on [Practice areas](/practice/areas), under Sidebar > Matters. Renaming one, changing its stages, or turning it off takes the API (`/api/v1/practice-areas`).
 
 ## Time and billing {#admin-time_billing}
 <!-- tab: time_billing | path: /admin?tab=time_billing | where: Administrative > Time and billing | roles: admin | keywords: time increment, rates, payment terms, grace period, late interest, markup, activity types, expense types, rounding, six minutes, tenth of an hour, due date, invoice number, late fee, default message | summary: Set the time increment, rates, invoice numbers, payment terms, late interest, and expense markup. -->
@@ -473,7 +473,7 @@ To remove it:
 Kept data stays locked in place in case you reinstall. Before **Delete data** erases anything, Togavsu takes a fresh backup; if that fails, nothing is deleted. A module that has taken over time and billing, trust, or calendar can't be disabled or removed until you switch that domain back to Core.
 
 ### Link two modules
-Some modules work only when they're linked to another one, such as Phone with Phone Zoom. A module's card says **Not linked** when a service it uses has no link. Under **Module service contracts** on [Administrative > Modules and marketplace](/admin?tab=modules), click **Link** when a pair can be linked; otherwise the row says what to do first. Click **Unlink** to stop it. Togavsu never links modules by itself, because a link lets one module send data to another.
+Some modules work only when they're linked to another one, such as Phone and meetings with Zoom. A module's card says **Not linked** when a service it uses has no link. Under **Module service contracts** on [Administrative > Modules and marketplace](/admin?tab=modules), click **Link** when a pair can be linked; otherwise the row says what to do first. Click **Unlink** to stop it. Togavsu never links modules by itself, because a link lets one module send data to another.
 
 ### Let a module take over billing, trust, or the calendar
 Under **Replaced domains** on [Administrative > Modules and marketplace](/admin?tab=modules), pick the module beside the domain and click **Switch**. Pick **Core** and click **Switch** to hand it back. Only an enabled module that offers the whole domain can be picked.

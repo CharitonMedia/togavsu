@@ -211,7 +211,7 @@ On Connected calendars, each linked calendar shows when it was last read and its
 If the page says sending is paused, an admin turned on **Pause sending to outside calendars** in [Administrative > Calendar](/admin?tab=calendar). Changes wait until it's off. **Unlink** stops the sync; events already on the calendar stay.
 
 ### Get back an event deleted in Google or Outlook
-When someone deletes a Togavsu event in a connected Google or Outlook calendar, a court date or deadline is put back, and its owner and the matter's lead attorney are told. Any other kind is deleted in Togavsu too. To restore one, open Connected calendars, click "Events deleted in outside calendars", and click **Restore**. An event deleted inside Togavsu can't be restored there.
+When someone deletes a Togavsu event in a connected Google or Outlook calendar, a court date, or an event of the kind deadline, is put back, and its owner and the matter's lead attorney are told. Any other kind is deleted in Togavsu too. To restore one, open Connected calendars, click "Events deleted in outside calendars", and click **Restore**. An event deleted inside Togavsu can't be restored there.
 
 ### Put an outside calendar event on a matter
 Open an event that came in from an outside calendar, and click **Link it to a matter**. You can do this for events on your own calendar or the firm's.
@@ -287,8 +287,8 @@ None of these sends anything or sets a deadline.
 ### Open an old version of a file, or bring it back
 On the file page, the Versions panel lists every saved version with who saved it and when. **Open** or **Download** gets you that version. **Restore** makes it the current one. Togavsu asks you to confirm, then saves the old contents as a new version, so nothing is lost. A file kept as a record can't be restored to another version.
 
-### See who opened or changed a file
-On the file page, the History panel lists each change and each download, with when, who, and what it was before and after.
+### See who downloaded or changed a file
+On the file page, the History panel lists each change and each download, with when, who, and what it was before and after. It doesn't list who only looked at the file.
 
 ### Run Doc Tender on a file again
 On the file page, the Summary panel has **Process with Doc Tender** for a file it never ran on, and **Re-run naming and category** for one it finished. Neither shows when the matter is closed. A **Needs attention** line at the top names what Doc Tender couldn't finish. You can still open, download, and edit the file.

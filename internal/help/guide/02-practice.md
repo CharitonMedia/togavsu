@@ -328,7 +328,7 @@ On the contact screen, Edit history lists every change, and every time someone c
 
 ## Notes {#practice-notes}
 <!-- template: practice/notes.html | path: /practice/notes | where: Communications > Notes | roles: admin, attorney, staff | keywords: search notes, pinned, tags, find a note, case notes, memo, memos, call notes, who wrote, edit a note, delete a note | summary: A search over the notes on every matter and contact. -->
-Communications > Notes finds a note on any matter or contact. Admins, attorneys, and staff can open it. Pinned notes come first, then the newest. A page holds 25 notes by default; click **Next page** for more. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
+Communications > Notes finds a note on any matter. Admins, attorneys, and staff can open it. Pinned notes come first, then the newest. A page holds 25 notes by default; click **Next page** for more. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
 
 ### Find a note
 On Communications > Notes, fill in any of these and click **Filter**:

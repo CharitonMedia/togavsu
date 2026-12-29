@@ -373,7 +373,7 @@ A pending payment's page has **Completed** and **Failed** buttons. Click **Compl
 
 ## Client payments online {#billing-online-payments}
 <!-- where: Client portal > Deposit to trust | roles: admin, attorney, staff | keywords: pay online, credit card, debit card, ach, echeck, bank account, lawpay, payment link, retainer, trust deposit, client can't pay, minimum deposit, card declined | summary: How clients pay by card or bank account in the portal, and what you do next. -->
-Clients pay online through the client portal, by card or bank account. The money goes into the matter's trust account. A client can't pay an invoice directly with a card. They deposit to trust, and you apply that money to the invoice.
+Clients pay online through the client portal, by card or bank account. The money goes into the matter's trust account. A client can't pay an invoice directly with a card there. They deposit to trust, and you apply that money to the invoice. A [payment plan](/help/topics/billing-plans) set to operating is the exception: its charges pay the invoice.
 
 This needs LawPay or a payment module set up in [Administrative > Payments](/admin?tab=payments), and a client who can sign in to the portal.
 
@@ -419,7 +419,7 @@ It takes cards only, not bank accounts. To give the money back, refund it in the
 <!-- path: /billing/plans/{id}, /billing/plans/{id}/edit, /billing/plans/{id}/phone, /billing/plans/{id}/take, /billing/take-payment | where: Matter screen > Time and billing > Payment plans | roles: admin, attorney, staff, accountant | keywords: installments, monthly payments, pay over time, down payment, recurring charge, past due, missed payment, declined card, authorize, phone enrollment, cancel plan, change card | summary: Let a client pay in installments that are charged on a schedule. -->
 A payment plan lets a client pay in equal installments, charged on a schedule by LawPay. Plans live on the matter's Time and billing tab. They need LawPay, or a payment module that supports plans. Without one, the tab says so and has no button.
 
-Admins, attorneys, and staff can offer and change plans. Accountants can only read them. Nothing is charged until the client authorizes the plan.
+Admins, attorneys, and staff can offer and change plans. An accountant can read a plan from its link, but can't open the matter it's on. Nothing is charged until the client authorizes the plan.
 
 ### Offer a client a payment plan
 1. Open the matter's Time and billing tab and click **New payment plan**.
@@ -624,7 +624,7 @@ On the Reports tab:
 - **Write-offs**: amounts taken off invoices, with the reasons.
 
 ### How does AR aging count unpaid invoices?
-AR aging, on the Reports tab, sorts each unpaid balance by days past due: current, 1 to 30, 31 to 60, 61 to 90, and 91 or more. It counts what was owed on the As of date, so a payment made after that date still shows as owed. Drafts, void invoices, and matters marked Zero fee are left out.
+AR aging, on the Reports tab, sorts each unpaid balance by days past due: current, 1 to 30, 31 to 60, 61 to 90, and 91 or more. It counts what was owed on the As of date, so an invoice paid or written off after that date still shows as owed. Drafts, void invoices, and matters marked Zero fee are left out.
 
 ## Billing on the Administrative page {#billing-admin}
 <!-- where: System > Administrative > Time and billing, Payments, and Migration import | roles: admin | keywords: billing settings, opening invoices, opening balances, balance forward, csv upload, commit after preview, starting invoice number, lawpay webhook, move from clio, mycase, import old invoices | summary: Where admins set billing rules and bring over open balances from an old system. -->

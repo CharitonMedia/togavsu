@@ -26,6 +26,8 @@ type limits struct {
 	AskTitle      float64 `json:"ask_title"`
 	AskKeyword    float64 `json:"ask_keyword"`
 	AskBody       float64 `json:"ask_body"`
+	AskAsks       float64 `json:"ask_asks"`
+	AskLike       float64 `json:"ask_like"`
 	AskK1         float64 `json:"ask_k1"`
 	AskB          float64 `json:"ask_b"`
 	AskBefore     float64 `json:"ask_before"`
@@ -34,6 +36,7 @@ type limits struct {
 	AskThisScreen float64 `json:"ask_this_screen"`
 	AskFloor      float64 `json:"ask_floor"`
 	AskPassages   int     `json:"ask_passages"`
+	AskOthers     int     `json:"ask_others"`
 	AskChars      int     `json:"ask_chars"`
 	AskFewWords   int     `json:"ask_few_words"`
 	AskFollowUp   int     `json:"ask_follow_up"`

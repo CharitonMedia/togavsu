@@ -1,0 +1,242 @@
+# Everyday questions, written by someone who had seen only the guide's titles. role | question | topics that hold the answer.
+# The help desk has to find at least nine in ten. To make one land, add a way of asking to asks/, not its exact words.
+staff | new guy just hired us for his divorce, where do i start him | common-jobs practice-matter-new practice-contact-new
+staff | open file for Ruiz adoption | practice-matter-new common-jobs
+attorney | I hit save on the new case and nothing happens, it just sits there with a red line around one box | practice-matter-new
+staff | the Hendricks estate is all wrapped up, how do I get it off the active list | practice-close common-jobs practice-matter
+attorney | done with a case but client still owes us 400 bucks, can i shut it anyway | practice-close common-jobs
+attorney | client came back 6 months later with the same custody fight, can i un-close the old case | practice-matter
+staff | I opened the same case twice by accident, how do i get rid of one | practice-matters
+staff | where do i change the lawyer on a case, Dana is taking over from Mike | practice-matter
+attorney | need to put the other side's lawyer on the case | practice-matter practice-contact
+staff | guardian ad litem got appointed, how do I add her to the file | practice-matter practice-contact-new
+attorney | how do i see if we ever represented the other party before | practice-matter tutorial-attorney
+attorney | it says possible conflict with a Robert Smith but its a different Robert Smith, now what | practice-matter tutorial-attorney
+attorney | I turned a potential client down because of a conflict and it still says something is unfinished | practice-matter admin-payments
+staff | clerk finally gave us the cause number, where does that go | practice-matter practice-needs-case-number
+staff | theres a list of cases yelling at me about missing court numbers but one of these is just a will, how do i make it go away | practice-needs-case-number
+staff | who changed the opposing party on Baker?? it was right yesterday | practice-matter
+attorney | want to jot down what the client told me on the phone today | practice-matter practice-notes practice-contact
+attorney | I wrote something down about a boundary survey months ago but cant remember which case | practice-notes practice-search
+staff | fix typo in a note i left | practice-notes
+attorney | charge this client 200 an hour instead of my usual 275 | practice-matter billing-time
+attorney | how do I set a case up as a flat $1500 instead of hourly | practice-matter
+staff | can i put a red flag or tag on a case so everyone knows its urgent | practice-matter admin-practice
+staff | add client | practice-contact-new quick-create
+staff | new contact is a bank not a person how do i do that | practice-contact-new
+staff | can I just paste somebodys email signature in and have it fill out their info | practice-contact-new
+staff | it wont let me save this lady says she might already be in here | practice-contact-new
+staff | client moved, need to update her adress | practice-contact
+staff | Mrs. Oakley got married and has a new last name | practice-contact
+staff | we have three Jim Kowalskis and they're all the same guy | practice-contacts
+staff | how do i get rid of a contact, she never hired us | practice-contacts practice-contact
+staff | i know Tom Ferris was in here last year and now i cant find him anywhere | practice-contacts search practice-search
+staff | where do you put someones social | practice-contact
+attorney | need the tax ID number for the LLC we set up for a client, where is that kept | practice-contact
+staff | show me all the cases this one client has with us | practice-contact
+attorney | what has everybody been working on this week | practice-activity
+staff | client says they uploaded something in the portal but I dont see it in the feed | practice-activity
+staff | look up a case by the opposing partys name | search practice-search practice-matters
+staff | search bar isnt finding a letter i know is in there | search practice-search files-matter
+admin | we started doing guardianships, need to add that as a type of law | practice-areas admin-practice
+admin | how do i change the steps a probate goes through, like petition filed, inventory etc | practice-areas
+attorney | put in 0.4 for a phone call | billing-time-log billing-time
+attorney | forgot to put down my time from tuesday, can i still do it | billing-time-log billing-time
+attorney | I need to enter like ten things from court yesterday without doing it one by one | billing-time
+attorney | why did it bill me at $225 when my rate is 300 | billing-time billing-time-entry admin-time_billing
+attorney | typo in a time description but its already on an invoice that went out, can i still fix it | billing-time-entry billing-invoice
+staff | one of my entries has a needs review thing on it what did i do | billing-time
+attorney | is there a stopwatch so i dont have to guess how long i spent | billing-timers timers
+attorney | left the clock running all night, how do i throw it out | billing-timers timers
+attorney | i stopped my timer but the hours never showed up on the case | billing-timers timers
+attorney | can i pause one clock and start another one when the phone rings | billing-timers timers
+staff | paid the filing fee $163 with the firm card how do i put that on the clients bill | billing-expenses
+staff | attach reciept for process server | billing-expense
+staff | the mileage amount i put in was wrong, should be 48 not 84 | billing-expense billing-expenses
+admin | we add 10% on copies, can it do that automatically | admin-time_billing billing-expenses
+admin | want "Deposition prep" as a choice when people put in their time | billing-types admin-time_billing
+admin | how do I make a preset line for our $350 deed so nobody has to type it on a bill | billing-types
+attorney | who do i need to bill this month | billing-worklist
+staff | its the 1st, i have to get all the bills ready to go out, where do i do them all at once | billing-worklist common-jobs
+attorney | will package is done and signed, money's sitting in trust, how do i take our flat fee | billing-worklist trust-matter
+attorney | flat fee wont move out of trust, just says cant | billing-worklist trust-matter
+staff | how do i email a bill to the client | billing-invoice common-jobs
+staff | the send button on this bill is grayed out | billing-invoice
+attorney | take $100 off before this goes out | billing-invoice
+attorney | client is arguing about a charge on the bill she already got, I want to fix that one line | billing-invoice
+attorney | give up on collecting the last 75 dollars from this guy | billing-invoice
+attorney | cancel a bill completely, it went to the wrong client | billing-invoice
+staff | whos behind on paying us | billing-invoices billing-report
+accountant | need a list of everything over 90 days late | billing-report billing-invoices
+accountant | what does WIP mean on this report | billing-report words
+accountant | how much did we write off this year | billing-report
+staff | client dropped off a check for her bill, where do i enter it | billing-invoice billing-payments
+staff | guy paid 300 cash at the front desk | billing-invoice billing-payments
+staff | how do i take a check back out, i put it on the wrong persons bill | billing-payment
+staff | check bounced | billing-payment
+attorney | we need to give a client half her card payment back | billing-payment
+accountant | a payment has said pending for like 9 days, is it stuck? | billing-payment billing-payments
+accountant | the trust side was backed out but the bill still shows paid, books dont match | billing-payments
+staff | can clients pay with a credit card on their phone | billing-online-payments
+staff | lady is on the phone wanting to know how to pay online, what do i say | billing-online-payments
+staff | clients card got hit for the retainer but we dont see the money on our side | billing-online-payments admin-payments
+staff | how do I run a card for the initial meeting, $100 | billing-consult-payment
+staff | theres no option to take the consult fee, used to be there | billing-consult-payment admin-payments
+attorney | client cant pay it all at once, can she do 200 a month | billing-plans
+staff | set up monthly payments while hes on the phone with me | billing-plans
+attorney | client lost his job and wants to stop the monthly payments we set up | billing-plans
+staff | plan says waiting on client, what is it waiting for | billing-plans
+accountant | our monthly payment client's plan says check with the module, whatever that means | billing-plans-module
+accountant | we dont use lawpay, we use an add on for cards. do installment plans work the same | billing-plans-module billing-plans
+staff | client wants her card charged every month by itself when the bill comes out | billing-autopay
+accountant | automatic charge didn't go through on 3 clients last nite | billing-autopay
+admin | how do i let clients turn on automatic bill pay | admin-payments billing-autopay
+attorney | whats the interest thing for people who pay late, can i add it to a bill | billing-invoice admin-time_billing
+admin | bills should say due in 15 days not 30 | admin-time_billing
+admin | next invoice number should start at 5000 to match quickbooks | admin-time_billing
+admin | get our card processor hooked up | admin-payments
+admin | dont want anybody dumping more than 5 grand in trust online | admin-payments billing-online-payments
+admin | card processor site says our web hook address is failing | admin-payments
+admin | everyones still got old balances in the software we used before, how do those come over | admin-migration billing-admin
+admin | one client owes 612.50 from before we switched. just the one | billing-admin admin-migration
+staff | client gave us a $3000 retainer check, where does it go | common-jobs trust-ledger trust-matter
+staff | whats left of the Moreno retainer | trust-balances trust-matter
+attorney | pay ourselves out of the retainer for the december bill | common-jobs billing-invoice
+attorney | case is over and theres $812 left, need to send it back to him | trust-matter
+staff | i put the trust deposit on the wrong case, help | trust-ledger
+staff | it won't take my trust withdrawal!!! says not allowed | trust-ledger trust-matter
+staff | do i pick disbursement or transfer or what for paying the court out of trust | trust-ledger words
+accountant | something says a client went negative in trust, how is that even possible and how do i clear it | trust-flags trust-flag
+accountant | I looked into the negative one and it was a bank timing thing, how do i mark it handled | trust-flag
+attorney | want it to nag me when a client's retainer drops under $500 | trust-matter practice-matter admin-trust
+attorney | retainers getting low, ask her for more money | trust-replenishment billing-invoice
+staff | did the client get told we need another thousand or do i have to call | trust-replenishment
+staff | she topped her retainer up already, why is the request still on the list | trust-replenishment
+attorney | client wants something showing where all her retainer money went | trust-matter common-jobs
+accountant | how do i do the monthly balancing of the IOLTA | trust-reconciliation trust-bank-worksheet trust-bank
+accountant | bar auditor wants last march's trust paperwork | trust-reconciliation trust-signoff
+accountant | how do i load the csv from the bank | trust-bank
+accountant | bank file keeps getting rejected | trust-bank
+accountant | theres a $15 wire fee on the statement and nothing in our books for it | trust-bank
+accountant | we opened a second trust account at a different bank | trust-bank
+accountant | off by 40 dollars and it wont let me sign | trust-bank-worksheet trust-signoff
+accountant | bank, book and client totals all in one place for nov 30 | trust-bank-worksheet
+attorney | where do I sign that i looked over the trust account | trust-signoff
+attorney | signed november and then found a mistake, can i undo that | trust-signoff
+admin | only i should be able to sign off on the trust account, not Beth | admin-trust trust-signoff
+admin | can it remind us to balance the trust account by the 10th | admin-trust trust-reconciliation
+accountant | got a bunch of old trust alerts with a number on them, make it go to zero | trust-notifications notifications
+staff | add court date | calendar common-jobs calendar-deadlines
+staff | put a client meeting on thurs at 2 | calendar
+staff | hearing got continued to january 14, how do i move it | calendar-event
+staff | depo was called off, take it off the calender | calendar-event
+attorney | i only want to see my own stuff on the calendar not everybodys | calendar
+staff | tried to add an appointment and it just wont take it | calendar calendar-event
+attorney | didnt get a reminder for this mornings hearing, almost missed it | calendar my-settings notifications admin-calendar
+staff | discovery answers due in 30 days, where do i put that so nobody forgets | calendar-deadlines common-jobs
+attorney | whats due this week | calendar-deadlines home
+staff | we filed the answer already, check it off | calendar-deadline
+attorney | that deadline doesnt matter anymore since we settled | calendar-deadline
+staff | judge gave us an extension to feb 3 | calendar-deadline
+attorney | how early does it warn me about due dates and can i make it earlier | calendar-deadlines my-settings admin-calendar
+staff | got the judges scheduling order as a pdf, do i have to type in all 11 dates by hand | calendar-court-dates
+staff | it says there are dates waiting for me to ok, one is flat wrong | calendar-court-dates
+attorney | court wants three days im free in march for trial | calendar-available
+attorney | why does it think im busy on the 19th, i have nothing | calendar-available
+attorney | can i get this calendar on my iphone | calendar-feeds calendar-connected
+attorney | gave my calendar link to an old paralegal, need to kill it | calendar-feeds
+attorney | hook up my outlook so i only have to look at one calendar | calendar-connected my-settings
+staff | stuff i add in google isnt showing up here since monday | calendar-connected
+attorney | i deleted a hearing off my google calendar by mistake and now its gone here too?? | calendar-connected
+admin | when somebody changes an event in outlook which one wins | admin-calendar calendar-connected
+staff | put these scans on the Alvarez case | files-matter
+staff | upload keeps failing its a big video from a dash cam, 3 gigs maybe | files-matter admin-files_storage
+staff | where did the signed fee agreement go, i swear i saved it yesterday | common-jobs files-matter search doc-tender
+staff | send the client the final decree so she can download it herself | common-jobs files-matter
+staff | deleted the wrong pdf please tell me theres a trash can | files-matter
+staff | new lawyer wants the entire file, can i download everything in one shot | files-matter common-jobs
+staff | the name on this document is dumb how do i change it | files-file doc-tender
+attorney | somebody saved over my draft, i want the one from last week back | files-file editor-edit
+attorney | has anyone opened the settlement offer yet | files-file
+attorney | keep this from being changed, its the executed copy | files-matter files-file
+staff | word doc wont open just spins | files-file editor-edit problem
+staff | says Jenna is in the document so I cant type, jenna is at lunch | editor-edit admin-document_editor
+attorney | start a motion to continue with all the heading stuff at the top already done | editor-pleading
+attorney | tried to make a motion and it complains the case doesnt have a court | editor-pleading
+staff | forgot password | sign-in problem
+staff | typed my pasword wrong too many times and now im shut out | sign-in problem
+attorney | got a new phone and the 6 digit code app is empty | sign-in problem profile
+staff | keeps kicking me out every time i go make coffee | problem my-settings admin-security
+attorney | change my password | profile
+attorney | im switching to a different email address, need to log in with the new one | profile
+staff | ran out of those backup codes for logging in | profile
+staff | it says i dont have permission to look at the trust page, my boss said i could | problem roles
+staff | Lisa has a button i dont have | roles problem
+accountant | what am i allowed to see as the bookkeeper | roles tutorial-accountant
+attorney | if i give the client a login what all can she see | roles common-jobs
+staff | client cant get into the portal, says her password doesnt work | common-jobs
+staff | everything i typed in just vanished, said someone else changed it | problem
+staff | whole thing is down?? blank white page on all 3 computers | problem
+staff | form says reload the page, ive reloaded it 4 times | problem
+staff | client swears she never got the email with her bill | problem billing-invoice admin-notifications_mail
+staff | too many emails from this thing, i just want the court ones | my-settings notifications
+attorney | theres 47 on the little bell, how do i clear it out | notifications
+attorney | what does it actually ping me about | notifications my-settings
+staff | writing is tiny my eyes are 63 years old | my-settings
+attorney | times are all an hour off for me since i work from arizona | my-settings admin-firm_profile
+staff | can i make it dark, the white hurts at night | my-settings
+staff | what are the little numbers down the left side next to the menu | sidebar
+attorney | my first page is all junk i dont use, i want deadlines and unbilled hours on there | home
+staff | i messed up my front page, put it back like it was | home
+admin | new secretary starts monday, needs a login | admin-users_roles common-jobs
+admin | paralegal quit today, i need her locked out now | admin-user common-jobs
+admin | Greg cant remember his password and the reset email isnt coming, can i just set it for him | admin-user common-jobs
+admin | promote Sam from staff to attorney | admin-user admin-users_roles
+admin | wont let me shut off the old partner's login | admin-user
+admin | make everybody use the code on their phone to log in | admin-security
+admin | let a client keep looking at their papers a few months after we're finished | admin-security
+admin | our phone number and logo are wrong on the bills | admin-firm_profile
+admin | conflict search is pulling up way too much, tone it down | admin-practice
+admin | i changed something in settings and cant remember what it was, just want the original back | admin admin-system
+admin | every new case should already have folders for pleadings, discovery and correspondence | admin-files_storage
+admin | want all our documents on the office NAS instead of this machine | files-storage admin-files_storage
+admin | people are getting stuck when somebody leaves a doc open, shorten that | admin-document_editor
+admin | new hires should see a simpler front page to start with | admin-home_screen home
+admin | list pages only show 25 at a time, can it be 100 | admin-lists_search
+admin | nobody is getting emails from the system since we changed our gmail password | admin-notifications_mail problem
+admin | make it our colors, green and gold | admin-appearance
+admin | i pay for chatgpt already can i use that in here | admin-ai
+admin | dont want any client papers going to google's ai | admin-ai doc-tender-cloud
+admin | which ai is it using to listen to our recorded calls and can i pick a different one | admin-ai
+admin | what are we spending on ai a month | admin-ai doc-tender
+admin | write up our own office rules on how to answer the phone and have them show up in here for staff | admin-help
+admin | how do i add texting to clients | modules-list admin-modules
+admin | is there an add on for getting things signed electronically | modules-list
+admin | the add on i just put in wont start | admin-modules
+admin | my nephew wrote us a little plugin, how do we load it | admin-module-private
+admin | after we rolled back last night one of the add ons says paused and wont save anything | admin-module-reconnect
+admin | is there a newer version and how do i get it | admin-updates
+admin | stop it from updating itself in the middle of trial week | admin-updates
+admin | server died, i have last nights copy, how do i get us back up | admin-backups
+admin | are we backing this up somewhere besides the office | admin-backups
+admin | need a key so our website can talk to it | admin-agents_api
+admin | fired someone, want to see everything she did her last week | admin-system practice-activity
+admin | just installed it, what now | tutorial-admin sign-in
+admin | lost the first time link before i finished setting up | tutorial-admin sign-in
+admin | chrome on every pc in the office says this site isnt safe | trust-local-certificate tutorial-admin
+staff | first day here, boss said learn this program. where do i begin | tutorial-staff help-center
+attorney | just joined the firm, whats the quick rundown for lawyers | tutorial-attorney help-center
+staff | is there a manual | help-center help-topic
+staff | is there something that explains the page im looking at right now | help-topic help-center
+staff | a scan got filed on the wrong persons case by the robot | doc-tender doc-tender-item
+staff | pile of papers waiting for me to say where they go, no idea what to do with them | doc-tender-item doc-tender
+staff | it cant read this pdf because it has a password on it | doc-tender-item
+staff | took 6 pictures of one lease with my phone and it split them up | doc-tender-item doc-tender
+admin | turn off the automatic file sorting for now | admin-doc_tender
+admin | teach the sorter our own categories so it guesses better | doc-tender-category-model doc-tender
+admin | which company sees our documents when it reads them, and can i try it on fake ones first | doc-tender-cloud
+staff | assign a to do to Megan | pasu
+attorney | ask the ai to sum up one of my cases | pasu-chat
+attorney | can i have the assistant do something by itself every morning | pasu-bots
+staff | i dismissed an alert from pasu and now i need it back | pasu-notice-history notifications
+staff | what the heck does evergreen mean | words

@@ -33,16 +33,16 @@ type asked struct {
 	topics   []string
 }
 
-func staffQuestions(t *testing.T) []asked {
+func staffQuestions(t *testing.T, file string) []asked {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/questions.txt")
+	raw, err := os.ReadFile("testdata/" + file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out []asked
 	for _, line := range strings.Split(string(raw), "\n") {
-		if q, topics, ok := strings.Cut(line, "|"); ok && !strings.HasPrefix(line, "#") {
-			out = append(out, asked{strings.TrimSpace(q), strings.Fields(topics)})
+		if part := strings.Split(line, "|"); len(part) > 1 && !strings.HasPrefix(line, "#") {
+			out = append(out, asked{strings.TrimSpace(part[len(part)-2]), strings.Fields(part[len(part)-1])})
 		}
 	}
 	return out
@@ -53,7 +53,7 @@ func staffQuestions(t *testing.T) []asked {
 func TestHelpDeskFindsTheRightSections(t *testing.T) {
 	svc := newSvc(t, fakeSettings{})
 	missed, first := 0, 0
-	qs := staffQuestions(t)
+	qs := staffQuestions(t, "questions.txt")
 	for _, q := range qs {
 		b, err := svc.Brief(context.Background(), staff, Question{Text: q.question})
 		if err != nil {
@@ -75,6 +75,59 @@ func TestHelpDeskFindsTheRightSections(t *testing.T) {
 		}
 	}
 	t.Logf("%d of %d questions found their section, %d of them first", len(qs)-missed, len(qs), first)
+}
+
+// The questions here were written without the guide at hand, so they show how the search
+// does with words nobody tuned it for.
+func TestHelpDeskFindsEverydayQuestions(t *testing.T) {
+	svc := newSvc(t, fakeSettings{})
+	var missed []string
+	qs := staffQuestions(t, "everyday_questions.txt")
+	for _, q := range qs {
+		b, err := svc.Brief(context.Background(), staff, Question{Text: q.question})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(b.Passages, func(p Passage) bool { return slices.Contains(q.topics, p.TopicID) }) {
+			missed = append(missed, q.question)
+		}
+		for _, id := range q.topics {
+			if _, ok := svc.Guide().Topic(id); !ok {
+				t.Errorf("%q wants the topic %s, which isn't in the guide", q.question, id)
+			}
+		}
+	}
+	t.Logf("%d of %d everyday questions found their section", len(qs)-len(missed), len(qs))
+	if len(missed)*10 > len(qs) {
+		t.Errorf("more than one in ten missed:\n%s", strings.Join(missed, "\n"))
+	}
+}
+
+// Every line of asks/ is for a section the guide has. A heading that was renamed has to be
+// renamed there too, or its questions are lost.
+func TestAsksMatchTheGuide(t *testing.T) {
+	g := guideForTest(t)
+	for _, topic := range g.Topics() {
+		for _, p := range passages(topic) {
+			delete(topic.asks, p.Heading)
+		}
+		for heading := range topic.asks {
+			t.Errorf("asks/ has questions for %q in topic %s, which has no such section", heading, topic.ID)
+		}
+	}
+	entries, err := fs.ReadDir(asksFS, "asks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		raw, _ := fs.ReadFile(asksFS, "asks/"+e.Name())
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			id, _, _ := strings.Cut(line, " |")
+			if _, ok := g.Topic(id); !ok {
+				t.Errorf("asks/%s has questions for the topic %s, which isn't in the guide", e.Name(), id)
+			}
+		}
+	}
 }
 
 // A new setting reaches the guide by itself, and so the help desk: its page is made from

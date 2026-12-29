@@ -12,7 +12,7 @@ Attorneys, staff, and admins work the **Review queue**. **Doc Tender settings** 
 3. It picks one category.
 4. It names the file from the firm's naming pattern.
 
-The file stays in the matter and the folder it arrived in. Choosing a category sets no deadline and sends nothing. The results show on the file's page under **Doc Tender output**. A new run adds a new Markdown copy and keeps the old one; the copies are deleted only when an admin empties the file from the trash.
+The file stays in the matter and the folder it arrived in, until a person moves it or picks its category on a review item. Choosing a category sets no deadline and sends nothing. The results show on the file's page under **Doc Tender output**. A new run adds a new Markdown copy and keeps the old one; the copies are deleted only when an admin empties the file from the trash.
 
 ### How each file type is read
 - Text, Markdown, and HTML are read as they are. Word documents (DOCX, DOC, ODT, RTF) are converted.
@@ -69,7 +69,7 @@ One email at 7:00 a.m. firm time lists every file with an open review item on an
 Admins only. On [Doc Tender settings](/admin/doc-tender), edit **Pattern** and click **Save pattern**. The page lists the tokens you can use, such as `<clientlast>`, `<matter#>`, `<what-it-is>`, `<doc-date>`, `<received-date>`, and `<category>`. The pattern needs `<ext>`. A status token or an unknown one is refused. The next file uses the new pattern; files already named keep their names.
 
 ### Add a category
-Admins only. On [Doc Tender settings](/admin/doc-tender), fill in **Add a category**: a key in lowercase letters, digits, and underscores, what it covers, a tier, and a folder. Then click **Add category**. Write **Covers** with care, because the AI model picks by those words. The next file can use it. The page has no button to edit or retire a category; that takes the API (`/api/v1/doc-tender/categories`).
+Admins only. On [Doc Tender settings](/admin/doc-tender), fill in **Add a category**: a key in lowercase letters, digits, and underscores, what it covers, a tier, and a folder. Pick the **high** tier for documents where a mistake would hurt, such as court notices: two AI models then have to agree on the category. Otherwise pick **standard**. Then click **Add category**. Write **Covers** with care, because the AI model picks by those words. The next file can use it. The page has no button to edit or retire a category; that takes the API (`/api/v1/doc-tender/categories`).
 
 ### Set up document types
 A document type is your firm's own list, separate from the category, and Doc Tender never sets it. An admin adds types on [Doc Tender settings](/admin/doc-tender), one to a line, as a key, a colon, and what it covers, then clicks **Add document types**. If one line can't be saved, none are. **Retire** stops offering a type and leaves it on files that have it; **Restore** brings it back. Staff pick one under **Document type** on a file's page.

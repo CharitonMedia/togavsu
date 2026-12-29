@@ -87,7 +87,7 @@ To see results on a page of their own, use the [Search](/search) page.
 
 ### What the header search looks through
 - Matters: name, number, or case number.
-- People: name, email, or phone.
+- People: name, alias, email, or phone. Type a phone number as digits only, such as 6605550100.
 - Invoices: invoice number.
 - Files: the file's name and the text Doc Tender read from it. A file on a matter opens that matter's files page with the search filled in.
 
