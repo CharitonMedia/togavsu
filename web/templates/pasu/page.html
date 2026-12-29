@@ -424,6 +424,7 @@
   <button type="submit">Filter tasks</button>
   {{if .Filtering}}<a class="button" href="/pasu?view={{.Selection.Tab}}&amp;filters=1{{if .Selection.Cleared}}&amp;cleared=1{{end}}{{with .Selection.Member}}&amp;member={{.}}{{end}}">Show everything</a>{{end}}
 </form></details>
+  {{if and .CanChange (not .Selection.Cleared)}}<a class="pasu-chip pasu-meet-open" href="/pasu/meetings"><svg class="board-i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3.5" width="6" height="10.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/></svg>Staff meeting</a>{{end}}
   {{if and .CanChange (not .Selection.Cleared)}}<button type="button" class="pasu-new-open" data-board-new data-board-script hidden><svg class="board-i" aria-hidden="true"><use href="#board-plus"/></svg>New task</button>{{end}}
 </div>
 <p class="pasu-board-none muted" data-board-none role="status" hidden>No task here matches. Press <b>Show all</b> to see {{if .Selection.Cleared}}them all{{else}}the board{{end}} again{{if and .ClearedCount (not .Selection.Cleared)}}, or <a href="{{.ClearedPath}}">look in cleared tasks</a>{{end}}.</p>
@@ -520,6 +521,7 @@
     </div>
     {{template "pasu-urgency" ($v.Urgency $task.Priority)}}
     <label>Details <textarea name="description" rows="4" maxlength="32000">{{$task.Description}}</textarea></label>
+    {{with $task.Meeting}}<p class="pasu-from-meeting"><a href="{{.}}">Read what was said in the meeting</a></p>{{end}}
     <details class="pasu-lane"{{if ne $task.Lane "todo"}} open{{end}}><summary>Lane</summary><label><span>A label of your own, to filter by</span> <input name="new_lane" maxlength="160" value="{{$task.Lane}}" required></label></details>
     <div class="pasu-talk"><h3>Comments</h3>
       {{range .Notes}}<div class="pasu-note">{{template "pasu-who" .Person}}<p><b>{{.Person.Name}}</b> <time>{{.At}}</time><span>{{.Body}}</span></p></div>{{end}}

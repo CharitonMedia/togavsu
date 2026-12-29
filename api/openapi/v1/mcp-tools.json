@@ -27420,6 +27420,269 @@
       }
     },
     {
+      "name": "listPasuMeetings",
+      "method": "GET",
+      "path": "/api/v1/pasu/meetings",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "startPasuMeeting",
+      "method": "POST",
+      "path": "/api/v1/pasu/meetings",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "getPasuMeeting",
+      "method": "GET",
+      "path": "/api/v1/pasu/meetings/{meeting_id}",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "deletePasuMeeting",
+      "method": "DELETE",
+      "path": "/api/v1/pasu/meetings/{meeting_id}",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
+      "name": "hearPasuMeetingPiece",
+      "method": "PUT",
+      "path": "/api/v1/pasu/meetings/{meeting_id}/pieces/{piece}",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "base64",
+          "media_type": "audio/webm"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body_base64"
+        ]
+      }
+    },
+    {
+      "name": "namePasuMeetingVoice",
+      "method": "POST",
+      "path": "/api/v1/pasu/meetings/{meeting_id}/voices",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "endPasuMeeting",
+      "method": "POST",
+      "path": "/api/v1/pasu/meetings/{meeting_id}/end",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "decidePasuMeetingCards",
+      "method": "POST",
+      "path": "/api/v1/pasu/meetings/{meeting_id}/cards",
+      "features": [
+        "pasu-bots"
+      ],
+      "scopes": [
+        "pasu_bots:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
       "name": "listPasuProjects",
       "method": "GET",
       "path": "/api/v1/pasu/projects",

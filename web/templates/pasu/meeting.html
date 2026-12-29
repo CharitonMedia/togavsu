@@ -1,0 +1,66 @@
+{{define "pasu-meeting-page"}}
+<link rel="stylesheet" href="/ui/static/pasu.css">
+<link rel="stylesheet" href="/ui/static/pasu-board.css">
+<link rel="stylesheet" href="/ui/static/pasu-rail.css">
+<link rel="stylesheet" href="/ui/static/pasu-meeting.css">
+{{if .ID}}
+<div class="pasu-meeting pasu-board" data-pasu-meeting="{{.ID}}" data-stage="loading">
+  <header class="meet-head">
+    <span class="meet-face" data-meet-face>{{template "pasu-face" .Bot}}</span>
+    <div class="meet-name"><h2 data-meet-title>Staff meeting</h2><p data-meet-line role="status">One moment…</p></div>
+    <div class="meet-live" data-meet-live hidden>
+      <span class="meet-level" data-meet-level aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="meet-time" data-meet-time aria-hidden="true"></span>
+      <button type="button" class="meet-stop" data-meet-end>End meeting</button>
+    </div>
+  </header>
+  <p class="meet-note" data-meet-note role="alert" hidden></p>
+
+  <section class="meet-start" data-meet-start hidden>
+    <h3 data-meet-start-title>Put this phone or computer where it hears everybody</h3>
+    <p>{{.Bot.Name}} listens until you press End meeting, and puts each assignment on the board for whoever has to do it. Keep this page open.</p>
+    <button type="button" class="meet-go" data-meet-go>Start listening</button> <button type="button" data-meet-over hidden>End meeting</button>
+  </section>
+
+  <section class="meet-round" data-meet-round hidden>
+    <h3>Go around the table</h3>
+    <p>Each person says <b>“I’m …”</b> and their name. {{.Bot.Name}} knows the voices by that.</p>
+    <div class="meet-round-foot"><button type="button" class="meet-go" data-meet-round-done>That’s everyone</button> <button type="button" data-meet-round-skip>Skip</button></div>
+  </section>
+
+  <p class="meet-rest" data-meet-rest hidden><button type="button" data-meet-now>Finish without the rest</button></p>
+
+  <section class="meet-voices" data-meet-voices aria-label="Whose voice is whose" hidden></section>
+
+  <section class="meet-sum" data-meet-sum aria-labelledby="meet-sum-title" hidden><h3 id="meet-sum-title">What was said and decided</h3><ul data-meet-summary></ul></section>
+
+  <div class="meet-panes">
+    <section class="meet-cards" aria-labelledby="meet-cards-title">
+      <div class="meet-pane-head"><h3 id="meet-cards-title">Who has what <span class="pasu-count" data-meet-count hidden></span></h3>
+        <button type="button" data-meet-undo hidden>Take all off the board</button></div>
+      <p class="meet-empty" data-meet-cards-empty hidden>Assignments show here while you talk, about a minute after they’re said.</p>
+      <div data-meet-people></div>
+    </section>
+    <details class="meet-words" data-meet-words open><summary>What was said</summary>
+      <ol data-meet-lines aria-label="What was said"></ol>
+      <p class="meet-empty" data-meet-lines-empty>Nothing yet.</p>
+    </details>
+  </div>
+  <p class="meet-foot"><a href="/pasu?view=firm">Open the Firm Board</a> <a href="/pasu/meetings">All meetings</a> <button type="button" class="meet-delete" data-meet-delete hidden>Delete what was said</button></p>
+</div>
+<script defer src="/ui/static/pasu-meeting-sound.js"></script>
+<script defer src="/ui/static/pasu-meeting.js"></script>
+{{else}}
+<div class="pasu-meeting pasu-board" data-pasu-meetings>
+  <header class="meet-head"><div class="meet-name"><h2>Staff meetings</h2><p>A bot listens in the room and puts each assignment on the board for whoever has to do it.</p></div></header>
+  {{if .Why}}<p class="meet-note">{{.Why}}</p>{{end}}
+  <p class="meet-note" data-meet-note role="alert" hidden></p>
+  {{if and .Bots (not .Why)}}<section class="meet-start"><h3>Who should listen?</h3>
+    <div class="meet-bots">{{range .Bots}}{{if ne .State "away"}}<button type="button" data-meet-new="{{.ID}}">{{template "pasu-face" .}}<span>{{.Name}}</span></button>{{end}}{{end}}</div></section>{{end}}
+  <h3>Meetings so far</h3>
+  {{if .Rows}}<ul class="meet-list">{{range .Rows}}<li><a href="/pasu/meetings/{{.ID}}"><b>{{.Title}}</b> <span>{{.When}}</span></a>{{if ne .State "done"}} <span class="pasu-tag">{{if eq .State "on"}}Going on{{else}}Being written up{{end}}</span>{{end}}</li>{{end}}</ul>
+  {{else}}<p class="muted">None yet. You can also tell any bot in a chat that a staff meeting is starting.</p>{{end}}
+</div>
+<script defer src="/ui/static/pasu-meeting.js"></script>
+{{end}}
+{{end}}

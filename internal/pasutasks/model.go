@@ -37,6 +37,8 @@ type Draft struct {
 	Lane        string     `json:"lane"`
 	Priority    string     `json:"priority"`
 	DueOn       string     `json:"due_on"`
+	// Untold leaves out the notice to the assignee, for whoever tells them in another way.
+	Untold bool `json:"-"`
 }
 
 type Edit struct {

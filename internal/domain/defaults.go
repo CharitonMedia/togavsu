@@ -261,6 +261,53 @@ const (
 	// PasuScheduleLook how many days ahead its next time is looked for: over a month's end.
 	PasuScheduleMonthDays = 31
 	PasuScheduleLook      = 62
+	// PasuMeetingMaxHours is how long a bot listens to one meeting. A piece of one is about
+	// PasuMeetingPieceSeconds long and at most PasuMeetingPieceMaxSeconds, and so is the
+	// introduction round; PasuMeetingPieceMaxBytes is that much sound at the most that a
+	// browser makes of it.
+	PasuMeetingMaxHours        = 5
+	PasuMeetingPieceSeconds    = 60
+	PasuMeetingPieceMaxSeconds = 180
+	PasuMeetingPieceMaxBytes   = 8 << 20
+	PasuMeetingPiecesMax       = 1000
+	PasuMeetingTitleMaxChars   = 120
+	// PasuMeetingBefore is how many lines that were read already go along with new ones,
+	// PasuMeetingReadChars how much of a meeting one reading at its end holds, and
+	// PasuMeetingOpenTasks how many open tasks a reading is shown.
+	PasuMeetingBefore    = 40
+	PasuMeetingReadChars = 300000
+	PasuMeetingOpenTasks = 80
+	// PasuMeetingSilence is how long after the last sign of its page a meeting ends by
+	// itself, PasuMeetingLate how long its end waits for a piece that never came, and
+	// PasuMeetingGiveUp how long for a model that doesn't answer.
+	PasuMeetingSilence = 45 * time.Minute
+	PasuMeetingLate    = time.Hour
+	PasuMeetingGiveUp  = 48 * time.Hour
+	// PasuMeetingRetry is the first wait before a model is asked again and PasuMeetingRetryMax
+	// the longest. PasuMeetingLong is MaxHours as a duration.
+	PasuMeetingRetry    = 10 * time.Second
+	PasuMeetingRetryMax = 10 * time.Minute
+	PasuMeetingLong     = PasuMeetingMaxHours * time.Hour
+	PasuMeetingPiece    = PasuMeetingPieceMaxSeconds * time.Second
+	// PasuMeetingCalendarDays is how far ahead the model is shown the days, and
+	// PasuMeetingDueYears how far ahead a due day may lie. PasuMeetingQuoteChars is how much
+	// of what was said a card holds, PasuMeetingLineChars how long a line gets before the
+	// same voice starts another one, PasuMeetingSummaryLines how long the summary is, and
+	// PasuMeetingNearLines how far from its quote a name may have been said.
+	// PasuMeetingShortName is the fewest letters that a shortened
+	// first name has, as in Pat for Patrick.
+	PasuMeetingCalendarDays = 21
+	PasuMeetingDueYears     = 2
+	PasuMeetingQuoteChars   = 300
+	PasuMeetingLineChars    = 400
+	PasuMeetingSummaryLines = 8
+	PasuMeetingNearLines    = 6
+	PasuMeetingShortName    = 3
+	// GrokTermsMax and GrokTermChars are xAI's limits on the terms that Grok listens for.
+	GrokTermsMax  = 100
+	GrokTermChars = 50
+	// PasuMeetingWork is the longest that one turn of work on a meeting may take.
+	PasuMeetingWork = 30 * time.Minute
 	// PasuReadyPlansDays and PasuReadyWatchesDays are the days that the ready-made day planner
 	// and deadline watcher see.
 	PasuReadyPlansDays   = 7

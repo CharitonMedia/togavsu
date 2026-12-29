@@ -590,7 +590,7 @@ func (s *Service) Create(ctx context.Context, p domain.Principal, d Draft) (Task
 		if err := s.taskEvent(ctx, p, t, "pasu_task.created", "Pasu task created"); err != nil {
 			return err
 		}
-		if s.Notify != nil && assignee != nil && *assignee != p.UserID {
+		if s.Notify != nil && !d.Untold && assignee != nil && *assignee != p.UserID {
 			return s.Notify(ctx, Notice{TaskID: t.ID, Recipient: *assignee})
 		}
 		return nil
@@ -701,6 +701,15 @@ func (s *Service) assign(ctx context.Context, p domain.Principal, t Task, assign
 }
 
 func (s *Service) Assign(ctx context.Context, p domain.Principal, id domain.ID, v int64, raw *domain.ID) (Task, error) {
+	return s.assignAndTell(ctx, p, id, v, raw, s.Notify)
+}
+
+// AssignUntold leaves out the notice to the assignee, for whoever tells them in another way.
+func (s *Service) AssignUntold(ctx context.Context, p domain.Principal, id domain.ID, v int64, raw *domain.ID) (Task, error) {
+	return s.assignAndTell(ctx, p, id, v, raw, nil)
+}
+
+func (s *Service) assignAndTell(ctx context.Context, p domain.Principal, id domain.ID, v int64, raw *domain.ID, tell func(context.Context, Notice) error) (Task, error) {
 	return s.lockedChange(ctx, p, id, v, func(ctx context.Context, t *Task) error {
 		assignee, err := idOptional("assignee_id", raw)
 		if err != nil {
@@ -712,8 +721,8 @@ func (s *Service) Assign(ctx context.Context, p domain.Principal, id domain.ID, 
 		if err := s.assign(ctx, p, *t, assignee); err != nil {
 			return err
 		}
-		if s.Notify != nil && assignee != nil && *assignee != p.UserID {
-			return s.Notify(ctx, Notice{Recipient: *assignee, TaskID: t.ID})
+		if tell != nil && assignee != nil && *assignee != p.UserID {
+			return tell(ctx, Notice{Recipient: *assignee, TaskID: t.ID})
 		}
 		return nil
 	})

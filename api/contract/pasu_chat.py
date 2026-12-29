@@ -12,13 +12,14 @@ _EFFORT = {"type": "string", "description": "A named effort the approved metadat
 _ATTACHMENT = _obj({"file_id": _ID, "version_id": _ID}, ["file_id", "version_id"])
 _ATTACHED = _obj({"file_id": _ID, "version_id": _ID, "name": {"type": "string"}, "media_type": {"type": "string"}}, ["file_id", "version_id"])
 _OFFER = _obj({
-    "id": _ID, "do": {"type": "string", "enum": ["add_task", "change_task", "remember"]},
+    "id": _ID, "do": {"type": "string", "enum": ["add_task", "change_task", "remember", "start_meeting"]},
     "state": {"type": "string", "enum": ["open", "done", "declined", "undone"]},
     "title": {"type": "string", "description": "A new task's title, or the new title of a changed one."},
     "due": {"type": "string", "format": "date"}, "details": {"type": "string"},
     "text": {"type": "string", "description": "What the bot offers to remember."},
     "task_id": _ID, "task_title": {"type": "string"}, "task_due": {"type": "string", "format": "date"},
     "task_state": {"type": "string", "enum": ["open", "done", "waived"]},
+    "meeting_id": _ID,
 }, ["id", "do", "state"])
 _MESSAGE = _obj({
     "id": _ID, "seq": {"type": "integer", "minimum": 1},
@@ -378,7 +379,7 @@ def add_pasu_chat_routes(api) -> None:
     api.spec["paths"]["/api/v1/pasu/chat/messages/{message_id}/retry"]["post"]["requestBody"]["required"] = False
     api.add("post", "/api/v1/pasu/chat/messages/{message_id}/offers/{offer_id}", operation_id="answerPasuChatOffer",
             summary="Answer what a bot offered to do",
-            description="Owner only, and only in a signed-in session: an API token is refused, because a person has to answer. Yes does it as the caller, with the caller's own rights: it adds or changes a task, or adds a line to the notes that the caller's bots read. Undo takes it back after a yes, unless the task or note has changed since; a task that was added is waived, never deleted. Repeating an answer does nothing more.",
+            description="Owner only, and only in a signed-in session: an API token is refused, because a person has to answer. Yes does it as the caller, with the caller's own rights: it adds or changes a task, adds a line to the notes that the caller's bots read, or it starts a staff meeting, whose ID comes back as meeting_id. Undo takes it back after a yes, unless the task or note has changed since; a task that was added is waived, never deleted, and a meeting that started can't be undone, only ended. Repeating an answer does nothing more.",
             body_schema=_obj({"decision": {"type": "string", "enum": ["yes", "no", "undo"]}}, ["decision"]),
             events=["pasu_task.created", "pasu_task.updated"], extra_access={"event_read_scopes": ["pasu_tasks:read"]},
             response_schema=_MESSAGE, **write)
