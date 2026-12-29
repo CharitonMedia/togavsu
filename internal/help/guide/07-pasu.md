@@ -19,7 +19,7 @@ On My Board or Firm Board, type part of the task, the matter, or the person into
 
 ### Clear finished tasks off the board
 1. To take one finished task off the board, press **Clear** on its card in Done or Waived.
-2. To empty a whole column, press **Clear all** at the top of Done or Waived. It takes everything that column shows, older tasks included, so with a filter on it takes only what the filter shows.
+2. To empty a whole column, press **Clear all** at the top of Done or Waived. It takes everything that column shows, older tasks included, so with a filter on it takes only what the filter shows. It is hidden while you search or have a person picked.
 3. **Undo** in the message at the bottom brings back what you just cleared.
 
 Clearing takes a task off the board for everyone, because My Board and the Firm Board show the same task. Nothing is deleted: the task, its comments, and its history stay on record. To see cleared tasks, press **Show cleared** with its number at the bottom of the column. There you can search them, open them, and press **Put back** to return one to the board. A cleared task that is moved to another column comes back by itself. A task that isn't finished can't be cleared.

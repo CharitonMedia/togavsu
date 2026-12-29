@@ -137,6 +137,9 @@ try {
   assert.equal(await said(), "Cleared off the board. Undo");
   await saved(() => page.click("[data-toast-undo]"));
   assert.ok((await seen()).includes("Holiday closing notice"), "Undo brings it back");
+  await page.type("[data-board-find]", "exhibits");
+  assert.equal(await page.$eval(".pasu-clear-all", node => node.getClientRects().length), 0, "Clear all never takes tasks that a search hides");
+  await page.click("[data-board-clear]");
   const answer = yes => new Promise(done => page.once("dialog", async dialog => { await (yes ? dialog.accept() : dialog.dismiss()); done(dialog.message()); }));
   const clearAll = '.pasu-column[data-state="done"] .pasu-clear-all button';
   const question = answer(false);

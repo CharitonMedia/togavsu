@@ -500,7 +500,7 @@
     <fieldset class="pasu-box-fields"{{if not $v.CanChange}} disabled{{end}}>
     <label class="pasu-title"><span id="pasu-task-title">Task</span> <input name="title" maxlength="500" required value="{{$task.Title}}" autocomplete="off"></label>
     <fieldset class="pasu-choice"><legend>Where it stands</legend>
-      {{range $v.Columns}}<label data-state="{{.State}}"><input type="radio" name="new_state" value="{{.State}}"{{if eq $open.Column .State}} checked{{end}}><span><svg class="board-i" aria-hidden="true"><use href="#board-{{.State}}"/></svg>{{.Label}}</span></label>{{end}}
+      {{range $v.States}}<label data-state="{{.State}}"><input type="radio" name="new_state" value="{{.State}}"{{if eq $open.Column .State}} checked{{end}}><span><svg class="board-i" aria-hidden="true"><use href="#board-{{.State}}"/></svg>{{.Label}}</span></label>{{end}}
     </fieldset>
     <div class="pasu-pair">
       <label>Who does it <select name="assignee_id"><option value="">Nobody yet</option>{{if $task.AssigneeUnavailable}}<option value="{{$task.AssigneeID}}"{{if eq $open.Assignee (printf "%s" $task.AssigneeID)}} selected{{end}}>Keep current assignee (unavailable)</option>{{end}}{{range $v.Staff}}<option value="{{.ID}}"{{if eq $open.Assignee (printf "%s" .ID)}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>

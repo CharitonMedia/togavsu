@@ -439,6 +439,7 @@ type pasuWorkspace struct {
 	GeneralModels, ProtectedModels                         []pasuassist.ModelOption
 	Main, Side                                             []pasuCell
 	Columns                                                []pasuColumn
+	States                                                 []pasuColumn // every column a task can stand in, shown or not
 	Receipts                                               []pasuReceipt
 	Options                                                []pasuOption
 	ProposeDraft                                           pasuProposeDraft
@@ -1520,6 +1521,7 @@ func (v *pasuWorkspace) initPasuBoardColumns(prefs map[string]string) {
 		}
 		v.Columns = append(v.Columns, pasuColumn{State: state, Label: name})
 	}
+	v.States = slices.Clone(v.Columns)
 }
 
 // resolvePasuOpenCard shows the linked card, even one the filters leave out, and

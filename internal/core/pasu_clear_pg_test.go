@@ -63,6 +63,10 @@ func TestPGPasuClearedTasksLeaveTheBoardAndComeBack(t *testing.T) {
 	if card := f02CardArticle(t, d.staff.must(http.StatusOK, "GET", my+"&card="+mine, nil).body, mine); !strings.Contains(card, "Put back") || strings.Contains(card, `class="pasu-move"`) {
 		t.Fatalf("a cleared card offers the wrong things: %s", card)
 	}
+	// Its box offers every column, also those that the page of cleared tasks leaves out.
+	if box := d.staff.must(http.StatusOK, "GET", my+cleared+"&card="+mine, nil).body; !strings.Contains(box, `name="new_state" value="open"`) || !strings.Contains(box, `name="new_state" value="in_progress"`) {
+		t.Fatal("a cleared task can't be opened again from its box")
+	}
 	if back := boardForm(t, d.atty, "restore", "firm", url.Values{"task_id": {mine}, "cleared": {"1"}, "filters": {"1"}}); f02RedirectQuery(t, back.loc).Get("cleared") != "1" {
 		t.Fatalf("putting a task back left the page of cleared tasks: %s", back.loc)
 	}
