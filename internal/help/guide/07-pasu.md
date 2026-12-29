@@ -108,7 +108,7 @@ A bot can do a job again and again, such as telling you each morning what is due
 
 The bell in Togavsu tells you when it is finished, when it needs your yes and when something went wrong. Anything that it would save still waits for your yes, and the next time is skipped while one waits. After three failures in a row it stops and says why. **Do it now** tries it at once. **Pause**, **Change** and **Delete** are beside it.
 
-A regular job works with your rights as they are at that moment, and only you see it.
+A regular job works with your rights as they are at that moment, and only you see it. What a bot wrote from your tasks and dates is only for you too, even when the bot is the firm's.
 
 ### Jobs in steps
 Under **Jobs in steps**, say what you need and press **Show me the steps**. You get steps to look over: summing up a document, suggesting dates, or writing a draft. Press **Yes, use these steps**, then **Start the job**, and start each step when you are ready. A step that needs your check waits until you say that it is right.
