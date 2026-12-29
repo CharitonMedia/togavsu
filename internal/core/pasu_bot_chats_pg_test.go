@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -172,6 +173,13 @@ func TestPGPasuBotChats(t *testing.T) {
 	page := d.staff.must(http.StatusOK, "GET", "/pasu?view=chat&bot="+id+"&conversation="+chat, nil).body
 	if !strings.Contains(page, `aria-current="page"`) || !strings.Contains(page, `data-chat-bot="`+id+`"`) {
 		t.Fatal("the bot's page doesn't show which bot is open")
+	}
+
+	// A bot that is put away leaves its chats among the plain ones, where they can be found.
+	bot = d.staff.must(http.StatusOK, "GET", bots+"/"+id, nil).json
+	d.staff.must(http.StatusOK, "PATCH", bots+"/"+id, map[string]any{"version": bot["version"], "archived": true})
+	if got := pasuChatListIDs(t, d.staff, base+"?bot_id=none"); len(got) != 2 || !slices.Contains(got, chat) {
+		t.Fatalf("the chats with a bot that was put away can't be found: %v", got)
 	}
 }
 
