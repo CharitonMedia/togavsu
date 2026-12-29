@@ -996,13 +996,22 @@
 
   // ---------------------------------------------------------------- polling
 
+  // An answer that has ended stays so, though a view that was read a moment before says that it
+  // is still being written.
+  var ended = {}; // message ID -> the message, as its stream gave it at the end
+
+  function upToDate(view) {
+    if (view.messages) view.messages = view.messages.map(function (m) { return m.state === "pending" && ended[m.id] || m; });
+    return view;
+  }
+
   function applyBackgroundRefresh(view) {
     // Keep draftVersion decoupled from background message/thread refreshes so
     // an edit made in another tab is never silently overwritten on the next
     // autosave. Surface a conflict immediately if the server draft moved ahead.
     // A save of our own that is still on its way is not another tab's.
     var remoteMoved = !saving && !draftSave && draftVersion != null && view.version > draftVersion;
-    current = view;
+    current = upToDate(view);
     isOwner = viewIsOwner(view);
     renderThread();
     if (remoteMoved && isOwner && !draftConflict) {
@@ -1057,6 +1066,7 @@
       if (live !== mine) return;
       stopLive();
       var settled = JSON.parse(e.data);
+      ended[settled.id] = settled;
       if (!current) return;
       current.messages = (current.messages || []).map(function (m) { return m.id === settled.id ? settled : m; });
       renderThread();
@@ -1395,7 +1405,7 @@
         var view = await api("PATCH", path, body);
         if (current && current.id === id) {
           if (view.version >= current.version) {
-            current = view;
+            current = upToDate(view);
             draftVersion = view.version;
             clearDraftConflict();
           }
@@ -1459,7 +1469,7 @@
             if (current && current.id === id && updated.version >= current.version) {
               // Another tab's draft, if it is what moved the version, still has to be settled.
               if (again) draftVersion = updated.version;
-              current = updated;
+              current = upToDate(updated);
             }
             if (controls) controls.say("Saved.");
             return;
@@ -1548,7 +1558,7 @@
       var fresh = draftConflict.fresh;
       var opening = openSequence;
       clearDraftConflict();
-      current = fresh;
+      current = upToDate(fresh);
       draftVersion = fresh.version;
       keep("sessionStorage", unsavedKey(fresh.id), "");
       isOwner = viewIsOwner(fresh);
@@ -1601,7 +1611,7 @@
       taskNextCursor = null;
       invalidateTaskSearch();
       clearTaskSelection();
-      current = view;
+      current = upToDate(view);
       draftVersion = view.version;
       isOwner = viewIsOwner(view);
       needsPick = false;
@@ -1962,7 +1972,7 @@
           draft_connection_id: body.connection_id, draft_connection_revision: body.connection_revision, draft_model: body.model, draft_effort: body.effort || ""
         });
         if (still() && updated.version >= current.version) {
-          current = updated;
+          current = upToDate(updated);
           draftVersion = updated.version;
         }
       } catch (e) { /* clearing the draft is best effort; the message is sent */ } finally {
@@ -2003,7 +2013,7 @@
       if (!current || current.id !== threadId || opened !== openSequence) return;
       var updated = await api("PATCH", "/conversations/" + encodeURIComponent(threadId), {version: draftVersion != null ? draftVersion : current.version, visibility: visibility});
       if (!current || current.id !== threadId || opened !== openSequence) return;
-      current = updated;
+      current = upToDate(updated);
       draftVersion = updated.version;
       notice(visibility === "private" ? "Conversation is private again; every share was revoked." : "Conversation is shared. Add colleagues below.");
       renderThread();
@@ -2290,7 +2300,7 @@
       var updated = await api("PATCH", path, Object.assign({version: now.version}, fields));
       if (current && current.id === id) {
         if (draftVersion === now.version) draftVersion = updated.version;
-        current = updated;
+        current = upToDate(updated);
         renderThread();
       }
     } finally {

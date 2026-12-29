@@ -315,6 +315,7 @@ async function boot(world) {
       };
     },
   };
+  if (world.EventSource) context.window.EventSource = world.EventSource;
   context.window.document = document;
   vm.runInNewContext(chatSrc, context);
   await waitFor(() => nodes.list.children.length > 0 || !nodes.listEmpty.hidden, "initial list");
@@ -773,6 +774,36 @@ async function testRefusedMessageWaitsInItsOwnChat() {
   await waitFor(() => nodes.text.value === "KEEP_THESE_WORDS", "the words are back in their own chat");
 }
 
+// A view that was read just before an answer ended doesn't put the answer back to being written.
+async function testEndedAnswerStaysEnded() {
+  const at = "2026-04-05T00:00:00Z";
+  const answer = { id: "msg-2", seq: 2, role: "assistant", body: "", state: "pending", created_at: at, updated_at: at };
+  const writing = conversation("own-writing", {
+    owner_id: "recipient-1", visibility: "private", draft: { text: "", blocked: false },
+    messages: [{ id: "msg-1", seq: 1, role: "user", body: "QUESTION", state: "complete", created_at: at, updated_at: at }, answer],
+  });
+  const heard = {};
+  const world = {
+    me: "recipient-1",
+    list() { return [writing]; },
+    detail(id) { return id === writing.id ? { ...writing, messages: writing.messages.map((m) => ({ ...m })) } : null; },
+    EventSource: class { addEventListener(type, fn) { heard[type] = fn; } close() {} },
+  };
+  const { nodes } = await boot(world);
+  await openFirst(nodes, writing.id);
+  await waitFor(() => !!heard.done, "the answer is followed");
+  const shown = () => nodes.messages.children.map((li) => li.className).join(" | ");
+  assert.match(shown(), /is-pending/);
+  heard.done({ data: JSON.stringify({ ...answer, body: "ANSWER", state: "complete" }) });
+  assert.match(shown(), /is-reply is-complete/);
+  const reads = world.detailResponses;
+  nodes.refresh.dispatch("click");
+  await waitFor(() => world.detailResponses > reads, "the chat was read again");
+  await tick();
+  await tick();
+  assert.match(shown(), /is-reply is-complete/, "the answer went back to being written");
+}
+
 const tests = [
   testRevokedRefreshClearsThread,
   testStillSharedAndUnrelatedDraftSurvive,
@@ -784,6 +815,7 @@ const tests = [
   testLoadMoreDuringInFlightRefreshDoesNotReinsertRevokedRow,
   testDraftTypedDuringMembershipRereadIsFlushed,
   testRefusedMessageWaitsInItsOwnChat,
+  testEndedAnswerStaysEnded,
 ];
 
 for (const test of tests) {
