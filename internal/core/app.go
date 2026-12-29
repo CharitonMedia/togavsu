@@ -406,6 +406,8 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	pool.SetMaxIdleConns(domain.DatabaseIdleConns)
+	pool.SetConnMaxIdleTime(domain.DatabaseIdleTime)
 	fail := func(err error) (*App, error) {
 		_ = pool.Close()
 		return nil, err

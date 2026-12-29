@@ -564,6 +564,12 @@ const (
 	// HarnessCatalogAge is how long a signed-in account's model list is used before opening a
 	// picker asks for it again. Asking starts the account's own program.
 	HarnessCatalogAge = time.Hour
+	// DatabaseIdleConns is how many free database connections the core keeps for the next
+	// request, and DatabaseIdleTime how long. Go keeps only 2, so under load nearly every
+	// request opened a new one, until the machine had no port left for another. Two cores
+	// run during an update, and both have to fit in Postgres's 100 connections.
+	DatabaseIdleConns = 16
+	DatabaseIdleTime  = 5 * time.Minute
 	// PickerRefreshWait is how long an opening model picker waits for current lists; asking
 	// goes on for up to PickerRefreshLimit after that.
 	PickerRefreshWait  = 800 * time.Millisecond
