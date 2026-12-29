@@ -133,6 +133,7 @@
   var renaming = "";
   var files = null; // what goes with the next message, of pasu-chat-files.js
   var voice = null; // talking instead of typing, of pasu-chat-voice.js
+  var newChats = 0; // tells one new chat from the next, before either has an ID
   var prompts = null; // the saved prompts, of pasu-chat-prompts.js
   var addBtn = root.querySelector("[data-chat-add]");
   var folderForm = root.querySelector("[data-chat-folder]");
@@ -1294,6 +1295,7 @@
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
     current = null;
+    newChats++;
     isOwner = false;
     draftDirty = false;
     draftVersion = null;
@@ -2622,7 +2624,7 @@
   if (window.PasuChatVoice && root.querySelector("[data-chat-voice]")) {
     voice = window.PasuChatVoice.create({
       root: root.querySelector("[data-chat-voice]"), button: root.querySelector("[data-chat-mic]"), csrf: csrf,
-      chat: function () { return current ? current.id : "new"; }, place: placeQuery, api: api, hear: hear, changed: updateSendState, say: notice
+      chat: function () { return current ? current.id : "new " + newChats; }, place: placeQuery, api: api, hear: hear, changed: updateSendState, say: notice
     });
   }
 

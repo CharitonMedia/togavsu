@@ -345,6 +345,16 @@ try {
   await press(voice, "Cancel");
   await quiet();
   check(!(await page.$eval(box, (n) => n.value)).includes("undefined"), "Cancel sends no recording and leaves the box alone");
+  // Words never land in another chat by themselves, not even in the next new one.
+  const before = await page.$eval(box, (n) => n.value);
+  await talk();
+  await page.click("[data-chat-new]");
+  await page.waitForFunction((s) => document.activeElement === document.querySelector(s), {}, box);
+  await press(voice, "Done");
+  await shows(voice, "You said this in another chat");
+  check((await page.$eval(box, (n) => n.value)) === before, "what was said in one new chat isn't typed into the next");
+  await press(voice, "Throw it away");
+  await quiet();
   // This connection isn't cleared for client files.
   await page.click("[data-chat-matter-button]");
   await press("[data-chat-matter-list]", "Estate of Browser");

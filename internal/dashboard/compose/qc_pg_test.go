@@ -808,8 +808,8 @@ func TestChatPageInBrowser(t *testing.T) {
 	if !strings.Contains(told, "Answer for a Missouri estate lawyer.") || !strings.Contains(told, `"temperature":0.2`) {
 		t.Fatalf("the model was asked without the chat's controls: %s", told)
 	}
-	if heard != 3 {
-		t.Fatalf("%d recordings were sent, not 3", heard)
+	if heard != 4 {
+		t.Fatalf("%d recordings were sent, not 4", heard)
 	}
 	if !strings.Contains(read, "912 dollars") || !strings.Contains(read, "Lease.txt") {
 		t.Fatalf("the model was asked without the file: %s", read)
