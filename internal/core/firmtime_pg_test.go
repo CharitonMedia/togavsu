@@ -12,7 +12,7 @@ import (
 // TestTimeZoneSettingDrivesLogsAndPages: the zone an admin saves is on the next log line
 // and the next page, with no restart, and a restart keeps it.
 func TestTimeZoneSettingDrivesLogsAndPages(t *testing.T) {
-	f := newFin(t)
+	f := newFin(t, func(c *Config) { c.NoBackground = true }) // the workers read the clock that check sets
 	at := time.Date(2026, 12, 25, 3, 0, 0, 0, time.UTC)
 	check := func(zone, stamp string) {
 		t.Helper()
