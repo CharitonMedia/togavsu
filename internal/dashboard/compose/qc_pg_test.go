@@ -693,7 +693,7 @@ func TestChatPageInBrowser(t *testing.T) {
 	wait := make(chan struct{})
 	model := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			_, _ = io.WriteString(w, `{"data":[{"id":"office-model"}]}`)
+			_, _ = io.WriteString(w, `{"data":[{"id":"office-model"},{"id":"client-model"}]}`)
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
@@ -707,8 +707,15 @@ func TestChatPageInBrowser(t *testing.T) {
 			read = string(body)
 		}
 		mu.Unlock()
+		var ask struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &ask)
+		if n == 5 && ask.Model != "client-model" {
+			t.Errorf("the file went to %s, which may not read client files", ask.Model)
+		}
 		say := func(words, finish string) {
-			raw, _ := json.Marshal(map[string]any{"model": "office-model", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": words}, "finish_reason": finish}}})
+			raw, _ := json.Marshal(map[string]any{"model": ask.Model, "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": words}, "finish_reason": finish}}})
 			fmt.Fprintf(w, "data: %s\n\n", raw)
 			_ = http.NewResponseController(w).Flush()
 		}
@@ -736,9 +743,12 @@ func TestChatPageInBrowser(t *testing.T) {
 	})
 	matter, _, _ := e.matter("Estate of Browser", nil)
 	route := map[string]any{"connection_id": "office", "connection_revision": 1, "model": "office-model", "operation": "chat"}
+	cleared := map[string]any{"connection_id": "clients", "connection_revision": 1, "model": "client-model", "operation": "chat"}
 	e.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": 1, "revision": 2,
-		"connections": []any{map[string]any{"id": "office", "revision": 1, "provider": "local", "endpoint_id": "office", "base_url": model.URL + "/v1", "account_id": "office", "mode": "local", "enabled": true, "has_credential": false}},
-		"approvals":   []any{map[string]any{"route": route, "revision": 1, "approved": true, "allow_general": true, "allow_protected": false}}})
+		"connections": []any{map[string]any{"id": "office", "revision": 1, "provider": "local", "endpoint_id": "office", "base_url": model.URL + "/v1", "account_id": "office", "mode": "local", "enabled": true, "has_credential": false},
+			map[string]any{"id": "clients", "revision": 1, "provider": "local", "endpoint_id": "clients", "base_url": model.URL + "/v1", "account_id": "clients", "mode": "local", "enabled": true, "has_credential": false}},
+		"approvals": []any{map[string]any{"route": route, "revision": 1, "approved": true, "allow_general": true, "allow_protected": false},
+			map[string]any{"route": cleared, "revision": 1, "approved": true, "allow_general": true, "allow_protected": true}}})
 	target, _ := url.Parse(e.srv.URL)
 	var cookies []map[string]string
 	for _, ck := range e.staff.http.Jar.Cookies(target) {

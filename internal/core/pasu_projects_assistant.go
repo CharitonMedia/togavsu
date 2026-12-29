@@ -320,6 +320,10 @@ func (a *App) pasuFileIsProtectedVisited(ctx context.Context, p domain.Principal
 	if conv.MatterID != "" || conv.EverProtected {
 		return true, nil
 	}
+	// What is bound to a conversation and isn't its transcript was uploaded to it.
+	if !slices.ContainsFunc(conv.Filings, func(f pasuChatFilingRecord) bool { return f.FileID == fileID }) {
+		return true, nil
+	}
 	return a.pasuChatHistoryProtectedVisited(readCtx, p, conv, int64(none), visited), nil
 }
 

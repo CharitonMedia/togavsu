@@ -35,7 +35,8 @@ While a model is answering, the arrow turns into a stop button. Under each answe
 **The plus sign** by the box adds files and saved prompts. You can also drop files on the chat or paste a picture.
 
 - **Files** can be pictures, PDFs, Word files, spreadsheets and text, up to eight and 32 MB each. A model gets a document's words, so a scan has to go through [Doc Tender](/help/topics/doc-tender) first. Later questions in the chat are still about the same files.
-- In a matter's chat, new files are saved with the matter's files. In an office chat, only people who can read the chat can open them, so start a client's chat on their matter.
+- In a matter's chat, new files are saved with the matter's files. In an office chat, only people who can read the chat can open them.
+- Every file counts as a client file. Once a chat has one, only connections allowed to read client files can answer in it, and the list of models says which ones are left out for that. An administrator sets this for each connection in [AI and inference](/admin?tab=ai).
 - **Saved prompts** are messages you use often. Type **/** in an empty box to open them. An administrator can save prompts for everyone.
 
 **Pin** a chat or **move it to a folder** from the three dots beside it. A folder is made with its first chat and goes when it is empty. Pins and folders are yours alone, even on a shared chat.

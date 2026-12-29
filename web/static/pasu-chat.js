@@ -490,6 +490,7 @@
     var params = [];
     if (current && current.id) params.push("conversation_id=" + encodeURIComponent(current.id));
     else if (!current && newMatterEl.value) params.push("matter_id=" + encodeURIComponent(newMatterEl.value));
+    if (files && files.count()) params.push("files=true");
     var q = params.length ? "?" + params.join("&") : "";
     var out = await window.PasuPicker.pages(function (cursor) {
       return api("GET", "/models" + q + (cursor ? (q ? "&" : "?") + "cursor=" + encodeURIComponent(cursor) : ""));
@@ -2348,11 +2349,37 @@
     textEl.focus();
   }
 
+  // Every file counts as a client's. Once one is added, a model that may not read those holds
+  // the message back until another is chosen or the file is left out.
+  var filesHeld = false; // the page holds the message back for this
+  var hadFiles = false;
+
+  async function filesChanged() {
+    updateSendState();
+    var has = files.count() > 0;
+    if (has === hadFiles) return;
+    hadFiles = has;
+    if (!has) {
+      if (filesHeld) showBlocked("");
+      filesHeld = false;
+      return;
+    }
+    var sel = selection();
+    if (!sel || blocked) return;
+    try {
+      var out = await loadModels();
+      if (!files.count() || !selection() || !window.PasuPicker.sameOption(selection(), sel)) return;
+      if (out.options.some(function (o) { return window.PasuPicker.sameOption(o, sel); })) return;
+      filesHeld = true;
+      showBlocked((sel.model_name || sel.model) + " may not read client files, and every file counts as one. Choose another model at the top, or leave the file out.");
+    } catch (e) { /* the server checks the choice when the message is sent */ }
+  }
+
   function chatMatter() { return current ? current.matter_id || "" : newMatterEl.value; }
 
   if (window.PasuChatFiles && root.querySelector("[data-chat-files]")) {
     files = window.PasuChatFiles.create({
-      root: root.querySelector("[data-chat-files]"), api: api, csrf: csrf, matter: chatMatter, changed: updateSendState, say: notice
+      root: root.querySelector("[data-chat-files]"), api: api, csrf: csrf, matter: chatMatter, changed: filesChanged, say: notice
     });
     // Files dropped anywhere on the chat, or pasted into the box, are attached.
     var takesFiles = function (e) { return !composerEl.hidden && e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") !== -1; };

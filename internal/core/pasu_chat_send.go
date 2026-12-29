@@ -118,6 +118,9 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		}
 		class = inference.Protected
 	}
+	if r.URL.Query().Get("files") == "true" {
+		class = inference.Protected
+	}
 	if cursor == "" {
 		if last == "" {
 			if registry, err := a.pickerRegistry(r.Context()); err == nil {
@@ -185,6 +188,15 @@ func (a *App) pasuChatCheckSelection(ctx context.Context, p domain.Principal, cl
 				return domain.Conflict("the selected model does not advertise that effort; choose an advertised effort or another model")
 			}
 			return nil
+		}
+	}
+	if class == inference.Protected {
+		open, err := a.pasuApprovedModels(ctx, p, inference.Chat, inference.General, pasuChatCatalogAllow)
+		if err != nil {
+			return pasuInferenceErr(err)
+		}
+		if slices.ContainsFunc(open, func(m pasuApprovedModel) bool { return m.Key == selected }) {
+			return domain.Conflict("this model isn't allowed to read client files, and every file and matter counts as one; choose another model")
 		}
 	}
 	return domain.Conflict("the selected model is no longer approved at that revision; open the picker and choose a current model")
@@ -272,6 +284,9 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if len(in.Attachments) > none {
+		class = inference.Protected // a file counts as a client's, whatever the conversation is about
 	}
 	if err := a.pasuChatCheckSelection(r.Context(), p, class, in); err != nil {
 		writeErr(w, err)
@@ -754,18 +769,10 @@ func (a *App) pasuChatHistoryProtectedVisited(ctx context.Context, p domain.Prin
 				}
 			}
 		}
-		for _, att := range m.Attachments {
-			if a.Files == nil {
-				return true
-			}
-			f, err := a.Files.Get(ctx, p, att.FileID)
-			if err != nil || f.MatterID != nil {
-				return true
-			}
-			protected, tErr := a.pasuFileIsProtectedVisited(ctx, p, att.FileID, visited)
-			if tErr != nil || protected {
-				return true
-			}
+		// Nobody can tell from outside whether a file is a client's, so every one counts as
+		// one, and so does all that was said after it.
+		if len(m.Attachments) > none {
+			return true
 		}
 	}
 	return false
