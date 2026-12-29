@@ -45,17 +45,17 @@ func TestBotsInBrowser(t *testing.T) {
 			fmt.Fprintf(w, "data: %s\n\n", raw)
 			_ = http.NewResponseController(w).Flush()
 		}
-		if bytes.Contains(asked, []byte("Put the call on my list.")) {
-			say("I can put that on your list.\n\n```offer\n{\"do\": \"add_task\", \"title\": \"Call the client", "")
-			say(" about Tuesday\", \"due\": \"2027-01-15\"}\n```", "stop")
-			return
-		}
 		if bytes.Contains(asked, []byte("Everything on my mind")) {
 			said := "That makes five things. I put each on a card, so you can say yes or no.\n\n```offer\n"
 			for _, title := range []string{"Call the clerk about the Miller hearing", "Order two certified copies of the deed", "Send Mrs. Avery her engagement letter", "Book the conference room", "Ask about the thing with the roof"} {
 				said += `{"do": "add_task", "title": "` + title + "\"}\n"
 			}
 			say(said+"```", "stop")
+			return
+		}
+		if bytes.Contains(asked, []byte("Put the call on my list.")) {
+			say("I can put that on your list.\n\n```offer\n{\"do\": \"add_task\", \"title\": \"Call the client", "")
+			say(" about Tuesday\", \"due\": \"2027-01-15\"}\n```", "stop")
 			return
 		}
 		say("Here is a **short letter** about the hearing.\n\n", "")

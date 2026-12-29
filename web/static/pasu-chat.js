@@ -2611,8 +2611,10 @@
     markDraftDirty();
     updateSendState();
     // On a phone the keyboard would cover the words.
-    if (!window.matchMedia("(pointer: coarse)").matches) textEl.focus();
-    textEl.setSelectionRange(before.length + text.length, before.length + text.length);
+    if (!window.matchMedia("(pointer: coarse)").matches) {
+      textEl.focus();
+      textEl.setSelectionRange(before.length + text.length, before.length + text.length);
+    }
     textEl.scrollTop = textEl.scrollHeight;
     if (textEl.value.length > textEl.maxLength) notice("That is longer than one message can be. Take some out, or send it in two parts.");
   }

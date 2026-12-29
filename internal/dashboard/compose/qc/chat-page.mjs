@@ -322,7 +322,8 @@ try {
   await page.type(box, "For this week:");
   await talk();
   check(await page.$eval("[data-chat-send]", (b) => b.disabled), "nothing can be sent while somebody talks");
-  check(await page.$$eval("[data-voice-level] i", (all) => all.some((i) => Number(i.style.getPropertyValue("--level")) > 0.05)), "the page shows that the microphone hears something");
+  await page.waitForFunction(() => [...document.querySelectorAll("[data-voice-level] i")].some((i) => Number(i.style.getPropertyValue("--level")) > 0.05), { polling: 50 });
+  check(true, "the page shows that the microphone hears something");
   await fits("a chat that listens");
   await shot("v-talk");
   await press(voice, "Done");
