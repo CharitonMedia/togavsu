@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
@@ -132,8 +134,10 @@ func pasuChatFileModels(t *testing.T, d *docs, server *httptest.Server) pasuConn
 	var approvals []inference.Approval
 	for _, id := range []string{"files-no", "files-yes"} {
 		conns = append(conns, pasuConnectionView{ID: id, Revision: 1, Provider: inference.Local, EndpointID: id, BaseURL: server.URL + "/v1", AccountID: id, Mode: "local", Enabled: true})
-		approvals = append(approvals, inference.Approval{Revision: 1, Approved: true, AllowGeneral: true, AllowProtected: id == "files-yes",
-			Route: inference.Key{ConnectionID: id, ConnectionRevision: 1, Model: "refresh-model", Operation: inference.Chat}})
+		route := inference.Key{ConnectionID: id, ConnectionRevision: 1, Model: "refresh-model", Operation: inference.Chat}
+		approvals = append(approvals, inference.Approval{Revision: 1, Approved: true, AllowGeneral: true, AllowProtected: id == "files-yes", Route: route,
+			Evidence: &inference.Evidence{Route: route, EndpointID: id, AccountID: id, Revision: 1, ReferenceID: "private", EffectiveAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(24 * time.Hour),
+				Conditions: inference.Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}}})
 	}
 	d.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": 1, "revision": 2, "connections": conns, "approvals": approvals})
 	d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/chat/models", nil)
@@ -164,6 +168,7 @@ func TestPGPasuChatFilesNeedAClearedModel(t *testing.T) {
 				for _, m := range got["missing"].([]any) {
 					out = append(out, "not:"+m.(map[string]any)["reason"].(string))
 				}
+				slices.Sort(out)
 				return strings.Join(out, " ")
 			}
 			say := func(conn, text string, refs ...any) resp {
@@ -189,7 +194,7 @@ func TestPGPasuChatFilesNeedAClearedModel(t *testing.T) {
 			d.staff.must(http.StatusOK, "POST", "/api/v1/file-uploads/"+up+"/complete", map[string]any{})
 			kept := d.staff.must(http.StatusCreated, "POST", thread+"/files", map[string]any{"upload_id": up}).json
 			ref := map[string]any{"file_id": kept["file_id"], "version_id": kept["version_id"]}
-			me, err := d.app.pasuFileIsProtected(context.Background(), domain.Principal{UserID: d.staffID, Roles: []domain.Role{domain.RoleStaff}}, domain.ID(str(t, kept, "file_id")))
+			me, err := d.app.pasuFileIsProtected(context.Background(), domain.Principal{UserID: domain.ID(d.staffID), Roles: []domain.Role{domain.RoleStaff}}, domain.ID(str(t, kept, "file_id")))
 			if err != nil || !me {
 				t.Fatalf("an upload doesn't count as a client's file: %v %v", me, err)
 			}

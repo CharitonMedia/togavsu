@@ -744,11 +744,14 @@ func TestChatPageInBrowser(t *testing.T) {
 	matter, _, _ := e.matter("Estate of Browser", nil)
 	route := map[string]any{"connection_id": "office", "connection_revision": 1, "model": "office-model", "operation": "chat"}
 	cleared := map[string]any{"connection_id": "clients", "connection_revision": 1, "model": "client-model", "operation": "chat"}
+	private := map[string]any{"route": cleared, "endpoint_id": "clients", "account_id": "clients", "revision": 1, "source": "admin", "reference_id": "private",
+		"effective_at": time.Now().Add(-time.Hour), "expires_at": time.Now().Add(24 * time.Hour),
+		"conditions": map[string]any{"private_processing": true, "training": "unknown", "retention": "unknown", "retention_days": 0, "exclusion": false}}
 	e.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": 1, "revision": 2,
 		"connections": []any{map[string]any{"id": "office", "revision": 1, "provider": "local", "endpoint_id": "office", "base_url": model.URL + "/v1", "account_id": "office", "mode": "local", "enabled": true, "has_credential": false},
 			map[string]any{"id": "clients", "revision": 1, "provider": "local", "endpoint_id": "clients", "base_url": model.URL + "/v1", "account_id": "clients", "mode": "local", "enabled": true, "has_credential": false}},
 		"approvals": []any{map[string]any{"route": route, "revision": 1, "approved": true, "allow_general": true, "allow_protected": false},
-			map[string]any{"route": cleared, "revision": 1, "approved": true, "allow_general": true, "allow_protected": true}}})
+			map[string]any{"route": cleared, "revision": 1, "approved": true, "allow_general": true, "allow_protected": true, "evidence": private}}})
 	target, _ := url.Parse(e.srv.URL)
 	var cookies []map[string]string
 	for _, ck := range e.staff.http.Jar.Cookies(target) {
