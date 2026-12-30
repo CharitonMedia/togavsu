@@ -63,6 +63,8 @@ func TestGeminiKey(t *testing.T) {
 		case r.URL.Path == "/v1beta/decisions" && r.Header.Get("x-goog-api-key") == "made-up-key" && r.Header.Get("Authorization") == "":
 			w.WriteHeader(decision)
 			_, _ = w.Write([]byte(answer))
+		case r.URL.Path == "/v1beta/models" && r.Header.Get("x-goog-api-key") == "made-up-key": // for pictures and videos (withMakers)
+			http.NotFound(w, r)
 		default:
 			t.Errorf("unexpected request to %s", r.URL)
 		}

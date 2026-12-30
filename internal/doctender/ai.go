@@ -151,6 +151,8 @@ type Request struct {
 	WordsOnly bool
 	// Terms are names that a recording is likely to hold, for the models that take them.
 	Terms []string
+	// Make asks for one picture or video in place of an answer.
+	Make *Making
 	// noLogging asks a broker for upstream providers that keep nothing. Set for client files.
 	noLogging bool
 	FileID    domain.ID
@@ -175,6 +177,10 @@ type Response struct {
 	FellBack         bool
 	Segments         []Segment
 	Duration         float64
+	// Made is the picture or video that a Making asked for.
+	Made Part
+	// CostCents is the call's cost when its price doesn't come from the price table.
+	CostCents *float64
 }
 
 // Route is a provider and model for one task.

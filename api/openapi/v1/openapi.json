@@ -92500,6 +92500,14 @@
                                 "writes": {
                                   "type": "boolean",
                                   "description": "This model writes text, so it can do the other jobs."
+                                },
+                                "picture": {
+                                  "type": "boolean",
+                                  "description": "This model makes pictures for AI Chat."
+                                },
+                                "video": {
+                                  "type": "boolean",
+                                  "description": "This model makes short videos for AI Chat."
                                 }
                               },
                               "required": [
@@ -92509,7 +92517,9 @@
                                 "speech",
                                 "decision",
                                 "voice",
-                                "writes"
+                                "writes",
+                                "picture",
+                                "video"
                               ]
                             }
                           },
@@ -95192,6 +95202,103 @@
                                 "project_manifest": {
                                   "type": "object"
                                 },
+                                "make": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "picture",
+                                        "video"
+                                      ]
+                                    },
+                                    "text": {
+                                      "type": "string",
+                                      "maxLength": 16000
+                                    },
+                                    "shape": {
+                                      "type": "string",
+                                      "enum": [
+                                        "16:9",
+                                        "4:3",
+                                        "1:1",
+                                        "9:16"
+                                      ],
+                                      "description": "Width to height. A video is 16:9 or 9:16."
+                                    },
+                                    "seconds": {
+                                      "type": "integer",
+                                      "minimum": 3,
+                                      "maximum": 15,
+                                      "description": "A video's length."
+                                    },
+                                    "from": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "description": "The message whose picture or video this one starts from."
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "text",
+                                    "shape"
+                                  ],
+                                  "description": "The picture or video that was asked for."
+                                },
+                                "media": {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "picture",
+                                        "video"
+                                      ]
+                                    },
+                                    "file_id": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "description": "UUIDv7."
+                                    },
+                                    "version_id": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "description": "UUIDv7."
+                                    },
+                                    "media_type": {
+                                      "type": "string"
+                                    },
+                                    "size": {
+                                      "type": "integer",
+                                      "minimum": 0
+                                    },
+                                    "seconds": {
+                                      "type": "integer",
+                                      "minimum": 3,
+                                      "maximum": 15,
+                                      "description": "A video's length."
+                                    },
+                                    "cost_cents": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "description": "What the provider's own count comes to at its published price. Absent when no price is known."
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "file_id",
+                                    "version_id",
+                                    "media_type",
+                                    "size"
+                                  ],
+                                  "description": "The finished picture or video; read it with getPasuChatMedia."
+                                },
+                                "problem": {
+                                  "type": "string",
+                                  "description": "Why there is no picture or video, for people."
+                                },
                                 "created_at": {
                                   "type": "string",
                                   "format": "date-time",
@@ -95887,6 +95994,103 @@
                           },
                           "project_manifest": {
                             "type": "object"
+                          },
+                          "make": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "picture",
+                                  "video"
+                                ]
+                              },
+                              "text": {
+                                "type": "string",
+                                "maxLength": 16000
+                              },
+                              "shape": {
+                                "type": "string",
+                                "enum": [
+                                  "16:9",
+                                  "4:3",
+                                  "1:1",
+                                  "9:16"
+                                ],
+                                "description": "Width to height. A video is 16:9 or 9:16."
+                              },
+                              "seconds": {
+                                "type": "integer",
+                                "minimum": 3,
+                                "maximum": 15,
+                                "description": "A video's length."
+                              },
+                              "from": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "The message whose picture or video this one starts from."
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "text",
+                              "shape"
+                            ],
+                            "description": "The picture or video that was asked for."
+                          },
+                          "media": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "picture",
+                                  "video"
+                                ]
+                              },
+                              "file_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "version_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "media_type": {
+                                "type": "string"
+                              },
+                              "size": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "seconds": {
+                                "type": "integer",
+                                "minimum": 3,
+                                "maximum": 15,
+                                "description": "A video's length."
+                              },
+                              "cost_cents": {
+                                "type": "number",
+                                "minimum": 0,
+                                "description": "What the provider's own count comes to at its published price. Absent when no price is known."
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "file_id",
+                              "version_id",
+                              "media_type",
+                              "size"
+                            ],
+                            "description": "The finished picture or video; read it with getPasuChatMedia."
+                          },
+                          "problem": {
+                            "type": "string",
+                            "description": "Why there is no picture or video, for people."
                           },
                           "created_at": {
                             "type": "string",
@@ -96633,6 +96837,103 @@
                           "project_manifest": {
                             "type": "object"
                           },
+                          "make": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "picture",
+                                  "video"
+                                ]
+                              },
+                              "text": {
+                                "type": "string",
+                                "maxLength": 16000
+                              },
+                              "shape": {
+                                "type": "string",
+                                "enum": [
+                                  "16:9",
+                                  "4:3",
+                                  "1:1",
+                                  "9:16"
+                                ],
+                                "description": "Width to height. A video is 16:9 or 9:16."
+                              },
+                              "seconds": {
+                                "type": "integer",
+                                "minimum": 3,
+                                "maximum": 15,
+                                "description": "A video's length."
+                              },
+                              "from": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "The message whose picture or video this one starts from."
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "text",
+                              "shape"
+                            ],
+                            "description": "The picture or video that was asked for."
+                          },
+                          "media": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "picture",
+                                  "video"
+                                ]
+                              },
+                              "file_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "version_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "media_type": {
+                                "type": "string"
+                              },
+                              "size": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "seconds": {
+                                "type": "integer",
+                                "minimum": 3,
+                                "maximum": 15,
+                                "description": "A video's length."
+                              },
+                              "cost_cents": {
+                                "type": "number",
+                                "minimum": 0,
+                                "description": "What the provider's own count comes to at its published price. Absent when no price is known."
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "file_id",
+                              "version_id",
+                              "media_type",
+                              "size"
+                            ],
+                            "description": "The finished picture or video; read it with getPasuChatMedia."
+                          },
+                          "problem": {
+                            "type": "string",
+                            "description": "Why there is no picture or video, for people."
+                          },
                           "created_at": {
                             "type": "string",
                             "format": "date-time",
@@ -97283,6 +97584,103 @@
                           },
                           "project_manifest": {
                             "type": "object"
+                          },
+                          "make": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "picture",
+                                  "video"
+                                ]
+                              },
+                              "text": {
+                                "type": "string",
+                                "maxLength": 16000
+                              },
+                              "shape": {
+                                "type": "string",
+                                "enum": [
+                                  "16:9",
+                                  "4:3",
+                                  "1:1",
+                                  "9:16"
+                                ],
+                                "description": "Width to height. A video is 16:9 or 9:16."
+                              },
+                              "seconds": {
+                                "type": "integer",
+                                "minimum": 3,
+                                "maximum": 15,
+                                "description": "A video's length."
+                              },
+                              "from": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "The message whose picture or video this one starts from."
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "text",
+                              "shape"
+                            ],
+                            "description": "The picture or video that was asked for."
+                          },
+                          "media": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "picture",
+                                  "video"
+                                ]
+                              },
+                              "file_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "version_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "media_type": {
+                                "type": "string"
+                              },
+                              "size": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "seconds": {
+                                "type": "integer",
+                                "minimum": 3,
+                                "maximum": 15,
+                                "description": "A video's length."
+                              },
+                              "cost_cents": {
+                                "type": "number",
+                                "minimum": 0,
+                                "description": "What the provider's own count comes to at its published price. Absent when no price is known."
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "file_id",
+                              "version_id",
+                              "media_type",
+                              "size"
+                            ],
+                            "description": "The finished picture or video; read it with getPasuChatMedia."
+                          },
+                          "problem": {
+                            "type": "string",
+                            "description": "Why there is no picture or video, for people."
                           },
                           "created_at": {
                             "type": "string",
@@ -99535,6 +99933,103 @@
                         "project_manifest": {
                           "type": "object"
                         },
+                        "make": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "picture",
+                                "video"
+                              ]
+                            },
+                            "text": {
+                              "type": "string",
+                              "maxLength": 16000
+                            },
+                            "shape": {
+                              "type": "string",
+                              "enum": [
+                                "16:9",
+                                "4:3",
+                                "1:1",
+                                "9:16"
+                              ],
+                              "description": "Width to height. A video is 16:9 or 9:16."
+                            },
+                            "seconds": {
+                              "type": "integer",
+                              "minimum": 3,
+                              "maximum": 15,
+                              "description": "A video's length."
+                            },
+                            "from": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "The message whose picture or video this one starts from."
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "text",
+                            "shape"
+                          ],
+                          "description": "The picture or video that was asked for."
+                        },
+                        "media": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "picture",
+                                "video"
+                              ]
+                            },
+                            "file_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "UUIDv7."
+                            },
+                            "version_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "UUIDv7."
+                            },
+                            "media_type": {
+                              "type": "string"
+                            },
+                            "size": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "seconds": {
+                              "type": "integer",
+                              "minimum": 3,
+                              "maximum": 15,
+                              "description": "A video's length."
+                            },
+                            "cost_cents": {
+                              "type": "number",
+                              "minimum": 0,
+                              "description": "What the provider's own count comes to at its published price. Absent when no price is known."
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "file_id",
+                            "version_id",
+                            "media_type",
+                            "size"
+                          ],
+                          "description": "The finished picture or video; read it with getPasuChatMedia."
+                        },
+                        "problem": {
+                          "type": "string",
+                          "description": "Why there is no picture or video, for people."
+                        },
                         "created_at": {
                           "type": "string",
                           "format": "date-time",
@@ -99745,6 +100240,103 @@
                         },
                         "project_manifest": {
                           "type": "object"
+                        },
+                        "make": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "picture",
+                                "video"
+                              ]
+                            },
+                            "text": {
+                              "type": "string",
+                              "maxLength": 16000
+                            },
+                            "shape": {
+                              "type": "string",
+                              "enum": [
+                                "16:9",
+                                "4:3",
+                                "1:1",
+                                "9:16"
+                              ],
+                              "description": "Width to height. A video is 16:9 or 9:16."
+                            },
+                            "seconds": {
+                              "type": "integer",
+                              "minimum": 3,
+                              "maximum": 15,
+                              "description": "A video's length."
+                            },
+                            "from": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "The message whose picture or video this one starts from."
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "text",
+                            "shape"
+                          ],
+                          "description": "The picture or video that was asked for."
+                        },
+                        "media": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "picture",
+                                "video"
+                              ]
+                            },
+                            "file_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "UUIDv7."
+                            },
+                            "version_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "UUIDv7."
+                            },
+                            "media_type": {
+                              "type": "string"
+                            },
+                            "size": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "seconds": {
+                              "type": "integer",
+                              "minimum": 3,
+                              "maximum": 15,
+                              "description": "A video's length."
+                            },
+                            "cost_cents": {
+                              "type": "number",
+                              "minimum": 0,
+                              "description": "What the provider's own count comes to at its published price. Absent when no price is known."
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "file_id",
+                            "version_id",
+                            "media_type",
+                            "size"
+                          ],
+                          "description": "The finished picture or video; read it with getPasuChatMedia."
+                        },
+                        "problem": {
+                          "type": "string",
+                          "description": "Why there is no picture or video, for people."
                         },
                         "created_at": {
                           "type": "string",
@@ -102032,6 +102624,103 @@
                     "project_manifest": {
                       "type": "object"
                     },
+                    "make": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "picture",
+                            "video"
+                          ]
+                        },
+                        "text": {
+                          "type": "string",
+                          "maxLength": 16000
+                        },
+                        "shape": {
+                          "type": "string",
+                          "enum": [
+                            "16:9",
+                            "4:3",
+                            "1:1",
+                            "9:16"
+                          ],
+                          "description": "Width to height. A video is 16:9 or 9:16."
+                        },
+                        "seconds": {
+                          "type": "integer",
+                          "minimum": 3,
+                          "maximum": 15,
+                          "description": "A video's length."
+                        },
+                        "from": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "The message whose picture or video this one starts from."
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "text",
+                        "shape"
+                      ],
+                      "description": "The picture or video that was asked for."
+                    },
+                    "media": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "picture",
+                            "video"
+                          ]
+                        },
+                        "file_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "version_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "media_type": {
+                          "type": "string"
+                        },
+                        "size": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "seconds": {
+                          "type": "integer",
+                          "minimum": 3,
+                          "maximum": 15,
+                          "description": "A video's length."
+                        },
+                        "cost_cents": {
+                          "type": "number",
+                          "minimum": 0,
+                          "description": "What the provider's own count comes to at its published price. Absent when no price is known."
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "file_id",
+                        "version_id",
+                        "media_type",
+                        "size"
+                      ],
+                      "description": "The finished picture or video; read it with getPasuChatMedia."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "Why there is no picture or video, for people."
+                    },
                     "created_at": {
                       "type": "string",
                       "format": "date-time",
@@ -102135,7 +102824,7 @@
       "post": {
         "operationId": "retryPasuChatMessage",
         "summary": "Ask for another answer in place of a reply",
-        "description": "Owner only. Without a body it re-runs the recorded connection, revision, model and effort exactly: a stale revision is a conflict, never a silent re-route. With a body, the model it names answers instead. The new reply carries retry_of the original message, which is marked as replaced. Replacing a complete reply also marks everything after it.",
+        "description": "Owner only. Without a body it re-runs the recorded connection, revision, model and effort exactly: a stale revision is a conflict, never a silent re-route. With a body, the model it names answers instead. The new reply carries retry_of the original message, which is marked as replaced. Replacing a complete reply also marks everything after it. A picture or video is asked for again, and paid for again, with the recorded model, and takes no body.",
         "tags": [
           "Pasu"
         ],
@@ -102355,6 +103044,103 @@
                     },
                     "project_manifest": {
                       "type": "object"
+                    },
+                    "make": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "picture",
+                            "video"
+                          ]
+                        },
+                        "text": {
+                          "type": "string",
+                          "maxLength": 16000
+                        },
+                        "shape": {
+                          "type": "string",
+                          "enum": [
+                            "16:9",
+                            "4:3",
+                            "1:1",
+                            "9:16"
+                          ],
+                          "description": "Width to height. A video is 16:9 or 9:16."
+                        },
+                        "seconds": {
+                          "type": "integer",
+                          "minimum": 3,
+                          "maximum": 15,
+                          "description": "A video's length."
+                        },
+                        "from": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "The message whose picture or video this one starts from."
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "text",
+                        "shape"
+                      ],
+                      "description": "The picture or video that was asked for."
+                    },
+                    "media": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "picture",
+                            "video"
+                          ]
+                        },
+                        "file_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "version_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "media_type": {
+                          "type": "string"
+                        },
+                        "size": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "seconds": {
+                          "type": "integer",
+                          "minimum": 3,
+                          "maximum": 15,
+                          "description": "A video's length."
+                        },
+                        "cost_cents": {
+                          "type": "number",
+                          "minimum": 0,
+                          "description": "What the provider's own count comes to at its published price. Absent when no price is known."
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "file_id",
+                        "version_id",
+                        "media_type",
+                        "size"
+                      ],
+                      "description": "The finished picture or video; read it with getPasuChatMedia."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "Why there is no picture or video, for people."
                     },
                     "created_at": {
                       "type": "string",
@@ -102726,6 +103512,103 @@
                     "project_manifest": {
                       "type": "object"
                     },
+                    "make": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "picture",
+                            "video"
+                          ]
+                        },
+                        "text": {
+                          "type": "string",
+                          "maxLength": 16000
+                        },
+                        "shape": {
+                          "type": "string",
+                          "enum": [
+                            "16:9",
+                            "4:3",
+                            "1:1",
+                            "9:16"
+                          ],
+                          "description": "Width to height. A video is 16:9 or 9:16."
+                        },
+                        "seconds": {
+                          "type": "integer",
+                          "minimum": 3,
+                          "maximum": 15,
+                          "description": "A video's length."
+                        },
+                        "from": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "The message whose picture or video this one starts from."
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "text",
+                        "shape"
+                      ],
+                      "description": "The picture or video that was asked for."
+                    },
+                    "media": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "picture",
+                            "video"
+                          ]
+                        },
+                        "file_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "version_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "media_type": {
+                          "type": "string"
+                        },
+                        "size": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "seconds": {
+                          "type": "integer",
+                          "minimum": 3,
+                          "maximum": 15,
+                          "description": "A video's length."
+                        },
+                        "cost_cents": {
+                          "type": "number",
+                          "minimum": 0,
+                          "description": "What the provider's own count comes to at its published price. Absent when no price is known."
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "file_id",
+                        "version_id",
+                        "media_type",
+                        "size"
+                      ],
+                      "description": "The finished picture or video; read it with getPasuChatMedia."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "Why there is no picture or video, for people."
+                    },
                     "created_at": {
                       "type": "string",
                       "format": "date-time",
@@ -102853,6 +103736,1525 @@
                 },
                 "required": [
                   "decision"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/chat/conversations/{conversation_id}/making": {
+      "get": {
+        "operationId": "getPasuChatMaking",
+        "summary": "What makes pictures and videos in this conversation",
+        "description": "The administrator's model for each, about what it costs, and what is missing when this conversation can't use it. A conversation that can hold client information needs a connection that may read client files.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter conversation_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "picture": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "ready": {
+                          "type": "boolean"
+                        },
+                        "why": {
+                          "type": "string",
+                          "description": "What is missing when it isn't ready."
+                        },
+                        "connection_name": {
+                          "type": "string"
+                        },
+                        "model_name": {
+                          "type": "string"
+                        },
+                        "client_files": {
+                          "type": "boolean",
+                          "description": "The administrator lets this connection read client files."
+                        },
+                        "cents": {
+                          "type": "number",
+                          "minimum": 0,
+                          "description": "About what one picture costs, or one second of video; 0 when no price is known."
+                        }
+                      },
+                      "required": [
+                        "ready",
+                        "why",
+                        "connection_name",
+                        "model_name",
+                        "client_files",
+                        "cents"
+                      ]
+                    },
+                    "video": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "ready": {
+                          "type": "boolean"
+                        },
+                        "why": {
+                          "type": "string",
+                          "description": "What is missing when it isn't ready."
+                        },
+                        "connection_name": {
+                          "type": "string"
+                        },
+                        "model_name": {
+                          "type": "string"
+                        },
+                        "client_files": {
+                          "type": "boolean",
+                          "description": "The administrator lets this connection read client files."
+                        },
+                        "cents": {
+                          "type": "number",
+                          "minimum": 0,
+                          "description": "About what one picture costs, or one second of video; 0 when no price is known."
+                        }
+                      },
+                      "required": [
+                        "ready",
+                        "why",
+                        "connection_name",
+                        "model_name",
+                        "client_files",
+                        "cents"
+                      ]
+                    },
+                    "lengths": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "description": "Video lengths to offer, in seconds."
+                    },
+                    "manage": {
+                      "type": "string",
+                      "description": "Where an administrator chooses the models; empty for everyone else."
+                    }
+                  },
+                  "required": [
+                    "picture",
+                    "video",
+                    "lengths",
+                    "manage"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPasuChatMaking",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "makePasuChatMedia",
+        "summary": "Make a picture or a short video",
+        "description": "Owner only. Sends the words, and the picture or video to start from, to the administrator's model for that kind, and costs money at the provider. It answers at once with a pending reply; the work goes on when nobody waits for it, and the reply ends as complete with media, or as failed with a problem. One at a time in a conversation. A changed video keeps its length. The result stays with the conversation until filePasuChatMedia saves a copy.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter conversation_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "user": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "user",
+                            "assistant"
+                          ]
+                        },
+                        "body": {
+                          "type": "string",
+                          "maxLength": 16000
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "complete",
+                            "cancelled",
+                            "failed"
+                          ]
+                        },
+                        "retry_of": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "connection_id": {
+                          "type": "string"
+                        },
+                        "connection_revision": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "effort": {
+                          "type": "string",
+                          "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "marker": {
+                          "type": "string"
+                        },
+                        "connection_name": {
+                          "type": "string",
+                          "description": "The connection's name, for people."
+                        },
+                        "model_name": {
+                          "type": "string",
+                          "description": "The model's name, for people."
+                        },
+                        "attachments": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "file_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "version_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "media_type": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "file_id",
+                              "version_id"
+                            ]
+                          },
+                          "maxItems": 8
+                        },
+                        "offers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "do": {
+                                "type": "string",
+                                "enum": [
+                                  "add_task",
+                                  "change_task",
+                                  "remember",
+                                  "start_meeting"
+                                ]
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "done",
+                                  "declined",
+                                  "undone"
+                                ]
+                              },
+                              "title": {
+                                "type": "string",
+                                "description": "A new task's title, or the new title of a changed one."
+                              },
+                              "due": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "details": {
+                                "type": "string"
+                              },
+                              "text": {
+                                "type": "string",
+                                "description": "What the bot offers to remember."
+                              },
+                              "task_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "task_title": {
+                                "type": "string"
+                              },
+                              "task_due": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "task_state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "done",
+                                  "waived"
+                                ]
+                              },
+                              "meeting_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "do",
+                              "state"
+                            ]
+                          },
+                          "maxItems": 25,
+                          "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                        },
+                        "replaced": {
+                          "type": "boolean",
+                          "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
+                        },
+                        "input_tokens": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "output_tokens": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "project_manifest": {
+                          "type": "object"
+                        },
+                        "make": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "picture",
+                                "video"
+                              ]
+                            },
+                            "text": {
+                              "type": "string",
+                              "maxLength": 16000
+                            },
+                            "shape": {
+                              "type": "string",
+                              "enum": [
+                                "16:9",
+                                "4:3",
+                                "1:1",
+                                "9:16"
+                              ],
+                              "description": "Width to height. A video is 16:9 or 9:16."
+                            },
+                            "seconds": {
+                              "type": "integer",
+                              "minimum": 3,
+                              "maximum": 15,
+                              "description": "A video's length."
+                            },
+                            "from": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "The message whose picture or video this one starts from."
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "text",
+                            "shape"
+                          ],
+                          "description": "The picture or video that was asked for."
+                        },
+                        "media": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "picture",
+                                "video"
+                              ]
+                            },
+                            "file_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "UUIDv7."
+                            },
+                            "version_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "UUIDv7."
+                            },
+                            "media_type": {
+                              "type": "string"
+                            },
+                            "size": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "seconds": {
+                              "type": "integer",
+                              "minimum": 3,
+                              "maximum": 15,
+                              "description": "A video's length."
+                            },
+                            "cost_cents": {
+                              "type": "number",
+                              "minimum": 0,
+                              "description": "What the provider's own count comes to at its published price. Absent when no price is known."
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "file_id",
+                            "version_id",
+                            "media_type",
+                            "size"
+                          ],
+                          "description": "The finished picture or video; read it with getPasuChatMedia."
+                        },
+                        "problem": {
+                          "type": "string",
+                          "description": "Why there is no picture or video, for people."
+                        },
+                        "created_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "UTC timestamp."
+                        },
+                        "updated_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "UTC timestamp."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "seq",
+                        "role",
+                        "body",
+                        "state",
+                        "created_at",
+                        "updated_at"
+                      ]
+                    },
+                    "assistant": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "user",
+                            "assistant"
+                          ]
+                        },
+                        "body": {
+                          "type": "string",
+                          "maxLength": 16000
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "pending",
+                            "complete",
+                            "cancelled",
+                            "failed"
+                          ]
+                        },
+                        "retry_of": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "connection_id": {
+                          "type": "string"
+                        },
+                        "connection_revision": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "effort": {
+                          "type": "string",
+                          "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "marker": {
+                          "type": "string"
+                        },
+                        "connection_name": {
+                          "type": "string",
+                          "description": "The connection's name, for people."
+                        },
+                        "model_name": {
+                          "type": "string",
+                          "description": "The model's name, for people."
+                        },
+                        "attachments": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "file_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "version_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "media_type": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "file_id",
+                              "version_id"
+                            ]
+                          },
+                          "maxItems": 8
+                        },
+                        "offers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "do": {
+                                "type": "string",
+                                "enum": [
+                                  "add_task",
+                                  "change_task",
+                                  "remember",
+                                  "start_meeting"
+                                ]
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "done",
+                                  "declined",
+                                  "undone"
+                                ]
+                              },
+                              "title": {
+                                "type": "string",
+                                "description": "A new task's title, or the new title of a changed one."
+                              },
+                              "due": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "details": {
+                                "type": "string"
+                              },
+                              "text": {
+                                "type": "string",
+                                "description": "What the bot offers to remember."
+                              },
+                              "task_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "task_title": {
+                                "type": "string"
+                              },
+                              "task_due": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "task_state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "done",
+                                  "waived"
+                                ]
+                              },
+                              "meeting_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "do",
+                              "state"
+                            ]
+                          },
+                          "maxItems": 25,
+                          "description": "What a bot offered to do. Nothing is done before the owner says yes."
+                        },
+                        "replaced": {
+                          "type": "boolean",
+                          "description": "An edit or another answer took its place. It stays on record and is never given to a model again."
+                        },
+                        "input_tokens": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "output_tokens": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "project_manifest": {
+                          "type": "object"
+                        },
+                        "make": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "picture",
+                                "video"
+                              ]
+                            },
+                            "text": {
+                              "type": "string",
+                              "maxLength": 16000
+                            },
+                            "shape": {
+                              "type": "string",
+                              "enum": [
+                                "16:9",
+                                "4:3",
+                                "1:1",
+                                "9:16"
+                              ],
+                              "description": "Width to height. A video is 16:9 or 9:16."
+                            },
+                            "seconds": {
+                              "type": "integer",
+                              "minimum": 3,
+                              "maximum": 15,
+                              "description": "A video's length."
+                            },
+                            "from": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "The message whose picture or video this one starts from."
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "text",
+                            "shape"
+                          ],
+                          "description": "The picture or video that was asked for."
+                        },
+                        "media": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "picture",
+                                "video"
+                              ]
+                            },
+                            "file_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "UUIDv7."
+                            },
+                            "version_id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "UUIDv7."
+                            },
+                            "media_type": {
+                              "type": "string"
+                            },
+                            "size": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "seconds": {
+                              "type": "integer",
+                              "minimum": 3,
+                              "maximum": 15,
+                              "description": "A video's length."
+                            },
+                            "cost_cents": {
+                              "type": "number",
+                              "minimum": 0,
+                              "description": "What the provider's own count comes to at its published price. Absent when no price is known."
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "file_id",
+                            "version_id",
+                            "media_type",
+                            "size"
+                          ],
+                          "description": "The finished picture or video; read it with getPasuChatMedia."
+                        },
+                        "problem": {
+                          "type": "string",
+                          "description": "Why there is no picture or video, for people."
+                        },
+                        "created_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "UTC timestamp."
+                        },
+                        "updated_at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "UTC timestamp."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "seq",
+                        "role",
+                        "body",
+                        "state",
+                        "created_at",
+                        "updated_at"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "user",
+                    "assistant"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "Pasu chat is private by default. The request, its route and its cost land in the audit log and the AI call log only; no activity-stream event is emitted.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "makePasuChatMedia",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "picture",
+                      "video"
+                    ]
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16000
+                  },
+                  "shape": {
+                    "type": "string",
+                    "enum": [
+                      "16:9",
+                      "4:3",
+                      "1:1",
+                      "9:16"
+                    ],
+                    "description": "Width to height. A video is 16:9 or 9:16."
+                  },
+                  "seconds": {
+                    "type": "integer",
+                    "minimum": 3,
+                    "maximum": 15,
+                    "description": "A video's length."
+                  },
+                  "from": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "A message of this conversation whose picture or video to change, or whose picture a video starts from."
+                  }
+                },
+                "required": [
+                  "kind",
+                  "text"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/chat/making": {
+      "get": {
+        "operationId": "startPasuChatMaking",
+        "summary": "What makes pictures and videos in a new conversation",
+        "description": "The same as getPasuChatMaking, before a conversation exists. Nothing is created and no provider is asked.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "matter_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "The matter the conversation will be bound to."
+          },
+          {
+            "in": "query",
+            "name": "bot_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "The bot the conversation will be with."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "picture": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "ready": {
+                          "type": "boolean"
+                        },
+                        "why": {
+                          "type": "string",
+                          "description": "What is missing when it isn't ready."
+                        },
+                        "connection_name": {
+                          "type": "string"
+                        },
+                        "model_name": {
+                          "type": "string"
+                        },
+                        "client_files": {
+                          "type": "boolean",
+                          "description": "The administrator lets this connection read client files."
+                        },
+                        "cents": {
+                          "type": "number",
+                          "minimum": 0,
+                          "description": "About what one picture costs, or one second of video; 0 when no price is known."
+                        }
+                      },
+                      "required": [
+                        "ready",
+                        "why",
+                        "connection_name",
+                        "model_name",
+                        "client_files",
+                        "cents"
+                      ]
+                    },
+                    "video": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "ready": {
+                          "type": "boolean"
+                        },
+                        "why": {
+                          "type": "string",
+                          "description": "What is missing when it isn't ready."
+                        },
+                        "connection_name": {
+                          "type": "string"
+                        },
+                        "model_name": {
+                          "type": "string"
+                        },
+                        "client_files": {
+                          "type": "boolean",
+                          "description": "The administrator lets this connection read client files."
+                        },
+                        "cents": {
+                          "type": "number",
+                          "minimum": 0,
+                          "description": "About what one picture costs, or one second of video; 0 when no price is known."
+                        }
+                      },
+                      "required": [
+                        "ready",
+                        "why",
+                        "connection_name",
+                        "model_name",
+                        "client_files",
+                        "cents"
+                      ]
+                    },
+                    "lengths": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "description": "Video lengths to offer, in seconds."
+                    },
+                    "manage": {
+                      "type": "string",
+                      "description": "Where an administrator chooses the models; empty for everyone else."
+                    }
+                  },
+                  "required": [
+                    "picture",
+                    "video",
+                    "lengths",
+                    "manage"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "startPasuChatMaking",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pasu/chat/messages/{message_id}/media": {
+      "get": {
+        "operationId": "getPasuChatMedia",
+        "summary": "Read a picture or video of a conversation",
+        "description": "For everyone who can read the conversation. It answers range requests. With download=true it comes as a file, and the download is logged.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter message_id."
+          },
+          {
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Send it as a file to keep."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "application/octet-stream"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:read",
+            "files:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPasuChatMedia",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "headers": [
+              "Range"
+            ],
+            "result": {
+              "encoding": "base64",
+              "media_type": "application/octet-stream",
+              "max_bytes": 16777216
+            },
+            "range": {
+              "header": "Range",
+              "format": "bytes=start-end or bytes=start-",
+              "result_fields": [
+                "content_range",
+                "total_bytes"
+              ],
+              "whole_if_omitted": true
+            },
+            "arguments": [
+              "path",
+              "query",
+              "headers"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pasu/chat/messages/{message_id}/media/filing": {
+      "post": {
+        "operationId": "filePasuChatMedia",
+        "summary": "Save a picture or video to the firm's files",
+        "description": "Owner only. Saves a copy to the office files, or to an open matter and, if given, one of its folders. A matter's own conversation saves only to that matter or to the office files. The copy is named as made by AI, and document processing never reads it.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter message_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "file_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "destination": {
+                      "type": "string",
+                      "enum": [
+                        "matter",
+                        "office"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "file_id",
+                    "name",
+                    "destination"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:write",
+            "pasu_chat:read",
+            "files:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "Saves a copy through the file store's own rules; the file's own events cover it. The chat itself emits no activity-stream event.",
+          "events_on_failure": "none",
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "filePasuChatMedia",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "destination": {
+                        "type": "string",
+                        "enum": [
+                          "office"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "destination"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "destination": {
+                        "type": "string",
+                        "enum": [
+                          "matter"
+                        ]
+                      },
+                      "matter_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUIDv7.",
+                        "minLength": 1
+                      },
+                      "folder_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUIDv7.",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "destination",
+                      "matter_id"
+                    ]
+                  }
                 ]
               }
             }

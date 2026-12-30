@@ -942,7 +942,7 @@ def _attach_mcp_transfer(operation: dict) -> None:
             arguments.append("idempotency_key")
             break
     headers = [parameter["name"] for parameter in operation.get("parameters", []) if parameter.get("in") == "header"]
-    file_ranges = {"downloadFileVersion", "downloadFileRendition", "createFileArchive"}
+    file_ranges = {"downloadFileVersion", "downloadFileRendition", "createFileArchive", "getPasuChatMedia"}
     if operation["operationId"] in file_ranges:
         headers.append("Range")
     if headers:

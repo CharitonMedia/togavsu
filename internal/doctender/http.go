@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -268,7 +269,7 @@ func (s *Service) Tender(ctx context.Context, p domain.Principal, fileID domain.
 	if out.Closed, err = s.fileMatterClosed(ctx, f.MatterID); err != nil {
 		return FileTender{}, err
 	}
-	out.Action = s.actionFor(p, f.Library, out.Closed, st.Status)
+	out.Action = s.actionFor(p, f.Library || f.Source == files.SourceMade, out.Closed, st.Status)
 	switch out.Action {
 	case ActionProcess:
 		out.ActionLabel = "Process with Doc Tender"
@@ -309,9 +310,9 @@ func (s *Service) fileMatterClosed(ctx context.Context, matter *domain.ID) (bool
 
 // actionFor is the viewer's button: Process for a file with no job yet, Re-run for a
 // finished one, none while a job is queued, running or held, and none on a closed
-// matter, a library file or for anyone outside the firm.
-func (s *Service) actionFor(p domain.Principal, library, closed bool, status string) string {
-	if !reviewer(p) || library || closed {
+// matter, a file that is never processed (library, made by AI) or for anyone outside the firm.
+func (s *Service) actionFor(p domain.Principal, never, closed bool, status string) string {
+	if !reviewer(p) || never || closed {
 		return ""
 	}
 	switch status {

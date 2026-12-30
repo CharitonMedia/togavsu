@@ -408,20 +408,22 @@ func (p PasuTransport) client(ctx context.Context, c inference.Connection, expec
 }
 
 type pasuRoundTripper struct {
-	plainHTTP  bool
-	transport  *http.Transport
-	authorize  func(context.Context) (string, error)
-	intent     func(context.Context) error
-	provider   string
-	model      string
-	expectKey  bool
-	rootCAs    *x509.CertPool
-	status     int
-	key        string
-	started    bool
-	written    atomic.Bool
-	capture    bool
-	words      func(string) // gets each piece of a streamed answer
+	plainHTTP bool
+	transport *http.Transport
+	authorize func(context.Context) (string, error)
+	intent    func(context.Context) error
+	provider  string
+	model     string
+	expectKey bool
+	rootCAs   *x509.CertPool
+	status    int
+	key       string
+	started   bool
+	written   atomic.Bool
+	capture   bool
+	words     func(string) // gets each piece of a streamed answer
+	// limit is the largest answer to keep, when it isn't the usual one.
+	limit      int
 	reply      pasuWireReply
 	said       []byte // what the provider answered to a request that it turned away
 	intentOnce sync.Once
@@ -537,7 +539,7 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	}}
 	req := r.Clone(httptrace.WithClientTrace(ctx, trace))
 	(&Router{}).auth(req, p.provider, key)
-	if strings.HasPrefix(req.URL.String(), geminiDecisions) {
+	if googleOwn(req.URL) {
 		req.Header.Set("x-goog-api-key", key) // Google's own address takes the key here
 		req.Header.Del("Authorization")
 	}
@@ -558,6 +560,7 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	p.status = resp.StatusCode
 	if p.capture {
+		limit := cmp.Or(p.limit, domain.PasuInferenceReplyMaxBytes)
 		var raw []byte
 		var readErr error
 		if streams(resp) {
@@ -571,10 +574,10 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 			resp.Header.Set("Content-Type", "application/json")
 			resp.ContentLength = int64(len(raw))
 		} else {
-			raw, readErr = io.ReadAll(io.LimitReader(resp.Body, int64(domain.PasuInferenceReplyMaxBytes)+int64(one)))
+			raw, readErr = io.ReadAll(io.LimitReader(resp.Body, int64(limit)+int64(one)))
 		}
 		_ = resp.Body.Close()
-		if readErr != nil || len(raw) > domain.PasuInferenceReplyMaxBytes {
+		if readErr != nil || len(raw) > limit {
 			return nil, inference.ErrProvider
 		}
 		// Record only reply attribution for dispatch evidence; a reply that
@@ -607,7 +610,7 @@ func SystemText(system string) string {
 func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize func(context.Context) (string, error), intent func(context.Context) error, req Request) (ans Response, facts PasuAttemptFacts, err error) {
 	// Chats and bots are text and pictures only; speech goes to the connection that the
 	// administrator picked for it.
-	if req.Task == TaskTranscription && d.Operation != inference.Automation {
+	if req.Task == TaskTranscription && d.Operation != inference.Automation || req.Make != nil && d.Connection.BaseURL != geminiBase {
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, inference.ErrConfig
 	}
 	req.System = SystemText(req.System)
@@ -618,11 +621,13 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	if err != nil {
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, err
 	}
-	limit := p.Timeout
-	if req.Task == TaskTranscription {
-		limit = max(limit, domain.SpeechMinCall)
+	switch {
+	case req.Task == TaskTranscription:
+		p.Timeout = max(p.Timeout, domain.SpeechMinCall)
+	case req.Make != nil:
+		p.Timeout = max(p.Timeout, domain.MakeMinCall)
 	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
 	base, client, err := p.client(ctx, d.Connection, d.Connection.CredentialRef != "")
 	if err != nil {
@@ -636,6 +641,9 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	req.noLogging = d.Class == inference.Protected
 	req = req.within(Controls(d.Connection, d.Model))
 	switch {
+	case req.Make != nil:
+		wire.limit = domain.MakeReplyMaxBytes
+		ans, err = r.make(ctx, d.Model, *req.Make)
 	case len(req.Choices) > zero:
 		ans, err = r.decide(ctx, base, "", route, req)
 	case req.Task == TaskTranscription:
@@ -658,6 +666,10 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 		case wire.started && !wire.written.Load() && wire.status == zero:
 			// An ambiguous partial write is not automatically replayed.
 			return Response{}, PasuAttemptFacts{}, inference.ErrProvider
+		case errors.Is(err, inference.ErrDeclined):
+			return Response{}, facts, errors.Join(inference.ErrProvider, inference.ErrDeclined)
+		case errors.Is(err, inference.ErrNoCredit):
+			return Response{}, facts, errors.Join(inference.ErrProvider, inference.ErrNoCredit)
 		case wire.status >= http.StatusMultipleChoices:
 			return Response{}, facts, refused(base, wire.status, wire.said, false)
 		default:
@@ -669,7 +681,7 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	if facts.ModelReported && !facts.ModelMatched && !d.Receipt.AnyModel || pasuProviderError(wire.reply.Error) {
 		return Response{}, facts, inference.ErrProvider
 	}
-	if strings.TrimSpace(ans.Text) == "" && req.Task != TaskTranscription {
+	if strings.TrimSpace(ans.Text) == "" && req.Task != TaskTranscription && len(ans.Made.Data) == zero {
 		// A 2xx body with no answer can be a refusal or content filter. A recording can
 		// simply be silent.
 		return Response{}, facts, inference.ErrProvider
@@ -741,7 +753,7 @@ func (p PasuTransport) DiscoverCatalogMetadata(ctx context.Context, c inference.
 		err = p.CheckKey(caller, c, authorize)
 	}
 	if err == nil {
-		list = withDecisions(ctx, client, base, withSpeech(ctx, client, base, list))
+		list = withMakers(ctx, client, base, withDecisions(ctx, client, base, withSpeech(ctx, client, base, list)))
 	}
 	return list, err
 }

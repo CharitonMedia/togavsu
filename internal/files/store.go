@@ -199,8 +199,7 @@ func likePattern(text string) string {
 }
 
 func (s *store) listFiles(ctx context.Context, fq fileQuery) ([]fileRow, error) {
-	where := []string{"purged_at = 0"}
-	var args []any
+	where, args := []string{"purged_at = 0", "source <> ?"}, []any{SourceChatDraft}
 	if fq.Trashed {
 		where = append(where, "trashed_at <> 0")
 	} else {

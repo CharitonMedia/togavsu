@@ -80,6 +80,11 @@ func (g Gateway) Call(ctx context.Context, req Request) (Result, error) {
 		}
 		if err != nil {
 			// Do not reflect a raw response body, provider URL or key.
+			for _, known := range []error{ErrDeclined, ErrNoCredit} {
+				if errors.Is(err, known) {
+					return errors.Join(ErrProvider, known)
+				}
+			}
 			return ErrProvider
 		}
 		res.Content = body

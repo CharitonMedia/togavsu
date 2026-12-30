@@ -1181,6 +1181,14 @@ EVENT_EXEMPTIONS = {
         "Pasu chat is private by default. A retry re-runs the recorded selection, or the one the owner picked, "
         "and lands in the audit log only; no activity-stream event is emitted."
     ),
+    "makePasuChatMedia": (
+        "Pasu chat is private by default. The request, its route and its cost land in the audit log and the AI "
+        "call log only; no activity-stream event is emitted."
+    ),
+    "filePasuChatMedia": (
+        "Saves a copy through the file store's own rules; the file's own events cover it. The chat itself "
+        "emits no activity-stream event."
+    ),
     "sharePasuChatConversation": (
         "Pasu chat is private by default. A share row lands in the audit log only; no activity-stream event "
         "names the conversation or its readers."

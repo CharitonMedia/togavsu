@@ -339,7 +339,7 @@ Pick a **Preset** (Navy and gold, Charcoal and copper, Forest and cream, or Maxi
 **Staff portal label** on [Administrative > Appearance](/admin?tab=appearance) sits under the firm's short name in the sidebar and reads Staff portal by default. **Client portal label** names the client portal. Both are in the settings under the colors; click **Save changes** for them.
 
 ## AI and inference {#admin-ai}
-<!-- tab: ai | template: admin/ai_setup.html, admin/bots.html | path: /admin?tab=ai | where: Administrative > AI and inference | roles: admin | keywords: api keys, gemini, claude, chatgpt, openai, anthropic, grok, opencode, openrouter, nvidia, copilot, local model, sign in, fallback, timeout, change the ai model, client files, ai privacy, ai cost, llm, voice typing, microphone, speech to text, transcription model | summary: Connect AI providers, and choose which model does each job. -->
+<!-- tab: ai | template: admin/ai_setup.html, admin/bots.html | path: /admin?tab=ai | where: Administrative > AI and inference | roles: admin | keywords: api keys, gemini, claude, chatgpt, openai, anthropic, grok, opencode, openrouter, nvidia, copilot, local model, sign in, fallback, timeout, change the ai model, client files, ai privacy, ai cost, llm, voice typing, microphone, speech to text, transcription model, picture, image, video, nano banana, omni flash | summary: Connect AI providers, and choose which model does each job. -->
 Only admins open this tab. Connect a provider once, under **AI connections**. Then choose which of its models does each job, under **Which model does what**. Below those, **Other AI settings** holds the wait, the model prices, and the Pasu switches, and the **AI call log** lists every call. Until a provider is connected and **Everyday work** has a model, Doc Tender stores files and waits.
 
 ### Connect Gemini, Claude, ChatGPT, or Grok by signing in
@@ -382,6 +382,7 @@ On [Administrative > AI and inference](/admin?tab=ai), go to **Which model does 
 - **Backup** takes over when a call to the everyday model fails.
 - **AI Chat** is the model a new chat starts with. Each person can pick another.
 - **Assistants and workers** is the model a new assistant starts with.
+- **Pictures** and **Videos** make what someone asks for in AI Chat.
 - **Voice typing** types what people say into the microphone in AI Chat.
 - **Recordings** needs a model that transcribes with times.
 - **Decision model** picks a document's category first. Any text model can do it, and the ones made for it lead the list.
@@ -397,6 +398,11 @@ The backup model never transcribes. **Recordings, second listen**, under **More 
 In the **Voice typing** row on [Administrative > AI and inference](/admin?tab=ai), pick a model that turns speech into words. With an OpenAI API key, **gpt-transcribe** is listed first. A ChatGPT sign-in can't do it. Any model that can take recordings works too, such as Grok's. Until you pick one, the microphone in AI Chat says that it has no model.
 
 What people say in a chat about a matter, or in a chat with a file, counts as a client file. If the connection may not read client files, the microphone works in office chats only, and the row says so. To use it everywhere, tick client files for that connection.
+
+### Set up pictures and videos for AI Chat
+In the **Pictures** and **Videos** rows on [Administrative > AI and inference](/admin?tab=ai), pick a model for each: Nano Banana for pictures and Gemini Omni Flash for videos. Both take a Gemini API key from a paid plan. A Google sign-in doesn't include them.
+
+Google charges the key's account for each one, and the chat shows about how much before anyone asks. The **AI call log** lists them as **pasu_picture** and **pasu_video**. In a chat about a matter or with a file, they work only if the key's connection may read client files.
 
 ### Use a decision model such as Gemini Decision 2
 A decision model picks a document's category before any language model is asked, and says how sure it is. In the **Decision model** row on [Administrative > AI and inference](/admin?tab=ai), pick one from your connections. The list starts with **Made for decisions**. Under **Other text models** are all the others you've connected. Those work too, but such a model estimates its own certainty, so its score is less reliable. Gemini Decision 2 comes with an OpenCode account, an OpenRouter key, or a Gemini key from a paid plan; a Gemini sign-in doesn't have it.

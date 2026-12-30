@@ -126,6 +126,20 @@
   var sending = null; // the message on its way: {id: the chat it goes to, text: ...}
   var unsent = null; // a chat made for a first message that was then refused
   var pickedModel = false; // chosen by hand for the new chat, not the firm's default
+
+  // Asking for a picture or a video in place of a reply (pasu_chat_make.go).
+  var kindEl = root.querySelector("[data-chat-kind]");
+  var shapeEl = root.querySelector("[data-chat-shape]");
+  var lengthEl = root.querySelector("[data-chat-length]");
+  var makingEl = root.querySelector("[data-chat-making]");
+  var fromEl = root.querySelector("[data-chat-from]");
+  var sendLabelEl = root.querySelector("[data-chat-send-label]");
+  var making = null; // what makes them in this chat, and what it costs
+  var makingLoad = 0;
+  var makeFrom = null; // the message to change or to start from
+  var shapeNames = {"16:9": "Wide (16:9)", "4:3": "Standard (4:3)", "1:1": "Square (1:1)", "9:16": "Tall (9:16)"};
+  var replyHint = textEl.placeholder;
+
   var trashView = false;
   var searchTimer = null;
   var listedAt = 0;
@@ -499,10 +513,11 @@
 
   function updateSendState() {
     var sel = selection();
+    var kind = asksFor();
     // Without a model, Send stays on and says that one is needed.
     var holds = !!files && files.count() > 0;
     var talks = !!voice && voice.busy(); // the words come first, to be read
-    sendBtn.disabled = talks || !!sending || blocked || needsPick || !!(sel && sel.blocked) || !(textEl.value.trim() || holds);
+    sendBtn.disabled = talks || !!sending || !(textEl.value.trim() || holds) || (kind ? !making || !making[kind].ready : blocked || needsPick || !!(sel && sel.blocked));
     var waiting = !sending && !!current && isOwner && pendingIds(current).length > 0;
     if (stopBtn) stopBtn.hidden = !waiting;
     sendBtn.hidden = !!stopBtn && waiting;
@@ -511,8 +526,227 @@
   function showBlocked(message) {
     blocked = !!message;
     blockedEl.textContent = message || "";
-    blockedEl.hidden = !message;
+    blockedEl.hidden = !message || !!asksFor();
     updateSendState();
+  }
+
+  // ------------------------------------------------------ pictures and videos
+
+  // asksFor is "picture" or "video", or empty for a reply.
+  function asksFor() { return kindEl ? kindEl.value : ""; }
+
+  function money(cents) {
+    return cents < 100 ? Math.max(1, Math.round(cents)) + "¢" : "$" + (cents / 100).toFixed(2);
+  }
+
+  function changesVideo() { return !!makeFrom && makeFrom.media.kind === "video"; }
+
+  function seconds() { return changesVideo() ? makeFrom.media.seconds : Number(lengthEl.value) || 8; }
+
+  function fill(select, values, name, fallback) {
+    var had = select.value;
+    select.replaceChildren.apply(select, values.map(function (v) { return new Option(name(v), v); }));
+    select.value = values.map(String).indexOf(had) !== -1 ? had : String(fallback);
+  }
+
+  // showMaking fits the message box to what is asked for, and says what it costs and what
+  // happens to the words before anything is sent.
+  function showMaking() {
+    if (!kindEl) return;
+    var kind = asksFor();
+    var m = kind && making ? making[kind] : null;
+    var video = kind === "video";
+    if (kind) {
+      fill(shapeEl, video ? ["16:9", "9:16"] : ["16:9", "4:3", "1:1", "9:16"], function (v) { return shapeNames[v]; }, "16:9");
+      fill(lengthEl, (making && making.lengths) || [8], function (v) { return v + " seconds"; }, 8);
+    }
+    shapeEl.hidden = !kind || changesVideo();
+    lengthEl.hidden = !video || changesVideo();
+    textEl.placeholder = !kind ? replyHint : makeFrom && makeFrom.media.kind === kind ? "Say what to change" : video ? "Describe the video and its sound" : "Describe the picture";
+    fromEl.hidden = !kind || !makeFrom;
+    if (makeFrom) {
+      root.querySelector("[data-chat-from-text]").textContent = (makeFrom.media.kind === kind ? "Changing" : "Starting from") + " this " + makeFrom.media.kind + ": " + makeFrom.make.text;
+    }
+    var cost = m && m.ready && m.cents ? " · about " + money(m.cents * (video ? seconds() : 1)) : "";
+    var label = kind ? "Make " + kind + cost : "Send";
+    sendLabelEl.textContent = kind ? label : "";
+    sendLabelEl.hidden = !kind;
+    sendBtn.classList.toggle("is-worded", !!kind);
+    sendBtn.setAttribute("aria-label", label);
+    sendBtn.title = label;
+    makingEl.hidden = !kind;
+    blockedEl.hidden = !blockedEl.textContent || !!kind;
+    if (kind) {
+      var says = [];
+      if (!m) says.push("Looking up the model…");
+      else if (!m.ready) says.push(m.why);
+      else {
+        says.push("Made by " + m.model_name + ", through " + m.connection_name + "." + (cost ? "" : " Togavsu doesn't know its price."));
+        if (!m.client_files) says.push("Keep client details out: " + m.connection_name + " may not read client files, and Google uses what a free key sends to improve its products.");
+        says.push("Google puts a hidden mark in it that says AI made it.");
+        if (video) says.push("You can leave this page while it works.");
+      }
+      makingEl.textContent = says.join(" ");
+      if (m && !m.ready && making.manage) {
+        var link = document.createElement("a");
+        link.href = making.manage;
+        link.textContent = "Open AI and inference";
+        makingEl.append(" ", link);
+      }
+    }
+    updateSendState();
+  }
+
+  // loadMaking asks what makes them in the open chat, or in the new one with its matter.
+  async function loadMaking() {
+    if (!kindEl) return;
+    var load = ++makingLoad;
+    var path = "/making" + placeQuery();
+    if (current) path = "/conversations/" + encodeURIComponent(current.id) + "/making";
+    making = null;
+    showMaking();
+    try {
+      var out = await api("GET", path);
+      if (load !== makingLoad) return;
+      making = out;
+      showMaking();
+    } catch (e) {
+      if (load !== makingLoad) return;
+      kindEl.value = "";
+      showMaking();
+      notice(e.message);
+    }
+  }
+
+  // resetMaking goes back to asking for a reply, so that the next message costs nothing extra.
+  function resetMaking() {
+    if (!kindEl) return;
+    makingLoad++;
+    making = null;
+    makeFrom = null;
+    kindEl.value = "";
+    showMaking();
+  }
+
+  function startFrom(m, kind) {
+    makeFrom = m;
+    kindEl.value = kind;
+    loadMaking();
+    shapeEl.value = m.make.shape;
+    if (!shapeEl.value) shapeEl.value = "16:9";
+    textEl.focus();
+  }
+
+  if (kindEl) {
+    kindEl.addEventListener("change", function () {
+      if (!asksFor()) { resetMaking(); return; }
+      if (changesVideo() && asksFor() === "picture") makeFrom = null;
+      if (making) showMaking();
+      else loadMaking();
+      textEl.focus();
+    });
+    lengthEl.addEventListener("change", showMaking);
+    root.querySelector("[data-chat-from-clear]").addEventListener("click", function () { makeFrom = null; showMaking(); textEl.focus(); });
+  }
+
+  function mediaPath(m) { return base + "/messages/" + encodeURIComponent(m.id) + "/media"; }
+
+  function actionButton(label, action) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.addEventListener("click", action);
+    return b;
+  }
+
+  // madeNode shows a finished picture or video and puts what can be done with it in actions.
+  function madeNode(m, actions) {
+    var box = document.createElement("div");
+    box.className = "pasu-chat-made";
+    var show = document.createElement(m.media.kind === "video" ? "video" : "img");
+    show.setAttribute("data-shape", m.make.shape);
+    show.src = mediaPath(m);
+    if (m.media.kind === "video") {
+      show.controls = true;
+      show.preload = "metadata";
+      show.setAttribute("aria-label", "Video: " + m.make.text);
+    } else {
+      show.alt = m.make.text;
+    }
+    box.appendChild(show);
+    if (isOwner && !m.replaced) {
+      actions.appendChild(actionButton("Change it", function () { startFrom(m, m.media.kind); }));
+      if (m.media.kind === "picture") actions.appendChild(actionButton("Make a video from it", function () { startFrom(m, "video"); }));
+    }
+    var get = document.createElement("a");
+    get.className = "button";
+    get.href = mediaPath(m) + "?download=true";
+    get.textContent = "Download";
+    actions.appendChild(get);
+    if (isOwner) {
+      var said = document.createElement("p");
+      said.className = "muted";
+      said.setAttribute("role", "status");
+      var save = actionButton("Save to files", function () {
+        save.hidden = true;
+        said.textContent = "";
+        box.appendChild(saveForm(m, function (text) { save.hidden = false; save.focus(); said.textContent = text || ""; }));
+      });
+      actions.appendChild(save);
+      box.appendChild(said);
+    }
+    return box;
+  }
+
+  // saveForm copies a made picture or video to the office files or to an open matter.
+  function saveForm(m, done) {
+    var form = document.createElement("form");
+    form.className = "pasu-chat-save";
+    var where = document.createElement("select");
+    where.add(new Option("Office files", ""));
+    var whereLabel = document.createElement("label");
+    whereLabel.append("Save to", where);
+    var folder = document.createElement("select");
+    var folderLabel = document.createElement("label");
+    folderLabel.append("Folder", folder);
+    folderLabel.hidden = true;
+    var go = document.createElement("button");
+    go.type = "submit";
+    go.textContent = "Save";
+    form.append(whereLabel, folderLabel, go, actionButton("Close", function () { form.remove(); done(); }));
+    var bound = current && current.matter_id;
+    resourceList("/matters").then(function (matters) {
+      matters.forEach(function (x) {
+        if (x.status === "open" && !x.archived && (!bound || x.id === bound)) where.add(new Option(x.name || x.number || x.id, x.id));
+      });
+    }).catch(function (e) { notice(e.message); });
+    where.addEventListener("change", async function () {
+      var matter = where.value;
+      folder.replaceChildren(new Option("No folder", ""));
+      folderLabel.hidden = !matter;
+      if (!matter) return;
+      try {
+        var folders = await resourceList("/folders?matter_id=" + encodeURIComponent(matter));
+        if (where.value === matter) folders.forEach(function (f) { folder.add(new Option(f.name, f.id)); });
+      } catch (e) { notice(e.message); }
+    });
+    form.addEventListener("submit", async function (e) {
+      e.preventDefault();
+      go.disabled = true;
+      var body = {destination: where.value ? "matter" : "office"};
+      if (where.value) body.matter_id = where.value;
+      if (where.value && folder.value) body.folder_id = folder.value;
+      try {
+        var out = await api("POST", "/messages/" + encodeURIComponent(m.id) + "/media/filing", body);
+        notice("");
+        form.remove();
+        done("Saved to " + where.options[where.selectedIndex].text + " as " + out.name + ".");
+      } catch (err) {
+        notice(err.message);
+        go.disabled = false;
+      }
+    });
+    return form;
   }
 
   // placeQuery says which chat this is, so that the server knows whether it counts as a client's.
@@ -849,7 +1083,11 @@
     head.appendChild(who);
     head.appendChild(when);
     li.appendChild(head);
+    var actions = document.createElement("p");
+    actions.className = "pasu-chat-message-actions";
     if (m.body) li.appendChild(mine ? plainBody(m.body) : replyBody(m.body));
+    if (m.body && !m.media) actions.appendChild(copyTool(m.body));
+    if (m.media) li.appendChild(madeNode(m, actions));
     (m.attachments || []).forEach(function (ref) {
       var att = document.createElement("p");
       att.className = "pasu-chat-attachment";
@@ -864,19 +1102,20 @@
     if (asked.length > 1 && isOwner && !m.replaced) li.appendChild(yesToAll(m, asked));
     var note = document.createElement("p");
     note.className = "pasu-chat-state muted";
-    if (m.state === "pending") note.textContent = "Thinking…";
-    else if (m.state === "failed") note.textContent = "The reply failed.";
-    else if (m.state === "cancelled") note.textContent = "Stopped.";
+    if (m.state === "pending") note.textContent = m.make ? "Making the " + m.make.kind + "…" + (m.id ? " You can leave this page while it works." : "") : "Thinking…";
+    else if (m.state === "failed") note.textContent = m.problem || "The reply failed.";
+    else if (m.state === "cancelled") note.textContent = m.problem || "Stopped.";
     else note.hidden = true;
     li.appendChild(note);
     var route = null;
     if (!mine && m.connection_id) {
       route = document.createElement("p");
       route.className = "pasu-chat-route muted";
-      var parts = ["Answered by " + (m.model_name || m.model || "an unnamed model") + ", through " + (m.connection_name || m.connection_id)];
+      var parts = [(m.make ? "Made by " : "Answered by ") + (m.model_name || m.model || "an unnamed model") + ", through " + (m.connection_name || m.connection_id)];
       if (m.effort) parts.push("effort " + m.effort);
       if (m.provider) parts.push("provider " + m.provider);
       if (m.marker) parts.push("privacy " + m.marker);
+      if (m.media && m.media.cost_cents) parts.push("cost " + money(m.media.cost_cents));
       parts.push(fmtTime(m.updated_at));
       if (took(m)) parts.push(took(m));
       if (m.input_tokens || m.output_tokens) parts.push((m.input_tokens || 0).toLocaleString() + " tokens read, " + (m.output_tokens || 0).toLocaleString() + " written");
@@ -885,10 +1124,7 @@
       route.hidden = true;
       li.appendChild(route);
     }
-    var actions = document.createElement("p");
-    actions.className = "pasu-chat-message-actions";
-    if (m.body) actions.appendChild(copyTool(m.body));
-    if (isOwner && m.id && mine && !m.replaced) {
+    if (isOwner && m.id && mine && !m.make && !m.replaced) {
       actions.appendChild(tool("new", "Edit and send again", function () {
         editing = m.id;
         renderMessages();
@@ -901,7 +1137,7 @@
       again.addEventListener("click", actOn(m, "retry", again));
       actions.appendChild(again);
     }
-    if (isOwner && m.id && !mine && !m.replaced && m.state !== "pending") {
+    if (isOwner && m.id && !mine && !m.make && !m.replaced && m.state !== "pending") {
       var anew = tool("again", "Ask for another answer", function () { openAgain(anew, m); });
       anew.setAttribute("aria-haspopup", "menu");
       anew.setAttribute("aria-expanded", "false");
@@ -921,13 +1157,13 @@
 
   // showSending puts the message on the page before the server has it. The page is drawn
   // again from what the server answers, or as it was when the message is refused.
-  function showSending(text, sel, held) {
+  function showSending(text, held, by, make) {
     var now = new Date().toISOString();
     threadEl.hidden = false;
     threadEmptyEl.hidden = true;
     [
       {id: "", role: "user", body: text, state: "complete", created_at: now, updated_at: now, attachments: held.map(function (f) { return {name: f.name}; })},
-      {id: "", role: "assistant", body: "", state: "pending", model: sel.model, model_name: sel.model_name, created_at: now, updated_at: now}
+      {id: "", role: "assistant", body: "", state: "pending", model: by.model, model_name: by.model_name, make: make, created_at: now, updated_at: now}
     ].forEach(function (m) { messagesEl.appendChild(messageNode(m)); });
     toEnd();
   }
@@ -1311,6 +1547,7 @@
     draftDirty = false;
     draftVersion = null;
     needsPick = false;
+    resetMaking();
     clearDraftConflict();
     showBlocked("");
     if (picker) picker.reset();
@@ -1467,6 +1704,7 @@
     showMatter(row.id ? row.name : "");
     showBlocked("");
     needsPick = false;
+    if (asksFor()) loadMaking();
     var nav = navSequence;
     if (!pickedModel) { await loadStart(nav); return; }
     // The model picked by hand stays, unless it may not do this kind of work.
@@ -1781,6 +2019,7 @@
       editing = "";
       asking = null;
       if (!fresh) {
+        resetMaking();
         messagesEl.replaceChildren();
         if (files) files.take();
         setText(view.draft ? view.draft.text : "");
@@ -2045,26 +2284,37 @@
     if (files && files.busy()) { notice("Wait until the files are uploaded."); return; }
     if (files && files.failed()) { notice("Leave out the file that was not uploaded, or add it again."); return; }
     var sel = selection();
-    if (!sel || needsPick) { notice("Choose a model before sending."); return; }
-    if (sel.blocked) { showBlocked(sel.blocked_reason + " Your draft text is kept."); return; }
-    if (blocked) return;
+    var kind = asksFor();
+    if (kind) {
+      if (!making || !making[kind].ready) return; // the box says why
+      if (files && files.count()) { notice("A picture or video can't start from an attached file. Take the file out first."); return; }
+    } else {
+      if (!sel || needsPick) { notice("Choose a model before sending."); return; }
+      if (sel.blocked) { showBlocked(sel.blocked_reason + " Your draft text is kept."); return; }
+      if (blocked) return;
+    }
     if (current && !isOwner) return;
-    if (current && pendingIds(current).length) { notice("Wait for the reply, or stop it first."); return; }
+    if (current && pendingIds(current).length) { notice("Wait for what Pasu is working on, or stop it first."); return; }
     if (draftConflict) { notice("Choose which draft to keep first."); return; }
-    var body = {
-      text: text,
-      connection_id: sel.connection_id,
-      connection_revision: sel.connection_revision,
-      model: sel.model,
-      effort: sel.effort
-    };
-    var mine = sending = {id: current ? current.id : "", text: text, files: files ? files.take() : []};
+    var body = {text: text};
+    if (kind) {
+      body.kind = kind;
+      body.shape = changesVideo() ? makeFrom.make.shape : shapeEl.value;
+      if (kind === "video") body.seconds = seconds();
+      if (makeFrom) body.from = makeFrom.id;
+    } else {
+      body.connection_id = sel.connection_id;
+      body.connection_revision = sel.connection_revision;
+      body.model = sel.model;
+      body.effort = sel.effort;
+    }
+    var mine = sending = {id: current ? current.id : "", text: text, kind: kind, files: files ? files.take() : []};
     if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
     draftDirty = false;
     setText("");
     keep("sessionStorage", current ? unsavedKey(current.id) : newTextKey(), "");
     notice("");
-    showSending(text, sel, mine.files);
+    showSending(text, mine.files, kind ? making[kind] : sel, kind ? body : undefined);
     if (!current) setState("sending");
     updateSendState();
     try {
@@ -2103,7 +2353,8 @@
     setText(textEl.value ? mine.text + "\n" + textEl.value : mine.text);
     markDraftDirty();
     notice(e.message);
-    if (e.status === 409) needsPick = true;
+    if (e.status === 409 && !mine.kind) needsPick = true;
+    if (e.status === 409 && mine.kind && asksFor()) loadMaking();
     textEl.focus();
   }
 
@@ -2113,15 +2364,20 @@
     await saveTuning();
     var sel = selection();
     if (held.length) body.attachments = await files.bind(held, threadID);
-    var out = await api("POST", endpoint + "/messages", body);
+    var out = await api("POST", endpoint + (body.kind ? "/making" : "/messages"), body);
     var still = function () { return current && current.id === threadID; };
     refreshBots();
     if (!still()) { loadList(true, false); return; }
     sending = null;
-    needsPick = false;
-    showBlocked("");
+    if (body.kind) {
+      out.assistant.model_name = (making && making[body.kind].model_name) || "";
+      resetMaking();
+    } else {
+      needsPick = false;
+      showBlocked("");
+    }
     if (out && out.assistant) {
-      out.assistant.model_name = (sel && sel.model === body.model && sel.model_name) || "";
+      if (!body.kind) out.assistant.model_name = (sel && sel.model === body.model && sel.model_name) || "";
       current.messages = (current.messages || []).concat([out.user, out.assistant]);
       renderThread();
       toEnd();
@@ -2129,13 +2385,18 @@
     // The message carries the words, so the stored draft no longer needs them. It keeps the
     // model for the next message.
     var was = current.draft || {};
-    if (was.text || was.connection_id !== body.connection_id || was.connection_revision !== body.connection_revision || was.model !== body.model || (was.effort || "") !== (body.effort || "")) {
+    var next = {draft_text: textEl.value};
+    if (!body.kind) {
+      next.draft_connection_id = body.connection_id;
+      next.draft_connection_revision = body.connection_revision;
+      next.draft_model = body.model;
+      next.draft_effort = body.effort || "";
+    }
+    if (was.text || !body.kind && (was.connection_id !== body.connection_id || was.connection_revision !== body.connection_revision || was.model !== body.model || (was.effort || "") !== (body.effort || ""))) {
       saving++;
       try {
-        var updated = await api("PATCH", endpoint, {
-          version: draftVersion != null ? draftVersion : current.version, draft_text: textEl.value,
-          draft_connection_id: body.connection_id, draft_connection_revision: body.connection_revision, draft_model: body.model, draft_effort: body.effort || ""
-        });
+        next.version = draftVersion != null ? draftVersion : current.version;
+        var updated = await api("PATCH", endpoint, next);
         if (still() && updated.version >= current.version) {
           current = upToDate(updated);
           draftVersion = updated.version;
@@ -2160,11 +2421,12 @@
     if (!unsent || unsent.like !== like) unsent = {id: (await api("POST", "/conversations", begin)).id, like: like};
     var id = unsent.id;
     if (held.length) body.attachments = await files.bind(held, id);
-    await api("POST", "/conversations/" + encodeURIComponent(id) + "/messages", body);
+    await api("POST", "/conversations/" + encodeURIComponent(id) + (body.kind ? "/making" : "/messages"), body);
     unsent = null;
     refreshBots();
     if (nav === navSequence) {
       sending = null;
+      resetMaking();
       await openConversation(id, true);
     }
     loadList(true, false);
