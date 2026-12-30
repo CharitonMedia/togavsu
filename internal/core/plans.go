@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -96,14 +97,14 @@ func (a *App) planNotify(ctx context.Context, users []domain.ID, kind, title, li
 	at := domain.UnixMicroUTC(time.Now())
 	for _, user := range users {
 		var one int
-		if err := a.Pool.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = $1`, string(user)).Scan(&one); err != nil {
+		if err := audit.Conn(ctx, a.Pool).QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = $1`, string(user)).Scan(&one); err != nil {
 			continue
 		}
 		id, err := domain.NewID()
 		if err != nil {
 			return err
 		}
-		if _, err := a.Pool.ExecContext(ctx, `INSERT INTO notifications (id, created_at, updated_at, created_by, user_id, kind, title, link, matter_id, read_at)
+		if _, err := audit.Conn(ctx, a.Pool).ExecContext(ctx, `INSERT INTO notifications (id, created_at, updated_at, created_by, user_id, kind, title, link, matter_id, read_at)
 VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8,0)`, string(id), at, string(domain.SystemUserID), string(user), kind, title, link, string(matter)); err != nil {
 			return err
 		}

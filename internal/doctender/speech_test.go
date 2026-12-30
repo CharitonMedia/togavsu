@@ -46,11 +46,11 @@ func TestSpeechThroughAGrokKey(t *testing.T) {
 			{"text":"Now","start":8.0,"end":8.2,"speaker":1},{"text":",","start":8.2,"end":8.2,"speaker":1}]}`), nil
 	})}}
 	got, err := r.transcribe(t.Context(), harness.GrokSpeechBase, "k", Route{Provider: ProviderCompatible, Model: harness.GrokSpeechModel},
-		Request{Task: TaskTranscription, Parts: []Part{{Name: "call.m4a", MediaType: "audio/mp4", Data: []byte("sound")}}})
+		Request{Task: TaskTranscription, Terms: []string{"Dana Reyes", "", strings.Repeat("x", 51)}, Parts: []Part{{Name: "call.m4a", MediaType: "audio/mp4", Data: []byte("sound")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(fields, []string{"model", "language", "format", "diarize", "file"}) {
+	if !slices.Equal(fields, []string{"model", "language", "format", "diarize", "keyterm", "file"}) {
 		t.Errorf("fields %v", fields)
 	}
 	want := []Segment{{Start: 0.1, End: 0.8, Speaker: "Speaker 1", Text: "Good morning."}, {Start: 1, End: 1.4, Speaker: "Speaker 2", Text: "Morning."}, {Start: 8, End: 8.2, Speaker: "Speaker 2", Text: "Now,"}}

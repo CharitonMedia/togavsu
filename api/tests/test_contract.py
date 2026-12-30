@@ -1043,6 +1043,7 @@ class ContractTest(unittest.TestCase):
             "listDocumentType",
             "listMeAppointments",
             "listPasuSchedules",
+            "listPasuMeetings",
         }
         for _method, path, operation in _ops(self.spec):
             operation_id = operation["operationId"]
@@ -7003,7 +7004,7 @@ class ContractTest(unittest.TestCase):
                 "callModuleContract",
                 "pushModuleContractEvent",
                 "putModuleBannerOrder",
-                "initPortalPay", "logPaymentClientError", "chargeOperatingFee", "adoptIntakeWorkflow", "reportOperatingIntakeWriteFailure", "receiveLawPayWebhook", "cancelAiSignIn", "sendAiSignInCode", "createPasuChatConversation", "editPasuChatConversation", "trashPasuChatConversation", "setPasuChatDefaults", "setPasuChatFirmPrompt", "restorePasuChatConversation", "seePasuChatConversation", "setPasuChatPrompts", "setPasuChatFirmPrompts", "addPasuChatFile", "sendPasuChatMessage", "typePasuChatVoice", "sharePasuChatConversation", "revokePasuChatShare", "filePasuChatTranscript", "linkPasuChatTask", "cancelPasuChatMessage", "retryPasuChatMessage", "createPasuBot", "updatePasuBot", "setPasuBotSelection", "updatePasuBotPolicy", "startPasuBotRun", "cancelPasuBotRun", "decidePasuBotApproval", "resumePasuBotRun", "retryPasuBotRun", "createPasuSchedule", "updatePasuSchedule", "deletePasuSchedule", "runPasuSchedule", "putPasuBotICM", "createPasuProject", "updatePasuProject", "addPasuProjectEntity", "linkPasuProjectRelatedMatter", "unlinkPasuProjectRelatedMatter", "linkPasuProjectSource", "removePasuProjectSource", "postPasuProjectMessage", "linkPasuProjectTask", "handoffPasuProjectTask", "launchPasuProjectChat", "runPasuProjectAssistant", "resumePasuProjectDraft", "promotePasuProjectDraft",
+                "initPortalPay", "logPaymentClientError", "chargeOperatingFee", "adoptIntakeWorkflow", "reportOperatingIntakeWriteFailure", "receiveLawPayWebhook", "cancelAiSignIn", "sendAiSignInCode", "createPasuChatConversation", "editPasuChatConversation", "trashPasuChatConversation", "setPasuChatDefaults", "setPasuChatFirmPrompt", "restorePasuChatConversation", "seePasuChatConversation", "setPasuChatPrompts", "setPasuChatFirmPrompts", "addPasuChatFile", "sendPasuChatMessage", "typePasuChatVoice", "sharePasuChatConversation", "revokePasuChatShare", "filePasuChatTranscript", "linkPasuChatTask", "cancelPasuChatMessage", "retryPasuChatMessage", "createPasuBot", "updatePasuBot", "setPasuBotSelection", "updatePasuBotPolicy", "startPasuBotRun", "cancelPasuBotRun", "decidePasuBotApproval", "resumePasuBotRun", "retryPasuBotRun", "createPasuSchedule", "updatePasuSchedule", "deletePasuSchedule", "runPasuSchedule", "putPasuBotICM", "startPasuMeeting", "deletePasuMeeting", "createPasuProject", "updatePasuProject", "addPasuProjectEntity", "linkPasuProjectRelatedMatter", "unlinkPasuProjectRelatedMatter", "linkPasuProjectSource", "removePasuProjectSource", "postPasuProjectMessage", "linkPasuProjectTask", "handoffPasuProjectTask", "launchPasuProjectChat", "runPasuProjectAssistant", "resumePasuProjectDraft", "promotePasuProjectDraft",
             ],
         )
         self.assertEqual(_operation(self.spec, "cancelTrustReplenishment")["x-togavsu-events"], ["trust.replenishment_cancelled"])

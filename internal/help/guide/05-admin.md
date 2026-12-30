@@ -386,7 +386,7 @@ On [Administrative > AI and inference](/admin?tab=ai), go to **Which model does 
 - **Recordings** needs a model that transcribes with times.
 - **Decision model** picks a document's category first. Any text model can do it, and the ones made for it lead the list.
 
-**More jobs** holds one row each for reading scans, describing photos, grouping photos, naming documents, sorting documents, a second listen for recordings, and modules. It also holds **Second opinions, job by job**, to pick one for a single job.
+**More jobs** holds one row each for reading scans, describing photos, grouping photos, naming documents, sorting documents, a second listen for recordings, staff meetings, and modules. It also holds **Second opinions, job by job**, to pick one for a single job.
 
 ### Set up transcription for recordings
 **Recordings** on [Administrative > AI and inference](/admin?tab=ai) needs a model that transcribes with times. It uses nothing else, so audio and video wait until you pick one. Grok is listed first: it hears a whole recording at once and tells the speakers apart. If xAI doesn't let your Grok sign-in transcribe, click **Add an xAI key** in that row. OpenRouter, an OpenAI key, and your own speech server work too. Gemini, Claude, and ChatGPT sign-ins, and NVIDIA, can't take recordings. **Connections that can't take recordings** in the same row says why for each of yours.

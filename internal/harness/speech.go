@@ -34,18 +34,26 @@ var silence []byte
 type Recording struct {
 	Model string
 	Audio Part
+	// Terms are names that the recording is likely to hold. Only Grok takes them.
+	Terms []string
 	// Sending runs right before the recording leaves; an error there stops it.
 	Sending func(context.Context) error
 }
 
 // GrokSpeechRequest asks Grok to transcribe a whole recording: every speaker told apart,
 // every word with its time, numbers written as people write them. The recording is sent as
-// it is read, never copied.
-func GrokSpeechRequest(ctx context.Context, base, model string, audio Part) (*http.Request, error) {
+// it is read, never copied. Grok listens for the terms.
+func GrokSpeechRequest(ctx context.Context, base, model string, audio Part, terms ...string) (*http.Request, error) {
 	var head bytes.Buffer
 	form := multipart.NewWriter(&head)
 	// The file has to come last: xAI may leave out any field after it.
-	for _, field := range []struct{ name, value string }{{"model", model}, {"language", "en"}, {"format", "true"}, {"diarize", "true"}} {
+	fields := []struct{ name, value string }{{"model", model}, {"language", "en"}, {"format", "true"}, {"diarize", "true"}}
+	for _, term := range terms {
+		if len(fields) < domain.GrokTermsMax && term != "" && len([]rune(term)) <= domain.GrokTermChars {
+			fields = append(fields, struct{ name, value string }{"keyterm", term})
+		}
+	}
+	for _, field := range fields {
 		if err := form.WriteField(field.name, field.value); err != nil {
 			return nil, err
 		}
@@ -90,7 +98,7 @@ func (m *Manager) Transcribe(ctx context.Context, endpoint string, r Recording) 
 				return err
 			}
 		}
-		out, err = m.grokSpeech(ctx, token, r.Model, r.Audio)
+		out, err = m.grokSpeech(ctx, token, r.Model, r.Audio, r.Terms...)
 		return err
 	})
 	return out, err
@@ -240,8 +248,8 @@ type speechError struct{ status int }
 
 func (e speechError) Error() string { return fmt.Sprintf("Grok's transcription answered %d", e.status) }
 
-func (m *Manager) grokSpeech(ctx context.Context, token, model string, audio Part) ([]byte, error) {
-	req, err := GrokSpeechRequest(ctx, GrokSpeechBase, model, audio)
+func (m *Manager) grokSpeech(ctx context.Context, token, model string, audio Part, terms ...string) ([]byte, error) {
+	req, err := GrokSpeechRequest(ctx, GrokSpeechBase, model, audio, terms...)
 	if err != nil {
 		return nil, err
 	}

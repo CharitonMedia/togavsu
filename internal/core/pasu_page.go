@@ -84,6 +84,8 @@ func wirePasuPage(ui *UI) error {
 		return err
 	}
 	ui.dash.HandleFunc("GET "+pasuPath, ui.pasuPage)
+	ui.dash.HandleFunc("GET "+pasuPath+"/meetings", ui.pasuMeetingScreen)
+	ui.dash.HandleFunc("GET "+pasuMeetingPath+"{meeting_id}", ui.pasuMeetingScreen)
 	ui.dash.HandleFunc("GET "+pasuRailPath, ui.pasuRailPage)
 	ui.dash.HandleFunc("GET "+pasuOpenTaskPath, ui.pasuTaskPage)
 	ui.dash.HandleFunc("POST "+pasuPath+"/actions/{action}", ui.pasuPageAction)

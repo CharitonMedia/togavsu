@@ -1211,6 +1211,14 @@ EVENT_EXEMPTIONS = {
     "updatePasuBotPolicy": (
         "Firm bot runtime budget and grant ceiling updates land in sealed bot storage and the audit log only."
     ),
+    "startPasuMeeting": (
+        "A meeting is kept sealed for the people who were in it; "
+        "the tasks that come from it emit their own events."
+    ),
+    "deletePasuMeeting": (
+        "The words of a meeting are gone for good and the tasks stay as they are, "
+        "so nothing that emits events changes."
+    ),
     "createPasuSchedule": (
         "A regular job is private to the person who set it up. It lands in sealed bot storage "
         "without an activity-stream event."

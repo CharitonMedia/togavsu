@@ -182,7 +182,7 @@ func (p PasuTransport) callHarness(ctx context.Context, d inference.Dispatch, au
 		if req.Task == TaskTranscription {
 			sound := recorded(req)
 			var raw []byte
-			if raw, err = p.Harness.Transcribe(ctx, d.Connection.EndpointID, harness.Recording{Model: d.Model, Sending: sending,
+			if raw, err = p.Harness.Transcribe(ctx, d.Connection.EndpointID, harness.Recording{Model: d.Model, Sending: sending, Terms: req.Terms,
 				Audio: harness.Part{MediaType: sound.MediaType, Name: sound.Name, Data: sound.Data}}); err == nil {
 				got, err = readSpeech(raw)
 			}

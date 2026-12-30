@@ -5487,6 +5487,7 @@ QUERY = {
 }
 
 PARAM_SCHEMA = {
+    "piece": {"type": "integer", "minimum": 0, "maximum": 1000},
     "token": {"type": "string", "minLength": 32},
     "setting_key": _ref("SettingKey"),
     "module_id": _module_id(),

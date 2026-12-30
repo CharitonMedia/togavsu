@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -29,6 +30,7 @@ const (
 	pasuOfferAddTask    = "add_task"
 	pasuOfferChangeTask = "change_task"
 	pasuOfferRemember   = "remember"
+	pasuOfferMeeting    = "start_meeting"
 
 	pasuOfferOpen     = "open"
 	pasuOfferDone     = "done"
@@ -58,7 +60,9 @@ type pasuChatOffer struct {
 	// Was and Version are for taking it back: the task before, and the version that the yes made.
 	Was     *pasuOfferWas `json:"was,omitempty"`
 	Version int64         `json:"version,omitempty"`
-	Added   bool          `json:"added,omitempty"` // the yes put Text in the notes, where it wasn't before
+	// MeetingID is the meeting that the yes started.
+	MeetingID domain.ID `json:"meeting_id,omitempty"`
+	Added     bool      `json:"added,omitempty"` // the yes put Text in the notes, where it wasn't before
 }
 
 type pasuOfferWas struct {
@@ -86,13 +90,14 @@ type pasuChatOfferView struct {
 	TaskTitle string    `json:"task_title,omitempty"`
 	TaskDue   string    `json:"task_due,omitempty"`
 	TaskState string    `json:"task_state,omitempty"`
+	MeetingID domain.ID `json:"meeting_id,omitempty"`
 }
 
 func pasuChatOfferViewsOf(offers []pasuChatOffer) []pasuChatOfferView {
 	var out []pasuChatOfferView
 	for _, o := range offers {
 		out = append(out, pasuChatOfferView{ID: o.ID, Do: o.Do, State: o.State, Title: o.Title, Due: o.Due, Details: o.Details,
-			Text: o.Text, TaskID: o.TaskID, TaskTitle: o.TaskTitle, TaskDue: o.TaskDue, TaskState: o.TaskState})
+			Text: o.Text, TaskID: o.TaskID, TaskTitle: o.TaskTitle, TaskDue: o.TaskDue, TaskState: o.TaskState, MeetingID: o.MeetingID})
 	}
 	return out
 }
@@ -115,6 +120,8 @@ func (o pasuChatOfferView) words() string {
 		}
 	case pasuOfferRemember:
 		out += "remember: " + o.Text
+	case pasuOfferMeeting:
+		out += "listen to the meeting \"" + o.Title + "\""
 	}
 	return out + ". " + map[string]string{pasuOfferOpen: "Not answered yet.", pasuOfferDone: "The answer was yes, and it was done.",
 		pasuOfferDeclined: "The answer was no.", pasuOfferUndone: "It was done and then taken back."}[o.State]
@@ -210,6 +217,9 @@ func (o pasuOffers) prompt(today string) string {
 		if len(o.tasks) > none {
 			sb.WriteString("\nForm for a change to one of the tasks listed below (its ref, and only what changes: title, due, or state, which is open, done or waived):\n" + pasuOfferFence + "\n" + `{"do": "change_task", "task": "REF", "state": "done"}` + "\n```\n")
 		}
+	}
+	if o.board {
+		sb.WriteString("\nForm for listening to a staff meeting. You can hear it through their phone or computer and put each assignment on the board for whoever has to do it. Offer it when they say that a meeting starts now, and only then, not for one that is planned:\n" + pasuOfferFence + "\n" + `{"do": "start_meeting", "title": "Staff meeting"}` + "\n```\n")
 	}
 	if o.remember != "" {
 		sb.WriteString("\nForm for one fact or wish to keep for later chats, in a sentence that makes sense by itself:\n" + pasuOfferFence + "\n" + `{"do": "remember", "text": "WHAT TO REMEMBER"}` + "\n```\n")
@@ -327,6 +337,8 @@ func (o pasuOffers) accept(asks []pasuOfferAsk) []pasuChatOffer {
 			if offer.Title == "" && offer.Due == "" && offer.TaskState == "" {
 				continue
 			}
+		case ask.Do == pasuOfferMeeting && o.board:
+			offer.Title, offer.Due = cmp.Or(line(ask.Title, domain.PasuMeetingTitleMaxChars), "Staff meeting"), ""
 		case ask.Do == pasuOfferRemember && o.remember != "":
 			offer.Title, offer.Due = "", ""
 			if offer.Text = line(ask.Text, domain.PasuOfferTextChars); offer.Text == "" {
@@ -574,6 +586,10 @@ func (a *App) doPasuOffer(ctx context.Context, p domain.Principal, rec pasuChatR
 		var err error
 		offer.Added, err = a.pasuRemember(ctx, p, rec, offer.Text, true)
 		return err
+	case pasuOfferMeeting:
+		m, err := a.startPasuMeeting(ctx, p, rec.BotID, offer.Title)
+		offer.MeetingID = m.ID
+		return err
 	default:
 		return domain.Invalid("decision", "this offer can't be done any more")
 	}
@@ -585,6 +601,9 @@ func (a *App) doPasuOffer(ctx context.Context, p domain.Principal, rec pasuChatR
 }
 
 func (a *App) undoPasuOffer(ctx context.Context, p domain.Principal, rec pasuChatRecord, offer pasuChatOffer) error {
+	if offer.Do == pasuOfferMeeting {
+		return domain.Conflict("open the meeting to end it or to take its tasks back")
+	}
 	if offer.Do == pasuOfferRemember {
 		if !offer.Added {
 			return domain.Conflict("this was in the notes already, so it stays there; change it on the Bots page")

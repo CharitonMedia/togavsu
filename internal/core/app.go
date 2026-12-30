@@ -159,6 +159,8 @@ type App struct {
 	// administrator can fix, by connection.
 	harness    *harness.Manager
 	aiProblems sync.Map
+	// meetingWork holds the meetings that are being worked on now.
+	meetingWork sync.Map
 	// CalSync is two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6).
 	CalSync   *calsync.Engine
 	Files     *files.Service
