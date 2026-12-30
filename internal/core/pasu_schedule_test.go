@@ -142,7 +142,10 @@ func TestPGPasuRegularJobs(t *testing.T) {
 
 	// It sees the person's own work and not somebody else's.
 	matter, _ := d.matter("Synthetic QUINCE matter", "", nil)
-	day := func(n int) string { return time.Now().AddDate(0, 0, n).Format(time.DateOnly) }
+	// The firm's own date: in the evening the test computer's can already be tomorrow's.
+	day := func(n int) string {
+		return d.app.firmTime(t.Context(), time.Now()).AddDate(0, 0, n).Format(time.DateOnly)
+	}
 	for title, of := range map[string][]any{"File the PEACH answer": {d.staffID, 3}, "Late PLUM reply": {d.staffID, -3}, "Far FIG date": {d.staffID, 20}, "The LEMON of another": {d.attyID, 3}} {
 		d.staff.must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{"matter_id": matter, "title": title, "due_on": day(of[1].(int)), "responsible_user_id": of[0]})
 	}
