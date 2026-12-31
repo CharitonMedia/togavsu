@@ -35,6 +35,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	m.HandleFunc("GET /help/guide.okf.zip", h.guideOKF)
 	m.HandleFunc("GET /api/v1/help/guide.okf.zip", h.guideOKF)
 	m.HandleFunc("GET /api/v1/help/topics", h.with(h.topics))
+	m.HandleFunc("GET /api/v1/help/topics/{topic_id}", h.with(h.topic))
 	m.HandleFunc("GET /api/v1/help/answers", h.with(h.answers))
 	m.HandleFunc("GET /api/v1/help/sections", h.with(h.listSections))
 	m.HandleFunc("POST /api/v1/help/sections", h.with(h.createSection))
@@ -300,7 +301,7 @@ func (h *Handler) answers(w http.ResponseWriter, r *http.Request, p domain.Princ
 		WriteErr(w, domain.Invalid("q", "ask a question"))
 		return
 	}
-	found, err := h.Svc.Find(r.Context(), p, Question{Text: q, Screen: r.URL.Query().Get("screen")})
+	found, err := h.Svc.Find(r.Context(), p, Question{Text: q, Screen: r.URL.Query().Get("screen"), Firm: true})
 	if err != nil {
 		WriteErr(w, err)
 		return
@@ -324,6 +325,30 @@ func (h *Handler) topics(w http.ResponseWriter, r *http.Request, p domain.Princi
 		return
 	}
 	ListPage(w, r, h.Svc.d.Settings, hits)
+}
+
+// topicPage is a contract HelpTopicPage: one page of the guide as Markdown.
+type topicPage struct {
+	TopicHit
+	Where    string   `json:"where"`
+	Module   string   `json:"module"`
+	Summary  string   `json:"summary"`
+	Roles    []string `json:"roles"`
+	Markdown string   `json:"markdown"`
+}
+
+// topic is one page for a program that walks the guide. The page named start leads to the rest.
+func (h *Handler) topic(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	t, err := h.Svc.Topic(r.Context(), p, r.PathValue("topic_id"))
+	if err != nil {
+		WriteErr(w, err)
+		return
+	}
+	roles := t.Roles
+	if roles == nil {
+		roles = []string{}
+	}
+	WriteJSON(w, http.StatusOK, topicPage{TopicHit: hit(t), Where: t.Where, Module: t.Module, Summary: summaryOf(t), Roles: roles, Markdown: t.Markdown})
 }
 
 func (h *Handler) listSections(w http.ResponseWriter, r *http.Request, p domain.Principal) {
