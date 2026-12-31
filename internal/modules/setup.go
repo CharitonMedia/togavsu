@@ -431,7 +431,7 @@ func (s *Service) StartSetup(ctx context.Context, p domain.Principal, in SetupRe
 	for _, m := range plan.Modules {
 		jobs = append(jobs, &SetupJob{ID: m.ID, Name: m.Name, Version: m.Version, Action: m.Action, module: m, decline: in.Decline[m.ID], links: plan.Links})
 	}
-	s.enqueue(ctx, p, jobs)
+	s.queueSetup(ctx, p, jobs)
 	return plan, nil
 }
 
@@ -444,11 +444,11 @@ func (s *Service) StartModule(ctx context.Context, p domain.Principal, id string
 	if err != nil {
 		return err
 	}
-	s.enqueue(ctx, p, []*SetupJob{{ID: r.ID, Name: r.Name, Version: r.Version, Action: setupStart}})
+	s.queueSetup(ctx, p, []*SetupJob{{ID: r.ID, Name: r.Name, Version: r.Version, Action: setupStart}})
 	return nil
 }
 
-func (s *Service) enqueue(ctx context.Context, p domain.Principal, jobs []*SetupJob) {
+func (s *Service) queueSetup(ctx context.Context, p domain.Principal, jobs []*SetupJob) {
 	// The work outlives the request that asked for it, but keeps who asked and with which
 	// token's scopes.
 	ctx = audit.Detach(context.WithoutCancel(ctx))
