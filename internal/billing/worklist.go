@@ -354,11 +354,12 @@ func (s *Service) ApplyFlatFee(ctx context.Context, p domain.Principal, matter, 
 //
 // Billing's checks read trust's flat-fee record before trust's lock is held, and billing's
 // mutex does not serialize trust-page applies, so a partial apply on the trust page can
-// commit between those checks and this post (trust refuses only a Collected fee; it does not
-// cap the amount). Once trust's ApplyFlatFee returns inside billing's transaction, that
-// transaction holds trust's account lock, so the record read again here is final: if it
-// is not exactly what billing read plus this amount, or it exceeds the matter's flat fee,
-// the write fails and rolls back with the trust entry, and nothing leaves trust twice.
+// commit between those checks and this post (trust caps the amount at what is left of the
+// fee, so only a race that stays within the fee gets this far). Once trust's ApplyFlatFee
+// returns inside billing's transaction, that transaction holds trust's account lock, so the
+// record read again here is final: if it is not exactly what billing read plus this amount,
+// or it exceeds the matter's flat fee, the write fails and rolls back with the trust entry,
+// and nothing leaves trust twice.
 func (s *Service) applyFlatFee(t *txn, inv Invoice, client, account domain.ID, amount domain.Cents, desc, effectiveOn string) (Payment, TrustPosted, error) {
 	// The invoice is locked before trust is, as in every billing write that posts to trust.
 	if err := s.lockInvoice(t, inv.ID); err != nil {
@@ -394,8 +395,8 @@ func (s *Service) applyFlatFee(t *txn, inv Invoice, client, account domain.ID, a
 	if after != want || after > m.FlatFeeCents {
 		// ponytail: ceiling: rollback undoes the trust entry only when trust joined billing's
 		// transaction (TrustLink on the shared pool, as wired); an unjoined trust has already
-		// committed it, and the next sync credits it. Upgrade trigger: trust's ApplyFlatFee
-		// caps the amount at fee minus collected under its own lock.
+		// committed it, and the next sync credits it. Upgrade trigger: trust runs on
+		// a separate pool or service.
 		return Payment{}, TrustPosted{}, domain.Conflict("Someone applied this flat fee on the trust page while you were working. Check the invoice before you try again.")
 	}
 	return s.transferred(t, meta, inv, client, account, amount, desc, true, effectiveOn, posted)

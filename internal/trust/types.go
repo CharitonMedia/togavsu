@@ -312,6 +312,10 @@ type FlatFee struct {
 	Status         string    `json:"status"`
 }
 
+// LeftCents is the part of the fee not yet applied from trust, and the most Apply flat fee
+// takes. It is never negative: a fee lowered below what was already applied has none left.
+func (f FlatFee) LeftCents() int64 { return max(f.FlatFeeCents-f.CollectedCents, 0) }
+
 // ApplyFlatFeeInput moves a confirmed flat fee from trust to operating.
 type ApplyFlatFeeInput struct {
 	MatterID       domain.ID  `json:"matter_id"`
