@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
@@ -151,7 +152,13 @@ func TestPGPasuOpensPagesOfTheGuide(t *testing.T) {
 
 	connections := func(revision int, protected bool) {
 		route := func(op inference.Operation) inference.Approval {
-			return inference.Approval{Revision: 1, Route: inference.Key{ConnectionID: "desk", ConnectionRevision: 1, Model: model, Operation: op}, Approved: true, AllowGeneral: true, AllowProtected: protected}
+			a := inference.Approval{Revision: uint64(revision), Route: inference.Key{ConnectionID: "desk", ConnectionRevision: 1, Model: model, Operation: op}, Approved: true, AllowGeneral: true, AllowProtected: protected}
+			if protected {
+				a.Evidence = &inference.Evidence{Route: a.Route, EndpointID: "desk", AccountID: "desk", Revision: 1, ReferenceID: "own-server",
+					EffectiveAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(24 * time.Hour),
+					Conditions: inference.Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}}
+			}
+			return a
 		}
 		d.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": revision, "revision": revision + 1,
 			"connections": []pasuConnectionView{{ID: "desk", Revision: 1, Provider: inference.Local, EndpointID: "desk", BaseURL: server.URL + "/v1", AccountID: "desk", Mode: "local", Enabled: true}},
