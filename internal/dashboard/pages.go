@@ -1384,9 +1384,11 @@ type adminView struct {
 	Problems         []ProblemReport
 	Audit            *AuditPanel
 	HelpPath         string
-	Modules          any
-	AICalls          any
-	EffectiveStages  any
+	// ModulesHome is the Modules tab's cards; Modules is its advanced view instead.
+	ModulesHome     any
+	Modules         any
+	AICalls         any
+	EffectiveStages any
 	// BackupsTab and UpdatesTab are the Backups and Updates tabs' panels (BackupsAdmin).
 	BackupsTab       *BackupsPanel
 	UpdatesTab       *UpdatesPanel
@@ -1525,7 +1527,12 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 		}
 	case settings.TabModules:
 		if h.Modules != nil {
-			if v.Modules, err = h.Modules.Panel(r, p); err != nil {
+			if r.URL.Query().Get("view") == modulesView {
+				v.Modules, err = h.Modules.Panel(r, p)
+			} else {
+				v.ModulesHome, err = h.Modules.Home(r, p)
+			}
+			if err != nil {
 				return "", "", nil, err
 			}
 		}

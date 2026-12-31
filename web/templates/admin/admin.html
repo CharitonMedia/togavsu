@@ -10,8 +10,7 @@
 {{if eq .Tab "time_billing"}}<p><a class="button" href="/billing/types">Activity, expense, and fee types</a></p>{{end}}
 {{if eq .Tab "doc_tender"}}<p><a class="button" href="/admin/doc-tender">Doc Tender rules and folders</a></p>{{end}}
 
-{{if eq .Tab "modules"}}{{with .Modules}}{{range .Ready}}<div class="notice module-ready" role="status">{{.ProviderName}} is ready. Link it to {{.ConsumerName}} for {{.For}}? {{template "contract-link-form" dict "Option" . "CSRF" $.CSRF}}</div>
-{{end}}{{end}}{{end}}
+{{if .ModulesHome}}{{template "modules-home" dict "CSRF" $.CSRF "Page" .ModulesHome}}{{else}}{{if eq .Tab "modules"}}<p><a href="/admin?tab=modules">Back to Modules</a></p>{{end}}
 {{if and (eq .Tab "ai") (not .DemoUnavailable)}}{{template "ai-setup-panel" .}}{{template "bots-admin-panel" .}}{{end}}
 {{template "admin-arranged" .}}
 {{if eq .Tab "ai"}}<details class="ai-earlier"{{if or .AdvancedOpen .Error}} open{{end}}><summary>Other AI settings</summary>
@@ -37,7 +36,7 @@
 {{end}}
 
 {{if eq .Tab "ai"}}</details>{{template "admin-grid" .Grid}}{{end}}
-</div>
+{{end}}</div>
 </div>
 {{end}}{{template "shell-bottom" .}}{{end}}
 

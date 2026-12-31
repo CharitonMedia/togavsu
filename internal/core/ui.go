@@ -188,7 +188,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		return out, nil
 	}
 	if app.ext != nil {
-		dh.Modules = modulesAdmin{x: app.ext}
+		dh.Modules = modulesAdmin{x: app.ext, app: app}
 		dh.AICalls = func(r *http.Request, p domain.Principal) (any, error) {
 			if app.ext.Modules == nil {
 				return nil, nil

@@ -16,11 +16,8 @@ import (
 // fragments such as /admin?tab=modules#trusted-keys still land on it. A panel whose
 // form carries its own id (add-user, issue-token, install-module, edit-user) has none.
 var adminAnchors = map[string]string{
-	pagelayout.AdminPanelMarketplace:    "marketplace",
 	pagelayout.AdminPanelModuleAlerts:   "module-alerts",
-	pagelayout.AdminPanelInstalled:      "installed-modules",
 	pagelayout.AdminPanelReplaced:       "replacements",
-	pagelayout.AdminPanelContracts:      "contract-links",
 	pagelayout.AdminPanelBannerOrder:    "banner-order",
 	pagelayout.AdminPanelTrustedKeys:    "trusted-keys",
 	pagelayout.AdminPanelOpeningInvoice: "opening-invoices",
@@ -109,7 +106,11 @@ func (h *Handler) arrangeAdminTab(r *http.Request, p domain.Principal, v *adminV
 	for _, panel := range pagelayout.AdminLayout().OfTab(pagelayout.AdminTabUpdates) {
 		drop[panel.ID] = v.UpdatesTab == nil
 	}
-	l, err := h.arrangeAdmin(r, p, pagelayout.AdminLayout(), v.Tab, "/admin?tab="+v.Tab, drop)
+	back := "/admin?tab=" + v.Tab
+	if v.Tab == pagelayout.AdminTabModules {
+		back += "&view=" + modulesView // its plain view is the cards, which nobody arranges
+	}
+	l, err := h.arrangeAdmin(r, p, pagelayout.AdminLayout(), v.Tab, back, drop)
 	if err != nil {
 		return err
 	}

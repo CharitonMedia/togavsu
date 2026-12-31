@@ -17,7 +17,10 @@ import (
 // modulesAdmin is the Modules and marketplace admin tab (dashboard.ModulesAdmin) over the
 // module runtime and the marketplace component. Every call goes through those services,
 // which require an admin, so the tab can do nothing the API would refuse.
-type modulesAdmin struct{ x *extensions }
+type modulesAdmin struct {
+	x   *extensions
+	app *App
+}
 
 // adminModule is one installed module on the tab.
 type adminModule struct {
@@ -332,24 +335,13 @@ func (m modulesAdmin) act(r *http.Request, p domain.Principal, action string) (s
 			return v.Name + " permissions saved. It is running.", nil
 		}
 		return v.Name + " permissions saved.", nil
-	case "retry":
-		v, err := svc.Enable(ctx, p, id)
-		if err != nil {
+	case "setup":
+		return m.startSetup(r, p)
+	case "start", "retry":
+		if err := svc.StartModule(ctx, p, id); err != nil {
 			return "", err
 		}
-		if v.Startup == modules.StartupFailed {
-			if v.LastError != "" {
-				return "", domain.Conflict(v.LastError)
-			}
-			return "", domain.Conflict(v.Name + " didn't start.")
-		}
-		if v.Startup == modules.StartupStarting {
-			return v.Name + " is starting.", nil
-		}
-		if v.Startup == modules.StartupRunning {
-			return v.Name + " is running.", nil
-		}
-		return v.Name + " is " + v.Startup + ".", nil
+		return "Starting it now. You can leave this page; it keeps going.", nil
 	case "report":
 		answer, err := svc.Report(ctx, p, id, r.FormValue("reason"))
 		if err != nil {
@@ -410,16 +402,7 @@ func (m modulesAdmin) act(r *http.Request, p domain.Principal, action string) (s
 		}
 		return v.Name + " is removed.", nil
 	case "settings":
-		values := map[string]string{}
-		for k, vs := range r.PostForm {
-			if key, ok := strings.CutPrefix(k, "setting:"); ok && len(vs) > 0 {
-				values[key] = vs[0]
-			}
-		}
-		if _, err := svc.SetModuleSettings(ctx, p, id, values); err != nil {
-			return "", err
-		}
-		return "Module settings saved.", nil
+		return m.saveSettings(r, p, id)
 	case "domain":
 		h, err := svc.SwitchDomain(ctx, p, r.FormValue("domain"), r.FormValue("module_id"))
 		if err != nil {
