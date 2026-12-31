@@ -34,8 +34,10 @@ func TestStartPageLeadsToEveryTopic(t *testing.T) {
 	if !ok || g.Topics()[0].ID != StartID {
 		t.Fatal("the guide doesn't begin with its start page")
 	}
-	if _, ok := g.Topic(notHereID); !ok {
-		t.Fatal("the start page sends people to a topic that isn't there")
+	for _, id := range []string{notHereID, whichModuleID, modulesListID} {
+		if _, ok := g.Topic(id); !ok {
+			t.Fatalf("a bot is sent to %s, which isn't there", id)
+		}
 	}
 	for _, topic := range g.Topics() {
 		if topic.ID != StartID && !strings.Contains(start.Markdown, "](/help/topics/"+topic.ID+")") {
@@ -73,6 +75,33 @@ func TestModelOpensPagesByName(t *testing.T) {
 	}
 	if got := b.Open([]string{"billing"}); got != "" {
 		t.Error("a model can go on opening pages for ever")
+	}
+}
+
+// "Yes, the PDF module does that" is no help to someone who has it, so its pages go along.
+func TestModelIsLedToAModulesOwnPages(t *testing.T) {
+	ctx := context.Background()
+	svc := newSvc(t, fakeSettings{})
+	const ask = "is there a way to combine these pdfs into one"
+	b, err := svc.Brief(ctx, staff, Question{Text: ask})
+	if err != nil || strings.Contains(b.Prompt, "pdf.overview") {
+		t.Fatalf("a module that isn't there: %v", err)
+	}
+	for _, page := range []Page{{ID: "overview", Title: "PDF", Markdown: "PDF opens and marks up files."}, {ID: "pages", Title: "Pages", Markdown: "### Merge\nClick **Combine**."}} {
+		page.ModuleID = "pdf"
+		if err := svc.d.Store.PutPage(ctx, page); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.SetModuleEnabled(ctx, "pdf", true); err != nil {
+		t.Fatal(err)
+	}
+	b, err = svc.Brief(ctx, staff, Question{Text: ask})
+	if err != nil || !strings.Contains(b.Prompt, "turned on here: PDF (pdf).") || !strings.Contains(b.Prompt, "- Pages (pdf.pages)") {
+		t.Fatalf("%v\n%s", err, b.Prompt)
+	}
+	if got := b.Open([]string{"pdf.pages"}); !strings.Contains(got, "Click **Combine**.") {
+		t.Errorf("opened: %s", got)
 	}
 }
 

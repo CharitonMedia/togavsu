@@ -96,7 +96,7 @@ func dictated(text string) bool {
 // stopWords carry no subject. The rest of a question is what is looked up.
 var stopWords = func() map[string]bool {
 	out := map[string]bool{}
-	for _, w := range strings.Fields(`a about all also am an and any are as at be been but by can cannot can't cant could did do does doesn't doesnt doing done don't dont for from get gets give go going got had keep keeps has have hello he hello help her hers hey hi him his how hows i i'd i'm if in into is isn't it it's its just know let like make me might mine my need not now of on one or our please put she should show so some someone somebody something tell than thank thanks that that's the their them then there these they thing this those to togavsu too us use used using want was way we were what what's whats when where where's wheres which who whom why will with won't work works would you your yes no ok okay`) {
+	for _, w := range strings.Fields(`a about all also am an and any are as at be been but by can cannot can't cant could did do does doesn't doesnt doing done don't dont for from get gets give go going got had keep keeps has have hello he hello help her hers hey hi him his how hows i i'd i'm if in into is isn't it it's its just know let like make me might mine my need not now of on one or our please put she should show so sitting some someone somebody something standing tell than thank thanks that that's the their them then there these they thing this those to togavsu too us use used using want was way we were what what's whats when where where's wheres which who whom why will with won't work works would you your yes no ok okay`) {
 		out[w] = true
 	}
 	return out
@@ -550,6 +550,11 @@ func (s *Service) Brief(ctx context.Context, p domain.Principal, q Question) (Br
 	if err != nil {
 		return Briefing{}, err
 	}
+	for i, id := range modules { // people know a module by its name, and that is what its overview is called
+		if at := slices.IndexFunc(topics, func(t Topic) bool { return t.ID == id+".overview" }); at >= 0 {
+			modules[i] = topics[at].Title + " (" + id + ")"
+		}
+	}
 	on := "none"
 	if len(modules) > 0 {
 		on = strings.Join(modules, ", ")
@@ -565,7 +570,7 @@ page-name
 `+"```"+`
 - The page named start leads to every page of the guide. If nothing fits there either, say in a sentence that the guide doesn't have it, and give the link of the closest page or [Help & Training](/help). Don't guess, and don't describe how other software does it.
 - The person's role: %s. When a step is for a role they don't have, say who has to do it.
-- Modules turned on here: %s. Any other module has to be added by an administrator first.
+- Modules turned on here: %s. Any other module has to be added by an administrator first. When a section only says that a module does it, and that module is turned on, open the module's own page and give its steps.
 - End with the link of the section you used, written exactly as its Link line gives it. Never make up a link.
 - You can't see their screen here, and you can't press anything for them. If they ask you to do something yourself, and other instructions here let you offer it, offer it instead of giving steps.
 `, fixed.AskOpen, strings.Join(roles, ", "), on)
@@ -590,6 +595,9 @@ page-name
 	if question && (r.sure < fixed.AskMap || len(found) == 0) { // it will probably have to look further
 		w.WriteString(startMap(topics))
 	} else {
+		if slices.ContainsFunc(found, func(p Passage) bool { return p.TopicID == whichModuleID || p.TopicID == modulesListID }) {
+			w.WriteString("\nPages of the modules turned on here, each with the name to open it by:\n" + modulePages(topics))
+		}
 		w.WriteString("\nOther pages of the guide, each with the name to open it by:\n- Start here (" + StartID + ")\n")
 		for _, o := range r.others {
 			if o.TopicID != StartID {

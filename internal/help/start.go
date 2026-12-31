@@ -12,8 +12,12 @@ import (
 // that isn't given the answer with a question goes there and opens pages from it.
 const StartID = "start"
 
-// notHereID is the topic about what Togavsu doesn't do.
-const notHereID = "not-here"
+// notHereID is the topic about what Togavsu doesn't do. The other two say which module does what.
+const (
+	notHereID     = "not-here"
+	whichModuleID = "which-module"
+	modulesListID = "modules-list"
+)
 
 // firmChapter heads what the firm wrote on Administrative > Help.
 const firmChapter = "Your firm's own help"
@@ -189,6 +193,13 @@ func startMap(topics []Topic) string {
 			}) + "\n")
 		}
 	}
+	w.WriteString(modulePages(topics))
+	return w.String()
+}
+
+// modulePages lists the pages of the modules turned on here and of the firm's own help.
+func modulePages(topics []Topic) string {
+	var w strings.Builder
 	chapter := ""
 	for _, t := range topics {
 		if t.Module == "" && !t.Firm || strings.HasSuffix(t.ID, ".agents") {

@@ -1,0 +1,35 @@
+staff | how do i check if we already represented somebody before I set up the appointment
+staff | I need to log a phone call I just had with a client
+staff | how do I make a letter that already has the clients name and address filled in
+staff | is there a way to combine these pdfs into one and put page numbers on them
+staff | need to black out social security numbers on a pdf before we file it
+staff | how do I send the will out to get signed, and does e-sign even work for a will or is that just for the engagement letter
+staff | client says she never got the link to sign
+staff | how do I send somebody the intake form and where does it go when they fill it out
+staff | does what they type in the intake form make the matter for me or do I have to type it all over again
+staff | client can't get into the portal
+staff | how do I save an email with the attachments to a case
+staff | can I send an email right from the case
+staff | does texting a client from here come from the office number or my cell phone
+staff | a client texted me a picture of a court paper how do I get it in the file
+staff | will it answer the phone when we're at lunch
+staff | can clients book there own appointments online
+staff | client is standing here with a check what do I do
+attorney | I want to write off half an hour on a bill but still show it on the invoice as a courtesy
+attorney | how do discovery responses work in here, I have 45 interrogatories to answer and a box of bank statements
+attorney | make a parenting plan template I can reuse, where do templates live and how do the blanks get filled in
+attorney | Drove to Macon for a hearing, how do I put the miles in and does it go on the clients bill
+attorney | whats the wiki tab on a matter for, how is that different from just writing notes
+admin | add a new employee and make sure they can't see money
+admin | How do I turn on the client portal? I see it in the list but nothing happens when I click it
+admin | I want every new estate planning case to automatically get the same list of tasks with due dates
+accountant | how do I get everything into quickbooks and is it live or do I have to push it
+accountant | quickbooks shows a payment twice
+other | what is the deadline to answer a petition in missouri
+other | ok brain dump. call the Pruitts back, order toner, find out if the Simms deed got recorded, get the Baker trust ready for thursday, and somebody needs to call the copier guy
+staff | client dropped off a check for 500, now what
+staff | where do i find the fee agreement we use
+attorney | can i give a client a break on the bill and have it show
+attorney | is there somewhere it lists every bill i sent this year
+admin | turn off the picture maker
+accountant | what did we take in last month
