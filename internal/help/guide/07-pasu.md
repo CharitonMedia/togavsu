@@ -108,7 +108,9 @@ In a chat, **Controls**, the sliders beside the three dots, sets how the model a
 An administrator can also write a prompt for the whole firm there. It goes first in everyone's chats, before their own.
 
 ### Ask how Togavsu works
-Type the question in a chat, the way you'd ask a colleague: "How do I void an invoice?" or "Where do I add a court date?" Pasu looks it up in this guide and in the guides of the modules your firm has turned on, answers in steps, and links to the screen or the Help page. It knows your role, so it says when a step needs an administrator. If the guide has no answer, it says so. It reads the guide only for this, not your matters or settings.
+Type the question in a chat, the way you'd ask a colleague: "How do I void an invoice?" or "Where do I add a court date?" Pasu looks it up in this guide and in the guides of the modules your firm has turned on, answers in steps, and links to the screen or the Help page. When the first look doesn't find it, it goes to [Start here](/help/topics/start) and opens up to three pages at a time, so that answer takes a little longer. It knows your role, so it says when a step needs an administrator. If the guide has no answer, it says so.
+
+It also reads [your firm's own help](/help/topics/admin-help), over a connection that may read client files. It reads the guide only for this, not your matters or settings.
 
 ## AI and your clients' information {#ai-privacy}
 <!-- where: Pasu > Chat and the bots, and Administrative > AI and inference | roles: admin, attorney, staff | keywords: privacy, confidential, privileged, privilege, client files, who can read my chat, chatgpt training, where does it go, bar rules, ethics, hallucination, fake cases, citations, check the answer, cost, monthly bill, spending limit | summary: Where what you type goes, who can read it, what AI knows, what it costs, and what to check yourself. -->

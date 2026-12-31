@@ -692,6 +692,14 @@ A token works inside its user's role, with only its scopes. A scope that goes pa
 ### Revoke an API token
 Click **Revoke** beside the token on [Administrative > Agents and API](/admin?tab=agents_api). It stops on its next request and can't be turned back on; issue a new one if you need it. Deactivating a user stops that user's tokens too.
 
+### Let an AI program outside Togavsu read this guide
+Your bots in Pasu read it already. An outside agent has two ways:
+
+- Over the API: issue a token with the scope `help:read`, and point the agent to `/api/v1/help/topics/start` on your address. That page leads to all the others, one Markdown page each. `/api/v1/help/answers?q=` finds the sections for a question in plain words.
+- As files: on [Help & Training](/help), download **User guide for AI agents (OKF)** and give the agent the folder. It begins with `index.md`. Download it again after an update, because the guide changes with Togavsu.
+
+Both have your modules' pages and your firm's own help in them, but nothing about a client or a matter.
+
 ### Webhook tries and llms.txt
 On [Administrative > Agents and API](/admin?tab=agents_api), **Webhook attempts** is 8 tries, spread over the 24 hours in **Webhook retry window**. `/llms.txt` tells AI agents what this Togavsu is. **Show firm name on llms.txt** is on, and you can add a paragraph about the firm. Keep client and matter details out of it, because anyone can read it.
 
