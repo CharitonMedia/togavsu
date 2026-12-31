@@ -251,6 +251,7 @@
     "getHelpGuidePdfAlias",
     "getHelpItem",
     "getHelpSection",
+    "getHelpTopic",
     "getHomeLayout",
     "getIcalFeed",
     "getInvoice",
