@@ -53,6 +53,10 @@ type moduleCard struct {
 	// NewVersion is the marketplace's version when it is newer.
 	NewVersion string
 	Flagged    string
+	// Author is who published one that isn't installed.
+	Author string
+	// BrowseOnly is true for a module the public demo shows but can't install.
+	BrowseOnly bool
 }
 
 // Busy is true while the module's install, update or start is still to finish.
@@ -255,8 +259,8 @@ func (m modulesAdmin) Home(r *http.Request, p domain.Principal) (any, error) {
 			}
 			continue
 		}
-		v.Available = append(v.Available, moduleCard{ID: l.ID, Name: l.Name, Version: l.Version, Summary: modules.CatalogFor(l.ID).Summary,
-			State: stateAdd, Label: stateLabels[stateAdd], Flagged: l.FlagText()})
+		v.Available = append(v.Available, moduleCard{ID: l.ID, Name: l.Name, Author: l.Author, Version: l.Version, Summary: modules.CatalogFor(l.ID).Summary,
+			State: stateAdd, Label: stateLabels[stateAdd], Flagged: l.FlagText(), BrowseOnly: demo.Enabled && !demo.VisitorInstallable(l.ID)})
 	}
 	slices.SortStableFunc(v.Available, func(a, b moduleCard) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	return v, nil
@@ -322,7 +326,27 @@ func (m modulesAdmin) plan(ctx context.Context, p domain.Principal, ids []string
 				modules.SetupFinish: "Finish installing", modules.SetupUpdate: "Update to " + mod.Version}[mod.Action]}
 		pg.Rows = append(pg.Rows, row)
 	}
-	pg.Options = m.options(ctx, p, pg.IDs)
+	listed := map[string]marketplace.Listing{}
+	if ls, err := m.x.Market.Listings(ctx, p, ""); err == nil {
+		for _, l := range ls {
+			listed[l.ID] = l
+		}
+	}
+	for i := range pg.Rows {
+		row := &pg.Rows[i]
+		if l, ok := listed[row.ID]; ok {
+			pg.Notice = l.Notice
+			row.Author, row.Terms, row.SigningKey = l.Author, l.PriceNote, l.SigningKey
+			row.Price, _, _ = strings.Cut(l.PriceNote, ". ")
+			if row.Price = strings.TrimSuffix(row.Price, "."); row.Price == "" {
+				row.Price = "Free"
+			}
+			if row.Warning == "" {
+				row.Warning = l.FlagText()
+			}
+		}
+	}
+	pg.Options = m.options(ctx, p, listed, pg.IDs)
 	switch len(pg.Rows) {
 	case none:
 		pg.Title, pg.Problem = "Nothing to install", "You already have the newest version of everything here."
@@ -349,7 +373,7 @@ func (m modulesAdmin) plan(ctx context.Context, p domain.Principal, ids []string
 }
 
 // options are the modules that would add something to ids and that the firm doesn't have.
-func (m modulesAdmin) options(ctx context.Context, p domain.Principal, ids []string) []planOption {
+func (m modulesAdmin) options(ctx context.Context, p domain.Principal, listed map[string]marketplace.Listing, ids []string) []planOption {
 	have := map[string]bool{}
 	if views, err := m.x.Modules.List(ctx, p); err == nil {
 		for _, v := range views {
@@ -359,12 +383,6 @@ func (m modulesAdmin) options(ctx context.Context, p domain.Principal, ids []str
 	for _, id := range ids {
 		have[id] = true
 	}
-	names := map[string]string{}
-	if ls, err := m.x.Market.Listings(ctx, p, ""); err == nil {
-		for _, l := range ls {
-			names[l.ID] = l.Name
-		}
-	}
 	var out []planOption
 	seen := map[string]bool{}
 	for _, id := range ids {
@@ -373,9 +391,9 @@ func (m modulesAdmin) options(ctx context.Context, p domain.Principal, ids []str
 				continue
 			}
 			for _, o := range extra.Modules {
-				if names[o] != "" && !seen[o] {
+				if listed[o].Name != "" && !seen[o] {
 					seen[o] = true
-					out = append(out, planOption{Name: names[o], Adds: extra.Adds, URL: setupURL(append(slices.Clone(ids), o)...)})
+					out = append(out, planOption{Name: listed[o].Name, Adds: extra.Adds, URL: setupURL(append(slices.Clone(ids), o)...)})
 				}
 			}
 		}
@@ -480,9 +498,15 @@ func (m modulesAdmin) modulePage(ctx context.Context, p domain.Principal, id str
 			pg.Pairs = append(pg.Pairs, pairing{ContractLinkOption: o, Text: o.ConsumerName + " uses " + o.ProviderName + " for " + o.For() + "."})
 		}
 	}
-	pg.Options = m.options(ctx, p, []string{id})
-	if l, err := m.x.Market.Listing(ctx, p, id); err == nil && marketplace.NewerVersion(l.Version, v.Version) {
-		pg.Card.NewVersion, pg.NewURL = l.Version, setupURL(id)
+	if ls, err := m.x.Market.Listings(ctx, p, ""); err == nil {
+		listed := map[string]marketplace.Listing{}
+		for _, l := range ls {
+			listed[l.ID] = l
+		}
+		pg.Options, pg.Card.Flagged = m.options(ctx, p, listed, []string{id}), listed[id].FlagText()
+		if newer := listed[id].Version; newer != "" && marketplace.NewerVersion(newer, v.Version) {
+			pg.Card.NewVersion, pg.NewURL = newer, setupURL(id)
+		}
 	}
 	return pg, nil
 }

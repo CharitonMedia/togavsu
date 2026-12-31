@@ -39,10 +39,6 @@ const ModulesActionPrefix = "/admin/modules/"
 // for the form fields.
 const ModulesUploadBytes = 64 << 20
 
-// ModulesReadyParam names the module just installed, turned on or approved, so the tab
-// offers the links it is ready for.
-const ModulesReadyParam = "ready"
-
 // modulesView is the tab's advanced view; the plain tab is the cards.
 const modulesView = "advanced"
 

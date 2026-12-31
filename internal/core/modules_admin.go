@@ -22,71 +22,27 @@ type modulesAdmin struct {
 	app *App
 }
 
-// adminModule is one installed module on the tab.
-type adminModule struct {
-	modules.View
-	Replaces   string
-	Undecided  bool
-	Settings   []modules.SettingValue
-	HasNetwork bool
-	HasBanner  bool
-	// NotLinked names the services the module uses that no linked module provides.
-	NotLinked []string
-}
-
-// linkGroup is one module and the services it can use from others.
-type linkGroup struct {
-	ID, Name string
-	Rows     []modules.ContractLinkOption
-}
-
-// marketListing is one browsable marketplace listing on the tab, with the install /
-// update / installed state for the firm's current modules.
-type marketListing struct {
-	marketplace.Listing
-	// Action is install, update, installed or installed_newer; in the public demo,
-	// browse for a listing a visitor can look at but not install.
-	Action           string
-	InstalledVersion string
-	Startup          string
-}
-
-// modulesPanel is the tab's data.
+// modulesPanel is the data of the tab's advanced view.
 type modulesPanel struct {
-	Modules     []adminModule
-	Domains     []modules.DomainHandler
-	Candidates  map[string][]string
-	Keys        []marketplace.LocalKey
-	Alerts      []marketplace.ModuleAlert
-	Check       marketplace.CheckStatus
-	CheckError  string
-	Query       string
-	Listings    []marketListing
-	BrowseError string
-	// Links are the modules that use other modules' services, each with the modules it
-	// uses or could use (CORE-31). Ready are the links the last action made possible.
-	Links []linkGroup
-	Ready []modules.ContractLinkOption
-	// BannerOrder is the current modules.staff_banner_order value for the Modules tab form.
+	Domains    []modules.DomainHandler
+	Candidates map[string][]string
+	Keys       []marketplace.LocalKey
+	Alerts     []marketplace.ModuleAlert
+	Check      marketplace.CheckStatus
+	CheckError string
+	// BannerOrder is the current modules.staff_banner_order value for its form.
 	BannerOrder []string
 	Banners     []modules.StaffBannerView
-	// Address is modules.marketplace_address as stored.
-	Address string
-	// Unreachable is true when the address is the placeholder, refused or the
-	// marketplace could not be reached; the card shows the settings link instead of
-	// raw errors.
-	Unreachable bool
-	// ComposeHTTP is true when Address is plain http to togavsu-marketplace.
+	// ComposeHTTP is true when the marketplace address is plain http to
+	// togavsu-marketplace.
 	ComposeHTTP bool
-	// Demo is true on a demo build, which browses the host's catalog folder.
-	Demo bool
 }
 
-// Panel opens the tab. Opening it runs the marketplace flag and pull check (PRD 10.5);
-// a marketplace that can't be reached is reported on the tab, not as a failed page.
+// Panel opens the advanced view. Opening it runs the marketplace flag and pull check (PRD
+// 10.5); a marketplace that can't be reached is reported on it, not as a failed page.
 func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 	ctx := r.Context()
-	var v modulesPanel
+	v := modulesPanel{Candidates: map[string][]string{}}
 	alerts, status, err := m.x.Market.OpenModulesScreen(ctx, p)
 	if err != nil {
 		if isForbidden(err) {
@@ -105,38 +61,10 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	v.Candidates = map[string][]string{}
-	installed := map[string]string{}
-	startup := map[string]string{}
 	for _, mv := range views {
-		row := adminModule{View: mv}
-		if mv.Replaces != nil {
-			row.Replaces = *mv.Replaces
-			if mv.Status == modules.StatusInstalled && mv.Enabled {
-				v.Candidates[row.Replaces] = append(v.Candidates[row.Replaces], mv.ID)
-			}
+		if mv.Replaces != nil && mv.Status == modules.StatusInstalled && mv.Enabled {
+			v.Candidates[*mv.Replaces] = append(v.Candidates[*mv.Replaces], mv.ID)
 		}
-		for _, perm := range mv.Permissions {
-			if perm.Network != nil {
-				row.HasNetwork = true
-			}
-			if perm.Decision == "pending" {
-				row.Undecided = true
-			}
-		}
-		if in, err := m.x.Modules.Installed(ctx, mv.ID); err == nil && in != nil {
-			row.HasBanner = in.Manifest.StaffBanner != nil
-		}
-		if mv.Status == modules.StatusInstalled || mv.Status == modules.StatusDisabled {
-			if row.Settings, err = m.x.Modules.ModuleSettings(ctx, p, nil, false, mv.ID); err != nil {
-				return nil, err
-			}
-		}
-		if mv.Status != modules.StatusRemoved && mv.Status != modules.StatusCancelled {
-			installed[mv.ID] = mv.Version
-			startup[mv.ID] = mv.Startup
-		}
-		v.Modules = append(v.Modules, row)
 	}
 	if v.Domains, err = m.x.Modules.DomainHandlers(ctx, p); err != nil {
 		return nil, err
@@ -144,97 +72,15 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 	if v.Keys, err = m.x.Market.Keys(ctx, p); err != nil {
 		return nil, err
 	}
-	options, err := m.x.Modules.ContractLinkOptions(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	v.addLinks(options, r.URL.Query().Get(dashboard.ModulesReadyParam))
 	if v.Banners, err = m.x.Modules.ListStaffBanners(ctx); err != nil {
 		return nil, err
 	}
 	for _, b := range v.Banners {
 		v.BannerOrder = append(v.BannerOrder, b.ModuleID)
 	}
-	v.Query = strings.TrimSpace(r.URL.Query().Get("q"))
-	v.Address = strings.TrimSpace(m.x.Market.Address(ctx))
-	v.ComposeHTTP = marketplace.IsComposeMarketplaceHTTP(v.Address)
-	if demo.Enabled {
-		// A demo build browses its own catalog folder, not the address.
-		v.Address, v.ComposeHTTP, v.Demo = demoCatalogAddress, false, true
-	} else if _, err := marketplace.BaseURL(v.Address); err != nil {
-		v.Unreachable = true
-		return v, nil
-	}
-	ls, err := m.x.Market.Listings(ctx, p, v.Query)
-	if err != nil {
-		if isForbidden(err) {
-			return nil, err
-		}
-		if marketplaceUnreachable(err) {
-			v.Unreachable = true
-		} else {
-			v.BrowseError = browsePlain(err)
-		}
-		return v, nil
-	}
-	for _, l := range ls {
-		row := marketListing{Listing: l, Action: "install"}
-		if demo.Enabled && !demo.VisitorInstallable(l.ID) {
-			row.Action = "browse"
-		}
-		if ver, ok := installed[l.ID]; ok {
-			row.InstalledVersion = ver
-			row.Startup = startup[l.ID]
-			if row.Startup == modules.StartupPending {
-				row.Action = "pending_approval"
-			} else {
-				switch {
-				case ver == l.Version:
-					row.Action = "installed"
-				case marketplace.NewerVersion(l.Version, ver):
-					row.Action = "update"
-				default:
-					// Installed version is newer than the listed one: never offer a downgrade.
-					row.Action = "installed_newer"
-				}
-			}
-		}
-		v.Listings = append(v.Listings, row)
-	}
+	v.ComposeHTTP = !demo.Enabled && marketplace.IsComposeMarketplaceHTTP(m.x.Market.Address(ctx))
 	return v, nil
 }
-
-// addLinks puts the link options on the panel, grouped by the module that uses the
-// service, with the ready ones that involve changed at the top of the tab.
-func (v *modulesPanel) addLinks(options []modules.ContractLinkOption, changed string) {
-	type use struct{ module, contract string }
-	linked := map[use]bool{}
-	for _, o := range options {
-		if o.State == modules.LinkLinked {
-			linked[use{o.ConsumerID, o.Contract}] = true
-		}
-		if o.State == modules.LinkReady && (o.ConsumerID == changed || o.ProviderID == changed) {
-			v.Ready = append(v.Ready, o)
-		}
-		at := slices.IndexFunc(v.Links, func(g linkGroup) bool { return g.ID == o.ConsumerID })
-		if at < none {
-			at = len(v.Links)
-			v.Links = append(v.Links, linkGroup{ID: o.ConsumerID, Name: o.ConsumerName})
-		}
-		v.Links[at].Rows = append(v.Links[at].Rows, o)
-	}
-	for i := range v.Modules {
-		for _, o := range options {
-			phrase := modules.ContractPhrase(o.Contract)
-			if o.ConsumerID == v.Modules[i].ID && !linked[use{o.ConsumerID, o.Contract}] && !slices.Contains(v.Modules[i].NotLinked, phrase) {
-				v.Modules[i].NotLinked = append(v.Modules[i].NotLinked, phrase)
-			}
-		}
-	}
-}
-
-// demoCatalogAddress stands in for the marketplace address on a demo build's tab.
-const demoCatalogAddress = "the public demo's own catalog (no internet)"
 
 func marketplaceUnreachable(err error) bool {
 	var me *marketplace.Error

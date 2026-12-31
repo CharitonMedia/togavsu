@@ -54,6 +54,7 @@
 .mod-access dd{margin:0;line-height:1.45;overflow-wrap:anywhere}
 .mod-why summary,.mod-fine>summary,.mod-more>summary{cursor:pointer}
 .mod-why ul{margin:10px 0 0;padding-left:1.2rem;display:grid;gap:8px}
+.mod-why p{margin-top:10px;overflow-wrap:anywhere}
 .mod-why .check{display:flex;gap:8px;align-items:flex-start}
 .mod-fine>summary,.mod-more>summary{font-family:var(--font-head);font-size:1.1rem;font-weight:700}
 .mod-fine>summary .muted{font-family:var(--font-body);font-weight:400;margin-left:8px}
