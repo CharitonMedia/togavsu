@@ -109,6 +109,9 @@ On the matter's Overview tab, find Team in Details and click **Edit** beside **L
 
 Anyone at the firm can open the matter either way, except accountants. Being assigned doesn't limit who sees it. A [new pleading](/help/topics/editor-pleading) signs as the lead attorney, so set one first.
 
+### Two clients on one matter, such as spouses
+Make a contact for each person, and add both on the matter's People tab with the role client. Only one of them can be **Primary**; ticking it for the second takes it off the first. Trust deposits go under the primary client, and an emailed invoice goes to every client on the matter who has an email address. If each spouse needs their own bill or their own money in trust, open a matter for each.
+
 ### Set a matter's rate, flat fee, or trust minimum
 On the matter's Overview tab, Billing in Details has:
 - **Billing type**: hourly, flat fee, mixed, contingency, or pro bono.
@@ -332,6 +335,9 @@ On the contact screen, Edit history lists every change, and every time someone c
 ## Notes {#practice-notes}
 <!-- template: practice/notes.html | path: /practice/notes | where: Communications > Notes | roles: admin, attorney, staff | keywords: search notes, pinned, tags, find a note, case notes, memo, memos, call notes, who wrote, edit a note, delete a note | summary: A search over the notes on every matter and contact. -->
 Communications > Notes finds a note on any matter. Admins, attorneys, and staff can open it. Pinned notes come first, then the newest. A page holds 25 notes by default; click **Next page** for more. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
+
+### Can clients see notes?
+No. Clients never see a note on a matter or a contact, in the portal or anywhere else. On an invoice it depends on the box: **Client message** prints on the invoice, and **Internal notes** doesn't.
 
 ### Find a note
 On Communications > Notes, fill in any of these and click **Filter**:

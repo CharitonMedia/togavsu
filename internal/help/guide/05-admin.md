@@ -76,6 +76,11 @@ Their sessions end at once, and their API tokens and connected devices stop work
 ### Turn a deactivated user back on
 On the user's page, reached from [Administrative > Users and roles](/admin?tab=users_roles), click the **Reactivate** button with their name. They sign in with their old password and two-factor. Old sessions, API tokens, and connected devices stay off.
 
+### Have a second administrator
+Yes, have one. Only an administrator can add or unlock people, change settings, restore a backup, and reopen a signed reconciliation. If the only one loses their phone and recovery codes, nobody else can let them back in, and the server has no command for it.
+
+On [Administrative > Users and roles](/admin?tab=users_roles), give someone you trust the admin role as well as their own, or add an account that you keep for emergencies. Turn on two-factor for it, and keep its password and recovery codes in the safe with the backup passphrase.
+
 ### If you can't deactivate a user or change their role
 You can't deactivate yourself; ask another admin. The firm needs at least one active admin, so the last one can't be deactivated or lose the admin role. Give someone else the admin role first.
 
@@ -160,6 +165,9 @@ Payments can't start until both keys are set, and trust deposits are refused unt
 
 ### If LawPay's webhook is refused
 Togavsu refuses every LawPay webhook until a **Webhook token** is saved on [Administrative > Payments](/admin?tab=payments), and any whose token is missing or wrong. After you change the token, copy the new URL into LawPay. One larger than 1 MB is refused too. A webhook only updates a payment that's still pending, or has Togavsu check a payment plan. It never writes to the trust ledger.
+
+### Where LawPay takes its fees from
+Togavsu doesn't know which bank account LawPay takes its fees from, and has no setting for it. You settle that with LawPay. Ask them to confirm in writing that no fee ever comes out of the trust account. Then check your first trust bank statement on [Bank statements](/trust/bank): a fee would show there as a line with no ledger entry.
 
 ### Set limits on client trust deposits
 Clients make trust deposits in the portal through a LawPay card window. On [Administrative > Payments](/admin?tab=payments), **Minimum deposit** is $1 and **Maximum deposit** is $50,000 by default. **Pay session length** is 30 minutes; after that the client starts over. The card number and security code go in LawPay's own secure fields. A successful charge records the trust deposit and the payment together, with any replenishment it covers.
@@ -340,7 +348,7 @@ Pick a **Preset** (Navy and gold, Charcoal and copper, Forest and cream, or Maxi
 
 ## AI and inference {#admin-ai}
 <!-- tab: ai | template: admin/ai_setup.html, admin/bots.html | path: /admin?tab=ai | where: Administrative > AI and inference | roles: admin | keywords: api keys, gemini, claude, chatgpt, openai, anthropic, grok, opencode, openrouter, nvidia, copilot, local model, sign in, fallback, timeout, change the ai model, client files, ai privacy, ai cost, llm, voice typing, microphone, speech to text, transcription model, picture, image, video, nano banana, omni flash | summary: Connect AI providers, and choose which model does each job. -->
-Only admins open this tab. Connect a provider once, under **AI connections**. Then choose which of its models does each job, under **Which model does what**. Below those, **Other AI settings** holds the wait, the model prices, and the Pasu switches, and the **AI call log** lists every call. Until a provider is connected and **Everyday work** has a model, Doc Tender stores files and waits.
+Only admins open this tab. Connect a provider once, under **AI connections**. Then choose which of its models does each job, under **Which model does what**. Below those, **Other AI settings** holds the wait, the model prices, and the Pasu switches, and the **AI call log** lists the calls for documents, meetings, add-ons, and pictures. Until a provider is connected and **Everyday work** has a model, Doc Tender stores files and waits.
 
 ### Connect Gemini, Claude, ChatGPT, or Grok by signing in
 Gemini, Claude, ChatGPT, Grok, OpenCode, OpenRouter, and GitHub Copilot can use an account you already have.
@@ -460,7 +468,7 @@ Keep client information out of them: every bot you tick reads them in every job.
 **Other AI settings** on [Administrative > AI and inference](/admin?tab=ai) still holds the older provider keys and models, such as **Primary AI provider**. They choose models only until **Everyday work** has one. **AI wait before fallback** and **Model prices** always apply. Enter prices under **Advanced**, per million tokens in and out. A model with no price shows as unpriced, not as zero. A price of zero shows as free. **Effective Doc Tender models** lists the model each step uses now.
 
 ### See what AI calls were made and what they cost
-The **AI call log** at the bottom of [Administrative > AI and inference](/admin?tab=ai) lists each call with its task, provider, model, tokens, cost, whether the backup was used, and who asked. Filter it by task. The provider filter covers only calls made through the older settings, so use **All providers** to see calls by your connections. Cost by day, matter, and file type is on the [Doc Tender settings page](/admin/doc-tender).
+The **AI call log** at the bottom of [Administrative > AI and inference](/admin?tab=ai) lists the calls for documents, staff meetings, add-ons, pictures, and videos, each with its task, provider, model, tokens, cost, whether the backup was used, and who asked. Chat replies, bot jobs, and voice typing aren't in it. Filter it by task. The provider filter covers only calls made through the older settings, so use **All providers** to see calls by your connections. Cost by day, matter, and file type is on the [Doc Tender settings page](/admin/doc-tender).
 
 ### Where keys and sign-ins are kept
 AI keys and sign-ins from [Administrative > AI and inference](/admin?tab=ai) are stored encrypted or in Togavsu's private storage, and never shown again. Modules can ask for AI work but never see a key. Togavsu runs a provider's sign-in program without tools: it answers one request and can't read files or run commands.
@@ -468,6 +476,15 @@ AI keys and sign-ins from [Administrative > AI and inference](/admin?tab=ai) are
 ## Help {#admin-help}
 <!-- tab: help | path: /admin?tab=help | where: Administrative > Help | roles: admin | keywords: help sections, help items, video, image, firm help, internal procedures, office manual, how-to for staff, training video | summary: Add your firm's own help pages, images, and videos. -->
 Your firm's own help shows under the guides on [Help & Training](/help), where every firm user can read it. Clients can't.
+
+### What to write in your firm's own help
+This guide says how Togavsu works. Your own help says how your office works, which nobody else can write: who opens the mail, what goes into a matter's name, which fee agreement you use, how a file is closed. Staff read it on [Help & Training](/help), and their bots answer from it.
+
+- Make one section for each subject, and one item for each question. Put the question in the title, the way staff ask it.
+- Write short text. Bots can't see what's in a picture or a video.
+- Leave out client names, passwords, and door codes. All staff and accountants can read it, and a bot sends it to its model.
+
+A bot reads it only over a connection that may read client files. Over any other, it sends people to the Help page.
 
 ### Add a firm help section or item
 1. Open [Administrative > Help](/admin?tab=help). Under **Add a section**, enter a title and a sort order, then click **Add section**.
@@ -576,6 +593,12 @@ A release install updates its core each night between 2 and 4 a.m. by default, i
 ### Update Togavsu now
 Click **Update now** on [Administrative > Updates](/admin?tab=updates). It installs the newest signed release right away, even outside the window or while updates are paused. Togavsu backs up first and is down for a minute or two while the new version starts, so tell staff. If you already have the newest release, nothing changes. Reload the page to see the result.
 
+### Does an update disturb people?
+Yes, for a minute or two. Pages say **Togavsu isn't answering right now**, and what you typed stays on the page until Togavsu is back. A normal update signs nobody out. Nobody gets a warning first, so do it when the office is quiet, or leave it to the nightly update.
+
+### See which version you have and what changed
+[Help & Training](/help) names the version on the **User guide** card. **Update history** on [Administrative > Updates](/admin?tab=updates) lists each update with the version before and after. What is new in a version isn't shown inside Togavsu; the release notes are with the release on GitHub.
+
 ### Change or pause the nightly update
 On [Administrative > Updates](/admin?tab=updates), **Update window start** and **Update window end** move the window, and **Pause automatic updates** stops nightly updates until you turn it off. Click **Save changes**. An update that started inside the window finishes even if it runs past the end.
 
@@ -611,6 +634,19 @@ Every automatic backup is copied to each place under **Backup destinations** on 
 4. Click **Add destination**. Togavsu tests it right away. **Test** checks it again later.
 
 If a copy fails, the backup's row says **Not every copy was made** and why.
+
+### Take all of your data with you
+Togavsu has no button that exports everything. This is what an admin can take out:
+
+- A backup from **Back up now**, then **Download**, on [Administrative > Backups and logs](/admin?tab=backups). It holds everything, but only Togavsu can read it, with your backup passphrase.
+- CSV files of the [billing reports](/billing/reports/ar-aging), [trust balances](/trust/balances), and each matter's trust ledger, for Excel.
+- Each invoice as a PDF, and each file from its matter. The Documents and templates module downloads a matter's files as a zip.
+- Everything else, such as contacts, matters, notes, and time, through the [API](/help/topics/admin-agents_api). Someone who writes scripts can do that with a token.
+
+Do it while Togavsu still runs, and check that the files open.
+
+### Get one file back from a backup
+A restore puts everything back to that night. It can't bring back one file. Look for the file first: **Trash** in the matter's files keeps what was deleted, and a file's own page keeps its older versions. If it's in neither, restore the backup on a second computer, never over the live one, and copy the file from there.
 
 ### The backup passphrase
 You set the backup passphrase at first run. A restore needs it, on this server or a new one, so keep it somewhere outside Togavsu. **Backup passphrase** on [Administrative > Backups and logs](/admin?tab=backups) is stored encrypted and never shown. Each backup also carries, sealed with the passphrase, the key that opens saved secrets such as mail passwords, AI keys, storage logins, and two-factor secrets. Anyone holding a backup and its passphrase can read everything in it.
@@ -697,9 +733,11 @@ Dates are days in the firm's time zone, and the **To** day is included. Modules'
 
 ## Help & Training {#help-center}
 <!-- template: dashboard/help.html | path: /help | where: System > Help & Training, or Header > Help | roles: admin, attorney, staff, accountant | keywords: guide, pdf, getting started, firm help, manual, instructions, tutorial, how do i, documentation, learn togavsu, search help | summary: Open the user guide, the getting-started tutorials, and your firm's own help. -->
-Open this page from System > Help & Training. **User guide** opens the guide in a new tab, and **User guide (PDF)** gives the same guide to print. **User guide for AI agents (OKF)** is the same guide with your modules' pages, as a zip for an AI program outside Togavsu. Each role has its own getting-started tutorial. Type a screen name or words on the screen in the search box to find a topic. Your firm's own help shows below the guides, then help from modules, then every topic in the guide. Clients can't open this page.
+Open this page from System > Help & Training. **User guide** opens the guide in a new tab, and **User guide (PDF)** gives the same guide to print. **Start here** is one page that leads to all the others. **User guide for AI agents (OKF)** is the same guide with your modules' pages and your firm's own help, as a zip for an AI program outside Togavsu. Its first file tells the program where to start. Each role has its own getting-started tutorial.
 
-You can also ask Pasu. Type your question in [AI Chat](/help/topics/pasu-chat), and it answers from this guide.
+Type a screen name or words on the screen in the search box to find a topic. Your firm's own help shows below the guides, then help from modules, then every topic in the guide. Clients can't open this page.
+
+You can also ask your Personal Assistant in Pasu, or [AI Chat](/help/topics/pasu-chat). Both answer from this guide.
 
 **Customize** moves or hides the panels; see the [Matter screen](/help/topics/practice-matter) topic for setups. An admin adds the firm's own help on [Administrative > Help](/admin?tab=help).
 

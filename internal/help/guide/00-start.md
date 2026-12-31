@@ -7,7 +7,7 @@ Every staff screen has the sidebar on the left and the header across the top. Cl
 ### Find the right page of this guide
 Look for what you want to do below and open the page beside it. Each page says where its screen is, who can open it, and what to press. Pages about one record, such as an invoice, link back to the list they come from.
 
-- New to Togavsu: read the page for your role under **Your first days**.
+- New to Togavsu: read the page for your role under Your first days.
 - Know the screen but not the button: click the **?** beside the screen's title.
 - Know a word but not the screen: search on [Help & Training](/help).
 - Rather ask: write the question to a bot or in [AI Chat](/help/topics/pasu-chat). They start from this page too.
@@ -118,7 +118,7 @@ These are for an administrator.
 - Connect AI and choose which model does what: [AI and inference](/help/topics/admin-ai)
 - How documents get sorted: [Doc Tender](/help/topics/admin-doc_tender), [Configure a cloud provider for Doc Tender](/help/topics/doc-tender-cloud), [Train a decision model](/help/topics/doc-tender-category-model)
 - Upload limit, starting folders, storage: [Files and storage](/help/topics/admin-files_storage), [Storage](/help/topics/files-storage), [Document editor](/help/topics/admin-document_editor)
-- What the 18 modules do: [Modules you can add](/help/topics/modules-list)
+- What the 18 modules do, and which one a job needs: [Modules you can add](/help/topics/modules-list), [Which add-on does that job](/help/topics/which-module)
 - Install, update, or remove one: [Modules and marketplace](/help/topics/admin-modules), [Reconnect a module](/help/topics/admin-module-reconnect), [Install a private module](/help/topics/admin-module-private)
 - New versions: [Updates](/help/topics/admin-updates)
 - Backups, restores, logs: [Backups and logs](/help/topics/admin-backups)

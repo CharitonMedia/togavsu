@@ -25,6 +25,15 @@ Togavsu records the move from trust to operating right away. It doesn't move mon
 
 To undo it, reverse the entry in the [trust ledger](/trust/ledger).
 
+### A flat fee paid in two halves
+A matter has one flat fee, and Togavsu collects it from trust in one piece. It has no half at the start and half at signing.
+
+1. Put the whole amount under **Flat fee** on the matter.
+2. Post each half as a trust **Deposit** when it comes in. Until both are there, [Billing / Generate](/billing) says **Awaiting trust funds**.
+3. When trust holds all of it and the fee is earned, the matter says **Ready to apply**. Click **Apply flat fee**.
+
+If the first half is yours before the second one comes in, ask the attorney how to record it. Togavsu doesn't decide when a fee is earned. The attorney does, and **Apply flat fee** then moves it in the books.
+
 ### Why won't a flat fee apply?
 On Money > Billing / Generate, **Apply flat fee** is refused when:
 
@@ -179,6 +188,9 @@ On Money > Time Entries:
 5. Click **Save entry**.
 
 Closed matters aren't in the list. Togavsu rounds up to the firm's billing increment, 6 minutes by default, so 0.15 hours bills as 0.2. An admin changes that in [Administrative > Time and billing](/admin?tab=time_billing).
+
+### Does a new rate change time that's already entered?
+No. A time entry keeps the rate it had when it was made, and so does every invoice. A new rate counts for time entered from then on. To change older time that isn't billed yet, open each entry from [Time Entries](/billing/time) and change its **Rate**. Rates can't be set ahead for a later date, so change them on the day they start.
 
 ### Which hourly rate does a time entry use?
 A new time entry uses the first of these that's set: the matter's rate, the person's own default rate, then the firm's **Default hourly rate** in [Administrative > Time and billing](/admin?tab=time_billing). To change the rate on one entry, click its date on Money > Time Entries and edit it there. You can't change the rate from the row in the table.
