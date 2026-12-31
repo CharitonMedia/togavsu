@@ -1,0 +1,250 @@
+staff | where do I start
+staff | new client just called and wants a will, walk me through everything I do in here from the phone call to the signing
+staff | how do i check if we already represented somebody before I set up the appointment
+staff | the conflict check came back with a name thats kind of close but not the same person, what do I do with it
+staff | cant find the client I put in this morning
+staff | I made the same person twice how do I put them together
+staff | whats the difference between a contact and a client in this thing
+staff | client got married and has a new last name, where do I change it so it changes everywhere
+staff | the husband and wife are both our clients on the estate plan do I make one contact or two
+staff | how do I put opposing counsel on a case
+staff | in Clio I could just hit the plus sign and add anything, where is that here
+staff | I need to log a phone call I just had with a client
+staff | can the client see the notes I write
+staff | I wrote a note on the wrong case, can I move it or do I have to retype it
+staff | Pasu what is that
+staff | whats the difference between the inbox and the board
+staff | somebody assigned me a task and I finished it but its still sitting there
+staff | how do i give a task back to Sam with a question on it
+staff | can I make a task that comes back every month
+staff | ok so I dragged a card to done and it wasnt done, how do I get it back
+staff | is there a way to see everything that is due this week for everybody not just me
+staff | can a task have steps under it like a checklist
+staff | i get way too many notifications
+staff | not getting any notifications at all on my phone
+staff | it says I dont have permission to view this page
+staff | why can't I see the trust account stuff
+staff | my code from the authenticator app isn't working and I'm locked out
+staff | got a new phone and now i cant log in
+staff | forgot my password
+staff | is there an app for my iphone or do I just use the website
+staff | how do I scan the mail in and get it on the right case
+staff | I uploaded a bunch of files and they all have weird names now what happened
+staff | Doc Tender put a document in the wrong clients file!!! how do I fix it and does it learn from that
+staff | how long does it take to read a document because its been sitting there 20 minutes
+staff | can it read handwriting on our intake sheets
+staff | I dropped 40 pdfs in at once and three of them say failed
+staff | deleted a file by accident please tell me theres a trash can
+staff | how do I make a new folder inside a case and can every case start with the same folders
+staff | where are the files from our old system
+staff | whats the biggest file I can upload, we have a body cam video
+staff | can I open a word document in here and edit it or do I have to download it and upload it again
+staff | Two of us had the same document open and I think her changes wiped mine out. Can I get the old version back?
+staff | how do I print an envelope
+staff | how do I make a letter that already has the clients name and address filled in
+staff | is there a way to combine these pdfs into one and put page numbers on them
+staff | need to black out social security numbers on a pdf before we file it
+staff | how do I send the will out to get signed, and does e-sign even work for a will or is that just for the engagement letter
+staff | client says she never got the link to sign
+staff | how do I send somebody the intake form and where does it go when they fill it out
+staff | does what they type in the intake form make the matter for me or do I have to type it all over again
+staff | client can't get into the portal
+staff | what does the client actually see when they log in to there portal
+staff | how do I share just one document with a client without them seeing the whole file
+staff | where are my outlook emails? do they come in here or do I have to forward them
+staff | how do I save an email with the attachments to a case
+staff | can I send an email right from the case
+staff | does texting a client from here come from the office number or my cell phone
+staff | a client texted me a picture of a court paper how do I get it in the file
+staff | will it answer the phone when we're at lunch
+staff | how do I put court on the calendar and make sure he gets reminded
+staff | we got a notice of hearing in the mail, does it put the date on the calendar by itself or do I have to
+staff | It pulled the wrong date off the order. It says Jan 4 and the paper says Feb 4. Where do I fix that and did anybody else get told the wrong date
+staff | calendar shows my dentist appointment to everybody is that my google calendar doing that
+staff | the hearing got moved, if I change it on the calendar do the tasks and deadlines move too
+staff | I put an appointment in and its an hour off
+staff | can clients book there own appointments online
+staff | how do I do my time, I dont bill clients I just need to track my hours for payroll
+staff | do I need to track time on a flat fee case
+staff | client is standing here with a check what do I do
+staff | somebody wants to pay with a card over the phone
+staff | client wants to pay 200 a month till its paid off how do I set that up and what happens when they miss one
+staff | How do I tell a client what they owe right now?
+staff | I sent the invoice to the wrong email address
+staff | when I take a retainer check does that go in trust or is it a payment, I dont want to mess this up
+staff | what can you do
+staff | are you a real person
+staff | can other people read what I say to you
+staff | whats the difference between you and the AI chat
+staff | can you do things for me or do you just tell me how
+staff | You told me yesterday there was a button and there isnt one. Are you sure about any of this
+staff | the microphone button isn't doing anything
+staff | it types everything I say wrong, especially names
+staff | the bot at the staff meeting gave me tasks that were supposed to be hers, how do I move them, and can I see what it heard
+staff | how do I find something if I only remember one word that was in the document
+staff | search isnt finding a document I know is in there I uploaded it an hour ago
+staff | how do I make the letters bigger on the screen
+staff | can we send birthday cards to clients automatically from here
+staff | Is there anyplace to keep track of the original wills we have in the safe
+staff | can it fax
+staff | what do I look at first every morning so I don't miss anything
+attorney | How does a divorce case run in here start to finish, from consult to closing the file?
+attorney | how does billing work here from start to finish
+attorney | start a timer
+attorney | left a timer running all night, now it says 14 hours
+attorney | can I just dictate my time at the end of the day and have it figure out which case each one goes on
+attorney | whats the smallest increment, we bill in tenths and I want it to round up
+attorney | how do I change my hourly rate for just one client
+attorney | if I raise my rate in January does that change the time I already entered
+attorney | I want to write off half an hour on a bill but still show it on the invoice as a courtesy
+attorney | Need a flat fee for an estate plan with half up front and half at signing, how do I set that up
+attorney | when is a flat fee earned in this system and who moves it out of trust
+attorney | flat fee matter went sideways and now I need to bill hourly for the contested part, can one matter do both
+attorney | which cases have time on them that hasnt been billed
+attorney | bill everybody at once at the end of the month
+attorney | I already sent the invoice and forgot to put two hours on it. now what
+attorney | client's retainer is about gone, does anything warn me
+attorney | is there an evergreen retainer option like clio has
+attorney | how do I use the money in trust to pay the invoice I just sent
+attorney | who owes me money and how long have they owed it
+attorney | is there a way to add interest on late invoices
+attorney | does my case go to the bot company if I ask it a question about a client
+attorney | is AI chat privileged? like where does what I type actually go
+attorney | can I give the AI chat a whole case file and ask it questions, or only one document at a time
+attorney | does AI chat know about my cases or do I have to tell it everything
+attorney | AI chat gave me a case cite. Does it check those or is it making them up
+attorney | how do I switch which model I'm talking to
+attorney | why is it so slow today
+attorney | can the bot send an email to a client without me seeing it first
+attorney | I want a bot that checks every morning for deadlines in the next ten days and tells me. how
+attorney | bot was supposed to run at 7 and nothing happened
+attorney | how do I make my assistant remember that I hate long answers
+attorney | what's the difference between my Personal Assistant and the other bots on the side
+attorney | can I change what the bot looks like and its name
+attorney | Can I tell the bot to stop in the middle of something
+attorney | staff meeting in 10 minutes what do I press
+attorney | does the meeting bot keep the recording or just the notes, and who can go back and read it
+attorney | will the meeting bot work on zoom with a client
+attorney | the meeting bot missed something we decided, can I add it after
+attorney | does it calculate the answer deadline for me when we get served or do I still have to count days
+attorney | who gets reminded about a deadline and how far ahead, and can I make sure a deadline can't just be deleted by somebody
+attorney | connect my google calendar
+attorney | My outlook calendar and this one don't match, which one is right?
+attorney | I closed a case and now they're back, do I reopen it or start a new one
+attorney | what happens to unpaid invoices and trust money if I close a matter
+attorney | need to keep one case where staff cant see it, it's a family member of somebody who works here
+attorney | how do I see everything that happened on a case in order
+attorney | can it e-file on casenet
+attorney | does it pull docket entries from case.net automatically or what
+attorney | how do discovery responses work in here, I have 45 interrogatories to answer and a box of bank statements
+attorney | make a parenting plan template I can reuse, where do templates live and how do the blanks get filled in
+attorney | can I do child support form 14 in here
+attorney | how do I run Westlaw searches from inside this
+attorney | is there a report that shows how much I made per case and what kind of case makes the most
+attorney | can I use this in the courtroom if the wifi is down
+attorney | Drove to Macon for a hearing, how do I put the miles in and does it go on the clients bill
+attorney | I hired a guardian ad litem and paid the filing fee myself, how do those get billed back
+attorney | make a picture for my facebook page about why you need a will, is that a thing it does and does it cost extra
+attorney | it made the video but I cant find it now
+attorney | whats the wiki tab on a matter for, how is that different from just writing notes
+attorney | can I share a case with a lawyer at another firm who's co-counsel
+admin | We go live Friday. what has to be set up before then and in what order
+admin | how do I bring my clients and cases and balances over from my old software
+admin | add a new employee and make sure they can't see money
+admin | what exactly can a staff person see that an accountant cant, and the other way around
+admin | make my own role, like staff but with billing
+admin | someone quit today how do I shut off their login right now and what happens to their tasks
+admin | is it possible to see who looked at a file
+admin | who deleted this
+admin | force everybody to use two factor
+admin | how do I reset somebodys two factor they lost their phone
+admin | do I need a second admin account in case I get hit by a bus
+admin | How do I turn on the client portal? I see it in the list but nothing happens when I click it
+admin | which of the add ons do I actually need for a two lawyer office
+admin | installed a module and I don't like it, if I take it off do I lose the stuff that was in it
+admin | is it backing up. how do I know
+admin | how would I get one file back from a backup without rolling the whole system back
+admin | where do the backups go and can I send them somewhere that isn't this same server
+admin | theres an update available, should I do it in the middle of the day and will it kick people off
+admin | what version are we on and what changed
+admin | update failed and now it says something about migrate
+admin | the AI quit working, says something about the provider
+admin | how do I connect chatgpt I already pay for it, do I need a key too
+admin | which AI company sees client documents and how do I stop one of them from getting them
+admin | what are all these jobs on the ai page, labeling, decision, second listen, backup. what do I put in each one
+admin | what is this AI costing me a month and can I put a cap on it
+admin | can I run it all on my own computer so nothing leaves the building
+admin | keep the bots from doing anything on their own until I say so
+admin | hook up LawPay
+admin | will lawpay fees come out of my trust account?? they cant
+admin | change the logo and address on the invoices
+admin | the emails from this are going to peoples spam
+admin | how do I set up the email so it sends from our own address instead of whatever this is
+admin | I want every new estate planning case to automatically get the same list of tasks with due dates
+admin | set the default rates for me and the other attorney and the paralegal
+admin | can I change invoice numbers to start at 5000 so it follows our old ones
+admin | our time zone is wrong everywhere
+admin | How do I get all my data out if I decide to leave?
+admin | delete a client completely, they asked us to
+admin | how long does it keep closed files and will it tell me when I can destroy them
+admin | I turned something off in settings yesterday and now documents arent sorting, how do I see what I changed
+admin | does this meet the missouri bar rules on keeping client stuff confidential in the cloud
+admin | can I log in as dana to see what she sees
+admin | does this do payroll
+admin | can I have two offices with separate books on the one system
+admin | site wont load for anybody in the office but it works on my phone
+accountant | What does my login let me see? I only need the books, not the case files
+accountant | how do I get everything into quickbooks and is it live or do I have to push it
+accountant | quickbooks shows a payment twice
+accountant | walk me through month end in here start to finish
+accountant | How do I do a three way reconciliation and where does the report print from?
+accountant | trust account is off by $150 from the bank, how do I find it
+accountant | bank statement has a deposit that isnt in the system at all
+accountant | can I import the bank file or do I check them off one by one
+accountant | i finished the reconciliation and then found a mistake, can I open it back up
+accountant | client ledger is showing negative how is that even possible
+accountant | posted a trust deposit to the wrong client, whats the correct way to fix it so there's a trail
+accountant | does the system stop you from taking out more trust money than a client has
+accountant | we have a second IOLTA at another bank how do I add it
+accountant | putting in the opening balances for each client's trust money as of the 1st, where
+accountant | check bounced
+accountant | need to refund the unused part of a retainer, does it print the check or do I do that outside
+accountant | difference between a payment, a credit and a write off in here? these arent the words I'm used to
+accountant | LawPay deposits come in as one lump at the bank but its like six payments in here, how do I match them up
+accountant | autopay ran on a card that was declined, does it try again and who gets notified
+accountant | how do I enter the office electric bill
+accountant | where do I put expenses the firm fronted for a client vs regular overhead
+accountant | profit and loss for the year
+accountant | Can I get 1099s out of this for the experts and process servers
+accountant | income by attorney for the quarter, cash basis, in excel
+accountant | if somebody edits an invoice after I closed the month does it change my numbers
+other | draft a letter to Mrs. Hadley telling her the deed got recorded and she should keep the original somewhere safe
+other | what is the deadline to answer a petition in missouri
+other | summarize this for me in like three sentences
+other | remind me to call the circuit clerk at 2
+other | thanks!
+other | good morning, how are you today
+other | ok brain dump. call the Pruitts back, order toner, find out if the Simms deed got recorded, get the Baker trust ready for thursday, and somebody needs to call the copier guy
+other | can a handwritten will be valid in Missouri if nobody witnessed it
+other | make this email sound nicer: You are 60 days past due and I have asked you three times
+other | does a beneficiary deed have to be recorded before the person dies
+other | how many days is it from today to march 15
+other | whats the weather supposed to do tomorrow, I have to drive to Columbia
+other | write me a short bio for the chamber of commerce program
+other | I'm so tired today
+other | can grandparents get visitation if the parents are still married
+other | turn my notes into a timeline: separated in june, she moved to Quincy in august, kids started school there, he filed in october
+other | that's not what I asked for, try again but shorter
+other | what's a good question to ask at a deposition of a bank employee
+other | lol nevermind figured it out
+other | whats 33 percent of 48,250
+other | explain what a pour over will is like you're talking to my grandma
+other | give me five ideas for the office christmas party
+other | who won the chiefs game
+other | draft a motion to continue, hearing is the 22nd and opposing counsel agreed to it
+other | read this lease and tell me if there is anything bad in it for the tenant
+other | how do you spell guardian ad litem
+other | what do I have going on today
+other | proofread this before I send it, the client is touchy
+other | tell me a lawyer joke I can use tonight at rotary
+other | is mediation required before a custody trial in Adair County
