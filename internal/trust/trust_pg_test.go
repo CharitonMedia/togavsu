@@ -547,6 +547,44 @@ func TestPGFlatFeeReadyToApplyCollected(t *testing.T) {
 	}
 }
 
+// TestPGFlatFeeNeverPassesTheFee: with more in trust than the fee, neither one apply nor a
+// part followed by the rest can move more than the fee, and a refused apply posts nothing.
+func TestPGFlatFeeNeverPassesTheFee(t *testing.T) {
+	e := newEnv(t)
+	fee := e.newMatter("2026-0012", "Flat fee over-funded", "flat", 150000, e.clientID)
+	dep := e.in(TypeDeposit, 400000)
+	dep.MatterID = fee.ID
+	e.post(e.staff, dep)
+	apply := func(cents int64) error {
+		_, err := e.svc.ApplyFlatFee(e.ctx, e.attorney, ApplyFlatFeeInput{MatterID: fee.ID, AmountCents: &cents}, "")
+		return err
+	}
+	refused := func(cents, left int64) {
+		t.Helper()
+		rows := e.count("trust_ledger")
+		if err := apply(cents); code(err) != domain.CodeConflict {
+			t.Fatalf("apply %d with %d left: %v", cents, left, err)
+		}
+		st, err := e.svc.FlatFeeStatus(e.ctx, e.staff, fee.ID)
+		if err != nil || st.LeftCents() != left || e.count("trust_ledger") != rows {
+			t.Fatalf("a refused apply changed the record: %+v rows %d want %d (%v)", st, e.count("trust_ledger"), rows, err)
+		}
+	}
+	refused(150001, 150000)
+	if err := apply(100000); err != nil {
+		t.Fatal(err)
+	}
+	refused(150000, 50000)
+	refused(50001, 50000)
+	if err := apply(50000); err != nil {
+		t.Fatal(err)
+	}
+	refused(1, 0)
+	if st, _ := e.svc.FlatFeeStatus(e.ctx, e.staff, fee.ID); st.Status != FeeCollected || st.CollectedCents != 150000 || st.TrustCents != 250000 {
+		t.Fatalf("collected %+v", st)
+	}
+}
+
 // TestPGIdempotencyAndBulk: replays write nothing new; a bad bulk item posts nothing; a
 // good bulk applies in order; an overdrawing bulk posts nothing.
 func TestPGIdempotencyAndBulk(t *testing.T) {
