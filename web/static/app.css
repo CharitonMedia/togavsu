@@ -265,6 +265,7 @@ img.avatar.large{width:96px;height:96px;border-radius:50%;object-fit:cover}
 .scope-tools [hidden],.scope-choices [hidden]{display:none}
 .scope-choices{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto}
 .scope-choices label.check{flex:0 0 auto;overflow-wrap:anywhere}
+.scope-choices input{flex:none}
 .permissions{container:module-permissions / inline-size;grid-template-columns:minmax(0,1fr)}
 .permissions [data-approve-all][hidden]{display:none}
 .permissions fieldset{display:block;min-width:0;overflow-wrap:anywhere}
