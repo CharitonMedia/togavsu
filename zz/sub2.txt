@@ -1,0 +1,6 @@
+staff | client is standing here with a check what do I do
+attorney | does it calculate the answer deadline for me when we get served or do I still have to count days
+accountant | how do I get everything into quickbooks and is it live or do I have to push it
+other | what is the deadline to answer a petition in missouri
+admin | who deleted this
+accountant | trust account is off by $150 from the bank, how do I find it

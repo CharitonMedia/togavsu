@@ -72,6 +72,11 @@ Sidebar > Calendar > Deadlines lists deadlines by due date, with who's responsib
 
 Blank reminder days use the responsible person's own days from [My settings](/help/topics/my-settings) if they set any. Otherwise the firm's apply, 7 days and 1 day before by default.
 
+### Does Togavsu count the days for a deadline?
+No. It doesn't know the court's rules, so it can't work out when an answer to a petition, a reply, or an appeal is due. A person counts the days under the rule that applies, has a second person check the date, and adds the deadline here.
+
+Two things add dates, and somebody has to check both. [Court dates to review](/calendar/court-proposals) holds dates that are printed in a court paper. The Discovery module counts the days to respond to discovery requests, such as interrogatories, and nothing else.
+
 ### Find a deadline
 On the Deadlines screen, set **From** and **To** dates, a **Status** (open, done, or waived), or a **Matter**, and click **Filter**. Tick **Include overdue** to add open deadlines that were due before the **From** date; they sort to the top with an overdue tag. The Upcoming deadlines widget on Home opens this page on the same dates.
 
