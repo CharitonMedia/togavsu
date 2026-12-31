@@ -99,7 +99,9 @@ func (s *Service) ClientTrust(ctx context.Context, who domain.Principal, matters
 }
 
 // ClientTrustLedger lists ledger entries naming the client's linked contact on matter
-// (CORE-12). Date, type, amount and description only; no account numbers.
+// (CORE-12). Date, type, amount and description only; no account numbers. The date is the
+// one the firm's ledger reports use: the day on the check or deposit slip, else the day
+// the entry was posted.
 func (s *Service) ClientTrustLedger(ctx context.Context, who domain.Principal, matter domain.ID) ([]ClientLedgerEntry, error) {
 	if !clientOnly(who) {
 		return nil, domain.Forbidden("client role is required")
@@ -128,7 +130,7 @@ func (s *Service) ClientTrustLedger(ctx context.Context, who domain.Principal, m
 			continue
 		}
 		out = append(out, ClientLedgerEntry{
-			Date: dateIn(e.CreatedAt, loc), Type: e.EntryType,
+			Date: entryBookOn(e, loc), Type: e.EntryType,
 			AmountCents: e.AmountCents, Description: e.Description,
 		})
 	}
