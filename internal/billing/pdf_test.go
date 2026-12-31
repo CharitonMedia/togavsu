@@ -131,7 +131,7 @@ func TestInvoicePDFSectionsAndFormats(t *testing.T) {
 
 // The PDF reads a line's date, person, hours and rate from the snapshot the line took when
 // it was drafted, and only while the line's text still carries each one: a detail removed by
-// editing the line stays off the PDF. Flat fees and adjustments get their own sections; an
+// editing the line stays off the PDF. Fees and adjustments get their own sections; an
 // empty section is omitted.
 func TestInvoicePDFRows(t *testing.T) {
 	f := newFx(t)
@@ -168,7 +168,7 @@ func TestInvoicePDFRows(t *testing.T) {
 	for _, s := range secs {
 		titles = append(titles, s.title)
 	}
-	if strings.Join(titles, ",") != "Time,Expenses,Flat fees,Adjustments" {
+	if strings.Join(titles, ",") != "Time,Expenses,Fees,Adjustments" {
 		t.Fatalf("sections: %v", titles)
 	}
 	for i, want := range []printRow{
@@ -198,7 +198,7 @@ func TestInvoicePDFRows(t *testing.T) {
 	if secs[2].subtotal != 3_000_00 || secs[2].rows[0].total != "$3,000.00" || secs[3].rows[0].total != "-$50.00" || secs[3].rows[0].unit != "" {
 		t.Fatalf("flat fee and adjustment: %+v %+v", secs[2], secs[3])
 	}
-	if got := pdfSections(Invoice{Lines: []Line{{Kind: LineFlatFee, Description: "Fee", AmountCents: 1}}}); len(got) != 1 || got[0].title != "Flat fees" {
+	if got := pdfSections(Invoice{Lines: []Line{{Kind: LineFlatFee, Description: "Fee", AmountCents: 1}}}); len(got) != 1 || got[0].title != "Fees" {
 		t.Fatalf("empty sections are omitted: %+v", got)
 	}
 	for in, want := range map[domain.Cents]string{0: "$0.00", 5: "$0.05", 999_99: "$999.99", 1_000_00: "$1,000.00", 1_234_567_89: "$1,234,567.89", -1_250_00: "-$1,250.00"} {

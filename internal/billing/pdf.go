@@ -81,7 +81,7 @@ var (
 )
 
 // renderPDF draws the invoice on US Letter pages: the firm's logo and contact details, the
-// invoice block, the matter and client, the lines in headed Time, Expenses, Flat fees and
+// invoice block, the matter and client, the lines in headed Time, Expenses, Fees and
 // Adjustments sections with subtotals, the totals, and the payment terms on every page.
 // Latin-1 text prints in the standard Helvetica fonts; every other character comes from the
 // Unicode fonts internal/pdffont embeds. The logo is drawn when it is a JPEG or PNG.
