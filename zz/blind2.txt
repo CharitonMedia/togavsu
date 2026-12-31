@@ -1,0 +1,40 @@
+staff | client dropped off a check for 500, now what
+staff | how do i get my work email to show up in here
+staff | whos allowed to see the trust account
+staff | the lady on the phone wants to know how much she still owes
+staff | i put the hearing on the wrong day
+staff | what is this deadline thing at the top of my page and how do i make it go away
+staff | can the bot call the client for me
+staff | i need to get my hours in for last tuesday
+staff | why does it say unchecked conflicts
+staff | is it ok to paste a medical record in the chat
+staff | what are you supposed to help me with
+staff | where do i find the fee agreement we use
+staff | how do we name matters in this office
+staff | what do i do first
+staff | my assistant put a job on my list i never asked for
+staff | dictation keeps cutting off
+attorney | quick way to see whats on my plate this week
+attorney | client fired me. what do i do with the file and the money left in trust
+attorney | can i give a client a break on the bill and have it show
+attorney | how do i get the assistant to draft something from the documents already in the case
+attorney | which of my clients are about out of retainer
+attorney | i want my paralegal to handle all my deadlines emails instead of me
+attorney | how do i stop the bots from seeing one case
+attorney | my partner is leaving what do i change
+attorney | is there somewhere it lists every bill i sent this year
+attorney | does the thing record my phone calls
+admin | where is all our data actually stored
+admin | what should i write in our own help pages
+admin | receptionist should be able to use the calendar but not see invoices
+admin | how do i know if somebody changed a trust entry
+admin | the server is almost full
+admin | we want to stop using lawpay
+admin | new laptop says the site isnt safe
+admin | how do i let claude or chatgpt outside of here use this guide
+admin | turn off the picture maker
+accountant | what did we take in last month
+accountant | the lawyer posted something to trust yesterday and i need to know why
+accountant | how do i show the auditor our trust records
+accountant | can i fix a typo in a trust entry
+accountant | whats the difference between the ledger and the reconciliation
