@@ -6506,6 +6506,62 @@ def _modules(api: Contract) -> None:
     )
     api.add(
         "get",
+        "/api/v1/modules/setup-plan",
+        operation_id="planModuleSetup",
+        summary="See what setting up modules would do",
+        description=(
+            "What startModuleSetup would do for modules, or with all for everything that isn't running yet: each module's "
+            "version, every permission it asks for with the reason, and the modules that would work together. A module that "
+            "shows its work in another one, such as Zoom in Phone and meetings, brings that one along, and added_for says "
+            "why. Changes nothing. Show this to the person before you start it."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:read"],
+        response="ModuleSetupPlan",
+        extra_parameters=[
+            {"name": "modules", "in": "query", "required": False, "schema": {"type": "string"}, "description": "Module ids, separated by commas."},
+            {"name": "all", "in": "query", "required": False, "schema": {"type": "boolean"}, "description": "Every marketplace module that isn't running yet."},
+        ],
+        error_codes=["forbidden", "scope_denied", "validation", "conflict"],
+    )
+    api.add(
+        "post",
+        "/api/v1/modules/setup",
+        operation_id="startModuleSetup",
+        summary="Install, approve, finish, or update modules in one call",
+        description=(
+            "Approves every permission planModuleSetup lists, less those in decline, and sets the modules up one after "
+            "another in the background: it downloads, installs, starts, and links them. all leaves out the modules marked "
+            "optional unless modules names them. Send the plan's id as plan_id, and nothing happens if the plan has changed "
+            "since. Answers at once with what it started; listModuleSetup has the progress."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:write"],
+        body="ModuleSetupRequest",
+        response="ModuleSetupPlan",
+        success="202",
+        events=["module.install_requested", "module.permissions_decided", "module.enabled", "module.update_requested", "module.contract_linked"],
+        error_codes=["forbidden", "scope_denied", "validation", "conflict"],
+    )
+    api.add(
+        "get",
+        "/api/v1/modules/setup",
+        operation_id="listModuleSetup",
+        summary="Follow a module setup",
+        description="How far the latest setup is, one entry per module, in the order they run. A restart of Togavsu clears it.",
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:read"],
+        response_schema=_page("ModuleSetupJob"),
+        paginate=True,
+    )
+    api.add(
+        "get",
         "/api/v1/modules/contract-link-options",
         operation_id="listModuleContractLinkOptions",
         summary="List the module links an admin can make",

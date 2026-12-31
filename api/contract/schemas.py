@@ -4260,6 +4260,61 @@ SCHEMAS = _register(
             ["contract", "consumer_id", "consumer_name", "provider_id", "provider_name", "state", "link_id", "blocked_by"],
             "A module, a contract it uses, and one installed module that provides it.",
         ),
+        "ModuleSetupPlan": _obj(
+            {
+                "id": {"type": "string", "description": "Changes when any version, permission, or link in the plan does. Pass it as plan_id."},
+                "modules": _arr(_obj(
+                    {
+                        "id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "version": {"type": "string"},
+                        "action": {**_enum(["install", "approve", "finish", "update"]), "description": "approve: it waits for its permissions. finish: approved earlier, but its install was cut off."},
+                        "summary": {"type": "string", "description": "What the module does, in a line."},
+                        "optional": {"type": "boolean", "description": "True for a module that all leaves out unless modules names it."},
+                        "added_for": {"type": "string", "description": "Why the plan has a module nobody asked for. Blank for the others."},
+                        "permissions": _arr(_obj({"scope": {"type": "string"}, "reason": {"type": "string"}, "required": {"type": "boolean"}, "approved": {"type": "boolean"}, "network": _ref("ManifestNetworkEntry")}, ["scope", "reason", "required", "approved"])),
+                        "public_pages": _arr({"type": "string"}),
+                        "warning": {"type": "string", "description": "The marketplace's warning about this version. Blank when it has none."},
+                    },
+                    ["id", "name", "version", "action", "summary", "optional", "added_for", "permissions", "public_pages", "warning"],
+                )),
+                "links": _arr(_obj(
+                    {
+                        "contract": {"type": "string"},
+                        "for": {"type": "string", "description": "What the one uses the other for, in words."},
+                        "consumer_id": {"type": "string"},
+                        "consumer_name": {"type": "string"},
+                        "provider_id": {"type": "string"},
+                        "provider_name": {"type": "string"},
+                    },
+                    ["contract", "for", "consumer_id", "consumer_name", "provider_id", "provider_name"],
+                )),
+            },
+            ["id", "modules", "links"],
+            "What a module setup does. A module with nothing to do isn't listed.",
+        ),
+        "ModuleSetupRequest": _obj(
+            {
+                "modules": _arr({"type": "string"}),
+                "all": {"type": "boolean"},
+                "plan_id": {"type": "string", "description": "The id of the plan the person said yes to."},
+                "decline": {"type": "object", "additionalProperties": _arr({"type": "string"}), "description": "Optional permissions to refuse: scopes by module id."},
+            },
+            [],
+            "The yes to a plan from planModuleSetup, for modules or for all.",
+        ),
+        "ModuleSetupJob": _obj(
+            {
+                "id": {"type": "string", "description": "The module's id."},
+                "name": {"type": "string"},
+                "version": {"type": "string"},
+                "action": _enum(["install", "approve", "finish", "update", "start"]),
+                "state": _enum(["waiting", "running", "done", "failed"]),
+                "message": {"type": "string", "description": "What went wrong. Blank otherwise."},
+            },
+            ["id", "name", "version", "action", "state", "message"],
+            "One module of the latest setup.",
+        ),
         "ModuleStaffBanner": _obj(
             {
                 "module_id": {"type": "string"},

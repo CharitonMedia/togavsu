@@ -1613,6 +1613,9 @@ func adminBack(r *http.Request) string {
 	tab := r.FormValue("tab")
 	for _, t := range adminTabs {
 		if t.ID == tab {
+			if tab == settings.TabModules {
+				return "/admin?tab=" + tab + "&view=" + modulesView // where its settings are
+			}
 			return "/admin?tab=" + url.QueryEscape(tab)
 		}
 	}
