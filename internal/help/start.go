@@ -25,7 +25,10 @@ const firmChapter = "Your firm's own help"
 // HelpID names a firm help section, on the Help page and to a bot.
 func (s Section) HelpID() string {
 	id := strings.ReplaceAll(string(s.ID), "-", "")
-	return "firm-" + id[max(0, len(id)-fixed.FirmID):]
+	if len(id) > fixed.FirmID {
+		id = id[len(id)-fixed.FirmID:]
+	}
+	return "firm-" + id
 }
 
 // FirmTopics is the firm's own help, one topic for each section and one heading for each item.
@@ -54,7 +57,7 @@ func (s *Service) FirmTopics(ctx context.Context) (Chapter, error) {
 				body.WriteString("This is " + map[string]string{"video": "a video", "image": "a picture"}[it.Kind] + " on the Help & Training page.\n\n")
 			}
 		}
-		if body.Len() == 0 {
+		if body.String() == "" {
 			continue
 		}
 		ch.Topics = append(ch.Topics, Topic{ID: sec.HelpID(), Title: oneLine(sec.Title), Chapter: ch.Title, Firm: true, Where: "Help & Training > " + firmChapter,
@@ -90,8 +93,8 @@ func (b Briefing) Wants(answer string) (rest string, pages []string) {
 	block, after, _ := strings.Cut(block, "```")
 	for _, line := range strings.FieldsFunc(block, func(r rune) bool { return r == '\n' || r == ',' }) {
 		line = strings.ToLower(strings.TrimSpace(line))
-		if i := strings.LastIndex(line, "/help/topics/"); i >= 0 {
-			line = line[i+len("/help/topics/"):]
+		if _, id, ok := strings.Cut(line, "/help/topics/"); ok {
+			line = id
 		}
 		if name := pageName.FindString(line); name != "" && !slices.Contains(pages, name) && len(pages) < fixed.AskOpen {
 			pages = append(pages, name)
@@ -110,14 +113,14 @@ func (b *Briefing) Open(names []string) string {
 	var w strings.Builder
 	w.WriteString("--- PAGES OF THE TOGAVSU GUIDE THAT YOU OPENED ---\n")
 	for _, name := range names {
-		at := slices.IndexFunc(b.topics, func(t Topic) bool { return t.ID == name })
+		t, ok := topicNamed(b.topics, name)
 		switch {
 		case name == StartID:
 			w.WriteString(startMap(b.topics))
-		case at < 0:
+		case !ok:
 			w.WriteString("\nThere is no page called " + name + ".\n")
 		default:
-			w.WriteString(b.index.page(b.topics[at], b.q))
+			w.WriteString(b.index.page(t, b.q))
 		}
 	}
 	w.WriteString("--- END OF THE PAGES ---\nNow answer the person's message by the same rules. ")
@@ -127,6 +130,15 @@ func (b *Briefing) Open(names []string) string {
 		w.WriteString("You can't open more pages. If the answer isn't here, say that the guide doesn't have it and link the closest page.")
 	}
 	return w.String() + "\n"
+}
+
+func topicNamed(topics []Topic, id string) (Topic, bool) {
+	for _, t := range topics {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return Topic{}, false
 }
 
 // page is one page of the guide for a model: the sections closest to the question, in the
@@ -149,7 +161,8 @@ func (x *index) page(t Topic, q Question) string {
 	sort.SliceStable(order, func(i, j int) bool {
 		return rank[parts[order[i]].Heading+parts[order[i]].Text] > rank[parts[order[j]].Heading+parts[order[j]].Text]
 	})
-	used, take := 0, map[int]bool{}
+	var used int
+	take := map[int]bool{}
 	for _, i := range order {
 		if used+len(parts[i].Text) <= fixed.AskPage {
 			used += len(parts[i].Text)
@@ -180,8 +193,10 @@ func startMap(topics []Topic) string {
 		if t.ID != StartID {
 			continue
 		}
-		for i, p := range passages(t) {
-			if i == 0 { // it is about reading the page
+		first := true
+		for _, p := range passages(t) {
+			if first { // it is about reading the page
+				first = false
 				continue
 			}
 			w.WriteString("\n" + p.Heading + "\n" + mdLink.ReplaceAllStringFunc(p.Text, func(m string) string {
@@ -232,7 +247,7 @@ func (o *Opener) Add(piece string) {
 		o.held, o.shut = "", true
 		return
 	}
-	keep := 0 // the end may be the start of a block
+	var keep int // the end may be the start of a block
 	for n := min(len(openFence)-1, len(o.held)); n > 0; n-- {
 		if strings.HasSuffix(o.held, openFence[:n]) {
 			keep = n

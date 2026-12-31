@@ -241,7 +241,7 @@ func okfQuestions(ch Chapter, files map[string]string) string {
 			b.WriteString("* [" + name + "](" + path.Base(files[t.ID]) + ") - " + strings.Join(asks, "; ") + "\n")
 		}
 	}
-	if b.Len() == 0 {
+	if b.String() == "" {
 		return ""
 	}
 	return "---\ntype: \"Question List\"\ntitle: " + yamlString("Questions about "+ch.Title) + "\ndescription: " + yamlString("The ways people ask about "+ch.Title+", each with the page that answers.") + "\n---\n\n# Questions about " + ch.Title + "\n\n" + b.String()
