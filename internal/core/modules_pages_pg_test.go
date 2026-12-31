@@ -159,7 +159,7 @@ func TestModulesCutOffInstallCanBeFinished(t *testing.T) {
 	x := newExt(t)
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
 	x.installSample()
-	if _, err := x.app.DB.ExecContext(t.Context(), `UPDATE core.modules SET status = 'awaiting_approval', enabled = 0 WHERE id = 'matter-clock'`); err != nil {
+	if _, err := x.app.Pool.ExecContext(t.Context(), `UPDATE core.modules SET status = 'awaiting_approval', enabled = 0 WHERE id = 'matter-clock'`); err != nil {
 		t.Fatal(err)
 	}
 	if got := moduleState(x, "matter-clock"); got != "Install not finished" {
