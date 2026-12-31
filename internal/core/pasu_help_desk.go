@@ -8,7 +8,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
-	"github.com/CharitonMedia/togavsu/internal/inference"
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
 
 // pasuHelpDesk makes Pasu the firm's help desk for Togavsu itself: a question about how
