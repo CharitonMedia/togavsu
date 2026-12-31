@@ -263,7 +263,8 @@ func (a *Accounts) CreateUser(ctx context.Context, p domain.Principal, in UserIn
 	var u domain.User
 	err := a.Audit.Atomic(ctx, func(ctx context.Context) error {
 		var err error
-		if u, err = a.Identity.CreateUser(ctx, caller(p), nu); err != nil {
+		// identity checks an API token's scopes itself, so they go along here.
+		if u, err = a.Identity.CreateUser(ctx, identity.Caller{Principal: p, Scopes: p.Scopes}, nu); err != nil {
 			return userWriteErr(err)
 		}
 		rest := UserInput{RateCents: in.RateCents, BarNumber: in.BarNumber, BarState: in.BarState, Phone: in.Phone, Initials: in.Initials}
