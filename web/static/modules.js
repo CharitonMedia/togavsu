@@ -13,6 +13,22 @@
       }
     });
   });
+  // The one button counts what is ticked, and an unticked module fades.
+  document.querySelectorAll("button[data-count]").forEach(function (button) {
+    var picks = button.form.querySelectorAll(".mod-pick input");
+    function count() {
+      var n = 0;
+      picks.forEach(function (box) {
+        n += box.checked;
+        box.closest(".mod-row").classList.toggle("mod-off", !box.checked);
+      });
+      button.textContent = n ? button.dataset.count + " " + n : "Pick at least one";
+      button.disabled = !n;
+    }
+    button.form.addEventListener("change", count);
+    count();
+  });
+
   // Back to a page the browser kept: its buttons work again.
   window.addEventListener("pageshow", function (event) { if (event.persisted) location.reload(); });
 

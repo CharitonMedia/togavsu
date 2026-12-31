@@ -20,6 +20,9 @@ var catalogJSON []byte
 // CatalogEntry is what the catalog knows about one module.
 type CatalogEntry struct {
 	Summary string `json:"summary"`
+	// Option marks a module for an outside phone or texting service that many firms never
+	// use. Installing everything leaves it out unless the admin picks it.
+	Option bool `json:"option"`
 	// WorksThrough are modules this one shows its work in. One of them has to be there;
 	// the first is added when none is.
 	WorksThrough    []string `json:"works_through"`

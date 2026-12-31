@@ -850,6 +850,7 @@
  },
  "phone-google": {
   "summary": "Brings in Google Voice calls and Google Meet meetings.",
+  "option": true,
   "works_through": [
    "phone"
   ],
@@ -964,6 +965,7 @@
  },
  "phone-zoom": {
   "summary": "Brings in Zoom calls, recordings, voicemails, and meetings, and can carry texts.",
+  "option": true,
   "works_through": [
    "phone",
    "texting"
@@ -1182,6 +1184,7 @@
  },
  "texting": {
   "summary": "Lets the firm and its clients text each other, with every text filed on the matter.",
+  "option": true,
   "extras": [
    {
     "modules": [
@@ -1374,6 +1377,7 @@
  },
  "texting-telnyx": {
   "summary": "Carries your firm's texts over Telnyx, a phone company.",
+  "option": true,
   "works_through": [
    "texting"
   ],

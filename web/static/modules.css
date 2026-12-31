@@ -43,6 +43,9 @@
 .mod-advanced{margin-top:28px}
 .mod-row{display:flex;flex-direction:column;gap:10px}
 .mod-row p,.mod-row ul{margin:0}
+.mod-pick{display:inline-flex;align-items:center;gap:10px;cursor:pointer}
+.mod-pick input{width:20px;height:20px;margin:0;accent-color:var(--accent);flex:none}
+.mod-off>:not(.mod-card-top):not(p:first-of-type){display:none}
 .mod-access{display:grid;grid-template-columns:7rem minmax(0,1fr);gap:6px 14px;margin:0}
 .mod-access dt{font-weight:600}
 .mod-access dd{margin:0;line-height:1.45;overflow-wrap:anywhere}

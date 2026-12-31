@@ -258,10 +258,10 @@ func setupURL(ids ...string) string {
 // planRow is one module on that page.
 type planRow struct {
 	modules.SetupModule
-	Access   modules.Access
-	LeaveOut string // the same page without it; blank when another module works through it
-	Verb     string // what the yes does with it: Install, Update to 1.2.0
-	Alone    bool   // it is the only one, so its name and summary are already above
+	Access modules.Access
+	Picked bool   // it starts ticked
+	Verb   string // what the yes does with it: Install, Update to 1.2.0
+	Alone  bool   // it is the only one, so its name and summary are already above
 }
 
 // planOption is something the admin may add; the page never adds it by itself.
@@ -303,24 +303,11 @@ func (m modulesAdmin) plan(ctx context.Context, p domain.Principal, ids []string
 		return pg, nil
 	}
 	pg := planPage{Plan: plan}
-	needed := map[string]bool{}
 	for _, mod := range plan.Modules {
 		pg.IDs = append(pg.IDs, mod.ID)
-		if through := modules.CatalogFor(mod.ID).WorksThrough; len(through) > none && mod.AddedFor == "" {
-			for _, other := range plan.Modules {
-				if other.AddedFor != "" && slices.Contains(through, other.ID) {
-					needed[other.ID] = true
-				}
-			}
-		}
-	}
-	for _, mod := range plan.Modules {
-		row := planRow{SetupModule: mod, Access: modules.AccessOf(mod.Permissions), Alone: len(plan.Modules) == none+1,
+		row := planRow{SetupModule: mod, Picked: !all || !mod.Optional, Access: modules.AccessOf(mod.Permissions), Alone: len(plan.Modules) == none+1,
 			Verb: map[string]string{modules.SetupInstall: "Install", modules.SetupApprove: "Install",
 				modules.SetupFinish: "Finish installing", modules.SetupUpdate: "Update to " + mod.Version}[mod.Action]}
-		if len(plan.Modules) > none+1 && !needed[mod.ID] {
-			row.LeaveOut = setupURL(slices.DeleteFunc(slices.Clone(pg.IDs), func(id string) bool { return id == mod.ID })...)
-		}
 		pg.Rows = append(pg.Rows, row)
 	}
 	pg.Options = m.options(ctx, p, pg.IDs)
@@ -341,7 +328,10 @@ func (m modulesAdmin) plan(ctx context.Context, p domain.Principal, ids []string
 		if !slices.ContainsFunc(pg.Rows, func(row planRow) bool { return row.Action != modules.SetupUpdate }) {
 			pg.Title = "Update " + strconv.Itoa(len(pg.Rows)) + " modules"
 		}
-		pg.Button = "Approve all " + strconv.Itoa(len(pg.Rows))
+		pg.Button = "Approve and " + strings.ToLower(strings.Fields(pg.Title)[none])
+		if all {
+			pg.Title = "Pick what to install"
+		}
 	}
 	return pg, nil
 }
@@ -560,7 +550,7 @@ func settingProblem(id string, values []modules.SettingValue, err error) error {
 
 // startSetup carries out the plan page's yes.
 func (m modulesAdmin) startSetup(r *http.Request, p domain.Principal) (string, error) {
-	in := modules.SetupRequest{Modules: r.PostForm["id"], PlanID: r.FormValue("plan"), Decline: map[string][]string{}}
+	in := modules.SetupRequest{Modules: r.PostForm["id"], Shown: r.PostForm["shown"], PlanID: r.FormValue("plan"), Decline: map[string][]string{}}
 	for _, v := range r.PostForm["optional"] {
 		id, scope, _ := strings.Cut(v, " ")
 		if !slices.Contains(r.PostForm["allow"], v) {

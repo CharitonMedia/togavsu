@@ -11,7 +11,7 @@
 {{if .Updates}}<div class="mod-banner"><p><strong>{{len .Updates}} {{if eq (len .Updates) 1}}module has{{else}}modules have{{end}} a newer version.</strong></p><a class="button" href="{{.UpdateURL}}">{{if eq (len .Updates) 1}}Update it{{else}}Update all {{len .Updates}}{{end}}</a></div>{{end}}
 
 <section aria-labelledby="mods-add"><div class="mod-head"><h2 id="mods-add">Add to Togavsu</h2>
-{{if gt (len .Available) 1}}<a class="button" href="/admin/modules/add?all=1">Install all {{len .Available}}</a>{{end}}</div>
+{{if gt (len .Available) 1}}<a class="button" href="/admin/modules/add?all=1">Install several at once</a>{{end}}</div>
 <form method="get" action="/admin" class="mod-search" role="search"><input type="hidden" name="tab" value="modules"><label class="visually-hidden" for="mq">Search modules to add</label><input id="mq" name="q" type="search" value="{{.Query}}" placeholder="Search modules to add"><button type="submit">Search</button></form>
 {{if .BrowseError}}<p class="error" role="alert">{{.BrowseError}}</p>{{end}}
 {{if and .Unreachable .Demo}}<p class="error" role="alert">The demo has no modules to add yet.</p>
@@ -47,19 +47,18 @@
 {{define "module-ask"}}{{$from := .From}}{{$csrf := .CSRF}}{{with .Plan}}
 {{if .Problem}}<p class="{{if .Rows}}error{{else}}mod-empty{{end}}">{{.Problem}}</p>{{end}}
 {{if .Rows}}<form method="post" action="/admin/modules/setup" class="mod-ask" data-setup><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="plan" value="{{.Plan.ID}}"><input type="hidden" name="from" value="{{$from}}">{{if ne $from "add"}}<input type="hidden" name="module_id" value="{{$from}}">{{end}}
-{{if eq $from "add"}}<h2>{{.Title}}</h2>{{end}}
-{{range .Rows}}{{$id := .ID}}<section class="card mod-row" id="ask-{{.ID}}"><input type="hidden" name="id" value="{{.ID}}">
-{{if not .Alone}}<div class="mod-card-top"><h3>{{.Name}}</h3><span class="muted">{{.Verb}}</span></div>{{end}}
+{{if eq $from "add"}}<h2>{{.Title}}</h2>{{end}}{{if gt (len .Rows) 1}}<p class="muted">Untick any you don't want.</p>{{end}}
+{{range .Rows}}{{$id := .ID}}<section class="card mod-row" id="ask-{{.ID}}"><input type="hidden" name="shown" value="{{.ID}}">
+{{if .Alone}}<input type="hidden" name="id" value="{{.ID}}">{{else}}<div class="mod-card-top"><h3><label class="mod-pick"><input type="checkbox" name="id" value="{{.ID}}"{{if .Picked}} checked{{end}}> {{.Name}}</label></h3><span class="muted">{{.Verb}}</span></div>{{end}}
 {{if or (not .Alone) (eq $from "add")}}<p>{{.Summary}}</p>{{end}}
 {{if .AddedFor}}<p class="mod-note">Added because {{.AddedFor}}</p>{{end}}{{if .Warning}}<p class="mod-note bad" role="alert">{{.Warning}}</p>{{end}}
 {{template "module-access" .Access}}
 <details class="mod-why"><summary>Every permission and why ({{len .Permissions}})</summary><ul>
 {{range .Permissions}}<li>{{if .Required}}{{if .Network}}<strong>{{.NetworkLabel}}</strong> {{end}}{{.Reason}}{{else}}<label class="check"><input type="hidden" name="optional" value="{{$id}} {{.Scope}}"><input type="checkbox" name="allow" value="{{$id}} {{.Scope}}"{{if ne .Decision "declined"}} checked{{end}}> <span>{{if .Network}}<strong>{{.NetworkLabel}}</strong> {{end}}{{.Reason}} <span class="muted">Optional</span></span></label>{{end}}</li>{{end}}</ul></details>
-{{if .LeaveOut}}<p class="mod-leave"><a href="{{.LeaveOut}}">Leave out {{.Name}}</a></p>{{end}}
 </section>{{end}}
-{{if .Plan.Links}}<section class="card mod-row"><h3>They'll work together</h3><ul>{{range .Plan.Links}}<li>{{.ConsumerName}} uses {{.ProviderName}} for {{.For}}.</li>{{end}}</ul></section>{{end}}
+{{if .Plan.Links}}<section class="card mod-row"><h3>These will work together once you have both</h3><ul>{{range .Plan.Links}}<li>{{.ConsumerName}} uses {{.ProviderName}} for {{.For}}.</li>{{end}}</ul></section>{{end}}
 {{if .Options}}<section class="card mod-row"><h3>Optional extras</h3><p class="muted">Everything above works without these.</p><ul class="mod-options">{{range .Options}}<li><span><strong>{{.Name}}</strong> {{.Adds}}</span> <a class="button" href="{{.URL}}">Add {{.Name}}</a></li>{{end}}</ul></section>{{end}}
-<div class="mod-bar"><button type="submit" class="primary" data-busy-label="Starting…">{{.Button}}</button><span class="muted">It keeps going if you leave this page.</span></div>
+<div class="mod-bar"><button type="submit" class="primary" data-busy-label="Starting…"{{if gt (len .Rows) 1}} data-count="{{.Button}}"{{end}}>{{.Button}}</button><span class="muted">It keeps going if you leave this page.</span></div>
 </form>{{end}}{{end}}{{end}}
 
 {{define "module-access"}}<dl class="mod-access">
@@ -120,5 +119,5 @@
 {{else if .Choices}}<div class="setting-control mod-mid"><select id="{{$id}}" name="{{$name}}"{{if .Help}} aria-describedby="{{$id}}-help"{{end}}>{{range .Choices}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
 {{else if or (eq .Kind "lines_json") (eq .Kind "lines_comma") (eq .Kind "lines_semi") (eq .Kind "text")}}<div class="setting-control mod-mid"><textarea id="{{$id}}" name="{{$name}}" rows="{{if eq .Kind "text"}}3{{else}}6{{end}}"{{if .Help}} aria-describedby="{{$id}}-help"{{end}}>{{.Value}}</textarea></div>
 {{else if .Secret}}<div class="setting-control mod-mid"><input id="{{$id}}" name="{{$name}}" type="password" autocomplete="new-password"{{if .Saved}} placeholder="Saved. Type to replace it."{{end}}{{if .Help}} aria-describedby="{{$id}}-help"{{end}}></div>
-{{else}}<div class="setting-control {{if eq .Type "int"}}mod-short{{else if or (eq .Kind "time") (eq .Kind "date")}}mod-short{{else}}mod-mid{{end}}">{{if .Suffix}}<div class="setting-affix">{{end}}<input id="{{$id}}" name="{{$name}}" value="{{.Value}}" type="{{if eq .Type "int"}}number{{else if eq .Kind "time"}}time{{else if eq .Kind "date"}}date{{else}}text{{end}}"{{if eq .Type "int"}} step="1" required{{end}}{{if .Help}} aria-describedby="{{$id}}-help"{{end}}>{{if .Suffix}}<span class="setting-suffix">{{.Suffix}}</span></div>{{end}}</div>{{end}}
+{{else}}<div class="setting-control {{if eq .Type "int"}}mod-short{{else if or (eq .Kind "time") (eq .Kind "date")}}mod-short{{else}}mod-mid{{end}}">{{if .Suffix}}<div class="setting-affix">{{end}}<input id="{{$id}}" name="{{$name}}" value="{{.Value}}" type="{{if eq .Type "int"}}number{{else if eq .Kind "time"}}time{{else if eq .Kind "date"}}date{{else}}text{{end}}"{{if eq .Type "int"}} step="1"{{if .Value}} required{{end}}{{end}}{{if .Help}} aria-describedby="{{$id}}-help"{{end}}>{{if .Suffix}}<span class="setting-suffix">{{.Suffix}}</span></div>{{end}}</div>{{end}}
 {{if .Help}}<p class="help-text muted" id="{{$id}}-help">{{.Help}}</p>{{end}}</div></div>{{end}}

@@ -47,6 +47,8 @@ type SetupModule struct {
 	Version string `json:"version"`
 	Action  string `json:"action"`
 	Summary string `json:"summary"`
+	// Optional is true for one that installing everything leaves out unless it is picked.
+	Optional bool `json:"optional"`
 	// AddedFor says why the plan has a module nobody asked for; blank for the others.
 	AddedFor    string           `json:"added_for"`
 	Permissions []PermissionView `json:"permissions"`
@@ -76,12 +78,14 @@ type SetupPlan struct {
 }
 
 // SetupRequest is the admin's yes. PlanID, when given, must still name the plan. Decline
-// lists optional permissions to refuse, by module.
+// lists optional permissions to refuse, by module. Shown, when given, are the modules
+// PlanID's plan listed for the admin to pick Modules from.
 type SetupRequest struct {
 	Modules []string            `json:"modules"`
 	All     bool                `json:"all"`
 	PlanID  string              `json:"plan_id"`
 	Decline map[string][]string `json:"decline"`
+	Shown   []string            `json:"-"`
 }
 
 // SetupJob is the progress of one module.
@@ -186,6 +190,7 @@ func (s *Service) PlanSetup(ctx context.Context, p domain.Principal, ids []strin
 		}
 		if m != nil {
 			m.AddedFor = addedFor[m.ID]
+			m.Optional = CatalogFor(m.ID).Option && m.Action == SetupInstall
 			plan.Modules = append(plan.Modules, *m)
 		}
 	}
@@ -409,12 +414,19 @@ func (pl SetupPlan) fingerprint() string {
 // StartSetup carries out the plan for in and returns it at once; SetupJobs has the
 // progress. A module already on its way isn't started twice.
 func (s *Service) StartSetup(ctx context.Context, p domain.Principal, in SetupRequest) (SetupPlan, error) {
-	plan, err := s.PlanSetup(ctx, p, in.Modules, in.All)
+	ask := in.Modules
+	if len(in.Shown) > zero {
+		ask = in.Shown
+	}
+	plan, err := s.PlanSetup(ctx, p, ask, in.All)
 	if err != nil {
 		return SetupPlan{}, err
 	}
 	if in.PlanID != "" && in.PlanID != plan.ID {
 		return SetupPlan{}, domain.Conflict("Something changed since this page was drawn, so nothing was installed. Look it over and approve it again.")
+	}
+	if plan, err = plan.pick(in); err != nil {
+		return SetupPlan{}, err
 	}
 	for id, scopes := range in.Decline {
 		at := slices.IndexFunc(plan.Modules, func(m SetupModule) bool { return m.ID == id })
@@ -433,6 +445,45 @@ func (s *Service) StartSetup(ctx context.Context, p domain.Principal, in SetupRe
 	}
 	s.queueSetup(ctx, p, jobs)
 	return plan, nil
+}
+
+// pick keeps the modules the admin picked from a plan that offered more, and the links
+// between them. Installing everything keeps all but the options.
+func (pl SetupPlan) pick(in SetupRequest) (SetupPlan, error) {
+	picked := func(m SetupModule) bool { return true }
+	switch {
+	case len(in.Shown) > zero:
+		picked = func(m SetupModule) bool { return slices.Contains(in.Modules, m.ID) }
+	case in.All:
+		picked = func(m SetupModule) bool { return !m.Optional || slices.Contains(in.Modules, m.ID) }
+	default:
+		return pl, nil
+	}
+	out := SetupPlan{ID: pl.ID, Modules: []SetupModule{}, Links: []SetupLink{}}
+	left := map[string]string{}
+	for _, m := range pl.Modules {
+		if picked(m) {
+			out.Modules = append(out.Modules, m)
+		} else {
+			left[m.ID] = m.Name
+		}
+	}
+	if len(out.Modules) == zero {
+		return SetupPlan{}, invalid("modules", "Pick at least one module.")
+	}
+	for _, m := range out.Modules {
+		through := CatalogFor(m.ID).WorksThrough
+		at := slices.IndexFunc(through, func(id string) bool { return left[id] != "" })
+		if at >= zero && !slices.ContainsFunc(out.Modules, func(o SetupModule) bool { return slices.Contains(through, o.ID) }) && m.Action == SetupInstall {
+			return SetupPlan{}, invalid("modules", m.Name+" works through "+left[through[at]]+", so pick both or neither.")
+		}
+	}
+	for _, l := range pl.Links {
+		if left[l.ConsumerID] == "" && left[l.ProviderID] == "" {
+			out.Links = append(out.Links, l)
+		}
+	}
+	return out, nil
 }
 
 // StartModule turns a module on, or tries its start again, in the background.
