@@ -46,7 +46,6 @@ type bounds struct {
 	BarStateLen         int `json:"bar_state_len"`
 	PictureMaxBytes     int `json:"picture_max_bytes"`
 	PictureFormBytes    int `json:"picture_form_bytes"`
-	TokenScopesMax      int `json:"token_scopes_max"`
 	PanelMoveBodyMax    int `json:"panel_move_body_max"`
 }
 

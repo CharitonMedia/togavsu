@@ -707,12 +707,14 @@ Programs and AI agents reach Togavsu with an API token. The **API tokens** table
 
 ### Issue an API token
 1. Open [Administrative > Agents and API](/admin?tab=agents_api) and go to **Issue a token**.
-2. Give it a name and pick the user it acts as.
-3. Tick only the scopes the work needs.
+2. Give it a name and pick the user it acts as. The list shows only the scopes that user's token can have.
+3. Tick only the scopes the work needs. **Select all** ticks everything on the list, and **Clear all** starts over.
 4. Click **Issue token**.
 5. Copy the token now. It shows once, at the top of the page, and Togavsu can't show it again.
 
-A token works inside its user's role, with only its scopes. A scope that goes past your role or the user's is refused, and so is a token for a deactivated user.
+If something is missing, the form says what and keeps what you entered.
+
+A token works inside its user's role, with only its scopes. A scope that goes past your role or the user's is refused, and so is a token for a deactivated user. A token with every scope can do nearly everything its user can, so keep it as safe as their password.
 
 ### Revoke an API token
 Click **Revoke** beside the token on [Administrative > Agents and API](/admin?tab=agents_api). It stops on its next request and can't be turned back on; issue a new one if you need it. Deactivating a user stops that user's tokens too.

@@ -536,6 +536,44 @@ func TestNewMatterFieldsInBrowser(t *testing.T) {
 	}
 }
 
+// TestTokenFormInBrowser runs qc/issue-token.mjs in headless Chrome: Select all and Clear
+// all with the keyboard, the scopes following the user picked, the entries kept after a
+// refusal, the form at phone width, and a token issued with everything ticked. It runs
+// only with TOGAVSU_UI_QC_NODE_MODULES set (tests/ui/run.sh).
+func TestTokenFormInBrowser(t *testing.T) {
+	mods := os.Getenv("TOGAVSU_UI_QC_NODE_MODULES")
+	if mods == "" {
+		t.Skip("TOGAVSU_UI_QC_NODE_MODULES is not set")
+	}
+	e := newEnv(t)
+	target, _ := url.Parse(e.srv.URL)
+	var cookies []map[string]string
+	for _, ck := range e.admin.http.Jar.Cookies(target) {
+		if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+			cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+		}
+	}
+	count := func(role domain.Role) int { return len(identity.UserScopes([]domain.Role{role})) }
+	raw, _ := json.Marshal(map[string]any{"base": e.srv.URL, "cookies": cookies, "out": os.Getenv("TOGAVSU_UI_QC_OUT"),
+		"admin": e.admin.id, "accountant": e.acct.id, "adminScopes": count(domain.RoleAdmin), "accountantScopes": count(domain.RoleAccountant)})
+	planFile := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(planFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("node", "qc/issue-token.mjs", planFile)
+	cmd.Env = append(os.Environ(), "QC_NODE_MODULES="+mods)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("token form browser case failed: %v", err)
+	}
+	for _, tk := range items(t, e.admin.must(http.StatusOK, "GET", "/api/v1/api-tokens", nil)) {
+		if tk["name"] == "Everything agent" && len(tk["scopes"].([]any)) == count(domain.RoleAdmin) {
+			return
+		}
+	}
+	t.Fatal("the browser's token with everything ticked is not there")
+}
+
 // TestLayoutRepairVisualQC opens the close-matter and new-plan screens in Chrome and
 // checks the warning and the schedule stay on the page, with no console errors.
 func TestLayoutRepairVisualQC(t *testing.T) {

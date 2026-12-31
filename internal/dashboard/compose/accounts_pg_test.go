@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -292,8 +293,8 @@ func TestUIAgentsAndAPITokens(t *testing.T) {
 	if r := e.admin.do("POST", "/admin/api-tokens", issue); r.code != http.StatusForbidden {
 		t.Fatalf("token issued without the CSRF field: %d", r.code)
 	}
-	formErr(t, e.admin, "/admin/api-tokens", url.Values{"name": {"empty"}, "owner_user_id": {e.atty.id}}, "at least one scope")
-	formErr(t, e.admin, "/admin/api-tokens", url.Values{"name": {"too much"}, "owner_user_id": {e.acct.id}, "scopes": {"conflicts:decide"}}, "scope")
+	keptForm(t, e.admin, "/admin/api-tokens", url.Values{"name": {"empty"}, "owner_user_id": {e.atty.id}}, "at least one scope")
+	keptForm(t, e.admin, "/admin/api-tokens", url.Values{"name": {"too much"}, "owner_user_id": {e.acct.id}, "scopes": {"conflicts:decide"}}, "hold conflicts:decide")
 	if toks := items(t, e.admin.must(http.StatusOK, "GET", "/api/v1/api-tokens", nil)); len(toks) != 0 {
 		t.Fatalf("a refused issue wrote a token: %v", toks)
 	}
@@ -342,6 +343,132 @@ func TestUIAgentsAndAPITokens(t *testing.T) {
 	}
 	if list := e.admin.must(http.StatusOK, "GET", "/admin?tab=agents_api", nil).body; !strings.Contains(between(list, `id="t-`+id+`"`, "</tr>"), "Revoked") {
 		t.Fatal("the list does not show the token revoked")
+	}
+}
+
+// keptForm posts a token form that is refused and returns the page, which answers 422 with
+// want beside the form.
+func keptForm(t *testing.T, c *client, path string, v url.Values, want string) string {
+	t.Helper()
+	v.Set("csrf", c.csrf)
+	r := c.do("POST", path, v)
+	alert := html.UnescapeString(between(r.body, `<p class="error" role="alert" id="`, "</p>"))
+	if r.code != http.StatusUnprocessableEntity || !strings.Contains(alert, want) || secretRe.MatchString(r.body) {
+		t.Fatalf("POST %s: want 422 and %q by the form, got %d %s %q", path, want, r.code, r.loc, alert)
+	}
+	return r.body
+}
+
+var (
+	scopeBoxRe  = regexp.MustCompile(`<label class="check" data-roles="[^"]*"( hidden)?><input type="checkbox" name="scopes" value="([^"]+)"( checked)?( disabled)?>`)
+	tokenUserRe = regexp.MustCompile(`<option value="([^"]+)" data-roles="[^"]*" selected>`)
+)
+
+// scopeBoxes are the scopes a token form offers and the ones it has ticked. A box is
+// hidden and disabled together, and never ticked then.
+func scopeBoxes(t *testing.T, page string) (offered, ticked []string) {
+	t.Helper()
+	for _, m := range scopeBoxRe.FindAllStringSubmatch(page, -1) {
+		hidden, scope, checked, disabled := m[1] != "", m[2], m[3] != "", m[4] != ""
+		if hidden != disabled || (hidden && checked) {
+			t.Fatalf("%s: hidden %v, disabled %v, ticked %v", scope, hidden, disabled, checked)
+		}
+		if !hidden {
+			offered = append(offered, scope)
+		}
+		if checked {
+			ticked = append(ticked, scope)
+		}
+	}
+	if len(offered) == 0 {
+		t.Fatal("the page has no token form")
+	}
+	return offered, ticked
+}
+
+// Patrick's report, 2026-12-31: every box ticked answered "too many scopes" and lost the
+// ticks. Both token forms now offer only what the chosen user's token can hold, issue a
+// token with all of it, and keep the entries when they refuse.
+func TestUITokenFormTakesEverythingItOffers(t *testing.T) {
+	e := newEnv(t)
+	tab := e.admin.must(http.StatusOK, "GET", "/admin?tab=agents_api", nil).body
+	mine := e.admin.must(http.StatusOK, "GET", "/me/profile", nil).body
+	all, ticked := scopeBoxes(t, tab)
+	if m := tokenUserRe.FindStringSubmatch(tab); m == nil || m[1] != e.admin.id || len(ticked) != 0 {
+		t.Fatalf("the form should open on the signed-in admin with nothing ticked: %v %v", m, ticked)
+	}
+	if own, _ := scopeBoxes(t, mine); !slices.Equal(own, all) {
+		t.Fatalf("My profile offers %v, Agents and API %v", own, all)
+	}
+	for _, s := range []string{"mail:send", "contracts:call", "banner:show"} {
+		if slices.Contains(all, s) {
+			t.Fatalf("the form offers %s, which only a module's token can hold", s)
+		}
+	}
+	for _, s := range []string{"modules:write", "trust:withdraw", "users:write"} {
+		if !slices.Contains(all, s) {
+			t.Fatalf("the form doesn't offer an admin %s", s)
+		}
+	}
+	for _, page := range []string{tab, mine} {
+		for _, want := range []string{"data-tick-all hidden", ">Select all</button>", ">Clear all</button>", "0 of " + strconv.Itoa(len(all)) + " selected"} {
+			if !strings.Contains(page, want) {
+				t.Fatalf("the token form lacks %q", want)
+			}
+		}
+	}
+
+	// Everything offered is accepted, for every user and on both forms. A doubled box
+	// counts once.
+	stored := func(name string) []string {
+		t.Helper()
+		for _, tk := range items(t, e.admin.must(http.StatusOK, "GET", "/api/v1/api-tokens", nil)) {
+			if tk["name"] == name {
+				var out []string
+				for _, s := range tk["scopes"].([]any) {
+					out = append(out, s.(string))
+				}
+				return out
+			}
+		}
+		t.Fatalf("no token named %s", name)
+		return nil
+	}
+	for _, who := range []*client{e.admin, e.atty, e.staff, e.acct} {
+		// A refusal draws the form for that user, which is what it offers them.
+		page := keptForm(t, e.admin, "/admin/api-tokens", url.Values{"name": {"none"}, "owner_user_id": {who.id}}, "at least one scope")
+		offered, _ := scopeBoxes(t, page)
+		name := "everything for " + who.id
+		r := render(t, e.admin, "/admin/api-tokens", url.Values{"name": {name}, "owner_user_id": {who.id}, "scopes": append([]string{offered[0]}, offered...)})
+		if secretRe.FindStringSubmatch(r.body) == nil || !slices.Equal(stored(name), offered) {
+			t.Fatalf("%s: a token with everything offered was not issued with it", name)
+		}
+	}
+	r := render(t, e.admin, "/me/api-tokens", url.Values{"name": {"everything of mine"}, "scopes": all})
+	if secretRe.FindStringSubmatch(r.body) == nil || !slices.Equal(stored("everything of mine"), all) {
+		t.Fatal("My profile did not issue a token with everything it offers")
+	}
+
+	// A refusal keeps the name, the user and the ticks.
+	keep := []string{"calendar:read", "matters:read"}
+	for _, bad := range []struct {
+		name, owner, want string
+		scopes, left      []string
+	}{
+		{"", e.atty.id, "Give the token a name", keep, keep},
+		{strings.Repeat("n", 201), e.atty.id, "200 characters or fewer", keep, keep},
+		{"kept agent", e.atty.id, "Ada Attorney can't hold mail:send, settings:write", append([]string{"settings:write", "mail:send"}, keep...), keep},
+	} {
+		body := keptForm(t, e.admin, "/admin/api-tokens", url.Values{"name": {bad.name}, "owner_user_id": {bad.owner}, "scopes": bad.scopes}, bad.want)
+		_, left := scopeBoxes(t, body)
+		m := tokenUserRe.FindStringSubmatch(body)
+		if !strings.Contains(body, `value="`+bad.name+`"`) || m == nil || m[1] != bad.owner || !slices.Equal(left, bad.left) {
+			t.Fatalf("%s: the form lost an entry: user %v, ticks %v", bad.want, m, left)
+		}
+	}
+	body := keptForm(t, e.admin, "/me/api-tokens", url.Values{"name": {" "}, "scopes": keep}, "Give the token a name")
+	if _, left := scopeBoxes(t, body); !slices.Equal(left, keep) {
+		t.Fatalf("My profile lost the ticks: %v", left)
 	}
 }
 

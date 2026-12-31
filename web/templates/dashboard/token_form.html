@@ -1,0 +1,11 @@
+{{/* The Issue a token form's shared parts (internal/dashboard/tokenform.go), drawn on
+Agents and API and on My profile. app.js shows the buttons, keeps the count, and offers
+the scopes of the user picked under Acts as. */}}
+{{define "token-error"}}{{if .Error}}<p class="error" role="alert" id="{{.ID}}-error">{{.Error}}</p>{{end}}{{end}}
+
+{{define "token-name"}}<label for="{{.ID}}-name">Name</label><input id="{{.ID}}-name" name="name" required maxlength="200" placeholder="Research agent" value="{{.Name}}"{{if eq .ErrorField "name"}} aria-invalid="true" aria-describedby="{{.ID}}-error" autofocus{{end}}>{{end}}
+
+{{define "token-scopes"}}<fieldset class="scope-list" data-token-scopes{{if eq .ErrorField "scopes"}} aria-describedby="{{.ID}}-error"{{end}}><legend>Scopes</legend>
+  <div class="scope-tools"><button type="button" data-tick-all hidden{{if eq .ErrorField "scopes"}} autofocus{{end}}>Select all</button> <button type="button" data-tick-none hidden>Clear all</button> <span class="muted" role="status" data-tick-count>{{.Ticked}} of {{.Offered}} selected</span></div>
+  <div class="scope-choices">{{range .Scopes}}<label class="check" data-roles="{{.Roles}}"{{if not .Offered}} hidden{{end}}><input type="checkbox" name="scopes" value="{{.Scope}}"{{if .Ticked}} checked{{end}}{{if not .Offered}} disabled{{end}}> <span><code>{{.Scope}}</code> <span class="muted">{{.Description}}</span></span></label>{{end}}</div>
+</fieldset>{{end}}

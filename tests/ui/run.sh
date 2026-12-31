@@ -2,7 +2,8 @@
 # UI visual QC (WORKFLOW.md, PRD 12): opens every shell screen and admin tab as each role
 # (TestUIVisualQC, internal/dashboard/compose/qc/ui-qc.mjs), a restore outage on a typed
 # form (TestRestoreOutageInBrowser, qc/restore-outage.mjs), New matter's custom fields
-# (TestNewMatterFieldsInBrowser, qc/new-matter.mjs), connecting AI providers and choosing
+# (TestNewMatterFieldsInBrowser, qc/new-matter.mjs), issuing an API token
+# (TestTokenFormInBrowser, qc/issue-token.mjs), connecting AI providers and choosing
 # models (TestAISetupInBrowser, qc/ai-setup.mjs), AI Chat (TestChatPageInBrowser,
 # qc/chat-page.mjs), the bots at the left of Pasu (TestBotsInBrowser, qc/bots-page.mjs), a staff
 # meeting that a bot hears (TestMeetingInBrowser, qc/meeting-page.mjs), Pasu's task boards (TestPasuWorkspaceBrowser, scripts/ci/pasu-qc.mjs, and
@@ -66,7 +67,7 @@ mkdir -p "$shell" "$modules" "$calendar" "$pasu"
 log=$work/ui-qc.log
 status=0
 TOGAVSU_UI_QC_OUT=$shell TOGAVSU_UI_QC_NODE_MODULES=$mods \
-  go test -count=1 -timeout 20m -v -run '^(TestUIVisualQC|TestRestoreOutageInBrowser|TestNewMatterFieldsInBrowser|TestAISetupInBrowser|TestChatPageInBrowser|TestBotsInBrowser|TestMeetingInBrowser)$' ./internal/dashboard/compose/ >"$log" 2>&1 || status=1
+  go test -count=1 -timeout 20m -v -run '^(TestUIVisualQC|TestRestoreOutageInBrowser|TestNewMatterFieldsInBrowser|TestTokenFormInBrowser|TestAISetupInBrowser|TestChatPageInBrowser|TestBotsInBrowser|TestMeetingInBrowser)$' ./internal/dashboard/compose/ >"$log" 2>&1 || status=1
 TOGAVSU_QC_DIR=$modules PUPPETEER_CORE=$mods/puppeteer-core \
   go test -count=1 -timeout 20m -v -run '^TestExtensionsScreens$' ./internal/core/ >>"$log" 2>&1 || status=1
 TOGAVSU_QC_DIR=$calendar PUPPETEER_CORE=$mods/puppeteer-core \
@@ -83,7 +84,7 @@ if grep -E -- '--- SKIP' "$log"; then
   echo "a UI QC case was skipped" >&2
   exit 1
 fi
-for name in TestUIVisualQC TestRestoreOutageInBrowser TestNewMatterFieldsInBrowser TestAISetupInBrowser TestChatPageInBrowser TestBotsInBrowser TestMeetingInBrowser TestExtensionsScreens TestCalendarSyncSaveBrowser TestPasuWorkspaceBrowser TestPasuBoardInBrowser TestPasuMakeBrowser; do
+for name in TestUIVisualQC TestRestoreOutageInBrowser TestNewMatterFieldsInBrowser TestTokenFormInBrowser TestAISetupInBrowser TestChatPageInBrowser TestBotsInBrowser TestMeetingInBrowser TestExtensionsScreens TestCalendarSyncSaveBrowser TestPasuWorkspaceBrowser TestPasuBoardInBrowser TestPasuMakeBrowser; do
   grep -q -- "--- PASS: $name " "$log" || { echo "$name did not pass" >&2; exit 1; }
 done
 n=$(find "$shell" -name '*.png' | wc -l)
