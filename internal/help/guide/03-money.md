@@ -61,7 +61,7 @@ Drafting locks that time and those expenses. They unlock if you remove them from
 To make a new invoice, go to [Money > Billing / Generate](/billing).
 
 ### Filter invoices and find overdue ones
-Use the links at the top of Money > Invoices to show **All**, **Drafts**, **Sent**, **Paid**, or **Void**. The list shows the newest invoices only, so for an older one, narrow it by status, or open the matter: its Time and billing tab shows that matter's newest 25.
+Use the links at the top of Money > Invoices to show **All**, **Drafts**, **Sent**, **Paid**, or **Void**. The list shows the newest invoices only, so for an older one, narrow it by status, or open the matter: its Time and billing tab shows that matter's newest 25. No page and no report lists every invoice of a year; **Payments received** and **AR aging** together show what was paid and what is still owed.
 
 The **Overdue** box above the list shows invoices that were sent, still have a balance, and are past their due date, oldest first. Invoices on matters marked Zero fee are left out. For totals by age, run AR aging under [Reports](/billing/reports/ar-aging).
 

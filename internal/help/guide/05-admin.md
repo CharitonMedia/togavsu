@@ -412,6 +412,8 @@ In the **Pictures** and **Videos** rows on [Administrative > AI and inference](/
 
 Google charges the key's account for each one, and the chat shows about how much before anyone asks. The **AI call log** lists them as **pasu_picture** and **pasu_video**. In a chat about a matter or with a file, they work only if the key's connection may read client files.
 
+To turn one off, click **Clear** in its row. The chat then can't make any more; the ones it made stay.
+
 ### Use a decision model such as Gemini Decision 2
 A decision model picks a document's category before any language model is asked, and says how sure it is. In the **Decision model** row on [Administrative > AI and inference](/admin?tab=ai), pick one from your connections. The list starts with **Made for decisions**. Under **Other text models** are all the others you've connected. Those work too, but such a model estimates its own certainty, so its score is less reliable. Gemini Decision 2 comes with an OpenCode account, an OpenRouter key, or a Gemini key from a paid plan; a Gemini sign-in doesn't have it.
 - **Try it** sends a made-up letter, so you see whether the account covers the model.
