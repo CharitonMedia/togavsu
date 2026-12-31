@@ -121,7 +121,7 @@ try {
   const own = 'form[action="/me/api-tokens"]';
   await page.goto(plan.base + "/me/profile", { waitUntil: "networkidle0", timeout: 30000 });
   await is(own, plan.adminScopes, 0, "My profile");
-  await page.tap(`${own} [data-tick-all]`);
+  await page.click(`${own} [data-tick-all]`);
   await is(own, plan.adminScopes, plan.adminScopes, "My profile, Select all");
   await fits("My profile on a phone");
   await shot(own, "issue-token-profile-phone");
