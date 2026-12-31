@@ -508,7 +508,7 @@ Togavsu doesn't read Case.net or any other court site, so new docket entries don
 Every admin, attorney, and staff member can open every matter, so a matter can't be hidden from one person. An outside lawyer, such as co-counsel, can't get an account for one matter. List them on the matter's People tab, and send them the files yourself.
 
 ### Your own roles, and signing in as someone else
-The five roles are fixed. You can't make a new one or change what a role may do. Attorneys and staff can do all of the billing and trust work, so there is no role for staff without the money. Nobody can sign in as somebody else. An admin can look at a person's boards and Inbox in Pasu under **View a staff workspace**.
+The five roles are fixed. You can't make a new one or change what a role may do. Attorneys and staff can do all of the billing and trust work, so there is no role for an employee who may work on matters but not see invoices, payments, and trust. An accountant sees only the money and no matters. Somebody who must see neither gets no sign-in. Nobody can sign in as somebody else. An admin can look at a person's boards and Inbox in Pasu under **View a staff workspace**.
 
 ### Two offices with separate books
 One Togavsu is for one firm, with one set of books. It holds several trust accounts, but it doesn't keep offices, companies, or operating accounts apart. A second firm needs a Togavsu of its own.

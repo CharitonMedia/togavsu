@@ -160,6 +160,8 @@ On the matter screen, open the Conflicts tab and click **Run conflict check**. D
 
 Togavsu compares the name, preferred name, and aliases of everyone on the matter with the firm's other contacts, people on other matters, and stored conflict records. Names that sound alike count too. A matching birth date raises the score and a different one lowers it. Each hit gets a score up to 100, and hits of 60 or more show by default. An admin changes that with **Lowest conflict score shown** in [Administrative > Practice](/admin?tab=practice).
 
+Before there is a matter, such as when somebody calls for an appointment, look the names up with the search in the header: the caller, the spouse or the other side, and any company. It finds contacts by name and alias, but it isn't the conflict check. For that, open the matter first, add everybody on its People tab, and run the check before anyone gives advice.
+
 The check clears the **Unchecked conflicts** badge until a party is added or changed again. It only finds possible matches. An attorney has to judge them.
 
 ### Decide a conflict hit

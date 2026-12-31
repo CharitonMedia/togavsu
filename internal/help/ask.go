@@ -87,6 +87,12 @@ func offered(text string, found []Passage) bool {
 	return aTask.MatchString(text) || !addsOrPut.MatchString(text) || len(found) == 0 || strings.HasPrefix(found[0].TopicID, "pasu")
 }
 
+// dictated reports whether a message is a list of things to do, which a bot turns into tasks.
+func dictated(text string) bool {
+	parts := strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(",;\n", r) })
+	return len(parts) >= fixed.AskList && !asksHow.MatchString(text)
+}
+
 // stopWords carry no subject. The rest of a question is what is looked up.
 var stopWords = func() map[string]bool {
 	out := map[string]bool{}
@@ -525,10 +531,14 @@ func (s *Service) Brief(ctx context.Context, p domain.Principal, q Question) (Br
 	if q.Offers && asksToDo.MatchString(q.Text) && !asksHowTo.MatchString(q.Text) && offered(q.Text, found) {
 		return Briefing{}, nil
 	}
+	if q.Offers && dictated(q.Text) {
+		return Briefing{}, nil
+	}
 	words := len(strings.Fields(q.Text))
 	follows := q.Before != "" && words <= fixed.AskFollowUp && asksHow.MatchString(q.Before)
 	plain := words <= fixed.AskShort && r.sure >= fixed.AskSure && !asksWork.MatchString(q.Text)
-	if !follows && !plain && !asksHow.MatchString(q.Text) {
+	question := asksHow.MatchString(q.Text)
+	if !follows && !plain && !question {
 		return Briefing{}, nil
 	}
 	b := Briefing{Passages: found, known: knownLinks(topics), topics: topics, index: s.indexOf(topics), q: q}
@@ -546,10 +556,10 @@ func (s *Service) Brief(ctx context.Context, p domain.Principal, q Question) (Br
 	}
 	var w strings.Builder
 	fmt.Fprintf(&w, `--- TOGAVSU GUIDE, for questions about using this software ---
-You are inside Togavsu, the office's practice management software, and you are its help desk. If the person asks how to use it, follow these rules. If they ask about anything else, ignore this block and don't mention it.
+You are inside Togavsu, the office's practice management software, and you are its help desk. If the person asks how to use it, follow these rules. A question about the law, a deadline that a court rule sets, a client, or anything else but this software isn't for the guide, even where the guide names the subject: answer it as you would without this block, and don't mention the block. The same goes for a list of things to do that they dictate to you.
 - Answer only from the sections below, in plain words. Start with the answer itself: a sentence, then short numbered steps when there is something to do. Leave out settings, warnings and other sections they didn't ask about. Copy the names of pages, buttons and fields exactly, in **bold**. Never name one that isn't in a section.
 - People use their own words: a case is a matter, a bill is an invoice, a client is a contact, and a file can be a matter or a document. Read every section before you say that something isn't covered.
-- If the sections really don't hold the answer, open the page that would before you say so. To open pages, answer with nothing but a block like this one, with up to %d page names from the lists below, and you'll be given those pages:
+- If the sections really don't hold the answer, open the page that would before you say so. To open pages, answer with nothing but a block like this one, with up to %d page names from the lists below, and you'll be given those pages. Never write that you will open one:
 `+openFence+`
 page-name
 `+"```"+`
@@ -577,7 +587,7 @@ page-name
 	if len(found) == 0 {
 		w.WriteString("\nNo section of the guide matches this question.\n")
 	}
-	if r.sure < fixed.AskMap || len(found) == 0 { // it will probably have to look further
+	if question && (r.sure < fixed.AskMap || len(found) == 0) { // it will probably have to look further
 		w.WriteString(startMap(topics))
 	} else {
 		w.WriteString("\nOther pages of the guide, each with the name to open it by:\n- Start here (" + StartID + ")\n")
