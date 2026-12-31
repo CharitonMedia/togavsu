@@ -95,21 +95,26 @@ try {
 
   // Refused: nothing is lost, and the keyboard is where the problem is.
   await page.type("#tk-name", "Everything agent");
-  await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0", timeout: 30000 }), page.click(`${form} button[type="submit"]`)]);
-  let s = await is(form, plan.accountantScopes, 0, "refused");
+  await page.click(`${form} button[type="submit"]`);
+  await page.waitForSelector(`${form} .error`, { timeout: 30000 });
+  await page.waitForSelector(`${form} [data-tick-all]:not([hidden])`, { timeout: 30000 }); // the page's script has run
+  const s = await is(form, plan.accountantScopes, 0, "refused");
   check(s.name === "Everything agent" && s.owner === plan.accountant && /at least one scope/.test(s.error), `refused: the name and user are kept and the form says why (${s.name}, ${s.error})`);
   check(s.focus === "Select all", `refused: the keyboard is on Select all (${s.focus})`);
   check(await page.$eval(form + " .error", (el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; }), "refused: the reason is on screen");
   await shot(form, "issue-token-refused");
 
-  // Phone width, then a token with everything.
+  // Phone width, then a token with everything. Changing to a phone reloads the page.
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  await page.goto(plan.base + "/admin?tab=agents_api", { waitUntil: "networkidle0", timeout: 30000 });
   await fits("phone");
+  await page.type("#tk-name", "Everything agent");
   await page.select("#tk-owner", plan.admin);
   await page.tap(`${form} [data-tick-all]`);
   await is(form, plan.adminScopes, plan.adminScopes, "phone, Select all");
   await shot(form, "issue-token-phone");
-  await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0", timeout: 30000 }), page.tap(`${form} button[type="submit"]`)]);
+  await page.tap(`${form} button[type="submit"]`);
+  await page.waitForSelector("#token-secret", { timeout: 30000 });
   check((await page.$eval("#token-secret", (el) => el.textContent)).length > 20, "the token with everything ticked is issued");
   await fits("phone, issued");
 
