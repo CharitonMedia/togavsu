@@ -27,14 +27,17 @@ func TestZZLive(t *testing.T) {
 		files, _ := filepath.Glob("../../zz/mh/*.json")
 		for _, f := range files {
 			raw, _ := os.ReadFile(f)
-			var ps []struct{ ID, Title, Body, Markdown string }
+			var ps []struct {
+				ID, Title, Body, Markdown string
+				Keywords                  []string
+			}
 			if err := json.Unmarshal(raw, &ps); err != nil {
 				t.Fatal(f, err)
 			}
 			mod := strings.TrimSuffix(filepath.Base(f), ".json")
 			var pages []Page
 			for _, p := range ps {
-				pages = append(pages, Page{ModuleID: mod, ID: p.ID, Title: p.Title, Markdown: p.Body + p.Markdown})
+				pages = append(pages, Page{ModuleID: mod, Keywords: p.Keywords, ID: p.ID, Title: p.Title, Markdown: p.Body + p.Markdown})
 			}
 			if err := svc.d.Store.ReplacePages(ctx, mod, pages, time.Now()); err != nil {
 				t.Fatal(err)
