@@ -50,6 +50,7 @@ type moduleCard struct {
 	// Note is one line under the summary: what went wrong, or what is left to set up.
 	// Detail is the error as the software gave it, for whoever has to look into it.
 	Note, Detail string
+	HelpPath     string // the guide's page on what went wrong, when it has one
 	// NewVersion is the marketplace's version when it is newer.
 	NewVersion string
 	Flagged    string
@@ -135,7 +136,8 @@ func (m modulesAdmin) cardFor(ctx context.Context, p domain.Principal, v modules
 		if v.LastError != "" {
 			c.Note, c.Detail = "It's running, but its last start had a problem.", v.LastError
 		} else if v.BackupPaused != nil {
-			c.State, c.Note = stateFailed, "It stopped saving after a backup. Open it and click Try again."
+			c.State, c.Note, c.Detail = stateFailed, "It stopped saving after a backup. Try again to get it going.", v.BackupPaused.Error
+			c.HelpPath = "/help/topics/admin-module-reconnect"
 		} else if values, err := m.x.Modules.ModuleSettings(ctx, p, nil, false, v.ID); err == nil {
 			if left := modules.NewSettingsForm(v.ID, values, nil, nil).Missing; left > none {
 				c.Note = "Not set up yet: " + strconv.Itoa(left) + " settings to fill in."
@@ -276,11 +278,11 @@ type planRow struct {
 	modules.SetupModule
 	Access modules.Access
 	Picked bool // it starts ticked
-	// Author, Price and Terms are the marketplace's, blank for a module from a file. Price
+	// Author, Listed and Terms are the marketplace's, blank for a module from a file. Listed
 	// is the first sentence of its price note and Terms the whole note.
-	Author, Price, Terms, SigningKey string
-	Verb                             string // what the yes does with it: Install, Update to 1.2.0
-	Alone                            bool   // it is the only one, so its name and summary are already above
+	Author, Listed, Terms, SigningKey string
+	Verb                              string // what the yes does with it: Install, Update to 1.2.0
+	Alone                             bool   // it is the only one, so its name and summary are already above
 }
 
 // planOption is something the admin may add; the page never adds it by itself.
@@ -341,9 +343,9 @@ func (m modulesAdmin) plan(ctx context.Context, p domain.Principal, ids []string
 		if l, ok := listed[row.ID]; ok {
 			pg.Notice = l.Notice
 			row.Author, row.Terms, row.SigningKey = l.Author, l.PriceNote, l.SigningKey
-			row.Price, _, _ = strings.Cut(l.PriceNote, ". ")
-			if row.Price = strings.TrimSuffix(row.Price, "."); row.Price == "" {
-				row.Price = "Free"
+			row.Listed, _, _ = strings.Cut(l.PriceNote, ". ")
+			if row.Listed = strings.TrimSuffix(row.Listed, "."); row.Listed == "" {
+				row.Listed = "Free"
 			}
 			if row.Warning == "" {
 				row.Warning = l.FlagText()

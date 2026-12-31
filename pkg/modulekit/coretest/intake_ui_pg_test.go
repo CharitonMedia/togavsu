@@ -90,8 +90,8 @@ func TestIntakeModuleSettingsFormAndQuickCreateOnPostgres(t *testing.T) {
 		files[modulekit.ManifestFile] = []byte(strings.Replace(string(files[modulekit.ManifestFile]), "settings:\n", "settings:\n  - key: public_flow_enabled\n    label: Public intake\n    type: bool\n    default: \"false\"\n  - key: intake_note\n    label: Intake note\n    type: string\n    default: \"Welcome\"\n", 1))
 	})
 	const action = "/admin/modules/settings"
-	page := c.Admin.Must(200, "GET", "/admin?tab=modules", nil)
-	for _, part := range []string{`type="checkbox" id="ms-intake-ui-public_flow_enabled"`, `name="setting:increment_minutes" type="number" step="1"`, `name="setting:intake_note" value="Welcome"`} {
+	page := c.Admin.Must(200, "GET", "/admin/modules/intake-ui", nil)
+	for _, part := range []string{`type="checkbox" id="ms-public_flow_enabled"`, `name="setting:increment_minutes" value="6" type="number" step="1"`, `name="setting:intake_note" value="Welcome"`} {
 		if !strings.Contains(page.Body, part) {
 			t.Fatalf("missing %s", part)
 		}
@@ -112,7 +112,7 @@ func TestIntakeModuleSettingsFormAndQuickCreateOnPostgres(t *testing.T) {
 		if c.Count(`SELECT count(*) FROM core.module_settings WHERE module_id='intake-ui' AND key='public_flow_enabled' AND value=$1`, value) != 1 {
 			t.Fatal("checkbox value did not save")
 		}
-		page = c.Admin.Must(200, "GET", "/admin?tab=modules", nil)
+		page = c.Admin.Must(200, "GET", "/admin/modules/intake-ui", nil)
 	}
 	fields := browserForm(t, page.Body, action, false)
 	fields.Set("setting:increment_minutes", "six")

@@ -174,11 +174,8 @@ func TestUIVisualQC(t *testing.T) {
 	// Desk-fix marketplace catalog: Modules tab at phone width with three listings.
 	seedMarketplaceListings(t, e)
 	add(qcPage{Name: "modules-marketplace-phone", Role: "admin", Path: "/admin?tab=modules", Width: 390, Height: 844, Full: true})
-	add(qcPage{Name: "module-permissions-desktop", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Full: true})
-	add(qcPage{Name: "module-permissions-narrow-panel", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Query: "narrow", Full: true})
-	add(qcPage{Name: "module-permissions-intermediate-panel", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Query: "intermediate", Full: true})
-	add(qcPage{Name: "module-permissions-compact-panel", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Query: "compact", Full: true})
-	add(qcPage{Name: "module-permissions-phone", Role: "admin", Path: "/admin?tab=modules", Action: "approveall", Width: 390, Height: 844, Full: true})
+	add(qcPage{Name: "module-approve-several", Role: "admin", Path: "/admin/modules/add?id=qc-mod-one&id=qc-mod-two&id=qc-mod-three", Action: "pickmodules", Full: true})
+	add(qcPage{Name: "module-approve-several-phone", Role: "admin", Path: "/admin/modules/add?id=qc-mod-one&id=qc-mod-two&id=qc-mod-three", Action: "pickmodules", Width: 390, Height: 844, Full: true})
 	// Billing screens at phone width, standard and Customize: every table row, control
 	// and fieldset stays inside its panel. The invoice is a draft so Edit draft shows.
 	lark, _, _ := e.matter("Estate of Lark", nil)
@@ -259,8 +256,8 @@ func TestQCMarketplaceUploads(t *testing.T) {
 	e := newEnv(t)
 	seedMarketplaceListings(t, e)
 	page := e.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	for _, id := range []string{"qc-mod-one", "qc-mod-two", "qc-mod-three"} {
-		if !strings.Contains(page.body, `id="listing-`+id+`"`) {
+	for id, want := range map[string]string{"qc-mod-one": "module-", "qc-mod-two": "module-", "qc-mod-three": "listing-"} {
+		if !strings.Contains(page.body, `id="`+want+id+`"`) {
 			t.Fatalf("QC listing %s missing from Modules page", id)
 		}
 	}
@@ -386,7 +383,7 @@ price: %q
 		e.admin.form("/admin/modules/install-listing", url.Values{"listing_id": {id}, "version": {"1.0.0"}})
 	}
 	page := e.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if strings.Count(page.body, "data-approve-all") != 2 {
+	if strings.Count(page.body, ">Needs approval<") != 2 {
 		t.Fatal("QC requires two modules awaiting permission approval")
 	}
 }

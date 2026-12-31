@@ -20,7 +20,7 @@ func TestMKT08LegacyNetworkInstallsAndShowsWarning(t *testing.T) {
 	if r.code != http.StatusAccepted {
 		t.Fatalf("legacy install: %d %s", r.code, r.body)
 	}
-	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	tab := x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil)
 	for _, want := range []string{modules.LegacyNetworkReason, "Can connect to any public internet address"} {
 		if !strings.Contains(tab.body, want) {
 			t.Fatalf("install screen omits %q", want)

@@ -181,7 +181,25 @@ func (m modulesAdmin) act(r *http.Request, p domain.Principal, action string) (s
 		return v.Name + " permissions saved.", nil
 	case "setup":
 		return m.startSetup(r, p)
-	case "start", "retry":
+	case "retry":
+		v, err := svc.Enable(ctx, p, id)
+		if err != nil {
+			return "", err
+		}
+		if v.Startup == modules.StartupFailed {
+			if v.LastError != "" {
+				return "", domain.Conflict(v.LastError)
+			}
+			return "", domain.Conflict(v.Name + " didn't start.")
+		}
+		if v.Startup == modules.StartupStarting {
+			return v.Name + " is starting.", nil
+		}
+		if v.Startup == modules.StartupRunning {
+			return v.Name + " is running.", nil
+		}
+		return v.Name + " is " + v.Startup + ".", nil
+	case "start":
 		if err := svc.StartModule(ctx, p, id); err != nil {
 			return "", err
 		}

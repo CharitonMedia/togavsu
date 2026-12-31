@@ -28,7 +28,7 @@ func TestCoreUpdate2FPermissionReasons(t *testing.T) {
 	}
 	check := func() {
 		t.Helper()
-		page := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+		page := x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil)
 		if !strings.Contains(html.UnescapeString(page.body), reason) || strings.Contains(page.body, "<script>alert") {
 			t.Fatalf("reason missing or unescaped: %s", page.body)
 		}
@@ -69,7 +69,7 @@ func TestCoreUpdate2FPermissionReasons(t *testing.T) {
 	if _, err := x.app.Modules.Update(context.Background(), x.adminP(), "matter-clock", updated); err != nil {
 		t.Fatal(err)
 	}
-	page := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	page := x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil)
 	if !strings.Contains(page.body, "Candidate reason.") || !strings.Contains(page.body, "Another candidate reason.") {
 		t.Fatal("candidate reasons missing")
 	}

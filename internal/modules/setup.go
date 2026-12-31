@@ -53,7 +53,11 @@ type SetupModule struct {
 	AddedFor    string           `json:"added_for"`
 	Permissions []PermissionView `json:"permissions"`
 	PublicPages []string         `json:"public_pages"`
-	Warning     string           `json:"warning"`
+	// PublicOperations are the calls a visitor to those pages can make.
+	PublicOperations []string `json:"public_operations"`
+	// Price is what the module itself says it costs. Togavsu never charges it.
+	Price   string `json:"price"`
+	Warning string `json:"warning"`
 
 	digest   string
 	manifest Manifest
@@ -274,7 +278,8 @@ func (s *Service) planModule(ctx context.Context, p domain.Principal, id string,
 		action = SetupFinish
 	}
 	m := &SetupModule{ID: r.ID, Name: pkg.Manifest.Name, Version: pkg.Version, Action: action, Summary: pkg.Manifest.Summary(),
-		Permissions: v.Permissions, PublicPages: pagePaths(pkg.Manifest), digest: pkg.Digest, manifest: pkg.Manifest}
+		Permissions: v.Permissions, PublicPages: pagePaths(pkg.Manifest),
+		PublicOperations: append([]string{}, pkg.Manifest.PublicOperations...), Price: pkg.Manifest.Price.Display(), digest: pkg.Digest, manifest: pkg.Manifest}
 	return m, nil
 }
 
@@ -312,6 +317,7 @@ func planPackage(v marketplace.Verified, action string) (*SetupModule, error) {
 	}
 	man := pkg.Manifest
 	m := &SetupModule{ID: man.ID, Name: man.Name, Version: man.Version, Action: action, Summary: man.Summary(), PublicPages: pagePaths(man),
+		PublicOperations: append([]string{}, man.PublicOperations...), Price: man.Price.Display(),
 		Warning: v.Warning, Permissions: []PermissionView{}, digest: v.Digest, manifest: man, verified: &v}
 	for _, perm := range man.requests() {
 		pv := PermissionView{Scope: perm.Scope, Reason: perm.Reason, Required: perm.IsRequired(), Decision: "pending"}

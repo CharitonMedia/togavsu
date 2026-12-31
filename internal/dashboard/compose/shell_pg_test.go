@@ -151,6 +151,8 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 		"/admin":                               "/admin",
 		"/admin/users/{user_id}":               "/admin/users/" + e.atty.id,
 		"/admin/doc-tender":                    "/admin/doc-tender",
+		"/admin/modules/add":                   "/admin/modules/add",
+		"/admin/modules/{module_id}":           "/admin/modules/" + missing,
 		"/search":                              "/search?q=Harlow",
 		"/notifications":                       "/notifications",
 		"/timers":                              "/timers",

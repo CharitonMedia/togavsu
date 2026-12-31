@@ -46,7 +46,7 @@ func TestAdminPanelFormsClose(t *testing.T) {
 		flatForms(t, path, e.admin.must(http.StatusOK, "GET", path, nil).body)
 	}
 	// The Replaced domains Switch button sits in its own form, after the install form.
-	mods := e.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil).body
+	mods := e.admin.must(http.StatusOK, "GET", "/admin?tab=modules&view=advanced", nil).body
 	install := strings.Index(mods, `action="/admin/modules/install"`)
 	domain := strings.Index(mods, `action="/admin/modules/domain"`)
 	if install < 0 || domain < 0 || !strings.Contains(mods[install:domain], "</form>") {

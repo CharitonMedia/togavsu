@@ -51,17 +51,19 @@
 {{range .Rows}}{{$id := .ID}}<section class="card mod-row" id="ask-{{.ID}}"><input type="hidden" name="shown" value="{{.ID}}">
 {{if .Alone}}<input type="hidden" name="id" value="{{.ID}}">{{else}}<div class="mod-card-top"><h3><label class="mod-pick"><input type="checkbox" name="id" value="{{.ID}}"{{if .Picked}} checked{{end}}> {{.Name}}</label></h3><span class="muted">{{.Verb}}</span></div>{{end}}
 {{if or (not .Alone) (eq $from "add")}}<p>{{.Summary}}</p>{{end}}
-{{if .Author}}<p class="muted">By {{.Author}}. Price: {{.Price}}.</p>{{end}}{{if .AddedFor}}<p class="mod-note">Added because {{.AddedFor}}</p>{{end}}{{if .Warning}}<p class="mod-note bad" role="alert">{{.Warning}}</p>{{end}}
+{{if .Author}}<p class="muted">By {{.Author}}. Price: {{.Listed}}.</p>{{else if .Price}}<p class="muted">Listed price (Togavsu never charges it): {{.Price}}</p>{{end}}{{if .AddedFor}}<p class="mod-note">Added because {{.AddedFor}}</p>{{end}}{{if .Warning}}<p class="mod-note bad" role="alert">{{.Warning}}</p>{{end}}
 {{template "module-access" .Access}}
 <details class="mod-why"><summary>Every permission and why ({{len .Permissions}})</summary><ul>
 {{range .Permissions}}<li>{{if .Required}}{{if .Network}}<strong>{{.NetworkLabel}}</strong> {{end}}{{.Reason}}{{else}}<label class="check"><input type="hidden" name="optional" value="{{$id}} {{.Scope}}"><input type="checkbox" name="allow" value="{{$id}} {{.Scope}}"{{if ne .Decision "declined"}} checked{{end}}> <span>{{if .Network}}<strong>{{.NetworkLabel}}</strong> {{end}}{{.Reason}} <span class="muted">Optional</span></span></label>{{end}}</li>{{end}}</ul>
-{{if .PublicPages}}<p>Pages anyone can open without signing in: {{range $i, $p := .PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}</p>{{end}}{{if .Author}}<p class="muted">Version {{.Version}}, signed by <code>{{.SigningKey}}</code>. {{.Terms}}</p>{{end}}</details>
+{{template "module-public" .}}{{if .Author}}<p class="muted">Version {{.Version}}, signed by <code>{{.SigningKey}}</code>. {{.Terms}}</p>{{end}}</details>
 </section>{{end}}
 {{if .Plan.Links}}<section class="card mod-row"><h3>These will work together once you have both</h3><ul>{{range .Plan.Links}}<li>{{.ConsumerName}} uses {{.ProviderName}} for {{.For}}.</li>{{end}}</ul></section>{{end}}
 {{if .Options}}<section class="card mod-row"><h3>Optional extras</h3><p class="muted">Everything above works without these.</p><ul class="mod-options">{{range .Options}}<li><span><strong>{{.Name}}</strong> {{.Adds}}</span> <a class="button" href="{{.URL}}">Add {{.Name}}</a></li>{{end}}</ul></section>{{end}}
 {{if .Notice}}<p class="muted">{{.Notice}}</p>{{end}}
 <div class="mod-bar"><button type="submit" class="primary" data-busy-label="Starting…"{{if gt (len .Rows) 1}} data-count="{{.Button}}"{{end}}>{{.Button}}</button><span class="muted">It keeps going if you leave this page.</span></div>
 </form>{{end}}{{end}}{{end}}
+
+{{define "module-public"}}{{if or .PublicPages .PublicOperations}}<p id="public-{{.ID}}">Pages anyone can open without signing in: {{if .PublicPages}}{{range $i, $p := .PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}none{{end}}. Calls a visitor can make with the required core-signed public credential, sent as <code>Authorization: Bearer</code> or <code>X-Togavsu-Public-Step</code>: {{if .PublicOperations}}{{range $i, $o := .PublicOperations}}{{if $i}}, {{end}}<code>{{$o}}</code>{{end}}{{else}}none{{end}}.</p>{{end}}{{end}}
 
 {{define "module-access"}}<dl class="mod-access">
 {{if .See}}<dt>Can see</dt><dd>{{join .See ", "}}</dd>{{end}}
@@ -76,7 +78,7 @@
 <p class="visually-hidden" role="status" data-modules-say></p>
 <div data-modules-part>{{template "module-status" $}}</div>
 {{if .Setup}}{{template "module-ask" dict "CSRF" $csrf "Plan" .Setup "From" $id}}{{end}}
-{{if .Has}}<form method="post" action="/admin/modules/settings" class="mod-settings"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}">
+{{if and .Has (not .Demo)}}<form method="post" action="/admin/modules/settings" class="mod-settings"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}">
 {{range .Settings.Groups}}<section class="card settings"><h2>{{.Title}}</h2>{{if .Hint}}<p class="muted">{{.Hint}}</p>{{end}}<div class="setting-list">{{range .Fields}}{{template "module-field" .}}{{end}}</div></section>{{end}}
 {{if .Settings.Fine}}<details class="card settings mod-fine"><summary>Fine-tuning <span class="muted">Most firms never change these</span></summary><div class="setting-list">{{range .Settings.Fine}}{{template "module-field" .}}{{end}}</div></details>{{end}}
 <div class="mod-bar"><button type="submit" class="primary" data-busy-label="Saving…">Save settings</button></div></form>{{end}}
@@ -89,7 +91,7 @@
 {{if .View.Enabled}}<form method="post" action="/admin/modules/start"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><p>If it stopped saving or answering, <button type="submit" data-busy-label="Reconnecting…">Reconnect</button></p></form>{{end}}
 <h3>What it can use</h3>{{template "module-access" .Access}}
 <details class="mod-why"><summary>Every permission and why ({{len .View.Permissions}})</summary><ul>{{range .View.Permissions}}<li>{{if .Network}}<strong>{{.NetworkLabel}}</strong>{{else}}<code>{{.Scope}}</code>{{end}} {{.Reason}}{{if not .Approved}} <span class="muted">Not allowed</span>{{end}}</li>{{end}}</ul></details>
-{{if .View.PublicPages}}<p>Pages anyone can open without signing in: {{range $i, $p := .View.PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}</p>{{end}}
+{{template "module-public" .View}}
 <h3>Version</h3><p>{{.Card.Version}}</p>{{if .View.PriceDisplay}}<p class="muted">Listed price (Togavsu never charges it): {{.View.PriceDisplay}}</p>{{end}}
 <form method="post" action="/admin/modules/update" enctype="multipart/form-data" class="form-grid"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><label for="up-{{$id}}">Update from a signed package file</label><input id="up-{{$id}}" type="file" name="package" required><div><button type="submit" data-busy-label="Updating…">Update</button></div></form>
 {{if eq .View.Source "marketplace"}}<form method="post" action="/admin/modules/report" class="form-grid"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><h3>Report a problem with it</h3><label for="report-{{$id}}">What's wrong</label><textarea id="report-{{$id}}" name="reason" required></textarea><div><button type="submit">Send report</button></div></form>{{end}}
@@ -109,7 +111,7 @@
 {{if eq .Card.State "running"}}<form method="post" action="/admin/modules/disable"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><button type="submit" data-busy-label="Turning off…">Turn off</button></form>
 {{else if not .View.ID}}{{if eq .Card.State "failed"}}<a class="button primary" href="/admin/modules/add?id={{$id}}">Try again</a>{{end}}
 {{else if or (eq .Card.State "off") (eq .Card.State "failed")}}<form method="post" action="/admin/modules/start"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><button type="submit" class="primary" data-busy-label="Starting…">{{if eq .Card.State "off"}}Turn on{{else}}Try again{{end}}</button></form>{{end}}</div></div>
-{{if .Card.Flagged}}<p class="mod-note bad" role="alert">{{.Card.Flagged}}</p>{{end}}{{if .Card.Note}}<p class="mod-note{{if eq .Card.State "failed"}} bad{{end}}">{{.Card.Note}}</p>{{end}}{{with .Card.Detail}}<details class="mod-detail"><summary>Technical details</summary><p><code>{{.}}</code></p></details>{{end}}
+{{if .Card.Flagged}}<p class="mod-note bad" role="alert">{{.Card.Flagged}}</p>{{end}}{{if .Card.Note}}<p class="mod-note{{if eq .Card.State "failed"}} bad{{end}}">{{.Card.Note}}{{with .Card.HelpPath}} <a href="{{.}}">What this means</a>{{end}}</p>{{end}}{{with .Card.Detail}}<details class="mod-detail"><summary>Technical details</summary><p><code>{{.}}</code></p></details>{{end}}
 {{if .Card.Busy}}<div class="mod-progress"><p><strong>{{if eq .Card.State "waiting"}}{{.Card.Name}} is next in line{{else}}{{.Card.Label}} {{.Card.Name}}{{end}}</strong></p><progress aria-label="Install progress"></progress><p class="muted">You can leave this page or reload it. It keeps going.</p></div>{{end}}
 </div>{{end}}{{end}}
 

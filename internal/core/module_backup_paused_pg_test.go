@@ -39,14 +39,14 @@ func TestModulesTabFlagsAModulePausedAfterABackup(t *testing.T) {
 	if got, err := x.app.Modules.Quiesce(ctx, modules.QuiesceActionResume, "bk-1", []string{"matter-clock"}); err != nil || len(got) != 1 || got[0].State != modules.QuiesceFailed {
 		t.Fatalf("resume: %+v %v", got, err)
 	}
-	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	for _, want := range []string{`id="paused-matter-clock"`, "Paused after a backup since", "still writing the index", `href="/help/topics/admin-module-reconnect"`} {
+	tab := x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil)
+	for _, want := range []string{`mod-failed">Failed<`, "It stopped saving after a backup", "still writing the index", `href="/help/topics/admin-module-reconnect"`, ">Try again<"} {
 		if !strings.Contains(tab.body, want) {
 			t.Fatalf("modules tab lacks %q", want)
 		}
 	}
 	help := x.admin.must(http.StatusOK, "GET", "/help/topics/admin-module-reconnect", nil)
-	if !strings.Contains(help.body, "Reconnect a module") || !strings.Contains(help.body, "Disable") {
+	if !strings.Contains(help.body, "Reconnect a module") || !strings.Contains(help.body, "Turn off") {
 		t.Fatalf("help topic: %s", help.body)
 	}
 	if out := os.Getenv("TOGAVSU_MODULE_HELP_QC_OUT"); out != "" {
@@ -57,7 +57,7 @@ func TestModulesTabFlagsAModulePausedAfterABackup(t *testing.T) {
 	if got, err := x.app.Modules.Quiesce(ctx, modules.QuiesceActionResume, "bk-1", []string{"matter-clock"}); err != nil || len(got) != 1 || got[0].State != modules.QuiesceResumed {
 		t.Fatalf("resume: %+v %v", got, err)
 	}
-	if tab = x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil); strings.Contains(tab.body, "Paused after a backup") {
+	if tab = x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil); strings.Contains(tab.body, "stopped saving") {
 		t.Fatal("still flagged after the module resumed")
 	}
 }

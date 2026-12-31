@@ -80,9 +80,9 @@ func TestContractLinkOptions(t *testing.T) {
 		}
 		return got
 	}
-	tab := func(query string, has ...string) string {
+	tab := func(id string, has ...string) string {
 		t.Helper()
-		body := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules"+query, nil).body
+		body := x.admin.must(http.StatusOK, "GET", "/admin/modules/"+id, nil).body
 		for _, text := range has {
 			if !strings.Contains(body, text) {
 				t.Fatalf("the Modules page lacks %q", text)
@@ -102,11 +102,9 @@ func TestContractLinkOptions(t *testing.T) {
 	linkModule(t, x, "phone", "Phone", false, false)
 	x.approveOnTab("phone")
 	want("no provider", map[string]string{"phone": modules.LinkNoProvider})
-	page := tab("", "Phone needs a module for calls. None is installed.", "Not linked: calls. Some features are off.")
-	for _, gone := range []string{`id="cl-contract"`, `id="cl-consumer"`, `id="cl-provider"`} {
-		if strings.Contains(page, gone) {
-			t.Fatalf("the page still has a box to type in: %s", gone)
-		}
+	// A module that isn't there is an extra, never something Phone needs.
+	if page := tab("phone"); strings.Contains(page, "needs a module") || strings.Contains(page, "None is installed") || strings.Contains(page, "Works with") {
+		t.Fatal("Phone's page asks for a module nobody has")
 	}
 
 	linkModule(t, x, "phone-zoom", "Phone Zoom", true, false)
@@ -114,24 +112,21 @@ func TestContractLinkOptions(t *testing.T) {
 	if by, _ := got["phone phone-zoom"]["blocked_by"].(map[string]any); by["module_id"] != "phone-zoom" || by["permission"] != "contracts:provide" {
 		t.Fatalf("blocked by %v", by)
 	}
-	tab("", "Approve Phone Zoom's permission to provide services first.")
+	tab("phone", "Phone uses Phone Zoom for calls.", `<a href="/admin/modules/phone-zoom">Allow it for Phone Zoom</a>`)
 	x.approveOnTab("phone-zoom")
 	want("approved", map[string]string{"phone phone-zoom": modules.LinkReady})
 
-	// Turning a module off and on; turning it on offers the link at the top of the page.
+	// Turning a module off and on; its page then offers the link.
 	if problem := form(x.admin, "disable", url.Values{"module_id": {"phone-zoom"}}); problem != "" {
 		t.Fatal(problem)
 	}
 	want("turned off", map[string]string{"phone phone-zoom": modules.LinkModuleOff})
 	on := x.admin.do("POST", "/admin/modules/enable", url.Values{"csrf": {x.admin.csrf}, "module_id": {"phone-zoom"}}, "X-CSRF-Token", "")
-	if on.code != http.StatusSeeOther || !strings.Contains(on.loc, "ready=phone-zoom") {
+	if on.code != http.StatusSeeOther || !strings.HasPrefix(on.loc, "/admin/modules/phone-zoom?") {
 		t.Fatalf("enable: %d %s", on.code, on.loc)
 	}
-	const offer = "Phone Zoom is ready. Link it to Phone for calls?"
-	tab("&ready=phone-zoom", offer)
-	if strings.Contains(tab(""), offer) {
-		t.Fatal("the offer shows without a change")
-	}
+	tab("phone-zoom", `aria-label="Connect Phone Zoom to Phone"`)
+	tab("phone", `aria-label="Connect Phone Zoom to Phone"`)
 	if links() != 0 {
 		t.Fatal("installing, approving or turning on made a link")
 	}
@@ -146,7 +141,7 @@ func TestContractLinkOptions(t *testing.T) {
 	if problem := form(x.admin, "contract-link", pair("phone", "phone-zoom")); problem != "" {
 		t.Fatal(problem)
 	}
-	tab("", "Phone uses Phone Zoom for calls.", "Phone stops using Phone Zoom for calls until you link them again.")
+	tab("phone", "Phone uses Phone Zoom for calls.", `aria-label="Disconnect Phone Zoom from Phone"`)
 	bot := newClient(t, x.srv.URL)
 	bot.bearer = x.rt.Last("phone").Secrets["togavsu_api_token"]
 	if r := bot.must(http.StatusOK, "POST", "/api/v1/modules/contracts/"+phoneContract+"/echo", map[string]any{}); !strings.Contains(r.body, "phone-zoom") {

@@ -4274,9 +4274,11 @@ SCHEMAS = _register(
                         "added_for": {"type": "string", "description": "Why the plan has a module nobody asked for. Blank for the others."},
                         "permissions": _arr(_obj({"scope": {"type": "string"}, "reason": {"type": "string"}, "required": {"type": "boolean"}, "approved": {"type": "boolean"}, "network": _ref("ManifestNetworkEntry")}, ["scope", "reason", "required", "approved"])),
                         "public_pages": _arr({"type": "string"}),
+                        "public_operations": {**_arr({"type": "string"}), "description": "The calls a visitor to its public pages can make."},
+                        "price": {"type": "string", "description": "What the module itself says it costs. Togavsu never charges it."},
                         "warning": {"type": "string", "description": "The marketplace's warning about this version. Blank when it has none."},
                     },
-                    ["id", "name", "version", "action", "summary", "optional", "added_for", "permissions", "public_pages", "warning"],
+                    ["id", "name", "version", "action", "summary", "optional", "added_for", "permissions", "public_pages", "public_operations", "price", "warning"],
                 )),
                 "links": _arr(_obj(
                     {

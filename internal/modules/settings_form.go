@@ -195,7 +195,7 @@ func newField(c catalogField, v SettingValue, people, areas []Choice) SettingFie
 }
 
 // DecodeSettings turns the page's form back into stored values. A field is read only when
-// the page sent its marker, and a secret left empty keeps what is stored.
+// the form sent it or its marker, and a secret left empty keeps what is stored.
 func DecodeSettings(module string, values []SettingValue, people, areas []Choice, form url.Values) map[string]string {
 	out := map[string]string{}
 	laid := NewSettingsForm(module, values, people, areas)
@@ -203,12 +203,11 @@ func DecodeSettings(module string, values []SettingValue, people, areas []Choice
 	for _, g := range laid.Groups {
 		fields = append(fields, g.Fields...)
 	}
-	sent := form["field"]
 	for _, f := range fields {
-		if !slices.Contains(sent, f.Key) {
+		name := "setting:" + f.Key
+		if !form.Has(name) && !slices.Contains(form["field"], f.Key) {
 			continue
 		}
-		name := "setting:" + f.Key
 		v := strings.ReplaceAll(form.Get(name), "\r\n", "\n")
 		switch f.Kind {
 		case fieldUsers, fieldChecks, fieldWeekdays:

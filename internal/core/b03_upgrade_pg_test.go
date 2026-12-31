@@ -260,12 +260,12 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, "perm-b03-upgrade-"+scope, now, now, "
 		if v.Startup != modules.StartupRunning || v.LastError != warning {
 			t.Fatalf("healthy unlabeled container with warning: %+v", v)
 		}
-		req := httptest.NewRequest(http.MethodGet, "/admin?tab=modules", nil)
+		req := httptest.NewRequest(http.MethodGet, "/admin/modules/"+pkg.Manifest.ID, nil)
 		req.AddCookie(&http.Cookie{Name: identity.SessionCookie("").Name, Value: res.SessionToken})
 		tab := httptest.NewRecorder()
 		app.Handler().ServeHTTP(tab, req)
-		if tab.Code != http.StatusOK || !strings.Contains(tab.Body.String(), `id="startup-`+pkg.Manifest.ID+`">running`) || strings.Contains(tab.Body.String(), "Retry start") {
-			t.Fatalf("expected running module without Retry start on admin tab (HTTP %d)", tab.Code)
+		if tab.Code != http.StatusOK || !strings.Contains(tab.Body.String(), `mod-running">Running<`) || strings.Contains(tab.Body.String(), ">Try again<") {
+			t.Fatalf("expected running module without Try again on its page (HTTP %d)", tab.Code)
 		}
 		return
 	}
