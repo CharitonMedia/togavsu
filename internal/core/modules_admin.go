@@ -4,10 +4,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 
-	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"

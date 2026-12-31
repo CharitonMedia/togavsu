@@ -275,9 +275,12 @@ func setupURL(ids ...string) string {
 type planRow struct {
 	modules.SetupModule
 	Access modules.Access
-	Picked bool   // it starts ticked
-	Verb   string // what the yes does with it: Install, Update to 1.2.0
-	Alone  bool   // it is the only one, so its name and summary are already above
+	Picked bool // it starts ticked
+	// Author, Price and Terms are the marketplace's, blank for a module from a file. Price
+	// is the first sentence of its price note and Terms the whole note.
+	Author, Price, Terms, SigningKey string
+	Verb                             string // what the yes does with it: Install, Update to 1.2.0
+	Alone                            bool   // it is the only one, so its name and summary are already above
 }
 
 // planOption is something the admin may add; the page never adds it by itself.
@@ -291,6 +294,7 @@ type planPage struct {
 	Rows    []planRow
 	Options []planOption
 	IDs     []string
+	Notice  string // the marketplace's notice (PRD 10.2)
 	Title   string
 	Button  string
 	Problem string
