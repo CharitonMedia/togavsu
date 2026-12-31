@@ -8,8 +8,8 @@ import (
 )
 
 // IdentityTokens issues module tokens through identity (PRD 9.3): bound to the module,
-// limited to the scopes the admin approved, and revocable. The admin's own scopes bound
-// what a bearer-token admin can approve, as for any token.
+// limited to the scopes the admin approved, and revocable. An admin's API token with
+// modules:write approves what the admin can approve on screen.
 type IdentityTokens struct{ Svc *identity.Service }
 
 // IssueModuleToken mints the module's scoped token.
@@ -17,8 +17,7 @@ func (t IdentityTokens) IssueModuleToken(ctx context.Context, admin domain.Princ
 	if len(scopes) == 0 {
 		return "", "", nil
 	}
-	res, err := t.Svc.IssueToken(ctx, identity.Caller{Principal: admin, Scopes: CallerScopes(ctx)},
-		identity.Issue{Name: "module " + module, ModuleID: module, Scopes: scopes, Approved: scopes})
+	res, err := t.Svc.IssueModuleToken(ctx, identity.Caller{Principal: admin, Scopes: CallerScopes(ctx)}, module, scopes)
 	if err != nil {
 		return "", "", err
 	}
@@ -30,5 +29,5 @@ func (t IdentityTokens) RevokeModuleToken(ctx context.Context, admin domain.Prin
 	if id == "" {
 		return nil
 	}
-	return t.Svc.RevokeToken(ctx, identity.Caller{Principal: admin, Scopes: CallerScopes(ctx)}, domain.ID(id))
+	return t.Svc.RevokeModuleToken(ctx, identity.Caller{Principal: admin, Scopes: CallerScopes(ctx)}, domain.ID(id))
 }

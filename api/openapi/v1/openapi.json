@@ -78382,7 +78382,7 @@
       "post": {
         "operationId": "decideModulePermissions",
         "summary": "Approve module permissions",
-        "description": "Decisions name scopes from the signed manifest; a required flag in this body is ignored. Declining a required permission cancels the install and issues no token. Declining an optional one installs with a token holding only the approved scopes. New permissions on an update wait here while the old version keeps running. Scopes approved earlier stay unless the new manifest drops them or this decision declines them. Approving one new scope leaves the earlier approvals in place, and no new scope is ever approved automatically.",
+        "description": "Decisions name scopes from the signed manifest; a required flag in this body is ignored. Declining a required permission cancels the install and issues no token. Declining an optional one installs with a token holding only the approved scopes. New permissions on an update wait here while the old version keeps running. Scopes approved earlier stay unless the new manifest drops them or this decision declines them. Approving one new scope leaves the earlier approvals in place, and no new scope is ever approved automatically. An admin's API token with modules:write can approve whatever the admin can approve on screen, including scopes that token doesn't hold; the audit log names the token on each decision.",
         "tags": [
           "Modules"
         ],
@@ -159347,7 +159347,7 @@
     },
     {
       "scope": "modules:write",
-      "description": "Install, configure, and remove modules."
+      "description": "Install, update, configure, and remove modules, and approve anything a module asks for, even access this token doesn't have."
     },
     {
       "scope": "notes:read",
