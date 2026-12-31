@@ -259,9 +259,9 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 <div><button type="submit">Add key</button></div></form>
 {{end}}
 {{else if eq $id "api-tokens"}}
-{{if .Tokens}}<table class="tokens"><thead><tr><th>Name</th><th>Acts as</th><th>Scopes</th><th>Created</th><th>Status</th><th></th></tr></thead><tbody>
+{{if .Tokens}}<div class="table-wrap"><table class="tokens"><thead><tr><th>Name</th><th>Acts as</th><th>Scopes</th><th>Created</th><th>Status</th><th></th></tr></thead><tbody>
 {{range .Tokens}}<tr id="t-{{.ID}}"><td>{{.Name}}</td><td>{{.Owner}}</td><td class="scopes">{{join .Scopes ", "}}</td><td>{{when .CreatedAt}}</td><td>{{if .Revoked}}Revoked{{else}}Active{{end}}</td>
-<td>{{if not .Revoked}}<form method="post" action="/admin/api-tokens/{{.ID}}/revoke" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Revoke</button></form>{{end}}</td></tr>{{end}}</tbody></table>
+<td>{{if not .Revoked}}<form method="post" action="/admin/api-tokens/{{.ID}}/revoke" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Revoke</button></form>{{end}}</td></tr>{{end}}</tbody></table></div>
 {{else}}<p class="hint">No API tokens yet.</p>{{end}}
 <p class="muted">A token acts as its user, inside that user's role, with only its scopes. A module gets its token when it's installed.</p>
 {{else if eq $id "issue-token"}}

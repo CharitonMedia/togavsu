@@ -60,9 +60,9 @@
   <div><button type="submit">Make new codes</button></div></form>{{end}}
 
 {{define "me-profile:api-tokens"}}{{with .Page}}
-{{if .Tokens}}<table class="tokens"><thead><tr><th>Name</th><th>Scopes</th><th>Created</th><th>Status</th><th></th></tr></thead><tbody>
+{{if .Tokens}}<div class="table-wrap"><table class="tokens"><thead><tr><th>Name</th><th>Scopes</th><th>Created</th><th>Status</th><th></th></tr></thead><tbody>
 {{range .Tokens}}<tr id="t-{{.ID}}"><td>{{.Name}}</td><td class="scopes">{{join .Scopes ", "}}</td><td>{{when .CreatedAt}}</td><td>{{if .Revoked}}Revoked{{else}}Active{{end}}</td>
-<td>{{if not .Revoked}}<form method="post" action="/me/api-tokens/{{.ID}}/revoke" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Revoke</button></form>{{end}}</td></tr>{{end}}</tbody></table>
+<td>{{if not .Revoked}}<form method="post" action="/me/api-tokens/{{.ID}}/revoke" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Revoke</button></form>{{end}}</td></tr>{{end}}</tbody></table></div>
 {{else}}<p class="hint">You have no API tokens.</p>{{end}}
 {{if .CanIssue}}{{with .TokenForm}}<form method="post" action="/me/api-tokens" class="form-grid" id="issue-my-token"><input type="hidden" name="csrf" value="{{$.CSRF}}">
   <h3>Issue a token for yourself</h3>

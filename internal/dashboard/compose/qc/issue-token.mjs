@@ -69,7 +69,7 @@ try {
     }
     check(false, "Tab reaches " + label);
   };
-  const fits = (when) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth).then((ok) => check(ok, when + ": nothing runs off the side"));
+  const fits = (when) => page.evaluate(() => Math.max(document.documentElement.scrollWidth, window.innerWidth)).then((w) => check(w <= 390, `${when}: nothing runs off the side (${w})`));
 
   const form = "#issue-token";
   await page.goto(plan.base + "/admin?tab=agents_api", { waitUntil: "networkidle0", timeout: 30000 });
@@ -121,7 +121,6 @@ try {
   const own = 'form[action="/me/api-tokens"]';
   await page.goto(plan.base + "/me/profile", { waitUntil: "networkidle0", timeout: 30000 });
   await is(own, plan.adminScopes, 0, "My profile");
-  await page.$eval(`${own} [data-tick-all]`, (el) => el.scrollIntoView({ block: "center" }));
   await page.click(`${own} [data-tick-all]`);
   await is(own, plan.adminScopes, plan.adminScopes, "My profile, Select all");
   await fits("My profile on a phone");
