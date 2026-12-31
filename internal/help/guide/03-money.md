@@ -91,13 +91,13 @@ Open the draft from Money > Invoices and use **Edit draft**. You can:
 Click **Save draft**. Saving clears the approval, so approve the invoice again before you send it. Only adjustment lines can be negative, and the total can't be below zero. A sent invoice can't be edited.
 
 ### Show a courtesy discount on an invoice
-Leave the work on the draft and take the money off with an adjustment, so the client sees both.
+Leave the work on the draft and take the money off with a line of its own, so the client sees both.
 
 1. Open the draft and use **Edit draft**.
-2. Under Adjustment, type the amount below zero, such as -125.00 for half an hour at $250. Type the reason the client should read, such as "Courtesy: half hour not charged".
+2. Under Add a line, pick the kind **Adjustment**. Type what the client should read, such as "Courtesy: half hour not charged", and the amount below zero, such as -125.00.
 3. Click **Save draft**, then approve and send it.
 
-The invoice shows the line at its full price, and under it the adjustment with your reason. Unticking **Billable** on a time entry does something else: the time doesn't go on the invoice at all. **Write off** is for an invoice that was already sent; it lowers what is owed.
+The invoice prints the work at its full price, and your line under Adjustments. The separate Adjustment box, with its reason, prints only the word Adjustment and the amount. Unticking **Billable** on a time entry does something else: the time doesn't go on the invoice at all. **Write off** is for an invoice that was already sent; it lowers what is owed.
 
 ### Approve and send an invoice
 A draft invoice goes out in two steps. Open it from Money > Invoices.
