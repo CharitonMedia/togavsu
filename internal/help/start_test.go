@@ -151,6 +151,17 @@ func TestBotsReadTheFirmsOwnHelp(t *testing.T) {
 	if got := without.Open([]string{id}); strings.Contains(got, "blue cabinet") {
 		t.Error("a model opened the firm's own help over a connection that may not read client files")
 	}
+	if !with.HoldsFirmHelp() || without.HoldsFirmHelp() {
+		t.Error("nobody is told that the firm's own help goes along")
+	}
+	// Until the model asks, it isn't even shown a title that the firm wrote.
+	other, err := svc.Brief(ctx, staff, Question{Text: "How do I void an invoice?", Firm: true})
+	if err != nil || other.HoldsFirmHelp() || strings.Contains(other.Prompt, "Front desk") || !strings.Contains(other.Prompt, "(firm-help)") {
+		t.Fatalf("a question about something else: %v\n%s", err, other.Prompt)
+	}
+	if got := other.Open([]string{"firm-help"}); !strings.Contains(got, "blue cabinet") || !other.HoldsFirmHelp() {
+		t.Errorf("opening the firm's own help: %.300s", got)
+	}
 	files, err := svc.Bundle(ctx, staff)
 	if err != nil || !strings.Contains(files["firm-help/"+id+".md"], "blue cabinet") || !strings.Contains(files["index.md"], "firm-help/") {
 		t.Fatalf("the firm's own help isn't in the OKF bundle: %v", err)

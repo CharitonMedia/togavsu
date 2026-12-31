@@ -603,11 +603,15 @@ page-name
 		}
 		w.WriteString("\nOther pages of the guide, each with the name to open it by:\n- Start here (" + StartID + ")\n")
 		for _, o := range r.others {
-			if o.TopicID != StartID {
+			if o.TopicID != StartID && !o.firm {
 				w.WriteString("- " + o.Title + " (" + o.TopicID + ")\n")
 			}
 		}
 	}
+	if !strings.Contains(w.String(), firmHelpLine) && slices.ContainsFunc(topics, func(t Topic) bool { return t.Firm }) {
+		w.WriteString("- " + firmHelpLine)
+	}
+	b.firm = slices.ContainsFunc(found, func(p Passage) bool { return p.firm })
 	w.WriteString("--- END OF THE TOGAVSU GUIDE ---\n")
 	b.Prompt = w.String()
 	return b, nil

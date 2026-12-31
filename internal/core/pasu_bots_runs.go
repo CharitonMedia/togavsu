@@ -1582,7 +1582,7 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 				// What a run saves, or tells from the person's own work, is not a help answer.
 				var guide help.Briefing
 				if run.RequestedAction == "" && run.SeesDays <= none && !run.Quiet {
-					guide = a.pasuHelpDesk(runCtx, actor, help.Question{Text: run.Input}, pasuChatRoute{selected, class}, pasuBotCatalogAllow)
+					guide = a.pasuHelpDesk(runCtx, actor, help.Question{Text: run.Input}, pasuChatRoute{selected, class}, nil)
 				}
 				var parts []doctender.Part
 				for _, text := range []string{icmContext, day, guide.Prompt, run.Input} {
@@ -1613,7 +1613,7 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 				}
 				maxSeconds := pasuBotEffectiveRunSeconds(run.MaxRunSeconds, bot.MaxRunSeconds, pol.MaxRunSeconds)
 				callCtx, callCancel := context.WithTimeout(runCtx, time.Duration(maxSeconds)*domain.PasuBotSecond)
-				resp, attempts, runErr = a.callPasuWithGuide(callCtx, actor, inference.Request{Primary: selected, Class: class}, prompt, &guide,
+				resp, attempts, runErr = a.callPasuWithGuide(callCtx, actor, inference.Request{Primary: selected, Class: class}, prompt, &guide, nil,
 					func(ctx context.Context, k inference.Key, c inference.DataClass) error {
 						if k != selected || c != class {
 							return inference.ErrDenied

@@ -164,8 +164,9 @@ func TestPGPasuOpensPagesOfTheGuide(t *testing.T) {
 			"connections": []pasuConnectionView{{ID: "desk", Revision: 1, Provider: inference.Local, EndpointID: "desk", BaseURL: server.URL + "/v1", AccountID: "desk", Mode: "local", Enabled: true}},
 			"approvals":   []inference.Approval{route(inference.Chat), route(inference.BotStage)}})
 	}
+	var conv string
 	say := func(text string) (string, string) {
-		conv := str(t, d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json, "id")
+		conv = str(t, d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json, "id")
 		id := str(t, d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations/"+conv+"/messages",
 			map[string]any{"text": text, "connection_id": "desk", "connection_revision": 1, "model": model}).json["assistant"].(map[string]any), "id")
 		var shown strings.Builder
@@ -213,12 +214,33 @@ func TestPGPasuOpensPagesOfTheGuide(t *testing.T) {
 		t.Error("the firm's own help went to a connection that may not read client files")
 	}
 	connections(2, true)
-	next("In the blue cabinet.", "In the blue cabinet.")
+	next("In the blue cabinet.", "It isn't here.", "Click **Void invoice**.", "```guide\nfirm-help\n```", "In the blue cabinet.")
 	say(ask)
+	held := conv
 	run(ask)
-	for i, got := range sent() {
-		if !strings.Contains(got, "blue cabinet") {
-			t.Errorf("ask %d didn't have the firm's own help", i)
+	say("How do I void an invoice?")
+	open := conv
+	say("Where do I void an invoice?")
+	got := sent()
+	if len(got) != 5 || !strings.Contains(got[0], "blue cabinet") || !strings.Contains(got[4], "blue cabinet") {
+		t.Fatalf("the firm's own help didn't go to a connection that may read client files (%d asks)", len(got))
+	}
+	for i, text := range got[1:4] { // a job that isn't about a client, and questions that it doesn't answer
+		if strings.Contains(text, "blue cabinet") || strings.Contains(text, "Front desk") {
+			t.Errorf("ask %d holds the firm's own help without a need", i+1)
+		}
+	}
+	// What the firm wrote is now in the first and the last chat, so they stay with connections
+	// that may read client files. The chat in between is as open as before.
+	connections(3, false)
+	next("Fine.")
+	for _, c := range []struct {
+		conv string
+		code int
+	}{{held, http.StatusForbidden}, {conv, http.StatusForbidden}, {open, http.StatusCreated}} {
+		got := d.staff.do("POST", "/api/v1/pasu/chat/conversations/"+c.conv+"/messages", map[string]any{"text": "Say it again.", "connection_id": "desk", "connection_revision": 1, "model": model})
+		if got.code != c.code {
+			t.Errorf("going on with a chat over a connection that may not read client files: %d %s, want %d", got.code, got.body, c.code)
 		}
 	}
 }
