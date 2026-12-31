@@ -121,6 +121,7 @@ try {
   const own = 'form[action="/me/api-tokens"]';
   await page.goto(plan.base + "/me/profile", { waitUntil: "networkidle0", timeout: 30000 });
   await is(own, plan.adminScopes, 0, "My profile");
+  await page.$eval(`${own} [data-tick-all]`, (el) => el.scrollIntoView({ block: "center" }));
   await page.click(`${own} [data-tick-all]`);
   await is(own, plan.adminScopes, plan.adminScopes, "My profile, Select all");
   await fits("My profile on a phone");
