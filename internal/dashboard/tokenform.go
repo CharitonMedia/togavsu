@@ -86,26 +86,28 @@ func newTokenForm(id string, owners []domain.User, chosen domain.ID) *tokenForm 
 
 // choose picks owner and ticks the scopes in ticked that owner's token can hold.
 func (f *tokenForm) choose(owner domain.ID, ticked []string) {
-	at := max(slices.IndexFunc(f.Owners, func(o tokenOwner) bool { return o.ID == owner }), 0)
 	var roles []string
+	known := slices.ContainsFunc(f.Owners, func(o tokenOwner) bool { return o.ID == owner })
 	for i := range f.Owners {
-		f.Owners[i].Chosen = i == at
-		if i == at {
-			roles = strings.Fields(f.Owners[i].Roles)
+		o := &f.Owners[i]
+		o.Chosen = o.ID == owner || !known && roles == nil
+		if o.Chosen {
+			roles = strings.Fields(o.Roles)
 		}
 	}
-	f.Offered, f.Ticked = 0, 0
+	var offered, tickedNow int
 	for i := range f.Scopes {
 		s := &f.Scopes[i]
 		s.Offered = slices.ContainsFunc(strings.Fields(s.Roles), func(r string) bool { return slices.Contains(roles, r) })
 		s.Ticked = s.Offered && slices.Contains(ticked, s.Scope)
 		if s.Offered {
-			f.Offered++
+			offered++
 		}
 		if s.Ticked {
-			f.Ticked++
+			tickedNow++
 		}
 	}
+	f.Offered, f.Ticked = offered, tickedNow
 }
 
 // refuse puts what the admin entered back in the form with why it was refused.
