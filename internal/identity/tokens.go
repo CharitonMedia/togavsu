@@ -63,6 +63,50 @@ func (s *Service) IssueToken(ctx context.Context, caller Caller, in Issue) (Issu
 			return IssuedToken{}, apiCode("scope_denied", "scope exceeds the owner")
 		}
 	}
+	return s.mint(ctx, caller.Principal, in)
+}
+
+// IssueModuleToken mints the token an installed module runs with, for an admin who
+// approved the module's permissions. An admin's API token with modules:write may approve
+// what the admin can approve on screen, so the scopes here are not limited to the token's
+// own. That holds for a module's token only: a person's token goes through IssueToken,
+// where the issuer's own scopes stay the limit. No HTTP body reaches this method; the
+// module service calls it with the permissions stored for the install.
+func (s *Service) IssueModuleToken(ctx context.Context, caller Caller, module string, scopes []string) (IssuedToken, error) {
+	if err := managesModules(caller); err != nil {
+		return IssuedToken{}, err
+	}
+	if module == "" || len(scopes) == 0 {
+		return IssuedToken{}, domain.Invalid("scopes", "module and scopes are required")
+	}
+	for _, scope := range scopes {
+		if !knownScope(scope) {
+			return IssuedToken{}, domain.Invalid("scopes", "unknown scope")
+		}
+	}
+	return s.mint(ctx, caller.Principal, Issue{Name: "module " + module, ModuleID: module, Scopes: scopes})
+}
+
+// managesModules is who may give a module its token: an admin, signed in or through
+// their own API token with modules:write. A module, or a module acting for an admin, may
+// not.
+func managesModules(caller Caller) error {
+	p := caller.Principal
+	if p.UserID.IsZero() || p.ModuleID != "" || !p.HasRole(domain.RoleAdmin) {
+		return domain.Forbidden("admin role is required")
+	}
+	switch p.Source {
+	case domain.SourceUI:
+		return nil
+	case domain.SourceAPIToken:
+		return caller.RequireScopes("modules:write")
+	default:
+		return domain.Forbidden("admin role is required")
+	}
+}
+
+// mint stores a token already checked by its caller and returns its secret once.
+func (s *Service) mint(ctx context.Context, who domain.Principal, in Issue) (IssuedToken, error) {
 	raw, err := randomToken()
 	if err != nil {
 		return IssuedToken{}, err
@@ -71,7 +115,7 @@ func (s *Service) IssueToken(ctx context.Context, caller Caller, in Issue) (Issu
 	if err != nil {
 		return IssuedToken{}, err
 	}
-	meta, err := s.meta(caller.Principal.UserID)
+	meta, err := s.meta(who.UserID)
 	if err != nil {
 		return IssuedToken{}, err
 	}
@@ -83,7 +127,7 @@ func (s *Service) IssueToken(ctx context.Context, caller Caller, in Issue) (Issu
 		if err := s.tokens.Insert(ctx, row); err != nil {
 			return err
 		}
-		return s.record(ctx, caller.Principal, audit.Change{
+		return s.record(ctx, who, audit.Change{
 			Entity: "api_token", EntityID: row.ID, Field: "token_hash", New: raw, Secret: true,
 		})
 	}); err != nil {
@@ -165,6 +209,25 @@ func (s *Service) RevokeToken(ctx context.Context, caller Caller, id domain.ID) 
 	row, err := s.visibleToken(ctx, caller, id)
 	if err != nil {
 		return err
+	}
+	if row.RevokedAt != nil {
+		return nil
+	}
+	return s.revokeToken(ctx, row, caller.Principal)
+}
+
+// RevokeModuleToken spends a module's token when the module is updated, disabled or
+// removed. An API token needs modules:write for it, the scope those operations take.
+func (s *Service) RevokeModuleToken(ctx context.Context, caller Caller, id domain.ID) error {
+	if err := caller.RequireScopes("modules:write"); err != nil {
+		return err
+	}
+	row, err := s.visibleToken(ctx, caller, id)
+	if err != nil {
+		return err
+	}
+	if row.ModuleID == "" {
+		return domain.NotFound("api token")
 	}
 	if row.RevokedAt != nil {
 		return nil

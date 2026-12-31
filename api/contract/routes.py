@@ -6173,7 +6173,9 @@ def _modules(api: Contract) -> None:
             "a token holding only the approved scopes. New permissions on an update wait here while the old "
             "version keeps running. Scopes approved earlier stay unless the new manifest drops them or this "
             "decision declines them. Approving one new scope leaves the earlier approvals in place, and no new "
-            "scope is ever approved automatically."
+            "scope is ever approved automatically. An admin's API token with modules:write can approve whatever "
+            "the admin can approve on screen, including scopes that token doesn't hold; the audit log names the "
+            "token on each decision."
         ),
         tag="Modules",
         features=["modules"],

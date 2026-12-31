@@ -79,7 +79,7 @@ SCOPES = {
     "backups:admin": "Create, download, and restore backups.",
     "updates:admin": "Read update history and start an update.",
     "modules:read": "Read modules, marketplace listings, and domain handlers.",
-    "modules:write": "Install, configure, and remove modules.",
+    "modules:write": "Install, update, configure, and remove modules, and approve anything a module asks for, even access this token doesn't have.",
     "module_secrets:write": "Store and read the calling module's own sealed secrets.",
     "mail:send": "Send firm mail to Togavsu users and matter parties through system mail.",
     "mail:system": "Receive the core's system mail and deliver it through the firm's mail.",

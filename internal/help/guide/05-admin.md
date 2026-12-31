@@ -532,6 +532,9 @@ Under **Replaced domains** on [Administrative > Modules and marketplace > Advanc
 ### Marketplace alerts and reporting a module
 Togavsu checks installed modules for alerts daily by default; **Module check frequency** on [Administrative > Modules and marketplace > Advanced](/admin?tab=modules&view=advanced) also offers hourly and weekly. New alerts go to the admins. An alert never switches a module off; you decide what to do. The check skips [private modules](/help/topics/admin-module-private). To report a marketplace module, open **Advanced** on its page, say what's wrong, and click **Send report**.
 
+### Install and update modules from the API
+An admin's API token with the scope `modules:write` can do what you can do on this tab. That includes approving anything a module asks for, even access the token itself doesn't have, and adding a signing key. The audit log names the token on each approval. Give that scope only to programs you trust as much as an admin, and revoke the token on [Administrative > Agents and API](/admin?tab=agents_api) if you lose track of it.
+
 ### Trust a signing key
 **Trusted signing keys** on [Administrative > Modules and marketplace > Advanced](/admin?tab=modules&view=advanced) starts with Chariton Media's key. You can remove and restore it, and add other Ed25519 public keys by name. Keys the marketplace publishes are trusted without being listed when its address starts with https, or is a loopback address such as localhost. In a Docker install, localhost is the core's own container, not the computer it runs on.
 
