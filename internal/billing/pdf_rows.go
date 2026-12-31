@@ -27,7 +27,7 @@ type pdfSection struct {
 var sectionOrder = []struct{ kind, title string }{
 	{LineTime, "Time"},
 	{LineExpense, "Expenses"},
-	{LineFlatFee, "Flat fees"},
+	{LineFlatFee, "Fees"},
 	{LineAdjustment, "Adjustments"},
 }
 
