@@ -87,9 +87,9 @@ The invoice reads paid when the balance reaches zero. If **Send by email** says 
 ### A client hands you a check
 First, ask what the check is for.
 
-- **It pays an invoice.** Open the invoice from [Money > Invoices](/billing/invoices). In the Collections panel, under Record outside payment, check the amount, pick the method check, type the check number under Reference, and click **Record payment**. It can be less than the balance, but not more. For a check that covers two invoices, record a part on each.
-- **It's a retainer, a deposit, or a flat fee not earned yet.** It belongs in trust. On the [Trust Ledger](/trust/ledger), click **New entry** and post a **Deposit**. Never record it as a payment.
-- **You don't know.** Ask the attorney before you enter it. Trust money recorded as a payment has to be reversed and entered again.
+- If it pays an invoice: open the invoice from [Money > Invoices](/billing/invoices). In the Collections panel, under Record outside payment, check the amount, pick the method check, type the check number under Reference, and click **Record payment**. It can be less than the balance, but not more. For a check that covers two invoices, record a part on each.
+- If it's a retainer, a deposit, or a flat fee not earned yet: it belongs in trust. On the [Trust Ledger](/trust/ledger), click **New entry** and post a **Deposit**. Never record it as a payment.
+- If you don't know: ask the attorney before you enter it. Trust money recorded as a payment has to be reversed and entered again.
 
 Then take the check to the right bank account yourself. Togavsu keeps the books only, and it doesn't print a receipt, so write one by hand if the client wants it. On a flat-fee matter, the fee itself is paid from trust, not with **Record payment**.
 

@@ -175,7 +175,7 @@ You can rename it, give it another face, or tell it how to work with the pencil 
 ### How is a bot different from AI Chat?
 - **AI Chat** answers what you ask and does nothing else. It reads no notes and makes no offers.
 - Your **Personal Assistant** also reads your notes and the firm's, knows today's date, sees your open office tasks if its model may read client files, and offers tasks on cards.
-- The other bots are the same kind, each with one job written into it, such as **Letters** or **Lookout**. You make those with the plus sign. See **Start from a ready-made bot** below.
+- The other bots are the same kind, each with one job written into it, such as **Letters** or **Lookout**. You make those with the plus sign, from a list of ready-made ones or from nothing.
 - A bot under **Firm** is set up by an administrator and used by everyone. Your chats with it are still your own.
 
 All of them answer questions about Togavsu.

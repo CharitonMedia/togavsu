@@ -70,7 +70,7 @@ func TestHelpDeskFindsTheRightSections(t *testing.T) {
 		} else if at == 0 {
 			first++
 		}
-		if len(b.Prompt) > 9000 {
+		if most := map[bool]int{true: 9000, false: 15000}[!strings.Contains(b.Prompt, "The start page:")]; len(b.Prompt) > most { // the start page goes along when the search isn't sure
 			t.Errorf("%q sends %d characters", q.question, len(b.Prompt))
 		}
 	}
