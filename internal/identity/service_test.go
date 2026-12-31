@@ -738,7 +738,7 @@ func TestAdminTokenGivesAModuleItsToken(t *testing.T) {
 	if err != nil || made.Secret == "" || made.Token.ModuleID != "sample-module" || !made.Token.UserID.IsZero() {
 		t.Fatal(made.Token, err)
 	}
-	rows, err := b.log.ForEntity(ctx, "api_token", made.Token.ID)
+	rows, err := b.log.Rows(ctx, audit.RowQuery{Entity: "api_token", EntityID: made.Token.ID})
 	if err != nil || len(rows) != 1 || rows[0].ActorID != adminID || rows[0].Source != string(domain.SourceAPIToken) ||
 		!strings.Contains(rows[0].Reason, "token="+string(key.Principal.TokenID)) {
 		t.Fatalf("the audit does not name the key that did it: %+v %v", rows, err)
