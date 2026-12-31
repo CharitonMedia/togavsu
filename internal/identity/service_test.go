@@ -702,3 +702,100 @@ func auditText(t *testing.T, log *audit.Memory) string {
 func base32Decode(secret string) ([]byte, error) {
 	return base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(secret)
 }
+
+// An admin's API token with modules:write gives an installed module any scope the admin
+// could approve on screen, and nothing else widens: a person's token still can't pass the
+// issuing token's own scopes, and a token without modules:write, a non-admin's token, a
+// module's token and a module acting for the admin are all refused.
+func TestAdminTokenGivesAModuleItsToken(t *testing.T) {
+	ctx := context.Background()
+	b := newBox(t)
+	_, admin := b.enrollAdmin(t)
+	adminID := admin.Principal.UserID
+	staff, err := b.svc.CreateUser(ctx, admin, NewUser{
+		Name: "Sam Staff", Email: "sam@example.test", Password: "correct-horse-battery",
+		Roles: []domain.Role{domain.RoleStaff},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bearer := func(name string, owner domain.ID, scopes ...string) Caller {
+		t.Helper()
+		tok, err := b.svc.IssueToken(ctx, admin, Issue{Name: name, UserID: owner, Scopes: scopes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := b.svc.Authenticate(ctx, Presented{Bearer: tok.Secret, Write: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	asked := []string{"mail:send", "matters:read", "trust:withdraw", "views:matter-clock.hours:read"}
+
+	key := bearer("installer", adminID, "modules:write", "tokens:write")
+	made, err := b.svc.IssueModuleToken(ctx, key, "sample-module", asked)
+	if err != nil || made.Secret == "" || made.Token.ModuleID != "sample-module" || !made.Token.UserID.IsZero() {
+		t.Fatal(made.Token, err)
+	}
+	rows, err := b.log.ForEntity(ctx, "api_token", made.Token.ID)
+	if err != nil || len(rows) != 1 || rows[0].ActorID != adminID || rows[0].Source != string(domain.SourceAPIToken) ||
+		!strings.Contains(rows[0].Reason, "token="+string(key.Principal.TokenID)) {
+		t.Fatalf("the audit does not name the key that did it: %+v %v", rows, err)
+	}
+	if made, err := b.svc.IssueModuleToken(ctx, admin, "sample-module", asked); err != nil || made.Secret == "" {
+		t.Fatal(made.Token, err)
+	}
+	if _, err := b.svc.IssueModuleToken(ctx, key, "sample-module", []string{"no:such"}); codeOf(err) != domain.CodeValidation {
+		t.Fatal(err)
+	}
+
+	// The same key can't make a person's token, or a module's token through the token
+	// route, with scopes it doesn't hold.
+	for _, in := range []Issue{
+		{Name: "own", UserID: adminID, Scopes: []string{"trust:withdraw"}},
+		{Name: "staff", UserID: staff.ID, Scopes: []string{"matters:read"}},
+		{Name: "module only", UserID: adminID, Scopes: []string{"mail:send"}},
+		{Name: "direct", ModuleID: "sample-module", Scopes: asked, Approved: asked},
+	} {
+		if _, err := b.svc.IssueToken(ctx, key, in); codeOf(err) != "scope_denied" {
+			t.Fatalf("%s: %v", in.Name, err)
+		}
+	}
+
+	module, err := b.svc.Authenticate(ctx, Presented{Bearer: made.Secret, Write: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acting := module
+	acting.Principal.UserID, acting.Principal.Roles = adminID, []domain.Role{domain.RoleAdmin}
+	acting.Scopes = append([]string{"modules:write"}, acting.Scopes...)
+	staffKey := bearer("staff", staff.ID, "matters:read")
+	staffKey.Scopes = append(staffKey.Scopes, "modules:write")
+	for name, c := range map[string]Caller{
+		"no modules:write":        bearer("tokens", adminID, "tokens:write", "modules:read", "trust:withdraw"),
+		"not an admin":            staffKey,
+		"a module":                module,
+		"a module for the admin":  acting,
+		"the system, with no one": {Principal: domain.Principal{Source: domain.SourceSystem, UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}}},
+	} {
+		if got, err := b.svc.IssueModuleToken(ctx, c, "sample-module", []string{"matters:read"}); err == nil || got.Secret != "" {
+			t.Fatalf("%s gave a module a token", name)
+		}
+	}
+
+	// modules:write alone retires a module's token, and only a module's.
+	installer := bearer("installer only", adminID, "modules:write")
+	if err := b.svc.RevokeModuleToken(ctx, installer, key.Principal.TokenID); codeOf(err) != domain.CodeNotFound {
+		t.Fatal(err)
+	}
+	if err := b.svc.RevokeModuleToken(ctx, bearer("reader", adminID, "modules:read"), made.Token.ID); codeOf(err) != "scope_denied" {
+		t.Fatal(err)
+	}
+	if err := b.svc.RevokeModuleToken(ctx, installer, made.Token.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.svc.Authenticate(ctx, Presented{Bearer: made.Secret}); codeOf(err) != domain.CodeUnauthenticated {
+		t.Fatal(err)
+	}
+}
