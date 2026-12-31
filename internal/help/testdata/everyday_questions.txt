@@ -249,3 +249,57 @@ admin | allow bots to run on their own for the office | admin-ai pasu-bot-jobs
 attorney | we're about to have a staff meeting, can the bot take notes | pasu-meetings pasu-bot-chats
 staff | read what was said in monday's meeting | pasu-meetings
 admin | the meeting put a task on the wrong person's list | pasu-meetings
+staff | new client just called and wants a will, walk me through everything I do in here from the phone call to the signing | whole-jobs
+staff | the husband and wife are both our clients on the estate plan do I make one contact or two | practice-matter
+staff | in Clio I could just hit the plus sign and add anything, where is that here | other-programs quick-create
+staff | I need to log a phone call I just had with a client | common-jobs
+staff | can the client see the notes I write | practice-notes
+staff | whats the difference between the inbox and the board | pasu
+staff | how do i give a task back to Sam with a question on it | pasu
+staff | can I make a task that comes back every month | not-here
+staff | can a task have steps under it like a checklist | not-here
+staff | how do I scan the mail in and get it on the right case | common-jobs
+staff | can it read handwriting on our intake sheets | doc-tender
+staff | how do I print an envelope | common-jobs
+staff | need to black out social security numbers on a pdf before we file it | which-module
+staff | how do I save an email with the attachments to a case | which-module
+staff | does texting a client from here come from the office number or my cell phone | which-module
+staff | can clients book there own appointments online | not-here which-module
+staff | client is standing here with a check what do I do | common-jobs
+staff | somebody wants to pay with a card over the phone | common-jobs billing-consult-payment
+staff | How do I tell a client what they owe right now? | common-jobs
+staff | I sent the invoice to the wrong email address | common-jobs problem
+staff | whats the difference between you and the AI chat | pasu-bot-chats
+staff | the bot at the staff meeting gave me tasks that were supposed to be hers, how do I move them, and can I see what it heard | pasu-meetings
+staff | can we send birthday cards to clients automatically from here | not-here
+staff | Is there anyplace to keep track of the original wills we have in the safe | not-here
+staff | what do I look at first every morning so I don't miss anything | whole-jobs
+attorney | How does a divorce case run in here start to finish, from consult to closing the file? | whole-jobs
+attorney | if I raise my rate in January does that change the time I already entered | billing-time
+attorney | I want to write off half an hour on a bill but still show it on the invoice as a courtesy | billing-invoice
+attorney | Need a flat fee for an estate plan with half up front and half at signing, how do I set that up | billing-worklist
+attorney | is there an evergreen retainer option like clio has | other-programs trust-matter
+attorney | is AI chat privileged? like where does what I type actually go | ai-privacy
+attorney | AI chat gave me a case cite. Does it check those or is it making them up | ai-privacy
+attorney | bot was supposed to run at 7 and nothing happened | pasu-bot-jobs
+attorney | what's the difference between my Personal Assistant and the other bots on the side | pasu-bot-chats
+attorney | will the meeting bot work on zoom with a client | pasu-meetings
+attorney | need to keep one case where staff cant see it, it's a family member of somebody who works here | not-here roles
+attorney | does it pull docket entries from case.net automatically or what | not-here
+attorney | whats the wiki tab on a matter for, how is that different from just writing notes | which-module
+attorney | it made the video but I cant find it now | pasu-chat
+admin | We go live Friday. what has to be set up before then and in what order | whole-jobs
+admin | add a new employee and make sure they can't see money | not-here
+admin | do I need a second admin account in case I get hit by a bus | admin-user
+admin | which of the add ons do I actually need for a two lawyer office | which-module
+admin | how would I get one file back from a backup without rolling the whole system back | admin-backups
+admin | theres an update available, should I do it in the middle of the day and will it kick people off | admin-updates
+admin | what version are we on and what changed | admin-updates
+admin | will lawpay fees come out of my trust account?? they cant | admin-payments
+admin | the emails from this are going to peoples spam | problem
+admin | How do I get all my data out if I decide to leave? | admin-backups
+admin | can I log in as dana to see what she sees | not-here
+accountant | walk me through month end in here start to finish | whole-jobs
+accountant | putting in the opening balances for each client's trust money as of the 1st, where | other-programs
+accountant | income by attorney for the quarter, cash basis, in excel | not-here
+attorney | does it calculate the answer deadline for me when we get served or do I still have to count days | calendar-deadlines

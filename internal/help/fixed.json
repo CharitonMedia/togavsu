@@ -4,6 +4,6 @@
  "weight_title": 10, "weight_keyword": 5, "weight_body": 1, "weight_phrase": 20,
  "ask_heading": 4, "ask_title": 2, "ask_keyword": 1.5, "ask_body": 1, "ask_asks": 1.5, "ask_like": 2, "ask_k1": 1.4, "ask_b": 0.6,
  "ask_before": 0.5, "ask_screen": 1.1, "ask_screen_base": 0.5, "ask_this_screen": 12, "ask_floor": 0.3,
- "ask_passages": 6, "ask_others": 6, "ask_chars": 7000, "ask_few_words": 3, "ask_follow_up": 14, "ask_short": 40, "ask_sure": 0.35, "ask_unknown": 2,
+ "ask_passages": 6, "ask_others": 6, "ask_chars": 7000, "ask_section": 1700, "ask_page": 6000, "ask_open": 3, "ask_map": 0.6, "ask_rounds": 2, "ask_list": 4, "ask_indexes": 2, "firm_id": 12, "ask_few_words": 3, "ask_follow_up": 14, "ask_short": 40, "ask_sure": 0.35, "ask_unknown": 2,
  "stem_min": 3, "typo_min": 5
 }

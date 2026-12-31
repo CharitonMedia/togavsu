@@ -111,9 +111,8 @@ type Service struct {
 	d   Deps
 	mu  sync.Mutex
 	pdf []byte
-	// asked is the help desk's index and the sum of the module pages it was made from.
-	asked    *index
-	askedSum uint64
+	// asked holds the help desk's indexes by the sum of the pages they were made from.
+	asked map[uint64]*index
 }
 
 // New checks dependencies; a nil Guide loads the embedded one.
@@ -716,7 +715,7 @@ func (s *Service) ModuleTopics(ctx context.Context) ([]Chapter, error) {
 	return out, nil
 }
 
-// Topic finds a core or enabled module topic.
+// Topic finds a topic of the core, of an enabled module or of the firm's own help.
 func (s *Service) Topic(ctx context.Context, p domain.Principal, id string) (Topic, error) {
 	if err := staffOnly(p); err != nil {
 		return Topic{}, err
@@ -724,15 +723,13 @@ func (s *Service) Topic(ctx context.Context, p domain.Principal, id string) (Top
 	if t, ok := s.d.Guide.Topic(id); ok {
 		return t, nil
 	}
-	chs, err := s.ModuleTopics(ctx)
+	topics, err := s.topicsNow(ctx, true)
 	if err != nil {
 		return Topic{}, err
 	}
-	for _, ch := range chs {
-		for _, t := range ch.Topics {
-			if t.ID == id {
-				return t, nil
-			}
+	for _, t := range topics {
+		if t.ID == id {
+			return t, nil
 		}
 	}
 	return Topic{}, domain.NotFound("help topic")
@@ -756,13 +753,9 @@ func (s *Service) SearchTopics(ctx context.Context, p domain.Principal, q, scree
 	if err := staffOnly(p); err != nil {
 		return nil, err
 	}
-	topics := s.d.Guide.Topics()
-	chs, err := s.ModuleTopics(ctx)
+	topics, err := s.topicsNow(ctx, true)
 	if err != nil {
 		return nil, err
-	}
-	for _, ch := range chs {
-		topics = append(topics, ch.Topics...)
 	}
 	if screen != "" {
 		if t, ok := s.d.Guide.ForPath(screen); ok {
@@ -843,6 +836,7 @@ func (s *Service) LLMsTxt(ctx context.Context, baseURL string) string {
 	fmt.Fprintf(&b, "- MCP endpoint (same operations, generated from the spec): %s/mcp\n", baseURL)
 	b.WriteString("- Every call needs a bearer token (Authorization: Bearer <token>). The firm's admin issues scoped, revocable tokens on Administrative > Agents and API.\n")
 	fmt.Fprintf(&b, "- API docs: the OpenAPI spec above describes every endpoint, scope and error code; REST JSON lives under %s/api/v1.\n", baseURL)
+	fmt.Fprintf(&b, "- How to use Togavsu: start at %s/api/v1/help/topics/%s (scope help:read). It leads to every page of the guide, each at /api/v1/help/topics/{topic_id} as Markdown. For a question in plain words, use /api/v1/help/answers?q=. The whole guide as an Open Knowledge Format bundle: /api/v1/help/guide.okf.zip.\n", baseURL, StartID)
 	b.WriteString("- Writes accept an Idempotency-Key header. Lists use cursor pagination.\n\n")
 	b.WriteString("This file holds no client, matter or firm records. Access to them is decided per call by the token's user, roles and scopes.\n")
 	return b.String()

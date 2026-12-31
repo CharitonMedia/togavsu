@@ -38,6 +38,14 @@ type limits struct {
 	AskPassages   int     `json:"ask_passages"`
 	AskOthers     int     `json:"ask_others"`
 	AskChars      int     `json:"ask_chars"`
+	AskSection    int     `json:"ask_section"`
+	AskPage       int     `json:"ask_page"`
+	AskOpen       int     `json:"ask_open"`
+	AskMap        float64 `json:"ask_map"`
+	AskRounds     int     `json:"ask_rounds"`
+	AskList       int     `json:"ask_list"`
+	AskIndexes    int     `json:"ask_indexes"`
+	FirmID        int     `json:"firm_id"`
 	AskFewWords   int     `json:"ask_few_words"`
 	AskFollowUp   int     `json:"ask_follow_up"`
 	AskShort      int     `json:"ask_short"`

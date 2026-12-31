@@ -867,7 +867,8 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 				prompt.Parts = append([]doctender.Part{{Text: projectPrompt}}, prompt.Parts...)
 			}
 			if err == nil {
-				if guide = a.pasuHelpDesk(runCtx, actor, help.Question{Text: text, Before: pasuLastQuestion(history), Offers: rec.BotID != ""}); guide.Prompt != "" {
+				if guide = a.pasuHelpDesk(runCtx, actor, help.Question{Text: text, Before: pasuLastQuestion(history), Offers: rec.BotID != ""},
+					pasuChatRoute{selected, class}, pasuChatCatalogAllow); guide.Prompt != "" {
 					prompt.Parts = append([]doctender.Part{{Text: guide.Prompt}}, prompt.Parts...)
 				}
 			}
@@ -876,7 +877,14 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 			}
 			prompt.System, prompt.Settings, prompt.Words = system, settings, reply.add
 			if err == nil {
-				resp, attempts, err = a.callPasuInference(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
+				protect := func() error { // what the firm wrote can name a client, and so can the answer
+					err := a.protectPasuChat(runCtx, p, convID, assistantID)
+					if err == nil {
+						class = inference.Protected
+					}
+					return err
+				}
+				resp, attempts, err = a.callPasuWithGuide(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt, &guide, protect,
 					func(ctx context.Context, k inference.Key, c inference.DataClass) error {
 						if k != selected || c != class {
 							return inference.ErrDenied
@@ -974,6 +982,25 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		}
 		a.warmPasuChat(context.WithoutCancel(runCtx), selected.ConnectionID, system) // for the next question
 	}()
+}
+
+// protectPasuChat makes a chat one that only connections that may read client files get, from
+// this answer on.
+func (a *App) protectPasuChat(ctx context.Context, p domain.Principal, convID, assistantID domain.ID) error {
+	rows, err := a.pasuChatRows()
+	if err != nil {
+		return err
+	}
+	_, err = rows.mutate(ctx, p.UserID, convID, func(c *pasuChatRecord) ([]domain.ID, error) {
+		c.EverProtected = true
+		for i := range c.Messages {
+			if c.Messages[i].ID == assistantID {
+				c.Messages[i].DataClass = string(inference.Protected)
+			}
+		}
+		return nil, nil
+	})
+	return err
 }
 
 const pasuChatSystemPrompt = "You are the firm's Pasu assistant. Answer the user, using the conversation history when it is present. Be concise, and say so when you cannot help."

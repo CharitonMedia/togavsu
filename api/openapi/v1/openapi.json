@@ -69653,7 +69653,7 @@
       "get": {
         "operationId": "listHelpTopics",
         "summary": "List guide topics",
-        "description": "Topics in this version's guide. screen narrows the list to the topic a ? icon opens.",
+        "description": "Topics in this version's guide, in the enabled modules' pages and in the firm's own help. screen narrows the list to the topic a ? icon opens. Read one with getHelpTopic.",
         "tags": [
           "Help"
         ],
@@ -69776,6 +69776,122 @@
         "x-togavsu-mcp": {
           "parity": "required",
           "tool": "listHelpTopics",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/help/topics/{topic_id}": {
+      "get": {
+        "operationId": "getHelpTopic",
+        "summary": "Read one page of the guide",
+        "description": "One page in Markdown. An agent begins with the page named start: it leads from what a person wants to do to the page that has it, and a link such as /help/topics/billing-invoice there is read here as billing-invoice. Module pages and the firm's own help are read the same way.",
+        "tags": [
+          "Help"
+        ],
+        "parameters": [
+          {
+            "name": "topic_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Path parameter topic_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HelpTopicPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "help-guide"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "help:read"
+          ],
+          "public": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getHelpTopic",
           "transfer": {
             "shape": "path_query_body",
             "path": "Object of path parameters.",
@@ -70070,7 +70186,7 @@
       "get": {
         "operationId": "getHelpGuideOkf",
         "summary": "User guide as an OKF bundle",
-        "description": "The same guide and the pages of the enabled modules as an Open Knowledge Format 0.3 bundle: a zip of Markdown files with YAML front matter, for an agent to read. A client gets not_found.",
+        "description": "The same guide, the pages of the enabled modules and the firm's own help as an Open Knowledge Format 0.3 bundle: a zip of Markdown files with YAML front matter, for an agent to read. Its index.md says where to start. A client gets not_found.",
         "tags": [
           "Help"
         ],
@@ -70194,7 +70310,7 @@
       "get": {
         "operationId": "findHelpAnswers",
         "summary": "Find the guide sections that answer a question",
-        "description": "Up to four sections of the guide and of the enabled modules' pages, best first, for a question in plain words (q). screen is the path of the screen the person is on. An empty list means the guide has no answer.",
+        "description": "The closest sections of the guide, of the enabled modules' pages and of the firm's own help, best first, for a question in plain words (q). screen is the path of the screen the person is on. An empty list means the guide has no answer. When none of them answers it, read the page named start with getHelpTopic.",
         "tags": [
           "Help"
         ],
@@ -143902,6 +144018,58 @@
         ],
         "description": "A core guide topic opened from a screen's ? icon."
       },
+      "HelpTopicPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string",
+            "description": "The screen it is about, or empty."
+          },
+          "path": {
+            "type": "string",
+            "description": "The page in Help."
+          },
+          "where": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string",
+            "description": "The module whose page it is, or empty."
+          },
+          "summary": {
+            "type": "string"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Staff roles that can open the screen. Empty when the page doesn't say."
+          },
+          "markdown": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "screen",
+          "path",
+          "where",
+          "module",
+          "summary",
+          "roles",
+          "markdown"
+        ],
+        "description": "One page of the guide, for a program that reads it page by page."
+      },
       "HelpPassage": {
         "type": "object",
         "additionalProperties": false,
@@ -143940,7 +144108,7 @@
           },
           "module": {
             "type": "string",
-            "description": "The module whose page it is, or empty for the core guide."
+            "description": "The module whose page it is, or empty for the core guide and the firm's own help."
           }
         },
         "required": [

@@ -44,10 +44,17 @@ type Topic struct {
 	asks     map[string][]string // the ways people ask for each section (asks.go)
 	// Module is the owning module for a module page; empty for core topics.
 	Module string `json:"module,omitempty"`
+	// Firm marks one of the firm's own help sections.
+	Firm bool `json:"-"`
 }
 
 // Path is where the topic opens in the help center.
-func (t Topic) Path() string { return "/help/topics/" + t.ID }
+func (t Topic) Path() string {
+	if t.Firm {
+		return "/help#" + t.ID
+	}
+	return "/help/topics/" + t.ID
+}
 
 // Screen is the first screen path the topic covers.
 func (t Topic) Screen() string {

@@ -3826,6 +3826,21 @@ SCHEMAS = _register(
             ["id", "title", "screen", "path"],
             "A core guide topic opened from a screen's ? icon.",
         ),
+        "HelpTopicPage": _obj(
+            {
+                "id": {"type": "string"},
+                "title": {"type": "string"},
+                "screen": {"type": "string", "description": "The screen it is about, or empty."},
+                "path": {"type": "string", "description": "The page in Help."},
+                "where": {"type": "string"},
+                "module": {"type": "string", "description": "The module whose page it is, or empty."},
+                "summary": {"type": "string"},
+                "roles": {"type": "array", "items": {"type": "string"}, "description": "Staff roles that can open the screen. Empty when the page doesn't say."},
+                "markdown": {"type": "string"},
+            },
+            ["id", "title", "screen", "path", "where", "module", "summary", "roles", "markdown"],
+            "One page of the guide, for a program that reads it page by page.",
+        ),
         "HelpPassage": _obj(
             {
                 "topic_id": {"type": "string"},
@@ -3836,7 +3851,7 @@ SCHEMAS = _register(
                 "screen": {"type": "string", "description": "The screen it is about, or empty."},
                 "where": {"type": "string"},
                 "roles": {"type": "array", "items": {"type": "string"}, "description": "Staff roles that can open the screen. Empty when the page doesn't say."},
-                "module": {"type": "string", "description": "The module whose page it is, or empty for the core guide."},
+                "module": {"type": "string", "description": "The module whose page it is, or empty for the core guide and the firm's own help."},
             },
             ["topic_id", "title", "heading", "text", "path", "screen", "where", "roles", "module"],
             "A section of the guide that can be read alone.",

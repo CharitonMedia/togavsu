@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
@@ -95,6 +96,152 @@ func TestPGPasuAnswersFromTheGuide(t *testing.T) {
 	}
 	if !strings.Contains(last(), "TOGAVSU GUIDE") {
 		t.Error("the bot's model didn't get the guide")
+	}
+}
+
+// A model that isn't given the answer opens pages from the start page. The person sees the
+// answer and never the asking, and only a connection that may read client files gets the help
+// that the firm wrote itself.
+func TestPGPasuOpensPagesOfTheGuide(t *testing.T) {
+	const model = "desk-model"
+	var mu sync.Mutex
+	var asked, answers []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			_, _ = fmt.Fprintf(w, `{"data":[{"id":%q}]}`, model)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		asked = append(asked, string(raw))
+		answer := answers[0]
+		answers = answers[1:]
+		mu.Unlock()
+		if strings.Contains(string(raw), `"stream":true`) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			for i := 0; i < len(answer); i += 5 {
+				_, _ = fmt.Fprintf(w, "data: {\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"content\":%q}}]}\n\n", model, answer[i:min(i+5, len(answer))])
+			}
+			_, _ = fmt.Fprintf(w, "data: {\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", model)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":10}}`, model, answer)
+	}))
+	t.Cleanup(server.Close)
+	next := func(say ...string) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked, answers = nil, say
+	}
+	sent := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := slices.Clone(asked)
+		for i := range out {
+			out[i] = strings.ReplaceAll(out[i], `\u0027`, "'")
+		}
+		return out
+	}
+
+	d := newDocs(t, func(c *Config) { c.NoBackground = true }, pasuTestTrust(server))
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.chat_enabled", map[string]any{"value": true})
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
+	section := str(t, d.admin.must(http.StatusCreated, "POST", "/api/v1/help/sections", map[string]any{"title": "Front desk"}).json, "id")
+	d.admin.must(http.StatusCreated, "POST", "/api/v1/help/items", map[string]any{"section_id": section, "title": "Where does the postage meter live?", "kind": "text", "body": "The postage meter is in the blue cabinet."})
+	const ask = "How do I find the postage meter?"
+
+	connections := func(revision int, protected bool) {
+		route := func(op inference.Operation) inference.Approval {
+			a := inference.Approval{Revision: uint64(revision), Route: inference.Key{ConnectionID: "desk", ConnectionRevision: 1, Model: model, Operation: op}, Approved: true, AllowGeneral: true, AllowProtected: protected}
+			if protected {
+				a.Evidence = &inference.Evidence{Route: a.Route, EndpointID: "desk", AccountID: "desk", Revision: 1, ReferenceID: "own-server",
+					EffectiveAt: time.Now().Add(-time.Hour), ExpiresAt: time.Now().Add(24 * time.Hour),
+					Conditions: inference.Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}}
+			}
+			return a
+		}
+		d.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": revision, "revision": revision + 1,
+			"connections": []pasuConnectionView{{ID: "desk", Revision: 1, Provider: inference.Local, EndpointID: "desk", BaseURL: server.URL + "/v1", AccountID: "desk", Mode: "local", Enabled: true}},
+			"approvals":   []inference.Approval{route(inference.Chat), route(inference.BotStage)}})
+	}
+	var conv string
+	say := func(text string) (string, string) {
+		conv = str(t, d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations", map[string]any{}).json, "id")
+		id := str(t, d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/chat/conversations/"+conv+"/messages",
+			map[string]any{"text": text, "connection_id": "desk", "connection_revision": 1, "model": model}).json["assistant"].(map[string]any), "id")
+		var shown strings.Builder
+		for e := range follow(t, d.staff, id) {
+			switch e.name {
+			case "done":
+				return str(t, e.data, "body"), shown.String()
+			default:
+				if words, ok := e.data["text"].(string); ok {
+					shown.WriteString(words)
+				}
+			}
+		}
+		t.Fatal("the reply did not end")
+		return "", ""
+	}
+	run := func(text string) map[string]any {
+		bot := str(t, d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil).json["bots"].([]any)[0].(map[string]any), "id")
+		id := str(t, d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+bot+"/runs",
+			map[string]any{"input": text, "connection_id": "desk", "connection_revision": 1, "model": model}).json, "id")
+		return pasuBotWaitState(t, d.staff, id, "complete", "failed")
+	}
+
+	connections(1, false)
+	next("Let me look.\n```guide\nstart\nbilling-invoice\n```", "Click **Void invoice**. [Help](/help/topics/billing-invoice)")
+	body, shown := say("How do I void an invoice?")
+	if body != "Click **Void invoice**. [Help](/help/topics/billing-invoice)" {
+		t.Errorf("chat answer after opening pages: %s", body)
+	}
+	if strings.Contains(shown, "```") || strings.Contains(shown, "guide\n") {
+		t.Errorf("the person saw the asking: %s", shown)
+	}
+	if got := sent(); len(got) != 2 || strings.Contains(got[0], "THAT YOU OPENED") || !strings.Contains(got[1], "THAT YOU OPENED") || !strings.Contains(got[1], "You can't undo a void.") || !strings.Contains(got[1], "The start page:") {
+		t.Errorf("%d asks, and the second should hold the opened pages", len(got))
+	}
+
+	next("```guide\nbilling-invoice\n```", "```guide\ntrust-ledger\n```", "```guide\nstart\n```")
+	if got := run("How do I void an invoice?"); got["output"] != noPage || len(sent()) != 3 {
+		t.Errorf("a model that only asks for pages: %v after %d asks", got["output"], len(sent()))
+	}
+
+	next("It isn't here.")
+	say(ask)
+	if got := sent()[0]; strings.Contains(got, "blue cabinet") || strings.Contains(got, "Front desk") {
+		t.Error("the firm's own help went to a connection that may not read client files")
+	}
+	connections(2, true)
+	next("In the blue cabinet.", "It isn't here.", "Click **Void invoice**.", "```guide\nfirm-help\n```", "In the blue cabinet.")
+	say(ask)
+	held := conv
+	run(ask)
+	say("How do I void an invoice?")
+	open := conv
+	say("Where do I void an invoice?")
+	got := sent()
+	if len(got) != 5 || !strings.Contains(got[0], "blue cabinet") || !strings.Contains(got[4], "blue cabinet") {
+		t.Fatalf("the firm's own help didn't go to a connection that may read client files (%d asks)", len(got))
+	}
+	for i, text := range got[1:4] { // a job that isn't about a client, and questions that it doesn't answer
+		if strings.Contains(text, "blue cabinet") || strings.Contains(text, "Front desk") {
+			t.Errorf("ask %d holds the firm's own help without a need", i+1)
+		}
+	}
+	// What the firm wrote is now in the first and the last chat, so they stay with connections
+	// that may read client files. The chat in between is as open as before.
+	connections(3, false)
+	next("Fine.")
+	for _, c := range []struct {
+		conv string
+		code int
+	}{{held, http.StatusConflict}, {conv, http.StatusConflict}, {open, http.StatusCreated}} {
+		got := d.staff.do("POST", "/api/v1/pasu/chat/conversations/"+c.conv+"/messages", map[string]any{"text": "Say it again.", "connection_id": "desk", "connection_revision": 1, "model": model})
+		if got.code != c.code {
+			t.Errorf("going on with a chat over a connection that may not read client files: %d %s, want %d", got.code, got.body, c.code)
+		}
 	}
 }
 

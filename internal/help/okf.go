@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"path"
 	"sort"
 	"strings"
@@ -22,8 +23,11 @@ const okfVersion = "0.3"
 
 // okfDir is a chapter's folder in the bundle.
 func okfDir(t Topic) string {
-	if t.Module != "" {
+	switch {
+	case t.Module != "":
 		return "modules/" + t.Module
+	case t.Firm:
+		return "firm-help"
 	}
 	return slug(t.Chapter)
 }
@@ -38,8 +42,12 @@ func okfFile(t Topic) string {
 
 func okfType(t Topic) string {
 	switch {
+	case t.ID == StartID:
+		return "Start Page"
 	case t.Module != "":
 		return "Module Guide"
+	case t.Firm:
+		return "Firm Help"
 	case t.Tutorial != "":
 		return "Tutorial"
 	case t.Tab != "":
@@ -81,7 +89,10 @@ func summaryOf(t Topic) string {
 // okfBody turns links to screens and Help pages into links between the bundle's files. A
 // link to a page that has no file in the bundle keeps its words and names the path.
 func okfBody(t Topic, g *Guide, files map[string]string) string {
-	from := okfDir(t)
+	return okfBodyAt(okfDir(t), t, g, files)
+}
+
+func okfBodyAt(from string, t Topic, g *Guide, files map[string]string) string {
 	md := mdLink.ReplaceAllStringFunc(t.Markdown, func(m string) string {
 		part := mdLink.FindStringSubmatch(m)
 		text, href := part[mdLink.SubexpIndex("text")], part[mdLink.SubexpIndex("href")]
@@ -108,14 +119,31 @@ func okfBody(t Topic, g *Guide, files map[string]string) string {
 }
 
 func relative(dir, file string) string {
+	if dir == "" {
+		return file
+	}
 	if path.Dir(file) == dir {
 		return path.Base(file)
 	}
 	return strings.Repeat("../", strings.Count(dir, "/")+1) + file
 }
 
-// Bundle returns the bundle's files by path: the core guide with every firm setting, and
-// the guides of the modules turned on here. It holds no client, matter or firm records.
+// startHere tells an agent how to get from the top of the bundle to an answer.
+const startHere = `# Start here
+
+This bundle answers questions about using Togavsu. To answer one:
+
+1. Find what the person wants to do in the list below, and open the file beside it. In the person's own words, a case is a matter, a bill is an invoice and a client is a contact.
+2. If the list doesn't settle it, search the files named questions.md. They hold the ways people ask, each with the file that answers.
+3. Read the whole file. x-togavsu-roles says who can open its screen, x-togavsu-where how to get there, and x-togavsu-screens its address.
+4. Follow the file's links for a step that it only mentions.
+5. Answer from the files alone. If none has the answer, say so. [What Togavsu doesn't do](%s) lists what isn't there.
+%s
+`
+
+// Bundle returns the bundle's files by path: the core guide with every firm setting, the
+// guides of the modules turned on here, and the help that the firm wrote itself. It holds no
+// client or matter records.
 func (s *Service) Bundle(ctx context.Context, p domain.Principal) (map[string]string, error) {
 	if err := staffOnly(p); err != nil {
 		return nil, err
@@ -125,6 +153,13 @@ func (s *Service) Bundle(ctx context.Context, p domain.Principal) (map[string]st
 		return nil, err
 	}
 	chapters := append(append([]Chapter{}, s.d.Guide.Chapters...), modules...)
+	own, err := s.FirmTopics(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(own.Topics) > 0 {
+		chapters = append(chapters, own)
+	}
 	files := map[string]string{} // topic id -> file
 	for _, ch := range chapters {
 		for _, t := range ch.Topics {
@@ -135,7 +170,14 @@ func (s *Service) Bundle(ctx context.Context, p domain.Principal) (map[string]st
 	var root strings.Builder
 	root.WriteString("---\nokf_version: " + yamlString(okfVersion) +
 		"\ntitle: \"Togavsu guide\"\ndescription: " + yamlString("How to use Togavsu, a law firm's practice management software: every screen, setting, role and common job. Use it to answer staff questions about the software, not about law or a client.") +
-		"\nlicense: Apache-2.0\nx-togavsu-version: " + yamlString(s.d.Version) + "\n---\n\n# Chapters\n\n")
+		"\nlicense: Apache-2.0\nx-togavsu-version: " + yamlString(s.d.Version) + "\n---\n\n")
+	if start, ok := s.d.Guide.Topic(StartID); ok {
+		_, list, _ := strings.Cut("\n"+start.Markdown, "\n### ")
+		_, list, _ = strings.Cut(list, "\n### ") // the first section is about the page in Togavsu
+		start.Markdown = "### " + list
+		root.WriteString(fmt.Sprintf(startHere, files[notHereID], okfBodyAt("", start, s.d.Guide, files)))
+	}
+	root.WriteString("# Chapters\n\n")
 	for _, ch := range chapters {
 		if len(ch.Topics) == 0 {
 			continue
@@ -172,10 +214,37 @@ func (s *Service) Bundle(ctx context.Context, p domain.Principal) (map[string]st
 			b.WriteString("---\n\n# " + t.Title + "\n" + okfBody(t, s.d.Guide, files) + "\n")
 			out[files[t.ID]] = b.String()
 		}
+		if asked := okfQuestions(ch, files); asked != "" {
+			list.WriteString("* [Questions people ask](questions.md) - The ways people ask about these pages, each with the page that answers.\n")
+			out[dir+"/questions.md"] = asked
+		}
 		out[dir+"/index.md"] = list.String()
 	}
 	out["index.md"] = root.String()
 	return out, nil
+}
+
+// okfQuestions lists the ways people ask for each section of a chapter, for an agent that
+// looks for a person's own words.
+func okfQuestions(ch Chapter, files map[string]string) string {
+	var b strings.Builder
+	for _, t := range ch.Topics {
+		for _, p := range passages(t) {
+			asks := t.asks[p.Heading]
+			if p.setting || len(asks) == 0 {
+				continue
+			}
+			name := t.Title
+			if p.Heading != "" {
+				name += ": " + p.Heading
+			}
+			b.WriteString("* [" + name + "](" + path.Base(files[t.ID]) + ") - " + strings.Join(asks, "; ") + "\n")
+		}
+	}
+	if b.String() == "" {
+		return ""
+	}
+	return "---\ntype: \"Question List\"\ntitle: " + yamlString("Questions about "+ch.Title) + "\ndescription: " + yamlString("The ways people ask about "+ch.Title+", each with the page that answers.") + "\n---\n\n# Questions about " + ch.Title + "\n\n" + b.String()
 }
 
 // BundleZip is the bundle as a zip archive with its files under togavsu-guide/.
