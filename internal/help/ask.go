@@ -254,7 +254,10 @@ func newIndex(topics []Topic) *index {
 		}
 		if t.ID == StartID {
 			// It names every page, so it would turn up for every question.
-			x.passages = append(x.passages, passages(t)[:1]...)
+			for _, p := range passages(t) {
+				x.passages = append(x.passages, p)
+				break
+			}
 			continue
 		}
 		x.passages = append(x.passages, passages(t)...)
@@ -455,7 +458,7 @@ func (s *Service) indexOf(topics []Topic) *index {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.asked[key] == nil {
-		if len(s.asked) > 1 || s.asked == nil {
+		if len(s.asked) >= fixed.AskIndexes || s.asked == nil {
 			s.asked = map[uint64]*index{}
 		}
 		s.asked[key] = newIndex(topics)
@@ -551,8 +554,8 @@ func (s *Service) Brief(ctx context.Context, p domain.Principal, q Question) (Br
 		return Briefing{}, err
 	}
 	for i, id := range modules { // people know a module by its name, and that is what its overview is called
-		if at := slices.IndexFunc(topics, func(t Topic) bool { return t.ID == id+".overview" }); at >= 0 {
-			modules[i] = topics[at].Title + " (" + id + ")"
+		if t, ok := topicNamed(topics, id+".overview"); ok {
+			modules[i] = t.Title + " (" + id + ")"
 		}
 	}
 	on := "none"
