@@ -18,7 +18,7 @@ type Access struct {
 var accessNouns = map[string]string{
 	"books": "the firm's books", "calendar": "calendar", "client_access": "who can sign in to the client portal", "conflicts": "conflict checks",
 	"contacts": "contacts", "deadlines": "deadlines", "doc_tender": "Doc Tender's labels", "expenses": "expenses", "files": "files",
-	"firm": "firm name, address and time zone", "invoices": "invoices", "matters": "matters", "module_settings": "its own settings",
+	"firm": "firm details", "invoices": "invoices", "matters": "matters", "module_settings": "its own settings",
 	"modules": "which modules you have", "notes": "matter notes", "payments": "payments", "profile": "the signed-in person's profile",
 	"settings": "firm settings", "trust": "trust balances", "users": "staff names",
 }
@@ -55,14 +55,14 @@ func AccessOf(perms []PermissionView) Access {
 		noun, known := accessNouns[resource]
 		switch phrase := accessPhrases[pv.Scope]; {
 		case pv.Network != nil:
-			if pv.Network.Host == "*" {
+			switch host := pv.Network.Host; {
+			case pv.Network.HostSetting != "":
+				add(&a.Sites, "the server you enter in its settings")
+			case host == "*":
 				a.AnyAddress = true
+			default:
+				add(&a.Sites, strings.TrimPrefix(host, "*."))
 			}
-			site := pv.NetworkLabel
-			if pv.Network.Host != "" && pv.Network.Host != "*" {
-				site = pv.Network.Host
-			}
-			add(&a.Sites, site)
 		case phrase != "":
 			add(&a.Also, phrase)
 		case strings.HasPrefix(pv.Scope, "views:"):

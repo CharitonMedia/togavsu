@@ -29,7 +29,7 @@
 {{/* module-cards is the part of the tab that a running install redraws. */}}
 {{define "module-cards"}}{{with .Page}}<div data-busy="{{.Busy}}" data-say="{{if .Busy}}{{if .Now}}Installing {{.Now}}. {{end}}{{.Done}} of {{.Total}} done.{{end}}">
 {{if .Busy}}<div class="mod-progress"><p><strong>{{if .Now}}Installing {{.Now}}{{else}}Installing{{end}}</strong>{{if gt .Total 1}} <span class="muted">{{.Done}} of {{.Total}} done</span>{{end}}</p>
-<progress{{if gt .Total 1}} value="{{.Done}}" max="{{.Total}}"{{end}} aria-label="Install progress"></progress>
+<progress{{if and .Done (gt .Total 1)}} value="{{.Done}}" max="{{.Total}}"{{end}} aria-label="Install progress"></progress>
 <p class="muted">You can leave this page or reload it. The install keeps going.</p></div>
 {{else if .Waiting}}<div class="mod-banner attention"><p><strong>{{len .Waiting}} {{if eq (len .Waiting) 1}}module waits{{else}}modules wait{{end}} for your approval.</strong></p><a class="button primary" href="{{.WaitingURL}}">{{if eq (len .Waiting) 1}}Look it over{{else}}Look them over together{{end}}</a></div>{{end}}
 <section aria-labelledby="mods-mine"><div class="mod-head"><h2 id="mods-mine">Your modules</h2></div>
