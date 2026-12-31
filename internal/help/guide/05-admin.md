@@ -486,7 +486,7 @@ This guide says how Togavsu works. Your own help says how your office works, whi
 - Write short text. Bots can't see what's in a picture or a video.
 - Leave out client names, passwords, and door codes. All staff and accountants can read it, and a bot sends it to its model.
 
-A bot reads it only over a connection that may read client files. Over any other, it sends people to the Help page.
+A bot reads it only over a connection that may read client files. Over any other, it sends people to the Help page. A chat in which it was read stays with such connections from then on, as if a client's file were in it. In a bot's job, it's read only when the job is about a matter.
 
 ### Add a firm help section or item
 1. Open [Administrative > Help](/admin?tab=help). Under **Add a section**, enter a title and a sort order, then click **Add section**.

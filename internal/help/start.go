@@ -22,6 +22,10 @@ const (
 // firmChapter heads what the firm wrote on Administrative > Help.
 const firmChapter = "Your firm's own help"
 
+// firmHelpID is the name by which a model opens all that the firm wrote. Even a title there
+// can name a client, so a model has to ask before it is shown any of it.
+const firmHelpID = "firm-help"
+
 // HelpID names a firm help section, on the Help page and to a bot.
 func (s Section) HelpID() string {
 	id := strings.ReplaceAll(string(s.ID), "-", "")
@@ -80,7 +84,12 @@ type Briefing struct {
 	index    *index
 	q        Question
 	opened   int
+	firm     bool
 }
+
+// HoldsFirmHelp reports whether something that the firm wrote itself goes to the model. The
+// conversation is then as private as one about a client.
+func (b *Briefing) HoldsFirmHelp() bool { return b.firm }
 
 var pageName = regexp.MustCompile(`[a-z0-9][a-z0-9_.-]*`)
 
@@ -117,9 +126,13 @@ func (b *Briefing) Open(names []string) string {
 		switch {
 		case name == StartID:
 			w.WriteString(startMap(b.topics))
+		case name == firmHelpID && slices.ContainsFunc(b.topics, func(t Topic) bool { return t.Firm }):
+			b.firm = true
+			w.WriteString(b.index.page(allFirmHelp(b.topics), b.q))
 		case !ok:
 			w.WriteString("\nThere is no page called " + name + ".\n")
 		default:
+			b.firm = b.firm || t.Firm
 			w.WriteString(b.index.page(t, b.q))
 		}
 	}
@@ -130,6 +143,17 @@ func (b *Briefing) Open(names []string) string {
 		w.WriteString("You can't open more pages. If the answer isn't here, say that the guide doesn't have it and link the closest page.")
 	}
 	return w.String() + "\n"
+}
+
+// allFirmHelp is all that the firm wrote, as one page.
+func allFirmHelp(topics []Topic) Topic {
+	all := Topic{ID: firmHelpID, Title: firmChapter, Firm: true}
+	for _, t := range topics {
+		if t.Firm {
+			all.Markdown += t.Markdown + "\n\n"
+		}
+	}
+	return all
 }
 
 func topicNamed(topics []Topic, id string) (Topic, bool) {
@@ -148,7 +172,7 @@ func (x *index) page(t Topic, q Question) string {
 	rank := map[string]int{}
 	hits, _ := x.rank(q, "")
 	for i, h := range hits {
-		if h.TopicID == t.ID {
+		if h.TopicID == t.ID || t.ID == firmHelpID && h.firm {
 			if _, ok := rank[h.Heading+h.Text]; !ok {
 				rank[h.Heading+h.Text] = len(hits) - i
 			}
@@ -212,12 +236,13 @@ func startMap(topics []Topic) string {
 	return w.String()
 }
 
-// modulePages lists the pages of the modules turned on here and of the firm's own help.
+// modulePages lists the pages of the modules turned on here, and says how to open the firm's
+// own help when there is some.
 func modulePages(topics []Topic) string {
 	var w strings.Builder
 	chapter := ""
 	for _, t := range topics {
-		if t.Module == "" && !t.Firm || strings.HasSuffix(t.ID, ".agents") {
+		if t.Module == "" || strings.HasSuffix(t.ID, ".agents") {
 			continue
 		}
 		if t.Chapter != chapter {
@@ -226,8 +251,13 @@ func modulePages(topics []Topic) string {
 		}
 		w.WriteString("- " + t.Title + " (" + t.ID + ")\n")
 	}
+	if slices.ContainsFunc(topics, func(t Topic) bool { return t.Firm }) {
+		w.WriteString("\n" + firmHelpLine)
+	}
 	return w.String()
 }
+
+const firmHelpLine = "How this office does things, written by its own administrator (" + firmHelpID + ")\n"
 
 // Opener shows a reply to the person as it is written, but never a block that asks for pages.
 type Opener struct {
