@@ -29,7 +29,7 @@ const (
 	SetupApprove = "approve" // it waits for its permissions
 	SetupFinish  = "finish"  // approved earlier, but its install was cut off
 	SetupUpdate  = "update"  // a newer version, with what it asks for
-	setupStart   = "start"   // turn it on, or try its start again
+	SetupStart   = "start"   // turn it on, or try its start again
 )
 
 // States of a SetupJob.
@@ -495,7 +495,7 @@ func (s *Service) StartModule(ctx context.Context, p domain.Principal, id string
 	if err != nil {
 		return err
 	}
-	s.queueSetup(ctx, p, []*SetupJob{{ID: r.ID, Name: r.Name, Version: r.Version, Action: setupStart}})
+	s.queueSetup(ctx, p, []*SetupJob{{ID: r.ID, Name: r.Name, Version: r.Version, Action: SetupStart}})
 	return nil
 }
 
@@ -560,7 +560,7 @@ func (s *Service) runSetupJob(j SetupJob) (err error) {
 	ctx, p := j.ctx, j.by
 	var v View
 	switch j.Action {
-	case setupStart:
+	case SetupStart:
 		v, err = s.Enable(ctx, p, j.ID)
 	case SetupUpdate:
 		if j.module.verified != nil {

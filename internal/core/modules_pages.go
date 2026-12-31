@@ -37,12 +37,19 @@ var stateLabels = map[string]string{
 	stateFinish: "Install not finished", stateFailed: "Failed", stateOff: "Off", stateAdd: "Not installed",
 }
 
+// doing says what a running setup is doing with a module, by its action.
+var doing = map[string]string{modules.SetupInstall: "Installing", modules.SetupApprove: "Installing", modules.SetupFinish: "Installing",
+	modules.SetupUpdate: "Updating", modules.SetupStart: "Starting"}
+
 // moduleCard is one module on the tab.
 type moduleCard struct {
 	ID, Name, Summary, Version string
 	State, Label               string
+	// Doing is what a busy module's page and card say it is doing: Installing, Updating.
+	Doing string
 	// Note is one line under the summary: what went wrong, or what is left to set up.
-	Note string
+	// Detail is the error as the software gave it, for whoever has to look into it.
+	Note, Detail string
 	// NewVersion is the marketplace's version when it is newer.
 	NewVersion string
 	Flagged    string
@@ -102,7 +109,7 @@ func (m modulesAdmin) cardFor(ctx context.Context, p domain.Principal, v modules
 	c.Summary = in.Summary()
 	switch {
 	case job.State == modules.JobRunning:
-		c.State = stateBusy
+		c.State, c.Doing = stateBusy, doing[job.Action]
 	case job.State == modules.JobWaiting:
 		c.State = stateWaiting
 	case v.Status == modules.StatusAwaiting:
@@ -110,17 +117,19 @@ func (m modulesAdmin) cardFor(ctx context.Context, p domain.Principal, v modules
 		if slices.ContainsFunc(v.Permissions, func(pv modules.PermissionView) bool { return pv.Decision == "pending" }) {
 			c.State = stateApproval
 		}
-		c.Note = job.Message
+		if job.State == modules.JobFailed {
+			c.Note, c.Detail = "The install didn't finish. Click the button to pick it up where it stopped.", job.Message
+		}
 	case v.Startup == modules.StartupFailed:
-		c.State, c.Note = stateFailed, v.LastError
+		c.State, c.Note, c.Detail = stateFailed, "It didn't start. Your records are safe. Try again; if it keeps failing, use Report a problem.", v.LastError
 	case v.Startup == modules.StartupStarting:
-		c.State = stateBusy
+		c.State, c.Doing = stateBusy, doing[modules.SetupStart]
 	case !v.Enabled:
 		c.State = stateOff
 	default:
 		c.State = stateRunning
 		if v.LastError != "" {
-			c.Note = v.LastError
+			c.Note, c.Detail = "It's running, but its last start had a problem.", v.LastError
 		} else if v.BackupPaused != nil {
 			c.State, c.Note = stateFailed, "It stopped saving after a backup. Open it and click Try again."
 		} else if values, err := m.x.Modules.ModuleSettings(ctx, p, nil, false, v.ID); err == nil {
@@ -133,9 +142,12 @@ func (m modulesAdmin) cardFor(ctx context.Context, p domain.Principal, v modules
 		}
 	}
 	if c.State == stateRunning && job.State == modules.JobFailed {
-		c.Note = "The last change didn't finish: " + job.Message
+		c.Note, c.Detail = "The last change didn't finish.", job.Message
 	}
 	c.Label = stateLabels[c.State]
+	if c.Doing != "" {
+		c.Label = c.Doing
+	}
 	return c, nil
 }
 
@@ -172,7 +184,7 @@ func (m modulesAdmin) cards(ctx context.Context, p domain.Principal) (moduleCard
 		case modules.JobRunning:
 			c.State = stateBusy
 		case modules.JobFailed:
-			c.State, c.Note = stateFailed, j.Message
+			c.State, c.Note, c.Detail = stateFailed, "Togavsu couldn't get it. Try again.", j.Message
 		}
 		c.Label = stateLabels[c.State]
 		out.Cards = append(out.Cards, c)
@@ -191,7 +203,7 @@ func (m modulesAdmin) cards(ctx context.Context, p domain.Principal) (moduleCard
 		out.Total++
 		switch j.State {
 		case modules.JobRunning:
-			out.Now, out.Busy = j.Name, true
+			out.Now, out.Busy = doing[j.Action]+" "+j.Name, true
 		case modules.JobWaiting:
 			out.Busy = true
 		default:

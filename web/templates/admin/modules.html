@@ -27,8 +27,8 @@
 </div>{{end}}{{end}}
 
 {{/* module-cards is the part of the tab that a running install redraws. */}}
-{{define "module-cards"}}{{with .Page}}<div data-busy="{{.Busy}}" data-say="{{if .Busy}}{{if .Now}}Installing {{.Now}}. {{end}}{{.Done}} of {{.Total}} done.{{end}}">
-{{if .Busy}}<div class="mod-progress"><p><strong>{{if .Now}}Installing {{.Now}}{{else}}Installing{{end}}</strong>{{if gt .Total 1}} <span class="muted">{{.Done}} of {{.Total}} done</span>{{end}}</p>
+{{define "module-cards"}}{{with .Page}}<div data-busy="{{.Busy}}" data-say="{{if .Busy}}{{if .Now}}{{.Now}}. {{end}}{{.Done}} of {{.Total}} done.{{end}}">
+{{if .Busy}}<div class="mod-progress"><p><strong>{{if .Now}}{{.Now}}{{else}}Installing{{end}}</strong>{{if gt .Total 1}} <span class="muted">{{.Done}} of {{.Total}} done</span>{{end}}</p>
 <progress{{if and .Done (gt .Total 1)}} value="{{.Done}}" max="{{.Total}}"{{end}} aria-label="Install progress"></progress>
 <p class="muted">You can leave this page or reload it. The install keeps going.</p></div>
 {{else if .Waiting}}<div class="mod-banner attention"><p><strong>{{len .Waiting}} {{if eq (len .Waiting) 1}}module waits{{else}}modules wait{{end}} for your approval.</strong></p><a class="button primary" href="{{.WaitingURL}}">{{if eq (len .Waiting) 1}}Look it over{{else}}Look them over together{{end}}</a></div>{{end}}
@@ -84,6 +84,7 @@
 {{else if eq .State "ready"}}<form method="post" action="/admin/modules/contract-link"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><input type="hidden" name="contract" value="{{.Contract}}"><input type="hidden" name="consumer_id" value="{{.ConsumerID}}"><input type="hidden" name="provider_id" value="{{.ProviderID}}"><button type="submit" aria-label="Connect {{.ProviderName}} to {{.ConsumerName}}">Connect</button></form>{{end}}</li>{{end}}</ul>{{end}}
 {{if .Options}}<h3>Optional extras</h3><ul class="mod-options">{{range .Options}}<li><span><strong>{{.Name}}</strong> {{.Adds}}</span> <a class="button" href="{{.URL}}">Add {{.Name}}</a></li>{{end}}</ul>{{end}}</section>{{end}}
 {{if and .View.ID (not .Setup) (not .Card.Busy)}}<details class="card mod-more"><summary>Advanced</summary>
+{{if .View.Enabled}}<form method="post" action="/admin/modules/start"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><p>If it stopped saving or answering, <button type="submit" data-busy-label="Restarting…">Restart it</button></p></form>{{end}}
 <h3>What it can use</h3>{{template "module-access" .Access}}
 <details class="mod-why"><summary>Every permission and why ({{len .View.Permissions}})</summary><ul>{{range .View.Permissions}}<li>{{if .Network}}<strong>{{.NetworkLabel}}</strong>{{else}}<code>{{.Scope}}</code>{{end}} {{.Reason}}{{if not .Approved}} <span class="muted">Not allowed</span>{{end}}</li>{{end}}</ul></details>
 {{if .View.PublicPages}}<p>Pages anyone can open without signing in: {{range $i, $p := .View.PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}</p>{{end}}
@@ -104,9 +105,10 @@
 <div class="mod-actions">{{if .OpenURL}}<a class="button primary" href="{{.OpenURL}}">Open {{.Card.Name}}</a>{{end}}{{if .SetupURL}}{{if ne .SetupURL .OpenURL}}<a class="button" href="{{.SetupURL}}">Set it up</a>{{end}}{{end}}
 {{if .NewURL}}<a class="button" href="{{.NewURL}}">Update to {{.Card.NewVersion}}</a>{{end}}
 {{if eq .Card.State "running"}}<form method="post" action="/admin/modules/disable"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><button type="submit" data-busy-label="Turning off…">Turn off</button></form>
+{{else if not .View.ID}}{{if eq .Card.State "failed"}}<a class="button primary" href="/admin/modules/add?id={{$id}}">Try again</a>{{end}}
 {{else if or (eq .Card.State "off") (eq .Card.State "failed")}}<form method="post" action="/admin/modules/start"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><button type="submit" class="primary" data-busy-label="Starting…">{{if eq .Card.State "off"}}Turn on{{else}}Try again{{end}}</button></form>{{end}}</div></div>
-{{if .Card.Note}}<p class="mod-note{{if eq .Card.State "failed"}} bad{{end}}">{{.Card.Note}}</p>{{end}}
-{{if .Card.Busy}}<div class="mod-progress"><p><strong>{{if eq .Card.State "waiting"}}{{.Card.Name}} is next in line{{else}}Installing {{.Card.Name}}{{end}}</strong></p><progress aria-label="Install progress"></progress><p class="muted">You can leave this page or reload it. The install keeps going.</p></div>{{end}}
+{{if .Card.Note}}<p class="mod-note{{if eq .Card.State "failed"}} bad{{end}}">{{.Card.Note}}</p>{{end}}{{with .Card.Detail}}<details class="mod-detail"><summary>Technical details</summary><p><code>{{.}}</code></p></details>{{end}}
+{{if .Card.Busy}}<div class="mod-progress"><p><strong>{{if eq .Card.State "waiting"}}{{.Card.Name}} is next in line{{else}}{{.Card.Label}} {{.Card.Name}}{{end}}</strong></p><progress aria-label="Install progress"></progress><p class="muted">You can leave this page or reload it. It keeps going.</p></div>{{end}}
 </div>{{end}}{{end}}
 
 {{define "module-field"}}{{$id := printf "ms-%s" .Key}}{{$name := printf "setting:%s" .Key}}{{$many := or (eq .Kind "users") (eq .Kind "checks") (eq .Kind "weekdays") (eq .Kind "area_billing")}}
