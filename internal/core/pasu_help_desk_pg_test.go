@@ -237,7 +237,7 @@ func TestPGPasuOpensPagesOfTheGuide(t *testing.T) {
 	for _, c := range []struct {
 		conv string
 		code int
-	}{{held, http.StatusForbidden}, {conv, http.StatusForbidden}, {open, http.StatusCreated}} {
+	}{{held, http.StatusConflict}, {conv, http.StatusConflict}, {open, http.StatusCreated}} {
 		got := d.staff.do("POST", "/api/v1/pasu/chat/conversations/"+c.conv+"/messages", map[string]any{"text": "Say it again.", "connection_id": "desk", "connection_revision": 1, "model": model})
 		if got.code != c.code {
 			t.Errorf("going on with a chat over a connection that may not read client files: %d %s, want %d", got.code, got.body, c.code)
