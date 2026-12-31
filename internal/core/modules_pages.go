@@ -496,7 +496,11 @@ func (m modulesAdmin) settingsOf(ctx context.Context, p domain.Principal, id str
 	if values, err = m.x.Modules.ModuleSettings(ctx, p, nil, false, id); err != nil {
 		return nil, nil, nil, err
 	}
-	users, err := m.app.Users.List(ctx, repository.Filter{})
+	store, ok := m.app.Users.(marketplace.Users)
+	if !ok {
+		return nil, nil, nil, errors.New("core: the user store can't list users")
+	}
+	users, err := store.List(ctx, repository.Filter{})
 	if err != nil {
 		return nil, nil, nil, err
 	}
