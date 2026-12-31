@@ -341,6 +341,10 @@ func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domai
 			help.WriteErr(w, err)
 			return
 		}
+		code := http.StatusOK
+		if s, ok := page.(interface{ pageStatus() int }); ok {
+			code = s.pageStatus()
+		}
 		// A screen the viewer arranges draws its panels as they keep them (screenlayouts.go).
 		if d, ok := screenDecls[name]; ok {
 			if page, err = h.arrangeScreen(r, p, c, d, page); err != nil {
@@ -348,7 +352,7 @@ func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domai
 				return
 			}
 		}
-		h.render(w, r, http.StatusOK, name, view{Chrome: c, Page: page})
+		h.render(w, r, code, name, view{Chrome: c, Page: page})
 	}
 }
 
@@ -1377,9 +1381,8 @@ type adminView struct {
 	Users            []UserRow
 	Roles5           []domain.Role
 	Tokens           []TokenRow
-	Scopes           []ScopeInfo
+	TokenForm        *tokenForm
 	Issued           *IssuedView
-	Owners           []domain.User
 	Seats            Seats
 	Problems         []ProblemReport
 	Audit            *AuditPanel
@@ -1568,12 +1571,13 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			if err != nil {
 				return "", "", nil, err
 			}
+			var owners []domain.User
 			for _, row := range rows {
 				if row.User.Active {
-					v.Owners = append(v.Owners, row.User)
+					owners = append(owners, row.User)
 				}
 			}
-			v.Scopes = TokenScopes
+			v.TokenForm = newTokenForm("tk", owners, p.UserID)
 		}
 	case tabUsers, "system":
 		if tab == tabUsers && h.Accounts != nil {

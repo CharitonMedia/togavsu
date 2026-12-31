@@ -23,8 +23,8 @@ type ScopeInfo struct {
 	Description string `json:"description"`
 }
 
-// TokenScopes is the contract's x-togavsu-scope-catalog: the scopes the Agents and API
-// tab offers. Identity still refuses any scope beyond the admin's or the owner's roles.
+// TokenScopes is the contract's x-togavsu-scope-catalog: every scope with its description.
+// The token forms offer the ones the chosen user's token can hold (tokenform.go).
 var TokenScopes = func() []ScopeInfo {
 	var doc struct {
 		Catalog []ScopeInfo `json:"x-togavsu-scope-catalog"`
@@ -73,13 +73,18 @@ func (h *Handler) accounts() (*Accounts, error) {
 
 // redirectErr sends a screen-rendering POST back to back with the error's message.
 func redirectErr(w http.ResponseWriter, r *http.Request, back string, err error) (string, string, any, error) {
-	var api *domain.APIError
-	msg := "Togavsu hit an unexpected error. Try again. If it keeps happening, tell an admin. You can also send a report with Report a problem near the bottom of the sidebar; on a phone, or if the sidebar is collapsed, click the menu button first."
-	if errors.As(err, &api) {
-		msg = api.Message
-	}
-	http.Redirect(w, r, withParam(back, "error", msg), http.StatusSeeOther)
+	http.Redirect(w, r, withParam(back, "error", errorMessage(err)), http.StatusSeeOther)
 	return "", "", nil, nil
+}
+
+// errorMessage is what a page shows for err: a refusal's own words, or a general line for
+// anything else.
+func errorMessage(err error) string {
+	var api *domain.APIError
+	if errors.As(err, &api) {
+		return api.Message
+	}
+	return "Togavsu hit an unexpected error. Try again. If it keeps happening, tell an admin. You can also send a report with Report a problem near the bottom of the sidebar; on a phone, or if the sidebar is collapsed, click the menu button first."
 }
 
 func optional(r *http.Request, key string) *string {
@@ -259,20 +264,18 @@ func (h *Handler) adminIssueTokenPost(w http.ResponseWriter, r *http.Request, p 
 	if err := r.ParseForm(); err != nil {
 		return redirectErr(w, r, back, domain.Invalid("body", "the form couldn't be read; reload the page and try again"))
 	}
-	scopes := r.PostForm["scopes"]
-	if len(scopes) > fixed.TokenScopesMax {
-		return redirectErr(w, r, back, domain.Invalid("scopes", "too many scopes"))
-	}
-	issued, err := a.IssueToken(r.Context(), p, r.PostForm.Get("name"), domain.ID(r.PostForm.Get("owner_user_id")), scopes)
-	if err != nil {
-		return redirectErr(w, r, back, err)
-	}
+	in := readTokenForm(r, domain.ID(r.PostForm.Get("owner_user_id")))
+	issued, refused := a.IssueToken(r.Context(), p, in.Name, in.Owner, in.Scopes)
 	r.URL.RawQuery = "tab=" + settings.TabAPI
 	name, title, v, err := h.adminPage(w, r, p)
 	if err != nil {
 		return "", "", nil, err
 	}
 	av := v.(adminView)
+	if refused != nil {
+		av.TokenForm.refuse(in, refused)
+		return name, title, av, nil
+	}
 	av.Issued = &IssuedView{Name: issued.Token.Name, Secret: issued.Secret, Scopes: issued.Token.Scopes}
 	return name, title, av, nil
 }
@@ -296,7 +299,7 @@ type profilePageView struct {
 	Roles      string
 	Tokens     []TokenRow
 	CanIssue   bool
-	Scopes     []ScopeInfo
+	TokenForm  *tokenForm
 	Enrollment *identity.Enrollment
 	Codes      []string
 	Issued     *IssuedView
@@ -317,7 +320,7 @@ func (h *Handler) profileView(r *http.Request, p domain.Principal) (profilePageV
 	}
 	v := profilePageView{Me: me, Roles: roleLabel(p.Roles), Tokens: toks, CanIssue: p.HasRole(domain.RoleAdmin)}
 	if v.CanIssue {
-		v.Scopes = TokenScopes
+		v.TokenForm = newTokenForm("mt", []domain.User{{Meta: domain.Meta{ID: p.UserID}, Name: me.User.Name, Roles: me.User.Roles}}, p.UserID)
 	}
 	return v, nil
 }
@@ -520,17 +523,18 @@ func (h *Handler) myIssueTokenPost(w http.ResponseWriter, r *http.Request, p dom
 	if err := r.ParseForm(); err != nil {
 		return redirectErr(w, r, back, domain.Invalid("body", "the form couldn't be read; reload the page and try again"))
 	}
-	scopes := r.PostForm["scopes"]
-	if len(scopes) > fixed.TokenScopesMax {
-		return redirectErr(w, r, back, domain.Invalid("scopes", "too many scopes"))
-	}
-	issued, err := a.IssueToken(r.Context(), p, r.PostForm.Get("name"), p.UserID, scopes)
-	if err != nil {
-		return redirectErr(w, r, back, err)
+	in := readTokenForm(r, p.UserID)
+	issued, refused := a.IssueToken(r.Context(), p, in.Name, in.Owner, in.Scopes)
+	if refused != nil && !p.HasRole(domain.RoleAdmin) {
+		return redirectErr(w, r, back, refused) // their page has no form to keep
 	}
 	v, err := h.profileView(r, p)
 	if err != nil {
 		return "", "", nil, err
+	}
+	if refused != nil {
+		v.TokenForm.refuse(in, refused)
+		return "profile.html", "My profile", v, nil
 	}
 	v.Issued = &IssuedView{Name: issued.Token.Name, Secret: issued.Secret, Scopes: issued.Token.Scopes}
 	return "profile.html", "My profile", v, nil

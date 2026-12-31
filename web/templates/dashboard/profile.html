@@ -64,10 +64,11 @@
 {{range .Tokens}}<tr id="t-{{.ID}}"><td>{{.Name}}</td><td class="scopes">{{join .Scopes ", "}}</td><td>{{when .CreatedAt}}</td><td>{{if .Revoked}}Revoked{{else}}Active{{end}}</td>
 <td>{{if not .Revoked}}<form method="post" action="/me/api-tokens/{{.ID}}/revoke" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Revoke</button></form>{{end}}</td></tr>{{end}}</tbody></table>
 {{else}}<p class="hint">You have no API tokens.</p>{{end}}
-{{if .CanIssue}}<form method="post" action="/me/api-tokens" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+{{if .CanIssue}}{{with .TokenForm}}<form method="post" action="/me/api-tokens" class="form-grid" id="issue-my-token"><input type="hidden" name="csrf" value="{{$.CSRF}}">
   <h3>Issue a token for yourself</h3>
-  <label for="mt-name">Name</label><input id="mt-name" name="name" required maxlength="200">
-  <fieldset class="scope-list"><legend>Scopes</legend>{{range .Scopes}}<label class="check"><input type="checkbox" name="scopes" value="{{.Scope}}"> <code>{{.Scope}}</code> <span class="muted">{{.Description}}</span></label>{{end}}</fieldset>
-  <div><button type="submit">Issue token</button></div></form>
+  {{template "token-error" .}}
+  {{template "token-name" .}}
+  {{template "token-scopes" .}}
+  <div><button type="submit">Issue token</button></div></form>{{end}}
 {{else}}<p class="muted">An admin issues tokens on Administrative > Agents and API. You can revoke your own here.</p>{{end}}
 {{end}}{{end}}

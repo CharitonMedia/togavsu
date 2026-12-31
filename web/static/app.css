@@ -260,7 +260,11 @@ tr.changed td:first-child{border-left:3px solid var(--accent)}
 .chip img.avatar{width:34px;height:34px;border-radius:50%;object-fit:cover;display:block}
 img.avatar.large{width:96px;height:96px;border-radius:50%;object-fit:cover}
 .form-grid fieldset{grid-column:1/-1;border:1px solid var(--line,#ccc);border-radius:6px;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px 18px}
-.form-grid fieldset.scope-list{flex-direction:column;flex-wrap:nowrap;max-height:320px;overflow:auto}
+.form-grid fieldset.scope-list{display:block;min-width:0}
+.scope-tools{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin:0 0 8px}
+.scope-tools [hidden],.scope-choices [hidden]{display:none}
+.scope-choices{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto}
+.scope-choices label.check{flex:0 0 auto;overflow-wrap:anywhere}
 .permissions{container:module-permissions / inline-size;grid-template-columns:minmax(0,1fr)}
 .permissions [data-approve-all][hidden]{display:none}
 .permissions fieldset{display:block;min-width:0;overflow-wrap:anywhere}

@@ -141,6 +141,49 @@
     button.hidden = false;
   });
 
+  // Issue a token (Agents and API, My profile): Select all, Clear all and the count, and
+  // only the scopes the user picked under Acts as can have. A scope that user can't have
+  // is hidden and not sent; its tick comes back if the admin picks the first user again.
+  document.querySelectorAll("[data-token-scopes]").forEach(function (list) {
+    var owner = list.form.querySelector("[data-token-owner]");
+    var labels = Array.prototype.slice.call(list.querySelectorAll("label[data-roles]"));
+    var count = list.querySelector("[data-tick-count]");
+    function box(label) { return label.querySelector("input"); }
+    function offered() { return labels.filter(function (l) { return !l.hidden; }); }
+    function tally() {
+      var now = offered();
+      var text = now.filter(function (l) { return box(l).checked; }).length + " of " + now.length + " selected";
+      if (count.textContent !== text) count.textContent = text;
+    }
+    function pick() {
+      var chosen = owner && owner.options[owner.selectedIndex];
+      if (chosen) {
+        var roles = chosen.getAttribute("data-roles").split(" ");
+        labels.forEach(function (l) {
+          l.hidden = !l.getAttribute("data-roles").split(" ").some(function (r) { return roles.indexOf(r) >= 0; });
+          box(l).disabled = l.hidden;
+        });
+      }
+      tally();
+    }
+    function tick(on) {
+      return function () {
+        offered().forEach(function (l) { box(l).checked = on; });
+        tally();
+      };
+    }
+    [["[data-tick-all]", true], ["[data-tick-none]", false]].forEach(function (b) {
+      var button = list.querySelector(b[0]);
+      button.addEventListener("click", tick(b[1]));
+      button.hidden = false;
+      if (button.hasAttribute("autofocus")) button.focus(); // it was hidden when the page drew
+    });
+    if (owner) owner.addEventListener("change", pick);
+    list.addEventListener("change", tally);
+    window.addEventListener("pageshow", pick); // Back restores the choices without a change event
+    pick();
+  });
+
   // Automatic sign-out after the user's idle time (My settings). The server's session
   // idle limit (security.idle_timeout) applies regardless.
   var idle = parseInt(document.body.getAttribute("data-idle-seconds") || "0", 10);
