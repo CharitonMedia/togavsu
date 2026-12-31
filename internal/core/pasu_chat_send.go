@@ -867,7 +867,8 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 				prompt.Parts = append([]doctender.Part{{Text: projectPrompt}}, prompt.Parts...)
 			}
 			if err == nil {
-				if guide = a.pasuHelpDesk(runCtx, actor, help.Question{Text: text, Before: pasuLastQuestion(history), Offers: rec.BotID != ""}); guide.Prompt != "" {
+				if guide = a.pasuHelpDesk(runCtx, actor, help.Question{Text: text, Before: pasuLastQuestion(history), Offers: rec.BotID != ""},
+					pasuChatRoute{selected, class}, pasuChatCatalogAllow); guide.Prompt != "" {
 					prompt.Parts = append([]doctender.Part{{Text: guide.Prompt}}, prompt.Parts...)
 				}
 			}
@@ -876,7 +877,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 			}
 			prompt.System, prompt.Settings, prompt.Words = system, settings, reply.add
 			if err == nil {
-				resp, attempts, err = a.callPasuInference(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
+				resp, attempts, err = a.callPasuWithGuide(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt, &guide,
 					func(ctx context.Context, k inference.Key, c inference.DataClass) error {
 						if k != selected || c != class {
 							return inference.ErrDenied

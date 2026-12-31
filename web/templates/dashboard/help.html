@@ -4,9 +4,10 @@
 
 {{/* The panels of Help & Training (screenlayouts.go). */}}
 {{define "help:user-guide"}}{{with .Page}}<div class="guide-cards">
+  <a class="card guide-card" href="/help/topics/start"><h3>Start here</h3><p>One page that leads to every other, sorted by what you want to do. Your assistant starts from it too.</p></a>
   <a class="card guide-card" href="/help/guide" target="_blank" rel="noopener"><h3>User guide</h3><p>The Togavsu user guide for version {{.Version}}, in a new tab.</p></a>
   <a class="card guide-card" href="/help/guide.pdf"><h3>User guide (PDF)</h3><p>The same guide as a PDF, with a table of contents. Print it or read it offline.</p></a>
-  <a class="card guide-card" href="/help/guide.okf.zip"><h3>User guide for AI agents (OKF)</h3><p>The same guide, with the modules you have on, as a zip of Markdown files in the Open Knowledge Format. Pasu already knows it.</p></a>
+  <a class="card guide-card" href="/help/guide.okf.zip"><h3>User guide for AI agents (OKF)</h3><p>The same guide with the modules you have on and your firm's own help, as a zip of Markdown files in the Open Knowledge Format. Pasu already knows it.</p></a>
 </div>{{end}}{{end}}
 
 {{define "help:getting-started"}}{{with .Page}}<ul class="menu-list">{{range .Tutorials}}<li><a href="{{.Path}}">{{.Title}}</a></li>{{end}}</ul>{{end}}{{end}}
@@ -16,7 +17,7 @@
   {{if .Query}}{{if .Hits}}<ul class="menu-list">{{range .Hits}}<li><a href="{{.Path}}">{{.Title}}</a>{{if .Where}} <span class="muted">{{.Where}}</span>{{end}}</li>{{end}}</ul>{{else}}<p class="hint">No guide topics match {{.Query}}.</p>{{end}}{{end}}
 {{end}}{{end}}
 
-{{define "help:firm-help"}}{{with .Page}}{{range .Sections}}<section class="help-section"><h3>{{.Title}}</h3>
+{{define "help:firm-help"}}{{with .Page}}{{range .Sections}}<section class="help-section" id="{{.HelpID}}"><h3>{{.Title}}</h3>
   {{if .Items}}{{range .Items}}<article class="help-item"><h4>{{.Title}}</h4>
     {{if eq .Kind "text"}}<div class="prose">{{md .Body}}</div>
     {{else if eq .Kind "image"}}{{if .MediaOK}}<img src="{{.Media}}" alt="{{.Title}}">{{else}}<p class="hint">This image isn't available to you.</p>{{end}}

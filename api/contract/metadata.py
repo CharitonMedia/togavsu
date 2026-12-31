@@ -372,6 +372,7 @@ CORE_EXTENSION_EXCLUSIONS = {
     "HelpItem": ("help_items", 'help content. PRD 8.11: "The admin adds, edits, orders and removes sections and items ... Records: help_sections and help_items."'),
     "HelpSection": ("help_sections", 'help content. PRD 8.11: "Records: help_sections and help_items."'),
     "HelpTopic": ("help topics", 'help content. PRD 8.11: the guide "has one source: Markdown files in the repo\'s /docs/guide."'),
+    "HelpTopicPage": ("help topics", 'help content. PRD 8.11: the guide "has one source: Markdown files in the repo\'s /docs/guide."'),
     "HelpPage": (
         "module help pages",
         'module-owned help. PRD 8.11: "A module can write pages only under its own heading."',

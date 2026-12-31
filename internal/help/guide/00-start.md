@@ -2,6 +2,133 @@
 
 Every staff screen has the sidebar on the left and the header across the top. Click the **?** next to a page's title to open that page's topic in this guide.
 
+## Start here {#start}
+<!-- where: Help & Training > Start here | roles: admin, attorney, staff, accountant | keywords: start page, table of contents, index, map, overview, all pages, new here, first week, where do I begin | summary: One page that leads to every other page of this guide, sorted by what you want to do. -->
+### Find the right page of this guide
+Look for what you want to do below and open the page beside it. Each page says where its screen is, who can open it, and what to press. Pages about one record, such as an invoice, link back to the list they come from.
+
+- New to Togavsu: read the page for your role under Your first days.
+- Know the screen but not the button: click the **?** beside the screen's title.
+- Know a word but not the screen: search on [Help & Training](/help).
+- Rather ask: write the question to a bot or in [AI Chat](/help/topics/pasu-chat). They start from this page too.
+
+### Your first days
+- Set up a new firm, in order: [Getting started as an admin](/help/topics/tutorial-admin)
+- First day as an attorney: [Getting started as an attorney](/help/topics/tutorial-attorney)
+- First day as staff: [Getting started as staff](/help/topics/tutorial-staff)
+- First day as an accountant or bookkeeper: [Getting started as an accountant](/help/topics/tutorial-accountant)
+- See a whole job from start to finish: [From first call to closed file](/help/topics/whole-jobs)
+- Steps for one everyday job: [How do I...](/help/topics/common-jobs)
+- Coming from Clio, MyCase, or another program: [Coming from another program](/help/topics/other-programs)
+- What a word means: [Words Togavsu uses](/help/topics/words)
+- What your role may see and do: [Who can do what](/help/topics/roles)
+
+### Signing in and your own account
+- Sign in, or get back in: [Sign in](/help/topics/sign-in)
+- Password, two-factor, recovery codes, your name and picture: [My profile](/help/topics/profile)
+- Text size, dark mode, reminders, which emails you get: [My settings](/help/topics/my-settings)
+- The browser says Not secure: [Trust the local certificate](/help/topics/trust-local-certificate)
+- An error, a refusal, or something that won't load: [When something goes wrong](/help/topics/problem)
+
+### Finding your way around
+- What Home shows and how to arrange it: [Home screen](/help/topics/home)
+- The menu at the left, on a computer or a phone: [Sidebar](/help/topics/sidebar)
+- Find a person, matter, invoice, or file: [Search](/help/topics/search), [Practice search page](/help/topics/practice-search)
+- Start something new from any screen: [Quick create](/help/topics/quick-create)
+- The bell: [Notifications](/help/topics/notifications)
+- What happened lately across the firm: [Activities Feed](/help/topics/practice-activity)
+- This help: [Help & Training](/help/topics/help-center), [Guide topic](/help/topics/help-topic)
+
+### Clients, contacts, and matters
+- Add or find a person: [New person](/help/topics/practice-contact-new), [Contacts](/help/topics/practice-contacts), [Contact screen](/help/topics/practice-contact)
+- Open a matter or find one: [New matter](/help/topics/practice-matter-new), [Matters](/help/topics/practice-matters)
+- Parties, lead attorney, conflicts, notes, history: [Matter screen](/help/topics/practice-matter)
+- Look through everyone's notes: [Notes](/help/topics/practice-notes)
+- Kinds of work and their stages: [Practice areas](/help/topics/practice-areas)
+- Court cases with no number yet: [Matters missing a case number](/help/topics/practice-needs-case-number)
+- Finish a matter: [Close a matter](/help/topics/practice-close)
+
+### Tasks, bots, AI chat, and staff meetings
+- Tasks, boards, handoffs, and the Inbox: [Pasu boards and Inbox](/help/topics/pasu)
+- Ask a model, add files, talk instead of typing, make a picture or a video: [AI Chat](/help/topics/pasu-chat)
+- Your assistant and the other bots: [Your bots](/help/topics/pasu-bot-chats)
+- Work that a bot does by itself, once or every morning: [Jobs for bots](/help/topics/pasu-bot-jobs)
+- A bot that listens to a staff meeting: [Staff meetings](/help/topics/pasu-meetings)
+- What AI sees, keeps, and costs: [AI and your clients' information](/help/topics/ai-privacy)
+- Old Pasu notices: [Pasu notice history](/help/topics/pasu-notice-history)
+
+### Calendar and deadlines
+- Events and court dates: [Calendar](/help/topics/calendar), [Event](/help/topics/calendar-event)
+- What is due: [Deadlines](/help/topics/calendar-deadlines), [Deadline](/help/topics/calendar-deadline)
+- Dates that Togavsu read in court papers: [Court dates to review](/help/topics/calendar-court-dates)
+- Google or Microsoft 365 both ways: [Connected calendars](/help/topics/calendar-connected)
+- See the calendar in another app, read only: [Calendar feeds](/help/topics/calendar-feeds)
+- Days to offer a court or the other side: [Available dates](/help/topics/calendar-available)
+
+### Files and documents
+- Upload, sort, share, and restore files: [Matter files](/help/topics/files-matter), [A file](/help/topics/files-file)
+- How files get read, named, and sorted: [Doc Tender](/help/topics/doc-tender), [Doc Tender review item](/help/topics/doc-tender-item)
+- Write or change a document: [Document editor](/help/topics/editor-edit), [New pleading](/help/topics/editor-pleading)
+
+### Time, expenses, and invoices
+- Log hours: [Time Entries](/help/topics/billing-time), [Log time](/help/topics/billing-time-log), [Time entry](/help/topics/billing-time-entry)
+- Run a clock: [Timers panel](/help/topics/billing-timers), [Timers page](/help/topics/timers)
+- Costs and receipts: [Expenses](/help/topics/billing-expenses), [Expense](/help/topics/billing-expense)
+- Turn work into bills, and flat fees: [Billing / Generate](/help/topics/billing-worklist)
+- Send, change, write off, or void a bill: [Invoices](/help/topics/billing-invoices), [Invoice](/help/topics/billing-invoice)
+- Who owes what, and other reports: [Billing reports](/help/topics/billing-report)
+- The lists people pick from: [Activity, expense, and fee types](/help/topics/billing-types)
+
+### Payments
+- Money that came in: [Payments](/help/topics/billing-payments), [Payment](/help/topics/billing-payment)
+- Clients paying online: [Client payments online](/help/topics/billing-online-payments)
+- A card for a consultation: [Take consultation payment](/help/topics/billing-consult-payment)
+- Installments: [Payment plans](/help/topics/billing-plans), [Payment plans on a payment module](/help/topics/billing-plans-module)
+- Charging every new invoice by itself: [Invoice autopay](/help/topics/billing-autopay)
+
+### Trust money
+- Every entry, a new one, or a correction: [Trust overview](/help/topics/trust-ledger)
+- One matter's trust money: [Matter trust](/help/topics/trust-matter)
+- What each client has: [Trust Balances](/help/topics/trust-balances)
+- Ask for more money: [Trust Replenishment](/help/topics/trust-replenishment)
+- A balance below zero: [Trust flags](/help/topics/trust-flags), [Trust flag](/help/topics/trust-flag)
+- Bank statements and accounts: [Bank statements](/help/topics/trust-bank)
+- Reconcile and sign: [Reconciliation worksheet](/help/topics/trust-bank-worksheet), [Sign off a reconciliation](/help/topics/trust-signoff), [Trust reconciliation](/help/topics/trust-reconciliation)
+- Trust notices: [Trust notifications](/help/topics/trust-notifications)
+
+### Settings for the firm and its people
+These are for an administrator.
+
+- All the tabs: [Administrative page](/help/topics/admin)
+- Name, address, logo, time zone: [Firm profile](/help/topics/admin-firm_profile)
+- Add, change, unlock, or turn off a user: [Users and roles](/help/topics/admin-users_roles), [Edit a user](/help/topics/admin-user)
+- Two-factor for everyone, sign-out, lockout: [Security](/help/topics/admin-security)
+- Mail server and notices: [Notifications and mail](/help/topics/admin-notifications_mail)
+- Case numbers, conflicts, party roles: [Practice](/help/topics/admin-practice)
+- Rates, rounding, invoice numbers, interest: [Time and billing](/help/topics/admin-time_billing), [Billing on the Administrative page](/help/topics/billing-admin)
+- LawPay, fees, plans: [Payments](/help/topics/admin-payments)
+- Trust rules: [Trust](/help/topics/admin-trust)
+- Reminders and calendar sync: [Calendar](/help/topics/admin-calendar)
+- Colors, starting layouts, lists: [Appearance](/help/topics/admin-appearance), [Home screen](/help/topics/admin-home_screen), [Lists and search](/help/topics/admin-lists_search)
+- Your firm's own help pages: [Help](/help/topics/admin-help)
+
+### Settings for AI, files, modules, and the system
+These are for an administrator.
+
+- Connect AI and choose which model does what: [AI and inference](/help/topics/admin-ai)
+- How documents get sorted: [Doc Tender](/help/topics/admin-doc_tender), [Configure a cloud provider for Doc Tender](/help/topics/doc-tender-cloud), [Train a decision model](/help/topics/doc-tender-category-model)
+- Upload limit, starting folders, storage: [Files and storage](/help/topics/admin-files_storage), [Storage](/help/topics/files-storage), [Document editor](/help/topics/admin-document_editor)
+- What the 18 modules do, and which one a job needs: [Modules you can add](/help/topics/modules-list), [Which add-on does that job](/help/topics/which-module)
+- Install, update, or remove one: [Modules and marketplace](/help/topics/admin-modules), [Reconnect a module](/help/topics/admin-module-reconnect), [Install a private module](/help/topics/admin-module-private)
+- New versions: [Updates](/help/topics/admin-updates)
+- Backups, restores, logs: [Backups and logs](/help/topics/admin-backups)
+- Tokens for programs and outside AI agents: [Agents and API](/help/topics/admin-agents_api)
+- Balances from an old system: [Migration import](/help/topics/admin-migration)
+- Audit log and problem reports: [System](/help/topics/admin-system)
+
+### If it isn't on this page
+[What Togavsu doesn't do](/help/topics/not-here) lists what people look for and won't find, with what to use in its place. Your firm's own way of doing things, such as who answers the phone, isn't in this guide. An administrator can write that down as [your firm's own help](/help/topics/admin-help), which shows on [Help & Training](/help) and which bots read too.
+
 ## Getting started as an admin {#tutorial-admin}
 <!-- tutorial: admin | where: Help & Training > Getting started > Admin | path: /help/topics/tutorial-admin | roles: admin, attorney, staff, accountant | keywords: first run, setup, two-factor, admin tabs, install, new firm, setup link, setup code, first login, administrator, backup passphrase, onboarding, checklist | summary: The first things an administrator does, from the setup link to adding staff and checking the settings. -->
 ### First-run setup, step by step

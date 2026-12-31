@@ -24,6 +24,11 @@ The file stays in the matter and the folder it arrived in, until a person moves 
 
 Anything else is flagged **Unsupported format** and stays in the matter, ready to open. Doc Tender never reads library files or signed trust reconciliation reports.
 
+### How long does Doc Tender take, and what can it read?
+It starts on a file as soon as the file is there, one after another, so a big pile takes longer. A long scan or a recording takes longest. The file's page says where it stands, such as **Processing**, **Waiting for the AI provider**, or **Needs attention**. If one hasn't moved for an hour, open [Doc Tender](/doc-tender/review) and look for it there.
+
+It reads scans and photos of pages with an AI model. Handwriting can be misread, so check it. It doesn't learn from a name, a category, or a matter that you correct, but it never changes back what you set.
+
 ### Why photos wait before they're filed
 Doc Tender waits until a matter has had no new photos for 10 minutes, the default. Then it combines photos of one multi-page document into one PDF, a photo to a page, and keeps the photos linked to it as its sources. If grouping keeps failing, each photo is filed on its own. An admin changes the wait on [Administrative > Doc Tender](/admin?tab=doc_tender).
 

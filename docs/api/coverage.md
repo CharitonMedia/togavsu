@@ -470,6 +470,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | help | `PATCH` | `/api/v1/help/items/{item_id}` | `updateHelpItem` | required:updateHelpItem | admin | help:write |
 | help | `DELETE` | `/api/v1/help/items/{item_id}` | `deleteHelpItem` | required:deleteHelpItem | admin | help:write |
 | help-guide | `GET` | `/api/v1/help/topics` | `listHelpTopics` | required:listHelpTopics | admin, attorney, staff, accountant | help:read |
+| help-guide | `GET` | `/api/v1/help/topics/{topic_id}` | `getHelpTopic` | required:getHelpTopic | admin, attorney, staff, accountant | help:read |
 | help-guide | `GET` | `/api/v1/help/guide` | `getHelpGuide` | required:getHelpGuide | admin, attorney, staff, accountant, client | help:read |
 | help-guide | `GET` | `/api/v1/help/guide.pdf` | `getHelpGuidePdf` | required:getHelpGuidePdf | admin, attorney, staff, accountant, client | help:read |
 | help-guide | `GET` | `/api/v1/help/guide.okf.zip` | `getHelpGuideOkf` | required:getHelpGuideOkf | admin, attorney, staff, accountant, client | help:read |
@@ -704,4 +705,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 698.
+Operations: 699.

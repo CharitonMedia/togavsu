@@ -70,7 +70,7 @@ func TestHelpDeskFindsTheRightSections(t *testing.T) {
 		} else if at == 0 {
 			first++
 		}
-		if len(b.Prompt) > 9000 {
+		if most := map[bool]int{true: 9000, false: 15000}[!strings.Contains(b.Prompt, "The start page:")]; len(b.Prompt) > most { // the start page goes along when the search isn't sure
 			t.Errorf("%q sends %d characters", q.question, len(b.Prompt))
 		}
 	}
@@ -340,15 +340,16 @@ func TestHelpDeskLeavesWhatABotCanDoToTheBot(t *testing.T) {
 	ctx := context.Background()
 	svc := newSvc(t, fakeSettings{})
 	for text, guide := range map[string]bool{
-		"Add a task to call the clerk tomorrow":         false,
-		"can you mark the task about the letter done?":  false,
-		"Remember that I like short letters":            false,
-		"Remind me to file the answer on Friday":        false,
-		"how do I add a task?":                          true,
-		"remind me how to void an invoice":              true,
-		"can you show me where to add a task?":          true,
-		"bank file keeps getting rejected":              true,
-		"what is the difference between a bot and chat": true,
+		"Add a task to call the clerk tomorrow":                                          false,
+		"can you mark the task about the letter done?":                                   false,
+		"Remember that I like short letters":                                             false,
+		"Remind me to file the answer on Friday":                                         false,
+		"call the Pruitts, order toner, file the deed, get the trust ready for Thursday": false,
+		"how do I add a task?":                                                           true,
+		"remind me how to void an invoice":                                               true,
+		"can you show me where to add a task?":                                           true,
+		"bank file keeps getting rejected":                                               true,
+		"what is the difference between a bot and chat":                                  true,
 	} {
 		b, err := svc.Brief(ctx, staff, Question{Text: text, Offers: true})
 		if err != nil || (b.Prompt != "") != guide {
