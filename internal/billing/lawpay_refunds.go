@@ -95,7 +95,7 @@ func (s *Service) NudgeRefunds(ctx context.Context, raw []byte) {
 		}
 		status, _ := tx["status"].(string)
 		back, _ := tx["amount_refunded"].(float64)
-		if id, ok := tx["id"].(string); ok && (strings.EqualFold(status, lawPayVoided) || back > 0) {
+		if id, ok := tx["id"].(string); ok && (strings.EqualFold(status, lawPayVoided) || positive(int64(back))) {
 			charges[id] = true
 		}
 	}
