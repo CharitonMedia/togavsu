@@ -832,6 +832,9 @@ func webhookReceipt(transactionID, event, status string) string {
 	return string(b)
 }
 
+// webhookFields reads a notice's transaction id, event and status. LawPay wraps the
+// transaction in data and gives the notice itself the outer id, so the outer id is used
+// only when the body is the transaction.
 func webhookFields(p map[string]any) (string, string, string) {
 	nested := func(m map[string]any, k string) map[string]any { v, _ := m[k].(map[string]any); return v }
 	first := func(v ...any) string {
@@ -844,7 +847,7 @@ func webhookFields(p map[string]any) (string, string, string) {
 	}
 	tr, ch, data := nested(p, "transaction"), nested(p, "charge"), nested(p, "data")
 	dt := nested(data, "transaction")
-	id := first(p["transaction_id"], p["charge_id"], p["id"], tr["id"], ch["id"], data["id"], dt["id"])
+	id := first(p["transaction_id"], p["charge_id"], tr["id"], ch["id"], dt["id"], data["id"], p["id"])
 	if id == "" {
 		id = "unknown"
 	}
