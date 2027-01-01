@@ -1141,13 +1141,17 @@ SCHEMAS = _register(
         ),
         "InvoicePatch": _obj(
             {
+                "number": {
+                    "type": "string",
+                    "description": "Admin only. A new, unused number for an invoice that has never been sent: a draft, or one voided before it went out. Refused with 409 once the invoice has been sent, and with 400 if the number is taken.",
+                },
                 "client_message": {"type": "string"},
                 "internal_notes": {"type": "string"},
                 "dispute_status": {"type": "string"},
                 "dispute_notes": {"type": "string"},
                 "issued_on": _date(),
             },
-            description="Fields that can change after the invoice leaves draft. Draft lines, fee items, and the adjustment use updateInvoiceDraft.",
+            description="Fields that can change after the invoice leaves draft, and the number of an invoice that has never been sent. Draft lines, fee items, and the adjustment use updateInvoiceDraft.",
         ),
         "InvoiceDraftEdit": _obj(
             {
