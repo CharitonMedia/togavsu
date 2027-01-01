@@ -491,6 +491,8 @@ func (h *Handler) pageRoutes(m *http.ServeMux) {
 	})
 	m.HandleFunc("POST /admin/settings", h.screen(h.settingsSavePost))
 	m.HandleFunc("POST /admin/settings/{setting_key}", h.form(h.settingPost))
+	m.HandleFunc("POST /admin/payments/webhook-address", h.form(h.webhookAddressPost))
+	m.HandleFunc("POST /admin/payments/check-lawpay", h.form(h.checkLawPayPost))
 	m.HandleFunc("POST /admin/settings/{setting_key}/reset", h.form(h.settingResetPost))
 	m.HandleFunc("POST /admin/appearance", h.form(h.appearancePost))
 	m.HandleFunc("POST /admin/role-layouts/{role}", h.form(h.roleLayoutPost))
@@ -1367,7 +1369,7 @@ type adminView struct {
 	Tabs             []struct{ ID, Label string }
 	TabGroups        []adminTabGroup
 	Tab              string
-	LawPayWebhookURL string
+	LawPayConnection *lawPaySetup
 	Settings         []settingRow
 	Advanced         []settingRow
 	AdvancedOpen     bool
@@ -1435,16 +1437,9 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	}
 	if tab == settings.TabPayments {
 		w.Header().Set("Cache-Control", "no-store")
-		token, err := h.Svc.d.Settings.Get(ctx, "lawpay.webhook_token")
-		if err != nil {
+		var err error
+		if v.LawPayConnection, err = h.lawPaySetup(r); err != nil {
 			return "", "", nil, err
-		}
-		if token != "" {
-			scheme := "http"
-			if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-				scheme = "https"
-			}
-			v.LawPayWebhookURL = scheme + "://" + r.Host + "/hooks/lawpay?" + url.Values{"token": {token}}.Encode()
 		}
 	}
 	entries, err := h.Svc.d.Settings.List(ctx)
@@ -1472,10 +1467,15 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 		}
 	}
 	for _, e := range entries {
-		if e.Tab != tab {
+		if e.Tab != tab || e.Key == keyWebhookToken { // the token is part of the address above the settings
 			continue
 		}
 		row := buildSettingRow(e, byKey, presetColors)
+		if e.Key == keyCoreTrust && h.TrustAccounts != nil {
+			if row.ProcessorChoices, err = h.trustChoices(ctx, p, e.Value); err != nil {
+				return "", "", nil, err
+			}
+		}
 		if e.Key == "payments.processor" && h.PaymentProcessors != nil {
 			var err error
 			row.ProcessorChoices, err = h.PaymentProcessors(ctx)

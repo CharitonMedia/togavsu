@@ -156,17 +156,19 @@ Only admins open this tab. Pick the **Payment processor** first: **LawPay (built
 ### Connect LawPay
 1. Open [Administrative > Payments](/admin?tab=payments).
 2. Enter **LawPay secret key**, **Hosted fields public key**, **LawPay operating account**, and **LawPay trust account**. They're stored encrypted and never shown again.
-3. In **Togavsu trust account**, enter the id of the trust account that records deposits.
-4. Make up a long random **Webhook token** and enter it. Togavsu never makes one for you.
-5. Click **Save changes**.
-6. Copy the full webhook URL now shown on this tab and paste it into LawPay. The URL carries the token, and this tab is the only place it's shown.
+3. If clients will pay trust deposits online, pick the **Togavsu trust account** that records them. Otherwise leave both trust accounts empty.
+4. Click **Save changes**. The top of the page says what was saved, and what LawPay still needs.
+5. Click **Check connection**. LawPay answers whether it knows the key, and names the operating account. Nothing is charged.
+6. Copy the **Webhook address** and paste it into LawPay. Togavsu makes it, and this tab is the only place it's shown.
+
+If a box is refused, fix the one named at the top and save again. Keys you typed in the other boxes are already saved.
 
 Payments can't start until both keys are set, and trust deposits are refused until a Togavsu trust account is set.
 
 Before the first charge into operating, Togavsu asks LawPay about the account under **LawPay operating account**. If LawPay says it's a trust account, doesn't list it, or doesn't answer, nothing is charged and the message says why.
 
 ### If LawPay's webhook is refused
-Togavsu refuses every LawPay webhook until a **Webhook token** is saved on [Administrative > Payments](/admin?tab=payments), and any whose token is missing or wrong. After you change the token, copy the new URL into LawPay. One larger than 1 MB is refused too. A webhook only updates a payment that's still pending, or has Togavsu check a payment plan. It never writes to the trust ledger.
+Togavsu refuses every LawPay webhook unless it comes to the webhook address on [Administrative > Payments](/admin?tab=payments). If the address got out, click **Make a new address** there and paste the new one into LawPay, because the old one stops working at once. One larger than 1 MB is refused too. A webhook only updates a payment that's still pending, or has Togavsu check a payment plan. It never writes to the trust ledger.
 
 ### Where LawPay takes its fees from
 Togavsu doesn't know which bank account LawPay takes its fees from, and has no setting for it. You settle that with LawPay. Ask them to confirm in writing that no fee ever comes out of the trust account. Then check your first trust bank statement on [Bank statements](/trust/bank): a fee would show there as a line with no ledger entry.

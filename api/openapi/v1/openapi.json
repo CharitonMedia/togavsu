@@ -85187,6 +85187,148 @@
         ]
       }
     },
+    "/api/v1/payments/check-lawpay": {
+      "post": {
+        "operationId": "checkLawPaySettings",
+        "summary": "Check the LawPay settings with LawPay",
+        "description": "Reads the firm's accounts from LawPay with the saved secret key and compares them with the Payments tab. It charges and changes nothing. ok is true when LawPay took the key and lists LawPay operating account as one that isn't a trust account; otherwise message says what to fix. It can't test the public key. Admin only, with payments:read. Returns conflict until a secret key is saved.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "secret_key_accepted": {
+                      "type": "boolean"
+                    },
+                    "operating_account_name": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "secret_key_accepted",
+                    "operating_account_name",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "checkLawPaySettings",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "forbidden",
+          "scope_denied",
+          "conflict"
+        ]
+      }
+    },
     "/api/v1/payments/consult-fees": {
       "get": {
         "operationId": "getConsultFees",
@@ -86183,7 +86325,7 @@
       "post": {
         "operationId": "receiveLawPayWebhook",
         "summary": "Log every LawPay webhook",
-        "description": "Needs the URL token the admin entered. An unset, missing, or wrong token gets 401, and nothing is stored or changed. Only application/json is accepted (415 otherwise), and a body over 1 MiB gets 413. An accepted delivery returns 200. The hook saves the raw payload first. Only a known pending LawPay payment can become completed or failed. Completed, failed and reversed payments remain untouched. An unknown transaction id is logged and nothing more. Never writes the trust ledger itself. A delivery that names a running payment plan's recurring charge makes the core read that plan's occurrences from LawPay and record what LawPay reports, keyed by transaction id, so a repeat writes nothing.",
+        "description": "Needs the token in the address shown on Administrative > Payments. An unset, missing, or wrong token gets 401, and nothing is stored or changed. Only application/json is accepted (415 otherwise), and a body over 1 MiB gets 413. An accepted delivery returns 200. The hook saves the raw payload first. Only a known pending LawPay payment can become completed or failed. Completed, failed and reversed payments remain untouched. An unknown transaction id is logged and nothing more. Never writes the trust ledger itself. A delivery that names a running payment plan's recurring charge makes the core read that plan's occurrences from LawPay and record what LawPay reports, keyed by transaction id, so a repeat writes nothing.",
         "tags": [
           "Billing"
         ],
@@ -157116,7 +157258,7 @@
       "default": "",
       "secret": false,
       "locked": false,
-      "help": "The firm's phone number in international form, starting with + and the country code, such as +15735550100."
+      "help": "The firm's phone number. A US or Canada number can be written the usual way, such as 573-555-0100; any other starts with + and the country code. It's stored in international form, such as +15735550100."
     },
     {
       "key": "firm.email",
@@ -159621,7 +159763,7 @@
       "default": "",
       "secret": true,
       "locked": false,
-      "help": "Make up a long random token and enter it here, since Togavsu doesn't create one. Then copy the full webhook address shown on this tab into LawPay. Notices from LawPay without this token are refused. It's stored encrypted, and it shows only inside that webhook address."
+      "help": "The secret part of the webhook address. Togavsu makes it when it first starts, and Make a new address on this tab replaces it. Copy the full webhook address shown on this tab into LawPay. Notices from LawPay without this token are refused. It's stored encrypted, and it shows only inside that webhook address."
     },
     {
       "key": "lawpay.missed_charge_email_extra",
@@ -159772,7 +159914,7 @@
       "default": "",
       "secret": false,
       "locked": false,
-      "help": "The Togavsu trust account that records LawPay trust deposits. Enter the id of an active trust account; GET /api/v1/trust-accounts?active=true lists them. Trust deposits are refused until one is set."
+      "help": "The Togavsu trust account that records LawPay trust deposits. The tab lists the active ones to pick from; by API it takes the account's id, which GET /api/v1/trust-accounts?active=true gives. Trust deposits are refused until one is set."
     },
     {
       "key": "lawpay.api_url",

@@ -29,7 +29,7 @@ SETTINGS: list[dict] = [
     _s("firm.name", "string", "firm_profile", "", "Your firm's name as it appears on documents and invoices. It can't be blank."),
     _s("firm.short_name", "string", "firm_profile", "", "A shorter firm name for the sidebar."),
     _s("firm.address", "string", "firm_profile", "", "The firm's mailing address."),
-    _s("firm.phone", "string", "firm_profile", "", "The firm's phone number in international form, starting with + and the country code, such as +15735550100."),
+    _s("firm.phone", "string", "firm_profile", "", "The firm's phone number. A US or Canada number can be written the usual way, such as 573-555-0100; any other starts with + and the country code. It's stored in international form, such as +15735550100."),
     _s("firm.email", "string", "firm_profile", "", "The firm's main email address."),
     _s("firm.website", "string", "firm_profile", "", "The firm's website address."),
     _s("firm.logo_file_id", "uuid", "firm_profile", None, "File id of the image used as the firm's logo."),
@@ -481,7 +481,7 @@ SETTINGS.extend([
     _s('lawpay.min_deposit_cents', 'integer', 'payments', 100, "Smallest trust deposit a client can pay online. Enter whole cents with no decimal point: 100 is $1.00. Smaller deposits are refused."),
     _s('lawpay.max_deposit_cents', 'integer', 'payments', 5000000, "Largest trust deposit a client can pay online. Enter whole cents with no decimal point: 5000000 is $50,000.00. Larger deposits are refused."),
     _s('lawpay.pay_session_minutes', 'integer', 'payments', 30, "How many minutes a client's pay session lasts. Once it runs out, the client has to start the payment again."),
-    _s('lawpay.webhook_token', 'string', 'payments', '', "Make up a long random token and enter it here, since Togavsu doesn't create one. Then copy the full webhook address shown on this tab into LawPay. Notices from LawPay without this token are refused. It's stored encrypted, and it shows only inside that webhook address.", secret=True),
+    _s('lawpay.webhook_token', 'string', 'payments', '', "The secret part of the webhook address. Togavsu makes it when it first starts, and Make a new address on this tab replaces it. Copy the full webhook address shown on this tab into LawPay. Notices from LawPay without this token are refused. It's stored encrypted, and it shows only inside that webhook address.", secret=True),
     _s('lawpay.missed_charge_email_extra', 'string', 'payments', '', "More email addresses that get missed-charge mail. Separate them with commas, semicolons, or spaces. Admins and the lead attorney always get it."),
     _s("payments.autopay_enabled", "boolean", "payments", True, "Show the autopay box on the client pay page. With a payment module as the processor, the box shows only while that module provides payment.plans.v1 with its setup. When a client ticks it, each new invoice on that matter is charged on its due date from the card or bank account they paid with. Turning it off stops scheduling newly sent invoices; charges already scheduled still run unless the autopay is turned off."),
     _s("payments.autopay_default_cap_cents", "integer", "payments", 500000, "The per-invoice autopay limit the pay page fills in, in whole cents: 500000 is $5,000.00. The client can change it. An invoice over the client's limit isn't charged, and the client and the responsible attorney get an email.", minimum=1),
@@ -497,7 +497,7 @@ SETTINGS.extend([
     _s('lawpay.public_key', 'string', "payments", '', "The public key LawPay gives you for its payment fields. LawPay payments can't start until this and the secret key are both set. It's stored encrypted and hidden in settings. The pay page sends it to the client's browser, since LawPay's payment fields need it.", secret=True),
     _s('lawpay.operating_account', 'string', "payments", '', "Your LawPay operating account id. Consultation fees are paid into this account. It's stored encrypted and never shown.", secret=True),
     _s('lawpay.trust_account', 'string', "payments", '', "Your LawPay trust account id. Client trust deposits are paid into this account. It's stored encrypted and never shown.", secret=True),
-    _s('lawpay.core_trust_account', 'string', "payments", '', "The Togavsu trust account that records LawPay trust deposits. Enter the id of an active trust account; GET /api/v1/trust-accounts?active=true lists them. Trust deposits are refused until one is set."),
+    _s('lawpay.core_trust_account', 'string', "payments", '', "The Togavsu trust account that records LawPay trust deposits. The tab lists the active ones to pick from; by API it takes the account's id, which GET /api/v1/trust-accounts?active=true gives. Trust deposits are refused until one is set."),
     _s('lawpay.api_url', 'string', "payments", 'https://api.8am.com/v1', "Address of the LawPay API. It must use https."),
 ])
 

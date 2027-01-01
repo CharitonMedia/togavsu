@@ -250,6 +250,21 @@
     if (e.target.closest("[data-popout-close]") && popoutOpen()) { e.preventDefault(); closePopout(); }
   });
   if (popScrim) popScrim.addEventListener("click", closePopout);
+  // A Copy button names the box whose text it copies. With no clipboard the text is left
+  // selected, ready for Ctrl-C.
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest ? e.target.closest("[data-copy-from]") : null;
+    var box = btn && document.getElementById(btn.getAttribute("data-copy-from"));
+    if (!box) return;
+    var name = btn.textContent;
+    box.focus();
+    box.select();
+    if (!navigator.clipboard) return;
+    navigator.clipboard.writeText(box.value).then(function () {
+      btn.textContent = "Copied";
+      setTimeout(function () { btn.textContent = name; }, 1500);
+    }, function () {});
+  });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && popoutOpen()) closePopout(); });
   function said(e) {
     var v = e.detail && (e.detail.value || e.detail);
