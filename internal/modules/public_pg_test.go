@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -122,6 +123,49 @@ func TestPGModuleProxyBadGatewayHasOpaqueCORS(t *testing.T) {
 				!strings.Contains(w.Header().Get("Access-Control-Expose-Headers"), "X-Togavsu-Autosave") ||
 				w.Header().Get("Vary") != "Origin" {
 				t.Fatalf("status %d, headers %v, body %s", w.Code, w.Header(), w.Body.String())
+			}
+		})
+	}
+}
+
+// A module that limits or records visitors by address has to see the visitor, not the
+// proxy in front of the core: with the proxy's address, all visitors share one limit.
+func TestPGPublicProxyPassesOnlyTheVisitorAddress(t *testing.T) {
+	e := newEnv(t)
+	const module = "matter-clock"
+	var hops []string
+	e.rt.Handle(module, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hops = r.Header.Values("X-Forwarded-For")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	res := e.do("POST", "/api/v1/modules", e.build(func(f map[string][]byte) {
+		replace(f, modules.ManifestFile, "permissions:\n", "permissions:\n  - scope: public_pages:serve\n    reason: Public forms.\n")
+		replace(f, modules.ManifestFile, "tabs:\n", "public_pages:\n  - path: /save\ntabs:\n")
+	}), e.as("admin")...)
+	if res.code != http.StatusAccepted {
+		t.Fatalf("install: %d %s", res.code, res.body)
+	}
+	e.approveAll(module)
+	routes := e.h.Routes()
+	for _, tc := range []struct{ name, peer, header, want string }{
+		{"behind a proxy", "192.168.240.4:41000", "203.0.113.7", "203.0.113.7"},
+		{"another visitor behind it", "192.168.240.4:41001", "203.0.113.8", "203.0.113.8"},
+		{"made-up hop before the proxy's", "192.168.240.4:41002", "198.51.100.1, 203.0.113.7", "203.0.113.7"},
+		{"IPv6 visitor", "192.168.240.4:41003", "2001:db8::7", "2001:db8::7"},
+		{"no proxy, made-up header", "203.0.113.9:41004", "198.51.100.1", "203.0.113.9"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hops = nil
+			req := httptest.NewRequest(http.MethodGet, "/p/"+module+"/save", nil)
+			req.RemoteAddr = tc.peer
+			req.Header.Set("X-Forwarded-For", tc.header)
+			res := httptest.NewRecorder()
+			routes.ServeHTTP(res, req)
+			if res.Code != http.StatusNoContent {
+				t.Fatalf("status %d: %s", res.Code, res.Body)
+			}
+			if !slices.Equal(hops, []string{tc.want}) {
+				t.Fatalf("the module was told %q, want only %q", hops, tc.want)
 			}
 		})
 	}
