@@ -4,8 +4,9 @@ package core
 // Where the page read says nothing, the row says so.
 type aiPrivacyRow struct {
 	Name, Training, Kept, Agreement string
-	// Policy is the company's own page.
-	Policy string
+	// Policy is the company's own page, and Terms the page with its agreement when that is
+	// another one.
+	Policy, Terms string
 }
 
 // aiPrivacyRead is the day every page below was last read. Read them again before
@@ -27,11 +28,11 @@ func aiPrivacy() []aiPrivacyRow {
 	return []aiPrivacyRow{
 		{Name: "ChatGPT: a personal plan", Training: "Yes, unless you opt out", Kept: pageSilent, Agreement: pageSilent, Policy: "https://openai.com/policies/how-your-data-is-used-to-improve-model-performance/"},
 		{Name: "ChatGPT: API key, Business or Enterprise", Training: "No", Kept: "30 days for a key. On a plan, you choose", Agreement: "If you ask for it", Policy: openAIAt},
-		{Name: "Claude: API key, Team or Enterprise", Training: "No, unless you opt in", Kept: "30 days", Agreement: pageSilent, Policy: anthropicAt},
+		{Name: "Claude: API key, Team or Enterprise", Training: "No, unless you opt in", Kept: "30 days", Agreement: "Part of their terms", Policy: anthropicAt, Terms: "https://www.anthropic.com/legal/commercial-terms"},
 		{Name: "Claude: Free, Pro, Max or Ultra", Training: "Yes, if that setting is on", Kept: "30 days, or 5 years with that setting on", Agreement: pageSilent, Policy: anthropicAt},
 		{Name: "Gemini: free API key", Training: "Yes, and people may read it", Kept: pageSilent, Agreement: pageSilent, Policy: googleAt},
 		{Name: "Gemini: paid API key", Training: "No", Kept: "A limited time, they don't say how long", Agreement: "Part of their terms", Policy: googleAt},
-		{Name: "GitHub Copilot: Business or Enterprise", Training: "No", Kept: pageSilent, Agreement: pageSilent, Policy: copilotAt},
+		{Name: "GitHub Copilot: Business or Enterprise", Training: "No", Kept: pageSilent, Agreement: "Yes, their Data Protection Agreement", Policy: copilotAt},
 		{Name: "GitHub Copilot: Free, Pro or Max", Training: "Yes, unless you opt out", Kept: pageSilent, Agreement: pageSilent, Policy: copilotAt},
 		{Name: "Google sign-in, personal", Training: "Yes, unless you switch it off", Kept: pageSilent, Agreement: pageSilent, Policy: "https://www.antigravity.google/terms"},
 		{Name: "Grok: a personal plan", Training: "Yes, unless you opt out", Kept: pageSilent, Agreement: pageSilent, Policy: "https://spacexsi.com/legal/x-subscription-terms-of-service"},
