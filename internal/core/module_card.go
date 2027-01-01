@@ -153,10 +153,13 @@ function finish(value){if(done)return;done=true;draw();if(port){port.postMessage
   // The page that opened this window closes it. One that moved on or timed out never will.
   if(window.setTimeout)window.setTimeout(function(){lawPayBoxes.working(button);error.textContent='The intake page didn\'t answer. Close this window and start again there.';},10000);
  }else{window.close();}}
+// What the person already typed on the page that opened this window. They can change any of it.
+function fill(d){if(done||!d||typeof d!=='object'||Array.isArray(d)||d.type!=='togavsu:card.fill'||d.request_id!==id||Object.keys(d).sort().join(',')!=='address,email,name,postal,request_id,type')return;
+ ['name','email','address','postal'].forEach(function(key){var box=document.getElementById(key);if(typeof d[key]==='string'&&d[key].length<=200&&!box.value)box.value=d[key];});}
 window.addEventListener('message',function(e){
  var d=e.data;
  if(e.source!==opener||e.origin!=='null'||!e.ports||e.ports.length!==1||!d||typeof d!=='object'||Array.isArray(d)||Object.keys(d).sort().join(',')!=='purpose,request_id,type'||d.type!=='togavsu:card.collect'||d.request_id!==id||d.purpose!==purpose||!(/^[A-Za-z0-9_-]{16,128}$/).test(d.request_id)||!['standard_consultation','emergency_consultation'].includes(d.purpose)||started)return;
- started=true;port=e.ports[0];port.onmessage=function(e){var reply=e.data;if(done&&reply&&reply.type==='togavsu:card.received'&&reply.request_id===id&&Object.keys(reply).sort().join(',')==='request_id,type'){port.close();window.close();}};
+ started=true;port=e.ports[0];port.onmessage=function(e){var reply=e.data;fill(reply);if(done&&reply&&reply.type==='togavsu:card.received'&&reply.request_id===id&&Object.keys(reply).sort().join(',')==='request_id,type'){port.close();window.close();}};
  var script=document.createElement('script');script.src=form.dataset.hosted;
  script.onload=function(){try{boxes=lawPayBoxes.open(window.AffiniPay.HostedFields,form.dataset.public,[{id:'number',type:'credit_card_number'},{id:'cvv',type:'cvv'}],draw);draw();}catch(err){error.textContent='The card boxes could not open. Close this window and try again.';}};
  script.onerror=function(){error.textContent='Card fields could not load. Close this window and try again.';};document.head.appendChild(script);

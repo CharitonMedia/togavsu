@@ -3577,7 +3577,7 @@ SCHEMAS = _register(
                 },
                 "to_visitor": {
                     "type": "string",
-                    "description": "The address a visitor typed on the module's public page, when the firm has no contact for them yet. Only with that visit's own public step, a few emails a visit, with no matter_id, link_path or link in text.",
+                    "description": "The address a visitor typed on the module's public page, when the firm has no contact for them yet. Sent with that visit's own public step, it carries no link. After that, a viewer call (admin, attorney, or staff) can answer the same address, link included. A few emails a visit each way, with no matter_id or link_path.",
                 },
             },
             "description": (

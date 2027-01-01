@@ -45,6 +45,16 @@ func TestClientChoosesFirstPasswordOnPostgres(t *testing.T) {
 	form := func(token, a, b, next string) url.Values {
 		return url.Values{"token": {token}, "next": {next}, "new_password": {a}, "confirm_password": {b}}
 	}
+	// The page keeps the color of the booking page before it, and takes nothing else for one.
+	look := func(color string) string {
+		return browser.must(http.StatusOK, "GET", firstPasswordPath+"?"+url.Values{"token": {token}, "color": {color}}.Encode(), nil).body
+	}
+	if body := look("9b5530"); !strings.Contains(body, "--firm:#9b5530") || !strings.Contains(body, `name="color" value="9b5530"`) {
+		t.Fatal("the booking page's color was not kept")
+	}
+	if body := look("9b5530;background:url(//elsewhere.example)"); strings.Contains(body, "elsewhere") || !strings.Contains(body, "--firm:#") {
+		t.Fatal("something that isn't a color reached the page")
+	}
 	const chosen = "a few synthetic words"
 	if r := browser.do("POST", firstPasswordPath, form(token, chosen, "other words here", "")); r.code != http.StatusBadRequest || !strings.Contains(r.body, "match") {
 		t.Fatalf("two passwords: %d", r.code)

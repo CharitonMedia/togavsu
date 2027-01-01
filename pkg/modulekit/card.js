@@ -27,6 +27,8 @@ window.TogavsuCard={collect:function(options){
    started=true;
    var channel=new MessageChannel();port=channel.port1;port.onmessage=receiveToken;
    popup.postMessage({type:'togavsu:card.collect',request_id:id,purpose:purpose},origin,[channel.port2]);
+   // What the person already typed, so they don't type it again. An older card window ignores it.
+   if(options.fill){var said={type:'togavsu:card.fill',request_id:id};['name','email','address','postal'].forEach(function(key){said[key]=String(options.fill[key]||'').slice(0,200);});port.postMessage(said);}
   }
   window.addEventListener('message',receive);
   popup=window.open(url.href,'_blank','popup,width=600,height=800');

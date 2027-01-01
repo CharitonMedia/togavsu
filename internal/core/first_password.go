@@ -72,7 +72,18 @@ func (a *App) renderFirstPassword(w http.ResponseWriter, r *http.Request, code i
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	firm, _ := a.Settings.Get(r.Context(), "firm.name")
-	view := struct{ Firm, Token, Next, Problem, SignedIn string }{Firm: strings.TrimSpace(firm), Token: token, Next: portalPath(next), Problem: problem}
+	view := struct {
+		Firm, Token, Next, Problem, SignedIn, Color string
+		Look                                        template.CSS
+	}{Firm: strings.TrimSpace(firm), Token: token, Next: portalPath(next), Problem: problem}
+	// The page they came from can pass on its color, so this one looks like the next step of it.
+	color := r.FormValue("color")
+	if directoryHexColor.MatchString("#" + color) {
+		view.Color, color = color, "#"+color
+	} else {
+		color = clientPortalHeader(func(key string) string { v, _ := a.Settings.Get(r.Context(), key); return v })
+	}
+	view.Look = template.CSS("--firm:" + color)
 	if p, err := a.principal(r); err == nil && !p.UserID.IsZero() {
 		if user, err := a.Identity.GetUser(r.Context(), p.UserID); err == nil {
 			view.SignedIn = user.Name
@@ -91,19 +102,19 @@ var firstPasswordTmpl = template.Must(template.New("first_password").Parse(`<!DO
 <title>Choose a password</title>
 <style>
 body{margin:0;background:#f7f4ee;color:#1e1a15;font:1rem/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
-header,main{max-width:32rem;margin:0 auto;padding:0 1.25rem}header{padding-top:2.25rem}
-h1{font:400 2rem/1.2 Lora,Georgia,serif;margin:0 0 .6rem}header p{margin:0 0 .6rem;color:#555045}
-form{margin:1.5rem 0 2.5rem;padding:1.5rem;background:#fff;border:1px solid #d5cfc1;border-radius:.6rem}
+header>div,main{max-width:42rem;margin:0 auto;padding:0 1.25rem}header{padding:2.25rem 0 1.75rem;background:#ebe6db;border-bottom:1px solid #d5cfc1}
+h1{font:400 2.1rem/1.2 Lora,Georgia,serif;color:#0e0c09;margin:0}header p{margin:.7rem 0 0;font-size:1.08rem;color:#555045}header .firm{margin:0 0 .6rem;font-size:.9rem}
+form{margin:1.75rem 0 2.5rem;padding:1.5rem;background:#fff;border:1px solid #d5cfc1;border-radius:.6rem}
 label{display:block;margin:0 0 1.1rem;font-weight:500}input{display:block;box-sizing:border-box;width:100%;margin-top:.35rem;padding:.65rem .75rem;font:inherit;border:1px solid #a39a88;border-radius:.4rem}
-button{width:100%;padding:.85rem;font:inherit;font-weight:600;color:#fff;background:#2b2620;border:0;border-radius:.5rem;cursor:pointer}
-button:hover{background:#000}:focus-visible{outline:3px solid #c9a27f;outline-offset:2px}
-.hint{margin:-.6rem 0 1.1rem;color:#555045;font-size:.9rem}.problem{padding:.85rem 1.1rem;background:#fdf3e7;border:1px solid #d9a566;border-radius:.5rem;color:#5b3a10}
-</style></head><body>
-<header>{{with .Firm}}<p>{{.}}</p>{{end}}<h1>Choose a password</h1>
-<p>You're booked. This password opens your client portal, where you can answer a few questions, add documents, and write to us.</p></header>
+button{width:100%;padding:.85rem;font:inherit;font-weight:600;color:#fff;background:var(--firm);border:0;border-radius:.5rem;cursor:pointer}
+button:hover{filter:brightness(.85)}a{color:var(--firm)}:focus-visible{outline:3px solid var(--firm);outline-offset:2px}
+.hint{margin:-.6rem 0 1.1rem;color:#555045;font-size:.9rem}.problem{margin:1.75rem 0 0;padding:.85rem 1.1rem;background:#fdf3e7;border:1px solid #d9a566;border-radius:.5rem;color:#5b3a10}
+</style></head><body style="{{.Look}}">
+<header><div>{{with .Firm}}<p class="firm">{{.}}</p>{{end}}<h1>Choose a password</h1>
+<p>You're booked. This password opens your client portal, where you can answer a few questions, add documents, and write to us.</p></div></header>
 <main>{{with .Problem}}<p class="problem" role="alert">{{.}} If this keeps happening, sign in with the temporary password we emailed you, at <a href="/login">our sign-in page</a>.</p>{{end}}
 {{with .SignedIn}}<p class="problem">This browser is signed in as {{.}}. If you go on, it will be signed in as the new client instead.</p>{{end}}
-<form method="post" action="/choose-password"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="next" value="{{.Next}}">
+<form method="post" action="/choose-password"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="next" value="{{.Next}}">{{with .Color}}<input type="hidden" name="color" value="{{.}}">{{end}}
 <label>Password<input name="new_password" type="password" required autocomplete="new-password" minlength="12"></label>
 <p class="hint">Use at least 12 characters. A few words you'll remember work well.</p>
 <label>Password again<input name="confirm_password" type="password" required autocomplete="new-password" minlength="12"></label>

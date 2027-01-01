@@ -1158,6 +1158,11 @@ to the one address they typed, a subject and text. List `sendModuleMail` in `pub
 Anyone can type anyone's address on a public page, so the core sends at most three a visit and
 refuses a link, a path, a matter or any other recipient beside it.
 
+Staff can then answer that person, for example to say the firm can't take the case. Make the
+same call with the viewer's context and the same `to_visitor`. The core sends it only to an
+address your public page already wrote to, at most three times a visit. This text may hold a
+link, because a person decided to send it.
+
 ### Module settings
 
 Read your own settings at `GET /api/v1/modules/{id}/settings`. With `settings:read` and an

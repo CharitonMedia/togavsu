@@ -254,4 +254,26 @@ func TestPGModuleMailsItsVisitor(t *testing.T) {
 	if got := len(x.smtp.to("visitor@example.com")); got != domain.VisitorMailMax {
 		t.Fatalf("delivered %d", got)
 	}
+
+	// Staff can then answer that visitor, with a link, and nobody else that way.
+	staff := newClient(t, x.srv.URL)
+	staff.bearer = str(t, x.staff.must(http.StatusCreated, "POST", "/api/v1/modules/"+id+"/context-tokens", map[string]any{}).json, "token")
+	said := map[string]any{"subject": "About your case", "text": "We can't take it. Free help: https://firm.example/help"}
+	for i := range domain.VisitorMailMax {
+		if r := send(staff, fmt.Sprint("staff-", i), said); r.code != http.StatusOK || !strings.Contains(r.body, `"sent"`) || strings.Contains(r.body, "visitor@") {
+			t.Fatalf("staff answer %d: %d %s", i, r.code, r.body)
+		}
+	}
+	if r := send(staff, "staff-over", said); r.code != http.StatusConflict {
+		t.Fatalf("staff over the limit: %d %s", r.code, r.body)
+	}
+	if got := len(x.smtp.to("visitor@example.com")); got != 2*domain.VisitorMailMax {
+		t.Fatalf("delivered %d with the staff answers", got)
+	}
+	if r := send(staff, "staff-stranger", map[string]any{"to_visitor": "stranger@example.com"}); r.code != http.StatusForbidden {
+		t.Fatalf("staff to a stranger: %d %s", r.code, r.body)
+	}
+	if r := send(staff, "staff-matter", map[string]any{"link_path": "/portal/x"}); r.code != http.StatusBadRequest {
+		t.Fatalf("staff with a path: %d %s", r.code, r.body)
+	}
 }
