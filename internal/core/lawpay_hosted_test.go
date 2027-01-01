@@ -36,6 +36,32 @@ func TestPMSHostedFieldsRenderWithoutPrefill(t *testing.T) {
 	}
 }
 
+// A declined card lets the client enter another one; an answer that doesn't say nothing was
+// charged keeps the form locked.
+func TestDeclinedCardCanBeTriedAgain(t *testing.T) {
+	const harness = `const vm=require('node:vm'),assert=require('node:assert/strict');
+(async()=>{for(const staff of [false,true])for(const status of [422,500,502,409]){
+ const elements={};let charges=0,answer=status;
+ function element(id){return elements[id]={value:'1',disabled:false,textContent:'',handlers:{},addEventListener(n,f){this.handlers[n]=f;}};}
+ const form=element('pay-form');form.elements={csrf:{value:'csrf'}};form.getAttribute=k=>({'data-staff':String(staff),'data-matter':'matter','data-contact':'contact','data-return':'/success'})[k]||'';
+ for(const id of ['pay-error','pay-submit','pay-amount','fee-type','fee-amount','billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year'])element(id);
+ elements['fee-type'].value='standard_consultation';
+ const document={getElementById:id=>elements[id],createElement:()=>({}),head:{appendChild(s){s.onload();}}};
+ const window={crypto:require('node:crypto').webcrypto,location:{href:'/original'},AffiniPay:{HostedFields:{initializeFields(c,cb){cb({isReady:true});return{async getPaymentToken(){return{id:'token'};}};}}}};
+ async function fetch(path){if(path.endsWith('/pay')){charges++;const ok=answer===200;return{ok,status:answer,async json(){return ok?{ok:true,payment_id:'p',lawpay_transaction_id:'t',status:'COMPLETED',amount_cents:2500}:{error:'The card was declined. No charge was made.'};}};}
+  return{ok:true,async text(){return''},async json(){return path.endsWith('/init')?{processor:'lawpay',session_token:'s'}:{processor:'lawpay',public_key:'k',hosted_fields_url:'/sdk',fees:{standard_consultation:17500}};}};}
+ vm.runInNewContext(process.argv[1],{window,document,fetch});await new Promise(setImmediate);
+ await form.handlers.submit({preventDefault(){}});
+ const open=status===422,says=elements['pay-error'].textContent;
+ assert.equal(elements['pay-submit'].disabled,!open,String(status));assert.match(says,open?/declined\. No charge was made\. You can try again, or use another card\./:/contact the firm before/);
+ answer=200;await form.handlers.submit({preventDefault(){}});
+ assert.equal(charges,open?2:1);assert.equal(window.location.href,open?'/success':'/original');if(open)assert.equal(elements['pay-error'].textContent,'Paid $25.00.');
+}})().catch(e=>{console.error(e);process.exitCode=1;});`
+	if out, err := exec.Command("node", "-e", harness, payHostedFields).CombinedOutput(); err != nil {
+		t.Fatalf("a declined card: %v\n%s", err, out)
+	}
+}
+
 // The deposit page names the invoice the client came from and says where the money waits;
 // with cards only it has nothing about bank accounts, and with deposits off it has no form.
 func TestDepositPageForAnInvoiceCardsOnlyAndOff(t *testing.T) {
