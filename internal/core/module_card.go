@@ -123,8 +123,7 @@ func (a *App) moduleCardPage(w http.ResponseWriter, r *http.Request) {
 		moduleCardError(w, domain.Conflict("Set up LawPay in Admin > Payments."))
 		return
 	}
-	source := "https://" + u.Host
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' "+source+"; style-src 'self'; frame-src "+source+"; connect-src 'self' "+source+"; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; "+hostedFieldsPolicy(u)+"; style-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
 	var body bytes.Buffer
