@@ -19,7 +19,7 @@ class ClientAccessContractTests(unittest.TestCase):
         self.assertIn('client_access:write', str(grant))
         self.assertIn('public_operations', grant['description'])
         result = spec['components']['schemas']['ClientAccessGrantResult']
-        self.assertEqual(set(result['properties']), {'user_id', 'created', 'email', 'mail_status'})
+        self.assertEqual(set(result['properties']), {'user_id', 'created', 'email', 'mail_status', 'choose_password_path'})
         self.assertEqual(result['properties']['mail_status']['enum'], ['sent', 'failed', 'skipped'])
         tools = {t['name']: t for t in render_mcp(spec)['tools']}
         self.assertIn('delegated_viewer_or_service_principal', str(tools['grantClientAccess']))
