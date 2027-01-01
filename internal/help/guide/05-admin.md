@@ -37,7 +37,7 @@ A new firm lands here right after the first admin creates their sign-in. Every b
 
 1. Check the modules you want and click **Install**. They install in the background, one after another, so keep filling in the page or leave it.
 2. Fill in the firm's details, the kinds of cases you take, and the mail account Togavsu sends from.
-3. Connect the AI that Pasu uses. The note there says what to look for before it sees client files, and **See how each one compares** lists what each company's own policy says, with a link.
+3. Connect the AI that Pasu uses. The note there says what to look for before it sees client files. **See what each company says** lists each one's own claims, with a link to its policy. Togavsu doesn't vouch for any of them.
 4. Coming from another program? Pick it and click **Start with my bot**. See [Bring in your old records](/help/topics/pasu-move-in).
 5. Click **Save** at any time. **Save and go to admin** saves and takes you to Administrative.
 
@@ -405,7 +405,7 @@ Signing in to OpenCode brings only the models OpenCode sells. A server that's of
 ### Let a connection read client files, or stop it
 Each connection on [Administrative > AI and inference](/admin?tab=ai) has one checkbox that ends in "may read client files". Your own servers start with it ticked, and every other connection starts without. Doc Tender's jobs, recordings, and work for modules all read client files, so choosing a model for one of them asks you first: click **Allow and use it**, or **Cancel**.
 
-You can't untick the box while the connection does a job that reads client files. Choose another model for that job first. For client files with Gemini, use a key from a paid plan. Google uses what the free plan sends to improve its products.
+You can't untick the box while the connection does a job that reads client files. Choose another model for that job first. Google says it uses what its free plan is sent to improve its products. Togavsu doesn't vouch for any AI company, so read its terms before you tick the box.
 
 ### Choose which model does each job
 On [Administrative > AI and inference](/admin?tab=ai), go to **Which model does what** and pick a model beside a job. The choice saves right away. If the model has thinking levels, an **Effort** list shows beside it.

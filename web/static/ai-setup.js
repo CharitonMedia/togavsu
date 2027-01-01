@@ -256,7 +256,7 @@
     var form = el("form", { novalidate: true }, [
       !existing && setup.connections.some(function (x) { return x.card === c.id && x.signed_in; }) ? el("p", { text: "The key comes in as a connection of its own, beside your sign-in. Nothing you have now changes." }) : null,
       existing && existing.replace.indexOf("add_key") === -1 ? el("p", { text: "The new key takes the place of the saved one. The connection keeps its name and its jobs." }) : null,
-      c.id === "gemini" ? el("p", { text: "For client files, use a key from a paid Gemini plan. Google uses what the free plan sends to improve its products." }) : null,
+      c.id === "gemini" ? el("p", { text: "Google says it uses what its free plan is sent to improve its products." }) : null,
       c.key_page ? el("p", {}, [el("a", { href: c.key_page, target: "_blank", rel: "noopener noreferrer", text: "Get a key from " + c.name })]) : null,
       asksAddress ? el("label", {}, ["Address", address]) : null,
       el("label", {}, [c.key ? "API key" : "API key, if the server asks for one", key]),
@@ -489,7 +489,7 @@
     var card = setup.cards.find(function (c) { return c.id === "gemini"; });
     return el("div", { "class": "ai-job-help" }, [
       el("p", { "class": "ai-sub", text: (some ? "" : (job.id === "video" ? "Gemini Omni Flash" : "Nano Banana") + " takes a Gemini API key; the Google sign-in doesn't include it. ") +
-        "A key on Google's free plan isn't for client material: Google uses what it is sent to improve its products." }),
+        "Google says it uses what its free plan is sent to improve its products." }),
       !some && card ? button("Add a Gemini key", function () { keyDialog(card); }) : null
     ].filter(Boolean));
   }
@@ -670,7 +670,7 @@
       undo = true;
       open("Let " + c.name + " read client files?", [
         el("p", { text: job.name + " reads client files. Using " + c.name + " for it sends them to that provider." }),
-        c.card === "gemini" && c.how === "API key" ? el("p", { text: "Allow this only if the key is from a paid Gemini plan. Google uses what the free plan sends to improve its products." }) : null,
+        c.card === "gemini" && c.how === "API key" ? el("p", { text: "Google says it uses what its free plan is sent to improve its products. Check which plan the key is on." }) : null,
         line.node, el("div", { "class": "ai-actions" }, [go, button("Cancel", close)])
       ].filter(Boolean));
       return;

@@ -174,8 +174,8 @@ type firstSetupPage struct {
 	HasLogo     bool
 	Zones       []modules.Choice
 	Areas       []firstSetupArea
-	// AIPrivacy is what each choice of AI does with what it is sent, and when that was read.
-	AIPrivacy     []aiPrivacyGroup
+	// AIPrivacy is what each AI company says it does with what it is sent, and when that was read.
+	AIPrivacy     []aiPrivacyRow
 	AIPrivacyRead string
 	// MovePrograms are where a firm may be coming from, and MoveFrom is the one it picked.
 	MovePrograms []string

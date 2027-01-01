@@ -50,13 +50,13 @@
 <div class="start-go"><button type="submit" class="primary big">{{if .MoveStarted}}Back to the move{{else}}Start with my bot{{end}}</button><p>Nothing goes in until you have seen a practice run.</p></div></form></section>
 </main>{{end}}</body></html>{{end}}
 
-{{/* What to look for in an AI before it sees client files, and what each choice's own
-     policy says. internal/core/ai_privacy.go has the rows. */}}
-{{define "ai-secure-note"}}<div class="start-secure"><p><b>Pick a secure one.</b> What your bot reads goes to whoever runs the AI. Look for all three:</p>
+{{/* What to look for in an AI before it sees client files, and what each company claims in
+     its own policy. Togavsu vouches for none. internal/core/ai_privacy.go has the rows. */}}
+{{define "ai-secure-note"}}<div class="start-secure"><p><b>Look for a secure one.</b> What your bot reads goes to whoever runs the AI. Check for all three:</p>
 <ul><li><b>Not trained on.</b> They don't use what you send to build their models.</li><li><b>Not kept long.</b> They delete it in days, or never store it.</li><li><b>In writing.</b> They sign an agreement on how they handle your data.</li></ul>
-{{range .AIPrivacy}}{{if .Fits}}<p class="start-fit"><b>These meet all three, as of {{$.AIPrivacyRead}}:</b></p><ul class="start-fits">{{range .Rows}}<li>{{.Name}}</li>{{end}}</ul>{{end}}{{end}}
-<details><summary>See how each one compares</summary><div class="start-table"><table><thead><tr><th scope="col">If you connect</th><th scope="col">Trained on?</th><th scope="col">Kept</th><th scope="col">Agreement</th><th scope="col"><span class="visually-hidden">Their policy</span></th></tr></thead>{{range .AIPrivacy}}<tbody{{if .Fits}} class="is-fit"{{end}}><tr><th scope="rowgroup" colspan="5">{{.Title}}</th></tr>{{range .Rows}}<tr><th scope="row">{{.Name}}</th><td data-label="Trained on?">{{.Training}}</td><td data-label="Kept">{{.Kept}}</td><td data-label="Agreement">{{.Agreement}}</td><td>{{if .Policy}}<a href="{{.Policy}}" target="_blank" rel="noopener noreferrer" aria-label="{{.Name}}: their policy">Their policy</a>{{end}}</td></tr>{{end}}</tbody>{{end}}</table></div>
-<p>From each company's own pages, read {{.AIPrivacyRead}}. They change, so check before you rely on one. Whether it meets your ethics duties is yours to decide.</p></details></div>{{end}}
+<p><b>Togavsu doesn't vouch for any AI company.</b> The choice is your firm's. With a model on your own machine, nothing leaves it.</p>
+<details><summary>See what each company says</summary><div class="start-table"><table><thead><tr><th scope="col">If you connect</th><th scope="col">They say they train on it</th><th scope="col">They say they keep it</th><th scope="col">They say they sign an agreement</th><th scope="col"><span class="visually-hidden">Their policy</span></th></tr></thead><tbody>{{range .AIPrivacy}}<tr><th scope="row">{{.Name}}</th><td data-label="They say they train on it">{{.Training}}</td><td data-label="They say they keep it">{{.Kept}}</td><td data-label="They say they sign an agreement">{{.Agreement}}</td><td><a href="{{.Policy}}" target="_blank" rel="noopener noreferrer" aria-label="{{.Name}}: their policy">Their policy</a></td></tr>{{end}}</tbody></table></div>
+<p>These are the companies' own claims, read on their own pages on {{.AIPrivacyRead}}. Togavsu can't check them, and they change. Whether one meets your ethics duties is yours to decide.</p></details></div>{{end}}
 
 {{define "first-setup-module"}}<li><label class="start-mod{{with .State}} {{.}}{{end}}" data-module="{{.ID}}"{{with .Through}} data-through="{{.}}"{{end}}><input type="checkbox" name="module" value="{{.ID}}"{{if and .State (ne .State "failed")}} disabled{{end}}><i class="start-state" aria-hidden="true"></i><span><b>{{.Name}}</b> <span class="start-word">{{.Word}}</span></span><small>{{.Summary}}</small></label></li>{{end}}
 
