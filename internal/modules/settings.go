@@ -71,7 +71,7 @@ func (s *Service) ModuleSettings(ctx context.Context, p domain.Principal, scopes
 		out = append(out, sv)
 	}
 	if own {
-		if err := s.audit(ctx, p, module, "settings_read", "", "", "module.settings_read"); err != nil {
+		if err := s.auditRead(ctx, p, module, "settings_read", "", "module.settings_read"); err != nil {
 			return nil, err
 		}
 	}
