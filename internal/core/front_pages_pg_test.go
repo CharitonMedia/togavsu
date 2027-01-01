@@ -23,6 +23,10 @@ func TestClientsMeetTheFirm(t *testing.T) {
 	f.staff.must(http.StatusOK, "POST", "/api/v1/client-access", map[string]any{"contact_id": contact})
 	firmOnly := func(what, text string) string {
 		t.Helper()
+		// A refused entry's answer is shown under a policy that takes no inline styles.
+		if strings.Contains(text, "<style") || strings.Contains(text, "style=") {
+			t.Errorf("%s has inline styles", what)
+		}
 		if !strings.Contains(text, "Example Law LLC") || strings.Contains(text, "Togavsu") || strings.Contains(text, "/api/") {
 			t.Errorf("%s isn't the firm's: %s", what, text)
 		}

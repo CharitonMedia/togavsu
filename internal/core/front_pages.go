@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"html/template"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,7 +19,6 @@ import (
 // frontFirm is what those pages and the account emails say about the firm.
 type frontFirm struct {
 	Name, Phone, Tel, Email string
-	Look                    template.CSS
 }
 
 // firmFront reads frontFirm from the firm profile. A server with no firm name yet says Togavsu.
@@ -41,7 +39,6 @@ func firmFrontFrom(get func(string) string) frontFirm {
 		f.Name = "Togavsu"
 	}
 	f.Phone = practice.PhoneDisplay(f.Tel)
-	f.Look = template.CSS("--header:" + clientPortalHeader(get)) // #rrggbb, checked there
 	return f
 }
 
@@ -92,29 +89,15 @@ func siteURL(domain, path string, q url.Values) string {
 	return u.String()
 }
 
+// Styles are files, not in the page: after a refused entry restore-notice.js writes the
+// answer into the old page, whose policy takes no inline styles.
 const frontPages = `
 {{define "front-top"}}<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · {{.Firm.Name}}</title>{{if .Notice}}<link rel="stylesheet" href="/ui/static/app.css">
+<title>{{.Title}} · {{.Firm.Name}}</title>
+<link rel="stylesheet" href="/ui/appearance.css">{{if .Notice}}<link rel="stylesheet" href="/ui/static/app.css">
 <script src="/ui/static/restore-notice.js" defer></script>{{end}}
-<style>
-body.front{margin:0;padding:min(9vh,5rem) 1rem 2rem;background:#e6e0d4;color:#1e1a15;font:1rem/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}
-.front *{box-sizing:border-box}
-.front .sheet{max-width:28rem;margin:0 auto;background:#fff;border:1px solid #a39a88;border-radius:.75rem;overflow:hidden}
-.front header.firm{margin:0;padding:1rem 1.5rem;background:var(--header);border-bottom:3px solid #e8b818;color:#f4f1ea;font:500 1.2rem/1.3 Lora,Georgia,serif}
-.front main{display:block;max-width:none;margin:0;padding:1.75rem 1.5rem}
-.front h1{margin:0 0 .4rem;color:#0e0c09;font:500 1.5rem/1.3 Lora,Georgia,serif}.front h2{margin:0 0 .5rem;color:#0e0c09;font:500 1.15rem/1.3 Lora,Georgia,serif}
-.front p{margin:0 0 1rem;color:#423c32}.front .card{margin:2rem 0 0;padding:1.5rem 0 0;background:none;border:0;border-top:1px solid #d5cfc1;border-radius:0;box-shadow:none}
-.front form{margin:1.25rem 0 0;padding:0}.front label{display:block;margin:0 0 1rem;color:#423c32;font-size:.875rem;font-weight:500}
-.front input{display:block;width:100%;max-width:none;margin:.35rem 0 0;padding:.65rem .75rem;border:1px solid #a39a88;border-radius:.5rem;background:#fff;color:#0e0c09;font:inherit;font-size:1rem;font-weight:400}
-.front input[type=checkbox]{display:inline-block;width:1.05rem;height:1.05rem;margin:0 .4rem 0 0;padding:0;vertical-align:-.15rem;accent-color:#9b5530}
-.front button{width:100%;margin:.25rem 0 0;padding:.75rem 1rem;border:1px solid #9b5530;border-radius:.5rem;background:#9b5530;color:#fff;font:inherit;font-weight:600;cursor:pointer}
-.front button:hover{background:#7a3d1e}.front button.quiet,.front .restore-notice button{width:auto;padding:.3rem 0;border:0;background:none;color:#9b5530;font-weight:400;text-decoration:underline}
-.front a{color:#9b5530}.front :focus-visible{outline:3px solid #9b5530;outline-offset:2px}
-.front .hint{margin:-.5rem 0 1rem;font-size:.875rem}.front .foot{margin:1.25rem 0 0;font-size:.9rem}.front .staff{margin:1rem auto 0;text-align:center;font-size:.875rem}
-.front .problem,.front .done{margin:1rem 0 0;padding:.75rem 1rem;border:1px solid #d9a566;border-radius:.5rem;background:#fdf3e7;color:#5b3a10}.front .done{border-color:#b9cdb0;background:#f0f5ed;color:#3d5232}
-.front .qr{margin:0 0 1rem}.front ul{margin:0;padding-left:1.2rem}.front .demo form{display:inline-block;margin:0 .4rem .4rem 0}.front .demo button{width:auto;padding:.4rem .8rem}
-</style></head><body class="front" style="{{.Firm.Look}}"><div class="sheet"><header class="firm">{{.Firm.Name}}</header>
+<link rel="stylesheet" href="/ui/static/front.css"></head><body class="front"><div class="sheet"><header class="firm">{{.Firm.Name}}</header>
 <main>{{if .Notice}}<div class="restore-notice" id="restore-notice" role="status" aria-live="polite" hidden></div>{{end}}{{end}}
 {{define "front-problem"}}{{with .Error}}<p class="problem" role="alert">{{.}}{{with $.Hint}} {{.}}{{end}}</p>{{end}}{{end}}
 {{define "front-bottom"}}</main></div></body></html>{{end}}
