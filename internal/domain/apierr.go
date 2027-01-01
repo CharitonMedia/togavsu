@@ -8,12 +8,15 @@ import (
 
 // API error codes are the stable contract for HTTP and MCP handlers.
 const (
-	CodeUnauthenticated   = "unauthenticated"
-	CodeForbidden         = "forbidden"
-	CodeNotFound          = "not_found"
-	CodeValidation        = "validation"
-	CodeConflict          = "conflict"
-	CodeMergePending      = "merge_in_progress"
+	CodeUnauthenticated = "unauthenticated"
+	CodeForbidden       = "forbidden"
+	CodeNotFound        = "not_found"
+	CodeValidation      = "validation"
+	CodeConflict        = "conflict"
+	CodeMergePending    = "merge_in_progress"
+	// CodeCalendarUnread is a refusal to answer with free times because a connected
+	// outside calendar could not be read.
+	CodeCalendarUnread    = "calendar_unavailable"
 	CodeMailNotConfigured = "mail_not_configured"
 	CodeAppendOnly        = "append_only"
 	CodeRateLimited       = "rate_limited"
@@ -83,7 +86,7 @@ func (e *APIError) HTTPStatus() int {
 		return http.StatusBadRequest
 	case CodeConflict, CodeMailNotConfigured, CodeAppendOnly, CodeIdempotencyConflict, CodeDuplicateEmail, CodeRequestRunning:
 		return http.StatusConflict
-	case CodeMergePending:
+	case CodeMergePending, CodeCalendarUnread:
 		return http.StatusServiceUnavailable
 	case "too_large", "payload_too_large":
 		return http.StatusRequestEntityTooLarge

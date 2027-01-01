@@ -170,6 +170,7 @@ SETTINGS: list[dict] = [
     _s("calendar.available_dates_title", "string", "calendar", "AVAILABLE DATES FOR HEARING", "The title a new available-dates list starts with."),
     _s("calendar.sync_writes_paused", "boolean", "calendar", False, "While it's on, events save in Togavsu only and are marked not sent. Turning it off sends the waiting changes to Google and Microsoft in the order they were made."),
     _s("calendar.sync_poll_minutes", "integer", "calendar", 5, "How often Togavsu reads changes made in connected calendars, in minutes.", minimum=1, maximum=1440),
+    _s("calendar.sync_fresh_seconds", "integer", "calendar", 60, "Online booking reads connected calendars again when the last read is older than this, in seconds. If one can't be read, no times are offered until it can. 0 goes by the regular check alone.", minimum=0, maximum=3600),
     _s("calendar.sync_push", "boolean", "calendar", False, "Ask Google and Microsoft to tell Togavsu about changes right away. It needs the firm's public address; the regular check keeps running behind it."),
     _s("calendar.sync_users_choose", "boolean", "calendar", True, "Let each user choose their connected calendar on their profile. When it's off, only an admin can set a user's calendar."),
     _s("calendar.sync_detail", "string", "calendar", "title_and_matter", "How much of each event Togavsu sends out. busy_only sends the time only. title_and_matter adds the title, matter number, location and video link. full adds the notes.", allowed=["busy_only", "title_and_matter", "full"]),

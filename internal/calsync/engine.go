@@ -21,6 +21,7 @@ import (
 const (
 	SettingPaused         = "calendar.sync_writes_paused"
 	SettingPollMinutes    = "calendar.sync_poll_minutes"
+	SettingFreshSeconds   = "calendar.sync_fresh_seconds"
 	SettingPush           = "calendar.sync_push"
 	SettingUsersChoose    = "calendar.sync_users_choose"
 	SettingDetail         = "calendar.sync_detail"
@@ -74,6 +75,10 @@ type Engine struct {
 	flushMu sync.Mutex
 	// pullMu keeps one pull of a linked calendar at a time.
 	pullMu sync.Mutex
+	// readMu keeps one read-before-offering at a time, and refused is when a read of a
+	// link last failed (Current).
+	readMu  sync.Mutex
+	refused map[domain.ID]time.Time
 	// conns caches each account's signed-in provider; Forget drops one.
 	connMu sync.Mutex
 	conns  map[domain.ID]Provider
@@ -115,7 +120,7 @@ func New(d Deps) (*Engine, error) {
 	if d.Providers == nil {
 		d.Providers = map[string]Connector{}
 	}
-	return &Engine{d: d, conns: map[domain.ID]Provider{}, pending: map[domain.ID]bool{}, bg: context.Background(),
+	return &Engine{d: d, conns: map[domain.ID]Provider{}, refused: map[domain.ID]time.Time{}, pending: map[domain.ID]bool{}, bg: context.Background(),
 		spawn: func(f func()) bool { go f(); return true }}, nil
 }
 

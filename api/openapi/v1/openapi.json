@@ -42440,7 +42440,7 @@
       "get": {
         "operationId": "listCalendarEvent",
         "summary": "List calendar events",
-        "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Ordinary event reads include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner.",
+        "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. When a connected outside calendar was last read more than calendar.sync_fresh_seconds ago, it is read again first; if it can't be read, the answer is 503 calendar_unavailable, and a booking module offers no times. Ordinary event reads include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner.",
         "tags": [
           "Calendar"
         ],
@@ -42648,6 +42648,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "x-togavsu-features": [
@@ -42712,7 +42715,7 @@
               "context_token"
             ]
           },
-          "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Ordinary event reads include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
+          "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. When a connected outside calendar was last read more than calendar.sync_fresh_seconds ago, it is read again first; if it can't be read, the answer is 503 calendar_unavailable, and a booking module offers no times. Ordinary event reads include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
         },
         "security": [
           {
@@ -141709,6 +141712,7 @@
           "calendar.available_dates_title",
           "calendar.sync_writes_paused",
           "calendar.sync_poll_minutes",
+          "calendar.sync_fresh_seconds",
           "calendar.sync_push",
           "calendar.sync_users_choose",
           "calendar.sync_detail",
@@ -156967,6 +156971,17 @@
       "minimum": 1,
       "maximum": 1440,
       "help": "How often Togavsu reads changes made in connected calendars, in minutes."
+    },
+    {
+      "key": "calendar.sync_fresh_seconds",
+      "type": "integer",
+      "tab": "calendar",
+      "default": 60,
+      "secret": false,
+      "locked": false,
+      "minimum": 0,
+      "maximum": 3600,
+      "help": "Online booking reads connected calendars again when the last read is older than this, in seconds. If one can't be read, no times are offered until it can. 0 goes by the regular check alone."
     },
     {
       "key": "calendar.sync_push",

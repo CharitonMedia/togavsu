@@ -3,6 +3,7 @@ package calsync_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -149,7 +150,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.cal, err = calendar.New(calendar.Deps{
 		Store: f.store, Policy: ps.Policy, Matters: calendar.PracticeMatters{Svc: ps}, Users: calendar.UsersFunc(pm.User),
-		Settings: reg, Audit: aud, Sync: f.sync, Now: f.clock.Now, IDs: ids,
+		Settings: reg, Audit: aud, Sync: f.sync, Current: f.sync.Current, Now: f.clock.Now, IDs: ids,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1392,5 +1393,75 @@ func TestTogavsuIDAdoptsTheCopyOnItsOwnCalendar(t *testing.T) {
 	}
 	if got := f.mapping(e.ID); got[riley.ID] != r.ID {
 		t.Fatalf("copies %v", got)
+	}
+}
+
+// A module offering times reads firm occupancy. Connected calendars are read again first
+// when the last read is old, and no times come back when one can't be read.
+func TestOccupancyReadsOutsideCalendarsFirst(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingPaused, "true")
+	booking := domain.Principal{Source: domain.SourceService, ModuleID: "intake", Scopes: []string{"calendar:read"}, Roles: []domain.Role{domain.RoleStaff}}
+	busy := func() ([]calendar.OccupancyBlock, error) {
+		return f.cal.ListOccupancy(f.ctx, booking, calendar.EventFilter{From: f.at(17, 0), To: f.at(20, 0)})
+	}
+	writes := len(f.fake.Calls())
+	f.fake.OutsideAdd(firmCal, Remote{Title: "Hearing in another county", Start: f.at(18, 15), End: f.at(18, 16)}, "jordan@example-law.test")
+	if rows, err := busy(); err != nil || len(rows) != 1 {
+		t.Fatalf("the event added in Google a moment ago isn't busy: %v %v", rows, err)
+	}
+	// Within the wait, the last read stands.
+	f.fake.OutsideAdd(firmCal, Remote{Title: "Lunch", Start: f.at(19, 15), End: f.at(19, 16)}, "jordan@example-law.test")
+	if rows, err := busy(); err != nil || len(rows) != 1 {
+		t.Fatalf("read again too soon: %v %v", rows, err)
+	}
+	f.clock.Add(2 * time.Minute)
+	if rows, err := busy(); err != nil || len(rows) != 2 {
+		t.Fatalf("an old read was used: %v %v", rows, err)
+	}
+	f.clock.Add(2 * time.Minute)
+	f.fake.FailNext("list", errors.New("Google can't be reached"))
+	for range 2 {
+		// The second call comes too soon to ask Google again, and still refuses.
+		var api *domain.APIError
+		if rows, err := busy(); !errors.As(err, &api) || api.Code != domain.CodeCalendarUnread || api.HTTPStatus() != http.StatusServiceUnavailable {
+			t.Fatalf("offered times from a calendar that can't be read: %v %v", rows, err)
+		}
+	}
+	f.clock.Add(2 * time.Minute)
+	if rows, err := busy(); err != nil || len(rows) != 2 {
+		t.Fatalf("still refusing after the calendar came back: %v %v", rows, err)
+	}
+	f.clock.Add(time.Hour)
+	f.set(SettingFreshSeconds, "0")
+	f.fake.FailNext("list", errors.New("Google can't be reached"))
+	if rows, err := busy(); err != nil || len(rows) != 2 {
+		t.Fatalf("0 should go by the regular check: %v %v", rows, err)
+	}
+	if got := ops(f.fake.Calls()[writes:]); len(got) != 0 {
+		t.Fatalf("reading wrote to Google: %v", got)
+	}
+}
+
+// Connecting a calendar with sending paused reads it and writes nothing there, even with
+// events already in Togavsu.
+func TestConnectingWhilePausedWritesNothing(t *testing.T) {
+	f := newFixture(t)
+	if err := f.sync.DeleteLink(f.ctx, f.jordan, f.firm.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.hearing("Already in Togavsu")
+	f.set(SettingPaused, "true")
+	f.fake.OutsideAdd("other@example-law.test", Remote{Title: "Already in Google", Start: f.at(18, 15), End: f.at(18, 16)}, "jordan@example-law.test")
+	before := len(f.fake.Calls())
+	link := f.link(LinkInput{AccountID: f.acct.ID, CalendarID: "other@example-law.test"})
+	if _, err := f.sync.SyncNow(f.ctx, f.jordan, link.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := f.cal.ListEvents(f.ctx, f.jordan, calendar.EventFilter{Origin: calendar.OriginExternal}); err != nil || len(rows) != 1 {
+		t.Fatalf("read %v: %v", rows, err)
+	}
+	if got := ops(f.fake.Calls()[before:]); len(got) != 0 {
+		t.Fatalf("Google got %v while sending was paused", got)
 	}
 }

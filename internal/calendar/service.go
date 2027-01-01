@@ -88,6 +88,9 @@ type Deps struct {
 	// Sync sends event writes to connected outside calendars (calsync). Nil keeps
 	// every write inside Togavsu.
 	Sync Sync
+	// Current makes sure connected outside calendars were read lately, or says why free
+	// times can't be worked out (calsync). Nil means every event is made in Togavsu.
+	Current func(ctx context.Context) error
 	// BaseURL prefixes iCal links, such as https://firm.example. Empty gives a path.
 	BaseURL string
 	Now     func() time.Time
