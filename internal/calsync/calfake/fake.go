@@ -297,7 +297,7 @@ func (f *Fake) put(calendarID, id string, p calsync.Payload) calsync.Remote {
 		ev = &event{r: calsync.Remote{ID: id}}
 		c.events[id] = ev
 	}
-	ev.r.Title, ev.r.Description, ev.r.Location = p.Title, p.Description, p.Location
+	ev.r.Title, ev.r.Description, ev.r.Location, ev.r.Free = p.Title, p.Description, p.Location, p.Free
 	ev.r.Start, ev.r.End, ev.r.AllDay, ev.r.TogavsuID, ev.r.Deleted = p.Start, p.End, p.AllDay, p.TogavsuID, false
 	if p.AllDay {
 		// Like Google and Graph, an all-day event holds dates: midnight UTC on the dates

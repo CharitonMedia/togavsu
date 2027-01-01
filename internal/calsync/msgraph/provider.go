@@ -141,14 +141,20 @@ func (p *Provider) ListChanges(ctx context.Context, linked, state string, w cals
 func remote(ev Event) calsync.Remote {
 	r := calsync.Remote{ID: ev.ID, ETag: ev.ETag, SeriesID: ev.SeriesMasterID, Title: ev.Subject, Description: ev.Body.Content,
 		Location: ev.Location, Start: ev.Start.UTC(), End: ev.End.UTC(), AllDay: ev.IsAllDay, Updated: ev.LastModified.UTC(),
-		TogavsuID: ev.TogavsuID, Deleted: ev.Removed || ev.IsCancelled}
+		TogavsuID: ev.TogavsuID, Deleted: ev.Removed || ev.IsCancelled, Free: ev.ShowAs == showFree}
 	return r
 }
+
+// showFree is how Outlook marks an event whose time stays free.
+const showFree = "free"
 
 // input is the Graph body for a payload. Attendees are never sent.
 func input(pay calsync.Payload) EventInput {
 	in := EventInput{TogavsuID: pay.TogavsuID, Subject: pay.Title, Notes: pay.Description, Location: pay.Location,
 		Start: pay.Start, End: pay.End, IsAllDay: pay.AllDay, ShowAs: "busy", Private: pay.Busy}
+	if pay.Free {
+		in.ShowAs = showFree
+	}
 	if in.End.Before(in.Start) {
 		in.End = in.Start
 	}

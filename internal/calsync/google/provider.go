@@ -116,7 +116,7 @@ func (p *Provider) ListChanges(ctx context.Context, calendarID, state string, w 
 // in the firm's zone.
 func (p *Provider) remote(_ context.Context, _ string, ev Event) (calsync.Remote, error) {
 	r := calsync.Remote{ID: ev.ID, ETag: ev.ETag, SeriesID: ev.RecurringEventID, Title: ev.Summary, Description: ev.Description,
-		Location: ev.Location, TogavsuID: ev.TogavsuID(), Deleted: ev.Cancelled()}
+		Location: ev.Location, TogavsuID: ev.TogavsuID(), Deleted: ev.Cancelled(), Free: ev.Transparency == transparent}
 	// The Events resource names no editor (Event.ChangedBy); ListChanges says how the
 	// history line for a change made in Google names one (PRD 6.5, CAL-05).
 	r.ChangedBy = ev.ChangedBy()
@@ -187,9 +187,15 @@ func (p *Provider) FindEditors(ctx context.Context, _ string, changes []calsync.
 	return out
 }
 
+// transparent is how Google marks an event whose time stays free.
+const transparent = "transparent"
+
 // event is the Google body for a payload. A busy-only copy is opaque and private.
 func event(pay calsync.Payload) Event {
 	ev := Event{Summary: pay.Title, Description: pay.Description, Location: pay.Location, Transparency: "opaque"}
+	if pay.Free {
+		ev.Transparency = transparent
+	}
 	if pay.Busy {
 		ev.Visibility = "private"
 	}
