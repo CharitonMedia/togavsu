@@ -208,9 +208,10 @@ func (s *Service) LastSignInAt(ctx context.Context, userID domain.ID) (*time.Tim
 }
 
 // OfferFirstPassword answers a one-use token a client who was just given portal access can
-// choose their own password with. It lasts as long as a password reset token. A person who
-// already chose one, or who holds a role besides client, gets none.
-func (s *Service) OfferFirstPassword(ctx context.Context, userID domain.ID) (string, error) {
+// choose their own password with. It lasts as long as a password reset token, or until the
+// time the staff member who gave the access set. A person who already chose one, or who
+// holds a role besides client, gets none.
+func (s *Service) OfferFirstPassword(ctx context.Context, userID domain.ID, until *time.Time) (string, error) {
 	user, err := s.users.Get(ctx, userID)
 	if err != nil {
 		return "", err
@@ -221,6 +222,10 @@ func (s *Service) OfferFirstPassword(ctx context.Context, userID domain.ID) (str
 	}
 	if !user.Active || !user.MustChangePassword || !slices.Equal(roles, []domain.Role{domain.RoleClient}) {
 		return "", domain.Conflict("this person already has their own password")
+	}
+	if until != nil {
+		token, _, err := s.issueChallengeUntil(ctx, user, purposePassword, "", "", *until)
+		return token, err
 	}
 	token, _, err := s.issueChallenge(ctx, user, purposePassword, "", "")
 	return token, err

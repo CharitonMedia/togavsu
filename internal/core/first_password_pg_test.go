@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -27,7 +28,7 @@ func TestClientChoosesFirstPasswordOnPostgres(t *testing.T) {
 			t.Fatal("a staff grant answered with the client's own link")
 		}
 		user := str(t, r.json, "user_id")
-		token, err := x.app.Identity.OfferFirstPassword(ctx, domain.ID(user))
+		token, err := x.app.Identity.OfferFirstPassword(ctx, domain.ID(user), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,7 +62,7 @@ func TestClientChoosesFirstPasswordOnPostgres(t *testing.T) {
 	if r := newClient(t, x.srv.URL).do("POST", firstPasswordPath, form(token, "another set of words", "another set of words", "")); r.code == http.StatusSeeOther {
 		t.Fatal("the link worked twice")
 	}
-	if _, err := x.app.Identity.OfferFirstPassword(ctx, domain.ID(user)); err == nil {
+	if _, err := x.app.Identity.OfferFirstPassword(ctx, domain.ID(user), nil); err == nil {
 		t.Fatal("offered a first password to someone who has one")
 	}
 	_, token = grant("second@example.com")
@@ -73,5 +74,38 @@ func TestClientChoosesFirstPasswordOnPostgres(t *testing.T) {
 	// Someone already signed in on this browser is told that going on signs them out.
 	if r := x.staff.must(http.StatusOK, "GET", firstPasswordPath+"?token="+url.QueryEscape(token), nil); !strings.Contains(r.body, "This browser is signed in as") {
 		t.Fatal("staff aren't told the page changes who is signed in")
+	}
+}
+
+// Staff who let a client in from a case under review can keep the client's own
+// choose-a-password address open until they come back to book.
+func TestStaffKeepFirstPasswordLinkOpenOnPostgres(t *testing.T) {
+	x := newExt(t)
+	matter, _ := x.matter("Approved visitor", "", nil)
+	c := x.staff.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{"kind": "person", "given_name": "Avery", "family_name": "Sample"})
+	contact := str(t, c.json, "id")
+	x.staff.must(http.StatusCreated, "POST", "/api/v1/contact-emails", map[string]any{"contact_id": contact, "email": "approved@example.com", "primary": true})
+	x.admin.must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": matter, "contact_id": contact, "role": "client"})
+	grant := func(until time.Time) resp {
+		return x.staff.do("POST", "/api/v1/client-access", map[string]any{"contact_id": contact, "choose_password_until": until})
+	}
+	for _, until := range []time.Time{time.Now().Add(-time.Hour), time.Now().Add(domain.FirstPasswordMax + time.Hour)} {
+		if r := grant(until); r.code != http.StatusBadRequest {
+			t.Fatalf("until %s: %d %s", until, r.code, r.body)
+		}
+	}
+	r := grant(time.Now().AddDate(0, 0, 14))
+	path, _ := r.json["choose_password_path"].(string)
+	if r.code != http.StatusOK || !strings.HasPrefix(path, firstPasswordPath+"?token=") {
+		t.Fatalf("grant: %d %s", r.code, r.body)
+	}
+	if x.count(`SELECT COUNT(*) FROM core.sessions WHERE user_id = $1 AND expires_at > $2`, str(t, r.json, "user_id"), time.Now().AddDate(0, 0, 13).UnixMicro()) != 1 {
+		t.Fatal("the link doesn't last until the time asked for")
+	}
+	browser := newClient(t, x.srv.URL)
+	browser.must(http.StatusOK, "GET", path, nil)
+	// Another grant resets the temporary password and gives no second link.
+	if again := grant(time.Now().AddDate(0, 0, 14)); again.code != http.StatusOK || again.json["choose_password_path"] != nil {
+		t.Fatalf("again: %d %s", again.code, again.body)
 	}
 }

@@ -1152,6 +1152,12 @@ core resolves only the current primary addresses of parties on that matter, if t
 can reach it. Nonparties and contacts without an address are skipped. Addresses never appear in responses. The audit and outbox
 record the matter, and each successful send adds `mail.sent` to its timeline.
 
+A public page can answer the person using it before the firm has a contact for them, such as
+"we have your case". Call `sendModuleMail` with that visit's own public step, `to_visitor` set
+to the one address they typed, a subject and text. List `sendModuleMail` in `public_operations`.
+Anyone can type anyone's address on a public page, so the core sends at most three a visit and
+refuses a link, a path, a matter or any other recipient beside it.
+
 ### Module settings
 
 Read your own settings at `GET /api/v1/modules/{id}/settings`. With `settings:read` and an
@@ -1639,6 +1645,12 @@ password, revoke a session, relink or reactivate an account, or send another
 invitation. Existing staff and delegated staff grant and refresh behavior stays
 available, including staff email overrides. Read, reset, deactivate and reactivate
 still require a staff viewer.
+
+On a delegated staff call, `choose_password_until` asks for a link that stays open, at most 60
+days ahead. When the grant creates the account, the result carries `choose_password_path`, the
+one-use address where the client chooses their own password. Use it for someone staff let in from
+a review who comes back later to book. Anyone holding the address can take the account until the
+client uses it: seal it at rest, show it only to the client, and never log or email it.
 
 | Code | Status | Meaning |
 | --- | --- | --- |

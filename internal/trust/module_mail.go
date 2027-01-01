@@ -3,6 +3,7 @@ package trust
 import (
 	"context"
 	"errors"
+	"net/mail"
 	"strings"
 	"unicode/utf8"
 
@@ -20,6 +21,8 @@ type ModuleMailWrite struct {
 	MatterID     domain.ID   `json:"matter_id"`
 	ToUserIDs    []domain.ID `json:"to_user_ids"`
 	ToContactIDs []domain.ID `json:"to_contact_ids"`
+	// ToVisitor is the address the visitor of a module's public page typed there.
+	ToVisitor string `json:"to_visitor"`
 }
 
 // ModuleMailRecipientResult is one recipient outcome. Never includes an address.
@@ -40,6 +43,7 @@ const (
 	mailStatusFailed  = "failed"
 	mailStatusSkipped = "skipped"
 	mailKindModule    = "module_mail"
+	mailKindVisitor   = "visitor_mail"
 )
 
 // SendModuleMail resolves recipients, queues and delivers each message through the
@@ -68,6 +72,9 @@ func (s *Service) SendModuleMail(ctx context.Context, who domain.Principal, in M
 			return ModuleMailResult{}, domain.Invalid("link_path", "firm domain is not configured")
 		}
 		text = strings.TrimRight(text, "\r\n") + "\n\nhttps://" + host + linkPath + "\n"
+	}
+	if in.ToVisitor != "" {
+		return s.mailVisitor(ctx, who, in, subject, text)
 	}
 	hasUsers := len(in.ToUserIDs) > 0
 	hasContacts := len(in.ToContactIDs) > 0
@@ -171,6 +178,38 @@ func (s *Service) SendModuleMail(ctx context.Context, who domain.Principal, in M
 		}
 	}
 	return out, nil
+}
+
+// mailVisitor answers someone on a module's public page, such as a case that has arrived,
+// before the firm has a contact for them. Anyone can type anyone's address there, so it
+// goes only with that visit's own step, a few times at most, and carries no link.
+func (s *Service) mailVisitor(ctx context.Context, who domain.Principal, in ModuleMailWrite, subject, text string) (ModuleMailResult, error) {
+	if who.PublicWorkflowID == "" || !who.UserID.IsZero() {
+		return ModuleMailResult{}, domain.Forbidden("to_visitor is only for a public page's own visitor")
+	}
+	if in.ToUserIDs != nil || in.ToContactIDs != nil || !in.MatterID.IsZero() || in.LinkPath != "" {
+		return ModuleMailResult{}, domain.Invalid("to_visitor", "to_visitor goes alone, with a subject and text")
+	}
+	if addr, err := mail.ParseAddress(in.ToVisitor); err != nil || addr.Address != in.ToVisitor {
+		return ModuleMailResult{}, domain.Invalid("to_visitor", "enter a valid email address")
+	}
+	if strings.Contains(text, "://") {
+		return ModuleMailResult{}, domain.Invalid("text", "an email to a visitor can't carry a link")
+	}
+	record := domain.ID(who.ModuleID + ":" + who.PublicWorkflowID)
+	var sent int
+	if err := s.q(ctx).QueryRowContext(ctx, `SELECT count(*) FROM mail_outbox WHERE kind = $1 AND record_id = $2`, mailKindVisitor, string(record)).Scan(&sent); err != nil {
+		return ModuleMailResult{}, err
+	}
+	if sent >= domain.VisitorMailMax {
+		return ModuleMailResult{}, domain.Conflict("this visit has sent all the emails it can")
+	}
+	id, err := s.queueMailID(ctx, who, mailKindVisitor, record, in.ToVisitor, subject, text)
+	if err != nil {
+		return ModuleMailResult{}, err
+	}
+	status, problem := s.deliverQueuedModuleMail(ctx, id, in.ToVisitor, subject, text)
+	return ModuleMailResult{Results: []ModuleMailRecipientResult{{Status: status, Error: problem}}}, nil
 }
 
 func (s *Service) queueMailID(ctx context.Context, who domain.Principal, kind string, record domain.ID, to, subject, body string) (domain.ID, error) {
