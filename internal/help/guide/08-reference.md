@@ -194,8 +194,8 @@ Togavsu doesn't email them. Tell them the address and starting password yourself
 Nobody can see another user's password. The colleague sets a new one:
 
 1. On the sign-in page, click **Forgot your password?**
-2. Type the account's email and click **Send reset instructions**.
-3. Open the emailed page address, paste the token, and set a new password. The link works once and lasts 15 minutes by default.
+2. Type the account's email and click **Send reset link**.
+3. Open the link in the email and set a new password. The link works once and lasts 15 minutes by default.
 
 This needs the firm's mail server to be set up on [Administrative > Notifications and mail](/admin?tab=notifications_mail). If the email goes to an old address, an admin first corrects it on [Administrative > Users and roles](/admin?tab=users_roles) with **Edit**. If they still know their password, they change it on [My profile](/me/profile).
 

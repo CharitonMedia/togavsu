@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
@@ -69,20 +67,6 @@ func (a *App) front(w http.ResponseWriter, r *http.Request, code int, name strin
 	// The reset page's address holds its one-use token.
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	render(w, code, name, v)
-}
-
-// sentence gives an API error's words a capital and a full stop, as on a page.
-func sentence(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	r, size := utf8.DecodeRuneInString(s)
-	s = string(unicode.ToUpper(r)) + s[size:]
-	if !strings.ContainsAny(s[len(s)-1:], ".!?") {
-		s += "."
-	}
-	return s
 }
 
 // inWords is a short duration as an email says it, such as 15 minutes or 1 hour.

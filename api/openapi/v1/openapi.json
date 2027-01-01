@@ -142334,6 +142334,7 @@
           "security.lockout_length",
           "security.api_rate_per_minute",
           "client_access.days_after_close",
+          "client_access.invitation_note",
           "practice.case_number_examples",
           "practice.case_number_patterns",
           "practice.conflict_score_minimum",
@@ -157453,6 +157454,15 @@
       "minimum": 0,
       "maximum": 3650,
       "help": "How many days clients can still see a closed matter, with its shared files and invoices. Reopening the matter gives them access again."
+    },
+    {
+      "key": "client_access.invitation_note",
+      "type": "string",
+      "tab": "security",
+      "default": "",
+      "secret": false,
+      "locked": false,
+      "help": "Your own words at the top of the email that gives a client their portal sign-in, such as news that the portal moved. It isn't in the email a new client gets while booking online. Empty for none."
     },
     {
       "key": "practice.case_number_examples",
