@@ -11,7 +11,7 @@ func TestLoginPasswordOptionalPage(t *testing.T) {
 	admin := firstRun(t, srv.URL)
 
 	off := newClient(t, srv.URL).must(http.StatusOK, "GET", "/login", nil)
-	if !strings.Contains(off.body, `<label>Password<br><input name="password" type="password" required autocomplete="current-password">`) {
+	if !strings.Contains(off.body, `<label>Password<input name="password" type="password" required autocomplete="current-password">`) {
 		t.Fatalf("setting off must keep required password: %s", off.body)
 	}
 	if strings.Contains(off.body, "Password (optional on this install)") {

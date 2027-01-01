@@ -179,7 +179,7 @@ func TestModuleClientInvitations(t *testing.T) {
 				t.Fatal("wrong mail recipient or count")
 			}
 			mail := messages[0].Data
-			for _, want := range []string{"Sample Law Co", "https://firm.example/login", "Sign-in email: " + email, "then change it"} {
+			for _, want := range []string{"Sample Law Co", "https://firm.example/login", "Email: " + email, "choose your own password the first time"} {
 				if !strings.Contains(mail, want) {
 					t.Fatalf("mail missing %q", want)
 				}

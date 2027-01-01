@@ -227,7 +227,7 @@ func TestPGRemoveTwoFactorForStaff(t *testing.T) {
 	secret := str(t, reset.json, "secret")
 	d.staff.must(http.StatusOK, "POST", "/api/v1/me/totp/reset/confirm", map[string]any{"enrollment_token": str(t, reset.json, "enrollment_token"), "code": testkit.TOTP(t, secret, time.Now())})
 	d.staff.must(http.StatusOK, "POST", "/api/v1/me/recovery-codes", map[string]any{"current_password": own})
-	if _, r := signInPage(t, base, samEmail, own); !strings.Contains(r.body, "Authenticator code") {
+	if _, r := signInPage(t, base, samEmail, own); !strings.Contains(r.body, "Enter your code") {
 		t.Fatalf("two-factor is not on: %d %.300s", r.code, r.body)
 	}
 	if r := helpWith(d.admin, d.staffID, "remove_two_factor", testkit.AdminPassword); sentBack(t, r) != "" {
