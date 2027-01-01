@@ -997,6 +997,7 @@ func (a *App) setupJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	a.beginFirstSetup(r.Context(), true)
 	writeJSON(w, http.StatusCreated, enrollJSON(e))
 }
 

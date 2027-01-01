@@ -130,13 +130,15 @@ If your link stops working, run `setup-link` again. Letter case, spaces, and hyp
 
 Setup asks for:
 
-- the firm name and time zone;
+- the firm name;
 - the first admin's name, email, and a password of 12 characters or more;
 - the backup passphrase, also 12 characters or more.
 
 **Write the backup passphrase down and keep it somewhere other than this computer.** No backup can be restored without it. Each archive is encrypted with AES-256 using that passphrase. The passphrase also guards the key to the firm's saved passwords and API keys inside each backup, so anyone holding a backup and its passphrase can read them.
 
-Setup then offers two-factor sign-in. Skip it, or scan the QR code with an authenticator app and type the six-digit code. If you turn it on, save the recovery codes; you see them once. Two-factor stays optional for every role until an admin requires it under Administrative > Security.
+Setup then signs you in and opens one page for the rest: the modules you want, the firm's details, the kinds of cases you take, and the mail account Togavsu sends from. Every box is optional. Modules install in the background while you fill in the page, and what you leave shows as a short list at the top of Administrative.
+
+Two-factor sign-in is under My profile. It stays optional for every role until an admin requires it under Administrative > Security. If you turn it on, save the recovery codes; you see them once.
 
 Open Help & Training > Getting started > Admin next. It walks through every admin tab. Do these two first:
 

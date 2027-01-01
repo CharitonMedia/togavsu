@@ -74,7 +74,7 @@ func TestSetupValidationRetry(t *testing.T) {
 				if refused.code == http.StatusOK || !strings.Contains(refused.body, "sessionStorage.removeItem('togavsu-setup-code')") || strings.Contains(refused.body, "sessionStorage.getItem") {
 					t.Errorf("refused code: status %d, or the page still restores it", refused.code)
 				}
-				submit(http.StatusOK)
+				submit(http.StatusSeeOther)
 			} else {
 				submit(http.StatusCreated)
 			}

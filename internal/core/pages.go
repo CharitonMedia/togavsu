@@ -34,7 +34,10 @@ td form{display:inline-block;margin:0 6px 4px 0}ul.card{padding-left:2.2em}heade
 <main>{{if .Notice}}<div class="restore-notice" id="restore-notice" role="status" aria-live="polite" hidden></div>{{end}}<h1>{{.Title}}</h1>{{if .Error}}<p class="warn" role="alert">{{.Error}}</p>{{end}}{{end}}
 {{define "bottom"}}</main></body></html>{{end}}
 
-{{define "setup"}}{{template "top" .}}
+{{define "setup"}}<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Togavsu</title><link rel="stylesheet" href="/ui/static/app.css"><link rel="stylesheet" href="/ui/static/setup.css"></head>
+<body class="start">
 <script>
 const setupAddress = new URL(window.location.href);
 if (setupAddress.searchParams.has('code')) {
@@ -42,25 +45,22 @@ if (setupAddress.searchParams.has('code')) {
   history.replaceState(null, '', setupAddress.pathname + setupAddress.search + setupAddress.hash);
 }
 </script>
-<p>Name the firm and create the first administrator. {{if .MFARequired}}Two-factor is required for administrators; you will set it up next.{{else}}Two-factor is optional; you can skip it after this step.{{end}}</p>
-<p>Use a password and backup passphrase of at least 12 characters. Avoid a repeated character, a common guess, or your email.</p>
+<header class="start-top"><div><strong>Togavsu</strong></div></header>
+<main><div class="start-one"><div class="start-hello"><h1>Create your sign-in</h1><p>Then you go straight to setting up your firm.</p></div>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 {{if and .Error .Form.setup_code}}<p role="status">Your setup code is still valid. Correct the error and re-enter your password and backup passphrase to continue.</p>{{end}}
-<style>
-.setup-form input { max-width: 100%; }
-.setup-form button[hidden] { display: none; }
-.setup-form button[data-secret-toggle] { margin: 4px 0; }
-.setup-form #setup-code-help { overflow-wrap: anywhere; }
-</style>
-<form class="card setup-form" method="post" action="/setup">
-<p><label>Setup code<br><input name="setup_code" value="{{.Form.setup_code}}" required autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-describedby="setup-code-help"></label></p>
-<p id="setup-code-help">Open the setup link printed by the installer, or run <code>docker compose exec core /usr/local/bin/core setup-link</code> on the install computer to get it again.</p>
-<p><label>Firm name<br><input name="firm_name" required value="{{.Form.firm_name}}"></label></p>
-<p><label>Time zone<br><input name="time_zone" required value="{{or .Form.time_zone "America/Chicago"}}"></label></p>
-<p><label>Your name<br><input name="admin_name" required value="{{.Form.admin_name}}"></label></p>
-<p><label>Email<br><input name="admin_email" type="email" required value="{{.Form.admin_email}}"></label></p>
-<p><label>Password<br><input id="setup-password" name="password" type="password" required autocomplete="new-password" minlength="12"></label> <button type="button" hidden data-secret-toggle="setup-password" data-secret-name="password" aria-controls="setup-password">Show password</button></p>
-<p><label>Backup passphrase<br><input id="setup-backup-passphrase" name="backup_passphrase" type="password" required autocomplete="new-password" minlength="12"></label> <button type="button" hidden data-secret-toggle="setup-backup-passphrase" data-secret-name="backup passphrase" aria-controls="setup-backup-passphrase">Show backup passphrase</button></p>
-<p><button type="submit">Continue</button></p></form>
+<form class="start-part" method="post" action="/setup"><input type="hidden" name="time_zone" value="{{or .Form.time_zone "America/Chicago"}}">
+{{if .Form.setup_code}}<details class="start-code"><summary>Your setup code is filled in.</summary><label>Setup code<input name="setup_code" value="{{.Form.setup_code}}" required autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"></label></details>{{end}}
+<div class="start-fields">
+{{if not .Form.setup_code}}<label class="wide">Setup code<input name="setup_code" required autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-describedby="setup-code-help"><span class="note" id="setup-code-help">Open the setup link printed by the installer, or run <code>docker compose exec core /usr/local/bin/core setup-link</code> on the install computer to get it again.</span></label>{{end}}
+<label class="wide">Firm name<input name="firm_name" required autocomplete="organization" value="{{.Form.firm_name}}"></label>
+<label>Your name<input name="admin_name" required autocomplete="name" value="{{.Form.admin_name}}"></label>
+<label>Email<input name="admin_email" type="email" required autocomplete="username" value="{{.Form.admin_email}}"></label>
+<div class="wide"><label for="setup-password">Password</label><span class="start-secret"><input id="setup-password" name="password" type="password" required autocomplete="new-password" minlength="12" aria-describedby="setup-password-help"><button type="button" hidden data-secret-toggle="setup-password" data-secret-name="password" aria-label="Show password" aria-controls="setup-password">Show</button></span><span class="note" id="setup-password-help">At least 12 characters. Avoid a repeated character, a common guess, or your email.</span></div>
+<div class="wide"><label for="setup-backup-passphrase">Backup passphrase</label><span class="start-secret"><input id="setup-backup-passphrase" name="backup_passphrase" type="password" required autocomplete="new-password" minlength="12" aria-describedby="setup-passphrase-help"><button type="button" hidden data-secret-toggle="setup-backup-passphrase" data-secret-name="backup passphrase" aria-label="Show backup passphrase" aria-controls="setup-backup-passphrase">Show</button></span><span class="note" id="setup-passphrase-help">It locks your backups, and no backup can be opened without it. Use at least 12 characters, write it down, and keep it somewhere other than this computer.</span></div>
+</div>
+<div class="start-go"><button type="submit" class="primary big">Continue</button></div></form>
+{{if .MFARequired}}<p class="start-after">Two-factor is required for administrators; you will set it up next.</p>{{end}}</div></main>
 <script>
 // The code leaves the address bar as soon as the page opens, so a reload, Back, or a phone
 // that dropped the tab while someone looked elsewhere would leave the box empty. This tab
@@ -73,17 +73,20 @@ try {
   if (code.value) keep();
   code.addEventListener('input', keep);
 } catch { /* A browser that blocks storage still has the box. */ }
+{{if not .Form.time_zone}}try {
+  document.querySelector('input[name="time_zone"]').value = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago';
+} catch { /* the page after this one asks */ }{{end}}
 for (const toggle of document.querySelectorAll('[data-secret-toggle]')) {
   const field = document.getElementById(toggle.dataset.secretToggle);
   toggle.hidden = false;
   toggle.addEventListener('click', () => {
     const show = field.type === 'password';
     field.type = show ? 'text' : 'password';
-    toggle.textContent = (show ? 'Hide ' : 'Show ') + toggle.dataset.secretName;
+    toggle.textContent = show ? 'Hide' : 'Show';
+    toggle.setAttribute('aria-label', toggle.textContent + ' ' + toggle.dataset.secretName);
   });
 }
-</script>
-{{template "bottom" .}}{{end}}
+</script></body></html>{{end}}
 
 {{define "enroll"}}{{template "top" .}}
 <script>try { sessionStorage.removeItem('togavsu-setup-code'); } catch { /* nothing was kept */ }</script>
@@ -99,7 +102,7 @@ for (const toggle of document.querySelectorAll('[data-secret-toggle]')) {
 {{define "recovery"}}{{template "top" .}}
 <p>Two-factor is on. Save these recovery codes now; each works once and they are not shown again.</p>
 <ul class="card">{{range .Codes}}<li><code>{{.}}</code></li>{{end}}</ul>
-<p><a href="/">Continue</a></p>
+<p><a href="{{or .Next "/"}}">Continue</a></p>
 {{template "bottom" .}}{{end}}
 
 {{define "settings"}}{{template "top" .}}
@@ -132,13 +135,15 @@ func tabLabel(tab string) string {
 }
 
 type view struct {
-	Title              string
-	Error              string
-	Nav                bool
-	CSRF               string
-	Form               map[string]string
-	Enroll             identity.Enrollment
-	Codes              []string
+	Title  string
+	Error  string
+	Nav    bool
+	CSRF   string
+	Form   map[string]string
+	Enroll identity.Enrollment
+	Codes  []string
+	// Next is where the recovery codes page goes on to, the home page when empty.
+	Next               string
 	Token              string
 	Tabs               []string
 	Tab                string
@@ -246,6 +251,13 @@ func (a *App) setupPost(w http.ResponseWriter, r *http.Request) {
 		render(w, status(err), "setup", a.setupView(r, errText, form))
 		return
 	}
+	a.beginFirstSetup(r.Context(), false)
+	// The password was typed a moment ago, so the new admin isn't asked for it again. An
+	// install that requires two-factor gets its enrollment first, as at any sign-in.
+	if res, err := a.Identity.Login(r.Context(), in.AdminEmail, in.Password); err == nil && res.SessionToken != "" {
+		a.loginStep(w, r, res)
+		return
+	}
 	render(w, http.StatusOK, "enroll", view{Title: "Turn on two-factor sign-in", Enroll: e})
 }
 
@@ -262,7 +274,7 @@ func (a *App) confirmPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	signIn(w, r, res)
-	render(w, http.StatusOK, "recovery", view{Title: "Recovery codes", Codes: res.RecoveryCodes})
+	render(w, http.StatusOK, "recovery", view{Title: "Recovery codes", Codes: res.RecoveryCodes, Next: a.landing(r.Context(), signedIn(res.User))})
 }
 
 // The public demo's sign-in page prints its one login (demoLogin for both the
@@ -310,15 +322,17 @@ func (a *App) loginPost(w http.ResponseWriter, r *http.Request) {
 	a.loginStep(w, r, res)
 }
 
+// signedIn is u as a principal, for choosing where a sign-in lands.
+func signedIn(u domain.User) domain.Principal {
+	roles, _ := domain.ParseRoles(u.Roles)
+	return domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceUI, MustChangePassword: u.MustChangePassword}
+}
+
 func (a *App) loginStep(w http.ResponseWriter, r *http.Request, res identity.LoginResult) {
 	switch {
 	case res.SessionToken != "":
 		signIn(w, r, res)
-		roles, _ := domain.ParseRoles(res.User.Roles)
-		http.Redirect(w, r, signingReturn(w, r, afterSignInPath(domain.Principal{
-			UserID: res.User.ID, Roles: roles, Source: domain.SourceUI,
-			MustChangePassword: res.User.MustChangePassword,
-		})), http.StatusSeeOther)
+		http.Redirect(w, r, signingReturn(w, r, a.landing(r.Context(), signedIn(res.User))), http.StatusSeeOther)
 	case res.TOTPToken != "":
 		a.front(w, r, http.StatusOK, "totp", view{Title: "Two-factor code", Token: res.TOTPToken})
 	case res.EnrollmentToken != "":

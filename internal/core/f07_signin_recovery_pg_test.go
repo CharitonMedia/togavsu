@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
@@ -33,8 +34,8 @@ func TestF07SetupWarnsWeakCredentialsAndShowsMFA(t *testing.T) {
 	if !strings.Contains(page.body, "at least 12 characters") {
 		t.Fatalf("setup page hid the password rule: %s", page.body)
 	}
-	if !strings.Contains(page.body, "Two-factor is optional") {
-		t.Fatalf("setup page hid optional MFA status: %s", page.body)
+	if strings.Contains(page.body, "Two-factor is required") {
+		t.Fatalf("setup page asks for two-factor nobody requires: %s", page.body)
 	}
 
 	code := testkit.SetupCode(t)
@@ -55,11 +56,8 @@ func TestF07SetupWarnsWeakCredentialsAndShowsMFA(t *testing.T) {
 		"admin_name": {"Ada Admin"}, "admin_email": {"ada@firm.example"},
 		"password": {f07StrongPassword}, "backup_passphrase": {f07BackupPass},
 	})
-	if ok.code != http.StatusOK || !strings.Contains(ok.body, "optional") {
-		t.Fatalf("strong setup did not offer optional enrollment: %d %s", ok.code, ok.body)
-	}
-	if !strings.Contains(ok.body, "Skip two-factor") {
-		t.Fatalf("optional enrollment hid the skip action: %s", ok.body)
+	if ok.code != http.StatusSeeOther || ok.loc != dashboard.FirstSetupPath {
+		t.Fatalf("strong setup did not go on to the setup page: %d %q %s", ok.code, ok.loc, ok.body)
 	}
 }
 

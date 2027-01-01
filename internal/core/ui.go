@@ -26,6 +26,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/frame"
@@ -227,6 +228,9 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		}
 		// Banners are wired in WireStaffBanners after openModules (Modules is nil here).
 	}
+	if !demo.Enabled {
+		dh.FirstSetup = firstSetup{app: app}
+	}
 	dh.Audit = app.auditPanel
 	dh.AdminNotice = app.adminTabNotice
 	u.dashH = dh
@@ -372,12 +376,12 @@ func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
 	}
 	if in.Write && in.SessionToken != "" {
 		in.CSRF = r.Header.Get("X-CSRF-Token")
-		// The multipart forms (the profile picture and the Modules and Migration tabs'
-		// uploads) are read here only on their own routes, whose handlers capped the
+		// The multipart forms (the profile picture, the setup page's logo, and the Modules and
+		// Migration tabs' uploads) are read here only on their own routes, whose handlers capped the
 		// body with http.MaxBytesReader first, at tens of megabytes. Other multipart
 		// writes are not parsed before sign-in.
 		multipart := strings.HasPrefix(ct, "multipart/form-data") &&
-			(r.URL.Path == dashboard.PicturePath || strings.HasPrefix(r.URL.Path, dashboard.ModulesActionPrefix) ||
+			(r.URL.Path == dashboard.PicturePath || r.URL.Path == dashboard.FirstSetupPath || strings.HasPrefix(r.URL.Path, dashboard.ModulesActionPrefix) ||
 				strings.HasPrefix(r.URL.Path, dashboard.MigrationActionPrefix))
 		if in.CSRF == "" && (strings.HasPrefix(ct, "application/x-www-form-urlencoded") || multipart) {
 			in.CSRF = r.FormValue("csrf")

@@ -20,6 +20,10 @@ var catalogJSON []byte
 // CatalogEntry is what the catalog knows about one module.
 type CatalogEntry struct {
 	Summary string `json:"summary"`
+	// Group is the heading it goes under on the first-time setup page: clients, documents
+	// or office. FirstStep is what is left to do once it runs, for the list on the admin page.
+	Group     string `json:"group"`
+	FirstStep string `json:"first_step"`
 	// Option marks a module for an outside phone or texting service that many firms never
 	// use. Installing everything leaves it out unless the admin picks it.
 	Option bool `json:"option"`
@@ -85,4 +89,10 @@ func (m Manifest) Summary() string {
 		}
 	}
 	return ""
+}
+
+// CatalogOrder is the modules' ids in the order the first-time setup page lists them.
+func CatalogOrder() []string {
+	return []string{"intake", "client-portal", "email", "phone", "documents", "pdf", "lawpay-docuseal", "discovery", "matter-wiki",
+		"todays-docket", "workflows", "quick-notes", "mileage-log", "quickbooks", "phone-zoom", "phone-google", "texting", "texting-telnyx"}
 }

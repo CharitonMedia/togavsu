@@ -42,6 +42,8 @@ type Handler struct {
 	Audit func(r *http.Request, p domain.Principal) (*AuditPanel, error)
 	// Modules backs the Modules and marketplace tab; nil shows its settings only.
 	Modules ModulesAdmin
+	// FirstSetup backs the first-time setup page; nil hides it.
+	FirstSetup FirstSetup
 	// Migration backs the Migration import tab (CORE-37); nil hides the forms.
 	Migration MigrationAdmin
 	// Backups backs the Backups and Updates tabs' panels; nil shows their settings only.
@@ -162,6 +164,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	api("GET /api/v1/problem-reports/{problem_report_id}", h.problemJSON)
 	h.pageRoutes(m)
 	h.modulesRoutes(m)
+	h.firstSetupRoutes(m)
 	h.migrationRoutes(m)
 	h.backupsRoutes(m)
 	return m

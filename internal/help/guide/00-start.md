@@ -100,6 +100,7 @@ Look for what you want to do below and open the page beside it. Each page says w
 These are for an administrator.
 
 - All the tabs: [Administrative page](/help/topics/admin)
+- A new firm's modules and details on one page: [Set up your firm](/help/topics/admin-first-setup)
 - Name, address, logo, time zone: [Firm profile](/help/topics/admin-firm_profile)
 - Add, change, unlock, or turn off a user: [Users and roles](/help/topics/admin-users_roles), [Edit a user](/help/topics/admin-user)
 - Two-factor for everyone, sign-out, lockout: [Security](/help/topics/admin-security)
@@ -133,12 +134,10 @@ These are for an administrator.
 <!-- tutorial: admin | where: Help & Training > Getting started > Admin | path: /help/topics/tutorial-admin | roles: admin, attorney, staff, accountant | keywords: first run, setup, two-factor, admin tabs, install, new firm, setup link, setup code, first login, administrator, backup passphrase, onboarding, checklist | summary: The first things an administrator does, from the setup link to adding staff and checking the settings. -->
 ### First-run setup, step by step
 1. Open the setup link the installer printed. Until setup is done, every page sends you to /setup, and the link fills in the setup code for you.
-2. Fill in the firm name and time zone, then your name, email, and a password of at least 12 characters.
+2. Fill in the firm name, your name, your email, and a password of at least 12 characters.
 3. Type a **Backup passphrase**, also 12 characters or more. Write it down and keep it off this computer. No backup can be restored without it.
-4. Click **Continue**. Setup then offers two-factor. To turn it on, scan the QR code with an authenticator app, type the six-digit code it shows, and click **Turn on two-factor**. Togavsu shows your recovery codes once and signs you in. Save the codes before you leave that page; each one gets you in once if you lose your phone.
-5. To leave two-factor off for now, click **Skip two-factor and sign in**, then sign in at /login with your email and password. It stays optional for every role until an admin requires it under [Administrative > Security](/admin?tab=security).
-
-You land on Home, which starts with the admin role's widgets.
+4. Click **Continue**. Togavsu signs you in and opens [the setup page](/help/topics/admin-first-setup), where you pick modules and fill in the firm's details. Skip anything you like. What you leave shows as a short list at the top of Administrative. Later, sign in at /login with your email and password.
+5. Turn on two-factor sign-in from [My profile](/me/profile) when you're ready. It stays optional for every role until an admin requires it under [Administrative > Security](/admin?tab=security).
 
 ### If you lost the setup link or the setup code is refused
 Run these on the computer that runs Togavsu, in the Togavsu folder:
@@ -150,7 +149,7 @@ Run these on the computer that runs Togavsu, in the Togavsu folder:
 A restart of the core or five wrong guesses replaces the code, so always use the newest one. Letter case, spaces, and hyphens don't matter. Once setup is finished, /setup sends you to the sign-in page.
 
 ### What an admin sets up after the first sign-in
-1. Open [Administrative > Firm profile](/admin?tab=firm_profile). Check the firm name and time zone you typed at setup. Fill in **Short name**, which shows at the top of the sidebar, plus the address and phone.
+1. Open [Administrative > Firm profile](/admin?tab=firm_profile). Check what you typed at setup. Fill in **Short name**, which shows at the top of the sidebar, plus the address and phone.
 2. Add each attorney, staff member, and accountant on [Administrative > Users and roles](/admin?tab=users_roles). Each one needs a starting password of 12 characters or more. [Who can do what](/help/topics/roles) says what each role gets.
 3. Enter the mail server on [Administrative > Notifications and mail](/admin?tab=notifications_mail). Until you do, Togavsu can't email trust flags, reminders, invoices, password resets, or problem reports.
 4. Add the firm's [practice areas](/practice/areas). Nobody can open a matter until there is at least one.
