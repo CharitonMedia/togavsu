@@ -189,9 +189,10 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	}
 	dh.TrustAccounts = func(ctx context.Context, p domain.Principal) ([]dashboard.PaymentProcessorChoice, error) {
 		active := true
+		var usual int // the firm's page size
 		var out []dashboard.PaymentProcessorChoice
 		for cursor := ""; ; {
-			page, err := app.Trust.Accounts(ctx, p, &active, cursor, 0)
+			page, err := app.Trust.Accounts(ctx, p, &active, cursor, usual)
 			if err != nil {
 				return nil, err
 			}

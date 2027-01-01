@@ -96,11 +96,11 @@ func andList(names []string) string {
 	if len(names) == 0 {
 		return ""
 	}
-	last := len(names) - 1
-	if last == 0 {
-		return names[last]
+	first, last := names[:len(names)-1], names[len(names)-1]
+	if len(first) == 0 {
+		return last
 	}
-	return strings.Join(names[:last], ", ") + " and " + names[last]
+	return strings.Join(first, ", ") + " and " + last
 }
 
 // trustChoices lists the active trust accounts by name, keeping a stored one that is no
