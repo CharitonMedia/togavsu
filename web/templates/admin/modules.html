@@ -54,7 +54,7 @@
 {{if .Author}}<p class="muted">By {{.Author}}. Price: {{.Listed}}.</p>{{else if .Price}}<p class="muted">Listed price (Togavsu never charges it): {{.Price}}</p>{{end}}{{if .AddedFor}}<p class="mod-note">Added because {{.AddedFor}}</p>{{end}}{{if .Warning}}<p class="mod-note bad" role="alert">{{.Warning}}</p>{{end}}
 {{template "module-access" .Access}}
 <details class="mod-why"><summary>Every permission and why ({{len .Permissions}})</summary><ul>
-{{range .Permissions}}<li>{{if .Required}}{{if .Network}}<strong>{{.NetworkLabel}}</strong> {{end}}{{.Reason}}{{else}}<label class="check"><input type="hidden" name="optional" value="{{$id}} {{.Scope}}"><input type="checkbox" name="allow" value="{{$id}} {{.Scope}}"{{if ne .Decision "declined"}} checked{{end}}> <span>{{if .Network}}<strong>{{.NetworkLabel}}</strong> {{end}}{{.Reason}} <span class="muted">Optional</span></span></label>{{end}}</li>{{end}}</ul>
+{{range .Permissions}}<li>{{if .Required}}{{if .Network}}<strong>{{.NetworkLabel}}</strong> {{end}}{{.Reason}}{{else}}<input type="hidden" name="optional" value="{{$id}} {{.Scope}}"><label class="check"><input type="checkbox" name="allow" value="{{$id}} {{.Scope}}"{{if ne .Decision "declined"}} checked{{end}}> <span>{{if .Network}}<strong>{{.NetworkLabel}}</strong> {{end}}{{.Reason}} <span class="muted">Optional</span></span></label>{{end}}</li>{{end}}</ul>
 {{template "module-public" .}}{{if .Author}}<p class="muted">Version {{.Version}}, signed by <code>{{.SigningKey}}</code>. {{.Terms}}</p>{{end}}</details>
 </section>{{end}}
 {{if .Plan.Links}}<section class="card mod-row"><h3>These will work together once you have both</h3><ul>{{range .Plan.Links}}<li>{{.ConsumerName}} uses {{.ProviderName}} for {{.For}}.</li>{{end}}</ul></section>{{end}}

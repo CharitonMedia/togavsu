@@ -94,8 +94,9 @@ func TestModulesOneYesInstallsSeveral(t *testing.T) {
 	}
 
 	// A page drawn before a new version came out approves nothing.
-	old := yes(x, "id=matter-clock&id=mod-beta")
 	publishMatterClockVersion(t, call, authorKey, keyID, "1.1.0")
+	old := yes(x, "id=matter-clock&id=mod-beta")
+	publishMatterClockVersion(t, call, authorKey, keyID, "1.2.0")
 	if _, problem := x.tabForm(x.admin, "setup", old, nil); !strings.Contains(problem, "changed since this page was drawn") {
 		t.Fatalf("an outdated page answered %q", problem)
 	}
@@ -110,7 +111,7 @@ func TestModulesOneYesInstallsSeveral(t *testing.T) {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		v, err := x.app.Modules.Get(t.Context(), x.adminP(), "matter-clock")
-		if err == nil && v.Version == "1.1.0" && v.Startup == modules.StartupRunning {
+		if err == nil && v.Version == "1.2.0" && v.Startup == modules.StartupRunning {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -197,7 +198,7 @@ func TestModulePageKeepsASavedSecret(t *testing.T) {
 	if strings.Contains(page, "synthetic-key") || !strings.Contains(page, "Saved. Type to replace it.") || !strings.Contains(page, `value="two"`) {
 		t.Fatal("the page shows the secret, or lost a setting")
 	}
-	values, err := x.app.Modules.ModuleSettings(t.Context(), domain.Principal{}, nil, true, "matter-clock")
+	values, err := x.app.Modules.ModuleSettings(t.Context(), domain.Principal{ModuleID: "matter-clock", Source: domain.SourceService}, nil, false, "matter-clock")
 	if err != nil {
 		t.Fatal(err)
 	}

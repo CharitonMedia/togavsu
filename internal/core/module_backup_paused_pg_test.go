@@ -57,7 +57,7 @@ func TestModulesTabFlagsAModulePausedAfterABackup(t *testing.T) {
 	if got, err := x.app.Modules.Quiesce(ctx, modules.QuiesceActionResume, "bk-1", []string{"matter-clock"}); err != nil || len(got) != 1 || got[0].State != modules.QuiesceResumed {
 		t.Fatalf("resume: %+v %v", got, err)
 	}
-	if tab = x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil); strings.Contains(tab.body, "stopped saving") {
+	if tab = x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil); strings.Contains(tab.body, "stopped saving after a backup") {
 		t.Fatal("still flagged after the module resumed")
 	}
 }

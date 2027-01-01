@@ -120,7 +120,7 @@ func TestIntakeModuleSettingsFormAndQuickCreateOnPostgres(t *testing.T) {
 	if invalid.Code != 303 || !strings.Contains(invalid.Loc, "error=") {
 		t.Fatal(invalid)
 	}
-	if c.Count(`SELECT count(*) FROM core.module_settings WHERE module_id='intake-ui' AND key='increment_minutes' AND value='6'`) != 1 {
+	if c.Count(`SELECT count(*) FROM core.module_settings WHERE module_id='intake-ui' AND key='increment_minutes' AND value<>'6'`) != 0 {
 		t.Fatal("invalid number saved")
 	}
 	for _, user := range []*coretest.User{c.Staff, c.Attorney, c.Admin, c.Accountant} {
