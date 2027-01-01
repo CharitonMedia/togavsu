@@ -77,14 +77,13 @@ return {
     return !!state&&state.isReady===true;}};
  },
  year:function(v){v=String(v).trim();return (/^\d\d$/).test(v)?'20'+v:v;},
- // refusal says why LawPay gave no token. Nothing is charged before there is one. Only
- // LawPay's own short answer is repeated, and never one with digits that could be a number.
+ // refusal says why LawPay gave no token. Nothing is charged before there is one. LawPay's
+ // own words can quote what was typed, so only a code Togavsu knows gets its fixed sentence.
  refusal:function(err){
-  var all=[err&&err.message].concat((err&&err.messages)||[]).join(' ');
-  if(/timeout|timed out/i.test(all))return 'LawPay didn\'t answer, so nothing was charged. Check your connection and try again.';
-  var said='';((err&&err.messages)||[]).forEach(function(m){var at=String(m).indexOf('{');if(at<0||said)return;try{var v=JSON.parse(String(m).slice(at)),first=(v.messages||v.errors||[])[0]||{};said=first.message||first.detail||first.title||'';}catch(e){}});
-  said=typeof said==='string'&&said.length<200&&!(/\d{4}/).test(said)?said.trim().replace(/[.\s]+$/,''):'';
-  return 'LawPay didn\'t accept this, so nothing was charged. '+(said?'It said: '+said+'. ':'')+'Check every box, or pay another way.';
+  var all=((err&&err.messages)||[]).join(' '),code=(/"code"\s*:\s*"(card_expired|card_declined|insufficient_funds|unauthorized)"/.exec(all)||[])[1];
+  if(/timeout|timed out/i.test((err&&err.message)||''))return 'LawPay didn\'t answer, so nothing was charged. Check your connection and try again.';
+  if(code==='unauthorized')return 'LawPay refused the firm\'s key, so nothing was charged. Please tell the firm.';
+  return 'LawPay didn\'t accept this, so nothing was charged. '+(code==='card_expired'?'The card has expired.':'Check each box against your card or bank details, or pay another way.');
  },
  // working shows that a press is being handled, and puts the button's words back after.
  working:function(button,text){
