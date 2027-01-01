@@ -549,6 +549,12 @@ func SameValue(def Definition, a, b string) bool {
 // marked CentsWhole: "175.00" is stored as "17500". A whole number stays cents.
 func normalize(def Definition, value string) string {
 	v := strings.TrimSpace(value)
+	if def.Special == "phone" {
+		if phone, ok := domain.NormalizePhone(v); ok {
+			return phone
+		}
+		return value
+	}
 	if def.Kind != KindCents || !def.CentsWhole || !strings.Contains(v, ".") {
 		return value
 	}

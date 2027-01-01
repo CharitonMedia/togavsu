@@ -21,8 +21,15 @@ import (
 // notifications, timers, My settings, My profile, Help & Training and the admin page.
 type Handler struct {
 	PaymentProcessors func(context.Context) ([]PaymentProcessorChoice, error)
-	Svc               *Service
-	Help              *help.Service
+	// TrustAccounts lists the active trust accounts for the Payments tab; nil leaves the
+	// setting a box for an id.
+	TrustAccounts func(context.Context, domain.Principal) ([]PaymentProcessorChoice, error)
+	// CheckLawPay asks LawPay about the saved settings and answers in a sentence, as an
+	// error when something needs fixing. Nil hides the button.
+	CheckLawPay func(context.Context, domain.Principal) (string, error)
+	tokenMu     sync.Mutex
+	Svc         *Service
+	Help        *help.Service
 	// Principal authenticates the request (session cookie with CSRF on writes, or a
 	// bearer token with the route's scopes). The core supplies it.
 	Principal func(*http.Request) (domain.Principal, error)

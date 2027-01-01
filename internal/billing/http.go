@@ -162,6 +162,7 @@ func (h *Handler) Routes() http.Handler {
 	api("POST /api/v1/payments/{payment_id}/refunds", h.createRefund)
 	api("POST /api/v1/payments/{payment_id}/refunds/{refund_id}/status", h.refundStatus)
 	api("POST /api/v1/payments/{payment_id}/check-refund", h.checkRefund)
+	api("POST /api/v1/payments/check-lawpay", h.checkLawPay)
 	api("GET /api/v1/billing/worklist", h.worklist)
 	api("POST /api/v1/billing/flat-fees/{matter_id}/apply", h.applyFlatFee)
 	for name, fn := range map[string]func(context.Context, domain.Principal, ReportFilter) (Report, error){
@@ -1561,6 +1562,15 @@ func (h *Handler) checkRefund(w http.ResponseWriter, r *http.Request, p domain.P
 		row, err := h.Svc.CheckLawPayRefund(r.Context(), p, domain.ID(r.PathValue("payment_id")))
 		return http.StatusOK, h.Svc.labeledPaymentView(r.Context(), row), err
 	})
+}
+
+func (h *Handler) checkLawPay(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	out, err := h.Svc.CheckLawPay(r.Context(), p)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) refundStatus(w http.ResponseWriter, r *http.Request, p domain.Principal) {

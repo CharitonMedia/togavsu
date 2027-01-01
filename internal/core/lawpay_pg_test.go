@@ -513,8 +513,20 @@ func TestLawPayWebhookTokenAndJSONGate(t *testing.T) {
 		t.Fatal("rejected webhook had effects")
 	}
 	page := f.admin.must(200, "GET", "/admin?tab=payments", nil)
-	if strings.Contains(page.body, "/hooks/lawpay?token=") {
-		t.Fatal("URL shown without a token")
+	// With no token yet, opening the tab makes one. The old one stays refused.
+	made := webhookAddress(page.body)
+	if !strings.HasPrefix(made, f.srv.URL+"/hooks/lawpay?token=") || strings.Contains(made, "synthetic-hook") {
+		t.Fatal("the tab made no webhook address", made)
+	}
+	for address, want := range map[string]int{made: 200, f.srv.URL + "/hooks/lawpay?token=synthetic-hook": 401} {
+		res, err := http.Post(address, "application/json", strings.NewReader(`{"id":"made","status":"COMPLETED"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatal("made address", want, res.StatusCode)
+		}
 	}
 	f.admin.must(200, "PATCH", "/api/v1/settings/lawpay.webhook_token", map[string]any{"value": "synthetic hook+&?"})
 	page = f.admin.must(200, "GET", "/admin?tab=payments", nil)

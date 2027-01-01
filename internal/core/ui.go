@@ -187,6 +187,32 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		}
 		return out, nil
 	}
+	dh.TrustAccounts = func(ctx context.Context, p domain.Principal) ([]dashboard.PaymentProcessorChoice, error) {
+		active := true
+		var out []dashboard.PaymentProcessorChoice
+		for cursor := ""; ; {
+			page, err := app.Trust.Accounts(ctx, p, &active, cursor, 0)
+			if err != nil {
+				return nil, err
+			}
+			for _, a := range page.Items {
+				out = append(out, dashboard.PaymentProcessorChoice{ID: string(a.ID), Label: a.Name + ", " + a.Bank})
+			}
+			if cursor = page.NextCursor; cursor == "" {
+				return out, nil
+			}
+		}
+	}
+	dh.CheckLawPay = func(ctx context.Context, p domain.Principal) (string, error) {
+		check, err := app.Billing.CheckLawPay(ctx, p)
+		if err != nil {
+			return "", err
+		}
+		if !check.OK {
+			return "", domain.Conflict(check.Message)
+		}
+		return check.Message, nil
+	}
 	if app.ext != nil {
 		dh.Modules = modulesAdmin{x: app.ext}
 		dh.AICalls = func(r *http.Request, p domain.Principal) (any, error) {

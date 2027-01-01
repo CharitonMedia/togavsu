@@ -19,7 +19,7 @@
 
 {{if or .Settings .Advanced}}
 <section class="card settings"><h2>Settings</h2>
-{{if eq .Tab "payments"}}{{if .LawPayWebhookURL}}<p>Webhook URL to paste into LawPay: <code>{{.LawPayWebhookURL}}</code></p>{{else}}<p>Enter a webhook token below. Togavsu then shows the URL to paste into LawPay. Until a token is set, every LawPay webhook is refused.</p>{{end}}<p><a href="/billing/take-payment">Take consultation payment</a> · <a href="/help/topics/admin-payments">Payment help</a></p>{{end}}
+{{if eq .Tab "payments"}}{{template "lawpay-setup" dict "Setup" .LawPayConnection "CSRF" $.CSRF}}<p><a href="/billing/take-payment">Take consultation payment</a> · <a href="/help/topics/admin-payments">Payment help</a></p>{{end}}
 <form method="post" action="/admin/settings" class="settings-form" id="settings-form" novalidate><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="tab" value="{{.Tab}}">
 {{if .Settings}}{{template "settings-fields" dict "Rows" .Settings "Root" $ "Tab" .Tab "Advanced" false}}{{end}}
 {{if .Advanced}}
@@ -40,6 +40,16 @@
 </div>
 </div>
 {{end}}{{template "shell-bottom" .}}{{end}}
+
+{{define "lawpay-setup"}}{{$csrf := .CSRF}}{{with .Setup}}<div class="lawpay-setup" id="lawpay-setup">
+{{if .WebhookURL}}<p><label for="lawpay-webhook-url">Webhook address to paste into LawPay</label></p>
+<p class="copy-line"><input id="lawpay-webhook-url" value="{{.WebhookURL}}" readonly> <button type="button" data-copy-from="lawpay-webhook-url">Copy</button></p>
+<p class="hint">LawPay uses this address to tell Togavsu about payments. Togavsu made it, and only admins see it. Keep it private.</p>
+<form method="post" action="/admin/payments/webhook-address"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="link">Make a new address</button> <span class="hint">The old one stops working at once.</span></form>{{end}}
+{{if .BuiltIn}}{{if .Missing}}<p role="status"><strong>Still missing:</strong> {{.Missing}}. LawPay can't take a consultation fee until they're saved.{{if .Saved}} Already saved: {{.Saved}}.{{end}}</p>{{else}}<p role="status"><strong>Saved:</strong> {{.Saved}}. That's all LawPay needs for consultation fees and invoices.</p>{{end}}
+{{if .TrustOff}}<p class="hint">Online trust deposits are off. They need both LawPay trust account and Togavsu trust account.</p>{{end}}
+{{if .CanCheck}}<form method="post" action="/admin/payments/check-lawpay"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit">Check connection</button> <span class="hint">Asks LawPay whether it knows the saved key and operating account. Charges nothing.</span></form>{{end}}{{end}}
+</div>{{end}}{{end}}
 
 {{define "ai-effective-models"}}{{with .EffectiveStages}}
 <section class="card" id="effective-models">

@@ -93,6 +93,15 @@ func TestRegistrySetResetAndReload(t *testing.T) {
 	if _, err := reg.Set(ctx, "firm.phone", "555", actor()); !errors.Is(err, settings.ErrInvalid) {
 		t.Fatal(err)
 	}
+	// A US number is taken the way people write it, and kept in one form.
+	for typed, want := range map[string]string{"(660) 555-0142": "+16605550142", "660.555.0142": "+16605550142", "+44 20 7946 0958": "+442079460958"} {
+		if _, err := reg.Set(ctx, "firm.phone", typed, actor()); err != nil {
+			t.Fatal(typed, err)
+		}
+		if got, err := reg.Get(ctx, "firm.phone"); err != nil || got != want {
+			t.Fatal(typed, got, err)
+		}
+	}
 	for _, bad := range []string{"NaN", "nan", "+Inf", "-Inf", "Inf"} {
 		if _, err := reg.Set(ctx, "doctender.review_confidence", bad, actor()); !errors.Is(err, settings.ErrInvalid) {
 			t.Fatalf("%s accepted: %v", bad, err)
