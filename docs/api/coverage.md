@@ -234,6 +234,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `POST` | `/api/v1/payments/{payment_id}/reverse` | `reversePayment` | required:reversePayment | admin, attorney, staff | payments:write |
 | payments | `GET` | `/api/v1/payments/{payment_id}/refunds` | `listPaymentRefunds` | required:listPaymentRefunds | admin, attorney, staff, accountant | payments:read |
 | payments | `POST` | `/api/v1/payments/{payment_id}/refunds` | `createPaymentRefund` | required:createPaymentRefund | admin, attorney, staff | payments:write |
+| payments | `POST` | `/api/v1/payments/{payment_id}/check-refund` | `checkLawPayRefund` | required:checkLawPayRefund | admin, attorney, staff | payments:write |
 | payments | `POST` | `/api/v1/payments/{payment_id}/refunds/{refund_id}/status` | `updatePaymentRefundStatus` | required:updatePaymentRefundStatus | admin, attorney, staff | payments:write |
 | billing-worklist | `GET` | `/api/v1/billing/worklist` | `getBillingWorklist` | required:getBillingWorklist | admin, attorney, staff, accountant | invoices:read |
 | billing-worklist, trust-ledger | `POST` | `/api/v1/billing/flat-fees/{matter_id}/apply` | `applyFlatFee` | required:applyFlatFee | admin, attorney, staff | trust:withdraw |
@@ -705,4 +706,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 699.
+Operations: 700.

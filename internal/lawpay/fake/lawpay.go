@@ -56,9 +56,11 @@ type LawPay struct {
 	idem     map[string]idemResult
 	outcome  string
 	refusals map[string][]*adapters.LawPayError // RefuseNext's answers, by call name
+	accounts []adapters.Account                 // SetAccounts
 
 	// Calls made, by kind.
 	ChargeCalls, RefundCalls, ReadCalls int
+	AccountCalls                        int
 	Charges                             []adapters.ChargeRequest
 	RecurringCalls                      map[string]int // by method name, such as CreateRecurring
 }
@@ -192,7 +194,40 @@ func (f *LawPay) Refund(_ context.Context, chargeID string, cents int64) (adapte
 	tx := adapters.Transaction{ID: f.id("rf"), Type: "REFUND", Status: "COMPLETED", AccountID: ch.AccountID, ChargeID: chargeID,
 		MethodType: ch.MethodType, AmountCents: cents}
 	f.txs[tx.ID] = tx
+	ch.RefundedCents += cents
+	f.txs[chargeID] = ch
 	return tx, nil
+}
+
+// Void cancels a charge before it settles, as staff do in LawPay's console the same day.
+func (f *LawPay) Void(chargeID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	tx := f.txs[chargeID]
+	tx.Status = "VOIDED"
+	f.txs[chargeID] = tx
+}
+
+// SetAccounts sets the accounts LawPay lists for the firm.
+func (f *LawPay) SetAccounts(accounts ...adapters.Account) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.accounts = accounts
+}
+
+// Accounts lists the firm's accounts: SetAccounts', or the synthetic ones the tests use.
+func (f *LawPay) Accounts(context.Context) ([]adapters.Account, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.AccountCalls++
+	if err := f.refusal("Accounts"); err != nil {
+		return nil, err
+	}
+	if f.accounts != nil {
+		return f.accounts, nil
+	}
+	return []adapters.Account{{ID: "op", Name: "Operating"}, {ID: "synthetic-op", Name: "Operating"}, {ID: "synthetic-operating", Name: "Operating"},
+		{ID: "tr", Name: "Trust", Trust: true}, {ID: "synthetic-trust", Name: "Trust", Trust: true}}, nil
 }
 
 // Transaction reads one transaction; an unknown id is LawPay's 404.

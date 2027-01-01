@@ -51,6 +51,20 @@ type Transaction struct {
 	ID, Type, Status, AccountID, ChargeID, MethodType, Reference string
 	AmountCents                                                  int64
 	RecurringChargeID                                            string
+	// RefundedCents is what LawPay says a charge has given back (amount_refunded).
+	RefundedCents int64
+}
+
+// Account is one of the firm's LawPay accounts. Trust is set on one LawPay marks as a
+// trust account.
+type Account struct {
+	ID, Name string
+	Trust    bool
+}
+
+// AccountReader lists the firm's card and bank (ACH) accounts as LawPay has them.
+type AccountReader interface {
+	Accounts(ctx context.Context) ([]Account, error) // GET /merchant
 }
 
 // LawPayError is a non-2xx LawPay answer: its error code and the HTTP status. LawPay's
@@ -148,6 +162,7 @@ type lawpayTx struct {
 	ChargeID  string          `json:"charge_id"`
 	Reference string          `json:"reference"`
 	Amount    json.RawMessage `json:"amount"`
+	Refunded  json.RawMessage `json:"amount_refunded"`
 	Recurring string          `json:"recurring_charge_id"`
 	Method    struct {
 		Type string `json:"type"`
@@ -159,7 +174,13 @@ func (t lawpayTx) transaction() (Transaction, error) {
 	if err != nil {
 		return Transaction{}, err
 	}
-	return Transaction{ID: t.ID, Type: strings.ToUpper(t.Type), Status: strings.ToUpper(t.Status), AccountID: t.AccountID,
+	var refunded int64
+	if len(t.Refunded) > 0 && string(t.Refunded) != "null" {
+		if refunded, err = ParseCentsJSON(t.Refunded); err != nil {
+			return Transaction{}, err
+		}
+	}
+	return Transaction{ID: t.ID, RefundedCents: refunded, Type: strings.ToUpper(t.Type), Status: strings.ToUpper(t.Status), AccountID: t.AccountID,
 		ChargeID: t.ChargeID, Reference: t.Reference, MethodType: strings.ToLower(t.Method.Type), AmountCents: cents, RecurringChargeID: t.Recurring}, nil
 }
 
@@ -236,6 +257,31 @@ func (l *LawPayHTTP) Charge(ctx context.Context, r ChargeRequest) (Transaction, 
 // Refund refunds cents of a charge.
 func (l *LawPayHTTP) Refund(ctx context.Context, chargeID string, cents int64) (Transaction, error) {
 	return l.do(ctx, http.MethodPost, "/charges/"+url.PathEscape(chargeID)+"/refund", "", map[string]string{"amount": strconv.FormatInt(cents, decimalBase)})
+}
+
+// Accounts reads the firm's LawPay accounts, each with whether LawPay marks it as trust.
+func (l *LawPayHTTP) Accounts(ctx context.Context) ([]Account, error) {
+	type account struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Trust *bool  `json:"trust_account"`
+	}
+	var merchant struct {
+		Cards []account `json:"merchant_accounts"`
+		Banks []account `json:"ach_accounts"`
+	}
+	if err := l.requestKey(ctx, http.MethodGet, "/merchant", "", nil, &merchant); err != nil {
+		return nil, err
+	}
+	var out []Account
+	for _, a := range append(merchant.Cards, merchant.Banks...) {
+		// An account LawPay doesn't say either way about is left out, so it is never
+		// taken for an operating account.
+		if a.ID != "" && a.Trust != nil {
+			out = append(out, Account{ID: a.ID, Name: a.Name, Trust: *a.Trust})
+		}
+	}
+	return out, nil
 }
 
 // Transaction reads one transaction.

@@ -514,6 +514,9 @@ func (s *Service) ChargeOperatingAmount(ctx context.Context, p domain.Principal,
 	if st.operating == "" {
 		return adapters.Transaction{}, domain.Conflict("LawPay operating account is not configured")
 	}
+	if err := s.operatingOnly(ctx, st); err != nil {
+		return adapters.Transaction{}, err
+	}
 	tx, err := s.gateway(st).Charge(ctx, adapters.ChargeRequest{AccountID: st.operating, TokenID: token, AmountCents: int64(amount)})
 	if err = s.chargeError(ctx, tx, err, amount, ""); err != nil {
 		return tx, err
@@ -662,7 +665,8 @@ type LawPayWebhookLog struct {
 }
 
 // LawPayWebhook logs every delivery, then changes only a known payment's pending
-// status and payload. Terminal rows are untouched. It never calls the gateway or writes the trust ledger.
+// status and payload. Terminal rows are untouched, except that a refund LawPay made of an
+// operating payment is read back from LawPay (refundNudge). It never writes the trust ledger.
 // The log and the payment keep only the notice's transaction id, event and status
 // (webhookReceipt), never its whole body, so card or bank details or a token in a
 // notice are never stored (PLN-13).
@@ -687,6 +691,9 @@ func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) error {
 	// A notice that names a scheduled autopay charge makes Togavsu read that charge from
 	// LawPay; the notice itself records nothing.
 	defer s.autopayNudge(ctx, raw)
+	// So is money given back: a notice that names a charge, or a refund of one, makes
+	// Togavsu read the charge and record what LawPay says was refunded.
+	defer s.refundNudge(ctx, body, transactionID)
 	if parseErr != nil || transactionID == "unknown" {
 		return nil
 	}

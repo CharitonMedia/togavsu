@@ -72,6 +72,11 @@ func (s *Service) planGateway(ctx context.Context, plan PaymentPlan) (adapters.L
 	if account == "" {
 		return nil, st, "", domain.Conflict("Under Administrative > Payments, fill in the LawPay account this plan pays into.")
 	}
+	if plan.Destination != DestTrust {
+		if err := s.operatingOnly(ctx, st); err != nil {
+			return nil, st, "", err
+		}
+	}
 	return s.gateway(st), st, account, nil
 }
 

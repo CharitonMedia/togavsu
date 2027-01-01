@@ -74,7 +74,7 @@ A committed sequence returns `no_go.success=true` and any advisory `errors[]`. S
 
 PMS `refunded` maps to core's `reversed` status, `refund_state=full`, refunded cents, timestamp and LawPay refund confirmation id, with `ReverseReason` set to `Conflict No-Go refund`. No-Go creates no trust entry or generic refund reservation.
 
-**Refunds are done in the LawPay console.** The sole automatic exception is the No-Go full consultation-card refund. Built-in LawPay has no general refund UI, refund proposals, console-refund importer, reconciliation page, sweep or reopening action.
+**Refunds are done in the LawPay console.** The sole automatic exception is the No-Go full consultation-card refund. A webhook that names an operating charge, or a refund of one, makes core read `GET /transactions/{charge id}` and record what LawPay says was given back (`amount_refunded`, or all of it when the charge was voided) as a completed refund with source `lawpay`; the notice itself records nothing. `POST /api/v1/payments/{payment_id}/check-refund` and the payment page's button do the same read on demand. Trust deposits are left alone: their reversal is made in the trust ledger. Built-in LawPay has no general refund UI, refund proposals, reconciliation page, sweep or reopening action.
 
 ## Module calls
 

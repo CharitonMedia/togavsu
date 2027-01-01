@@ -163,6 +163,8 @@ Only admins open this tab. Pick the **Payment processor** first: **LawPay (built
 
 Payments can't start until both keys are set, and trust deposits are refused until a Togavsu trust account is set.
 
+Before the first charge into operating, Togavsu asks LawPay about the account under **LawPay operating account**. If LawPay says it's a trust account, doesn't list it, or doesn't answer, nothing is charged and the message says why.
+
 ### If LawPay's webhook is refused
 Togavsu refuses every LawPay webhook until a **Webhook token** is saved on [Administrative > Payments](/admin?tab=payments), and any whose token is missing or wrong. After you change the token, copy the new URL into LawPay. One larger than 1 MB is refused too. A webhook only updates a payment that's still pending, or has Togavsu check a payment plan. It never writes to the trust ledger.
 

@@ -2730,6 +2730,26 @@ def _billing(api: Contract) -> None:
     )
     api.add(
         "post",
+        "/api/v1/payments/{payment_id}/check-refund",
+        operation_id="checkLawPayRefund",
+        summary="Bring in a refund made in LawPay",
+        description=(
+            "Reads a built-in LawPay operating payment from LawPay and records money LawPay gave back that Togavsu "
+            "doesn't show yet, as a completed refund. It refunds nothing. A charge voided in LawPay counts as "
+            "refunded in full. Returns the payment, changed or not. Admin, attorney, and staff, with payments:write. "
+            "A trust deposit returns conflict; reverse its entry in the trust ledger."
+        ),
+        tag="Billing",
+        features=["payments"],
+        roles=STAFF,
+        scopes=["payments:write"],
+        response="Payment",
+        events=["payment.refund_created", "payment.refunded"],
+        error_codes=["forbidden", "scope_denied", "conflict"],
+        extra_access={**MATTER, "event_read_scopes": ["payments:read"]},
+    )
+    api.add(
+        "post",
         "/api/v1/payments/{payment_id}/refunds/{refund_id}/status",
         operation_id="updatePaymentRefundStatus",
         summary="Update a payment refund status",
