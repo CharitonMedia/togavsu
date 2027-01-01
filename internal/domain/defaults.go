@@ -586,6 +586,35 @@ func (c NotificationChannels) InAppEnabled(kind string) bool {
 	return slices.Contains(c.InApp, kind)
 }
 
+// Connections to outside services that Pasu looks things up in: protocol bounds, not firm
+// preferences. An answer is cut to what fits beside a chat, and a price is PACER's own.
+const (
+	ConnectAnswerMaxBytes = 4 << 20
+	ConnectWait           = 60 * time.Second
+	ConnectHelloWait      = 20 * time.Second
+	ConnectSignInWait     = 10 * time.Minute
+	ConnectTokenEarly     = time.Minute
+	ConnectPagesMax       = 20
+	ConnectToolsMax       = 400
+	ConnectNameChars      = 60
+	ConnectIDChars        = 32
+	ConnectAboutChars     = 500
+	ConnectFieldChars     = 200
+	ConnectToolChars      = 2500
+	ConnectPromptChars    = 40000
+	ConnectBackChars      = 12000
+	ConnectSentChars      = 8000
+	ConnectRounds         = 6
+	ConnectAsksMax        = 4
+	ConnectLogRows        = 300
+	ConnectRefDepth       = 6
+	PacerPageCents        = 12
+	PacerWaivedCents      = 4000
+	PacerCodeSeconds      = 30
+	PacerCodeDigits       = 6
+	QuarterMonths         = 3
+)
+
 // Pasu private learning review and retention bounds.
 const (
 	PasuLearningInterval  = 20

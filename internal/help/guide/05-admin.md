@@ -9,7 +9,7 @@ Only admins see **Administrative** in the sidebar, under System. Pick a tab from
 - Practice: Practice, Calendar, Trust, Time and billing, and Payments.
 - Documents: Files and storage, Document editor, and Doc Tender.
 - Look and screens: Home screen, Appearance, Lists and search, and Help.
-- System: Notifications and mail, AI and inference, Modules and marketplace, Updates, Backups and logs, Agents and API, Migration import, and System.
+- System: Notifications and mail, AI and inference, Connections, Modules and marketplace, Updates, Backups and logs, Agents and API, Migration import, and System.
 
 ### Change a setting
 Each setting on an Administrative tab shows its name, its value, and a short line on what it does. For more on one setting, click **Advanced** under it. Raw values, such as patterns and JSON, sit under **Advanced** at the bottom of the tab.
@@ -496,6 +496,48 @@ The **AI call log** at the bottom of [Administrative > AI and inference](/admin?
 
 ### Where keys and sign-ins are kept
 AI keys and sign-ins from [Administrative > AI and inference](/admin?tab=ai) are stored encrypted or in Togavsu's private storage, and never shown again. Modules can ask for AI work but never see a key. Togavsu runs a provider's sign-in program without tools: it answers one request and can't read files or run commands.
+
+## Connections {#admin-connections}
+<!-- tab: connections | template: admin/connections.html | path: /admin?tab=connections | where: Administrative > Connections | roles: admin | keywords: mcp, mcp server, integration, connector, courtlistener, opencase, pacer, case law, court records, docket, openapi, api, westlaw, lexis, case.net, tools, privacy policy, what was sent | summary: Let Pasu look things up in CourtListener, OpenCase, PACER or a server of your own, and choose what it may do there and for whom. -->
+Only admins open this tab. Each connection is a service outside Togavsu that Pasu can use in AI Chat. You choose its tools and who may use it. Nothing here is needed: AI Chat works without any.
+
+### Connect CourtListener, OpenCase, or PACER
+1. Open [Administrative > Connections](/admin?tab=connections) and click **Connect** on the service's card.
+2. Read what its privacy policy says about what you send. The policy's own page is one click away.
+3. Paste the key from your account there, type your PACER sign-in, or sign in on the service's own site.
+4. Choose what Pasu may do, and click **Save**.
+
+You need an account at each service, and its own limits and prices apply. Togavsu keeps keys and passwords locked and never shows them again.
+
+### Connect a server of your own
+1. Under **Your own**, click **Add**.
+2. Give it a name and paste the address of its MCP server, or of its OpenAPI description. An address on your own network works too.
+3. Say how Togavsu gets in: it's open, with a key, or by signing in on its site.
+4. Paste the address of its privacy policy, if it has one, so that the firm can look it up later. Click **Check it**.
+5. Tick the tools that Pasu may use, and click **Save**. None is on until you do.
+
+Togavsu reads OpenAPI 3 descriptions in JSON. It won't connect to an address of its own or to one that moves to another network later.
+
+### What Pasu asks first
+A tool that only looks things up runs by itself. These wait for a yes from whoever is chatting, who sees the exact words that would go out:
+- Anything that can change something at the service. A tool whose service doesn't say that it only looks things up counts as one of these, until you tick that it does.
+- Anything that costs money, such as each PACER search. The button shows the price.
+- Any look-up from a client's chat, unless you tick **Pasu may send words from a client's chat without showing them first** under **Edit**.
+
+### Choose who may use a connection
+Click **Edit**, then **Only these people**, and tick them. Everyone else's chats don't offer it.
+
+### See what was sent, and what PACER billed
+Click **See what was sent, by whom and when** on the connection. It lists the words that went out in the newest 300 uses. What came back stays in the chat that asked. PACER's row shows what it billed through Togavsu this quarter.
+
+### Look up what a service does with your words
+Click **Privacy** on the connection. For CourtListener, OpenCase, and PACER it says what the policy says and where it is silent, with the day it was read. For your own, it shows the policy you gave, or says that there is none. Togavsu can't tell you whether a service fits your duties to a client.
+
+### If a connection says "Needs you"
+The line under its name says what is wrong, such as a key that was refused or a sign-in that has ended. Put in a new key under **Edit**, or click **Sign in**. If the service added tools, click **Look again**; the new ones are off.
+
+### Why Westlaw, Lexis, and Case.net aren't on the list
+Westlaw's and Lexis's terms don't let another company's AI search them on a plain subscription, and Missouri's court rules don't let software search Case.net. If you have an agreement and an address for it, add it under **Your own**.
 
 ## Help {#admin-help}
 <!-- tab: help | path: /admin?tab=help | where: Administrative > Help | roles: admin | keywords: help sections, help items, video, image, firm help, internal procedures, office manual, how-to for staff, training video | summary: Add your firm's own help pages, images, and videos. -->

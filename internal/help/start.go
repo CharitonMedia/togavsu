@@ -1,6 +1,7 @@
 package help
 
 import (
+	"cmp"
 	"context"
 	"regexp"
 	"slices"
@@ -262,8 +263,10 @@ const firmHelpLine = "How this office does things, written by its own administra
 // Opener shows a reply to the person as it is written, but never a block that asks for pages.
 type Opener struct {
 	Show func(string)
-	held string
-	shut bool
+	// Fence opens the block that is never shown. Empty means a block that asks for pages.
+	Fence string
+	held  string
+	shut  bool
 }
 
 // Add takes the next piece of the reply.
@@ -272,14 +275,15 @@ func (o *Opener) Add(piece string) {
 		return
 	}
 	o.held += piece
-	if before, _, found := strings.Cut(o.held, openFence); found {
+	fence := cmp.Or(o.Fence, openFence)
+	if before, _, found := strings.Cut(o.held, fence); found {
 		o.show(before)
 		o.held, o.shut = "", true
 		return
 	}
 	var keep int // the end may be the start of a block
-	for n := min(len(openFence)-1, len(o.held)); n > 0; n-- {
-		if strings.HasSuffix(o.held, openFence[:n]) {
+	for n := min(len(fence)-1, len(o.held)); n > 0; n-- {
+		if strings.HasSuffix(o.held, fence[:n]) {
 			keep = n
 			break
 		}

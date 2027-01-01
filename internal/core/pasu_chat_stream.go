@@ -27,6 +27,7 @@ type pasuChatReply struct {
 	text    strings.Builder
 	first   time.Duration // how long the first words took
 	settled bool
+	doing   string        // what the reply waits for, such as a look-up
 	news    chan struct{} // closed when there is something new
 }
 
@@ -59,6 +60,15 @@ func (r *pasuChatReply) add(piece string) {
 func (r *pasuChatReply) settle(id domain.ID) {
 	pasuChatReplies.Delete(string(id))
 	r.change(func() { r.settled = true })
+}
+
+// now says what the reply waits for, or with nothing that it goes on.
+func (r *pasuChatReply) now(doing string) { r.change(func() { r.doing = doing }) }
+
+func (r *pasuChatReply) busy() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.doing
 }
 
 func (r *pasuChatReply) written() string {
@@ -151,7 +161,7 @@ func (a *App) pasuChatStream(w http.ResponseWriter, r *http.Request) {
 		}
 		return out.Flush() == nil
 	}
-	seen := none
+	seen, doing := none, ""
 	beat := time.NewTicker(domain.PasuChatStreamBeat)
 	defer beat.Stop()
 	for view.State == "pending" {
@@ -164,6 +174,11 @@ func (a *App) pasuChatStream(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				seen += len(piece)
+			}
+			if at := reply.busy(); at != doing {
+				if doing = at; !send("doing", map[string]string{"text": at}) {
+					return
+				}
 			}
 		}
 		if !settled {

@@ -47,6 +47,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/pasuassist"
+	"github.com/CharitonMedia/togavsu/internal/pasuconnect"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -64,6 +65,7 @@ type Config struct {
 	// PasuResolve and PasuDial let a test stand in for a provider whose address is fixed.
 	PasuResolve func(context.Context, string) ([]net.IPAddr, error)
 	PasuDial    func(context.Context, string, string) (net.Conn, error)
+	PasuConnect PasuConnect
 	// SetupLog receives setup credentials and refusals. Nil uses the core log.
 	SetupLog      io.Writer
 	LawPayGateway func(string, string) adapters.LawPay
@@ -165,6 +167,8 @@ type App struct {
 	// administrator can fix, by connection.
 	harness    *harness.Manager
 	aiProblems sync.Map
+	// connect keeps the outside services that Pasu may use, and uses them.
+	connect *pasuconnect.Service
 	// meetingWork holds the meetings that are being worked on now.
 	meetingWork sync.Map
 	// CalSync is two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6).
@@ -491,6 +495,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		recoveryCtx: recoveryCtx, recoveryCancel: recoveryCancel,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store,
 	}
+	app.connect = app.openPasuConnect(cfg)
 	reg.OnChange = func(ctx context.Context, c settings.Change) {
 		if c.Key == settingTimeZone {
 			app.keepLogZone(ctx)

@@ -27055,6 +27055,274 @@
       }
     },
     {
+      "name": "getPasuConnections",
+      "method": "GET",
+      "path": "/api/v1/pasu/connections",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "addPasuConnection",
+      "method": "POST",
+      "path": "/api/v1/pasu/connections",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "updatePasuConnection",
+      "method": "PATCH",
+      "path": "/api/v1/pasu/connections/{connection_id}",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "removePasuConnection",
+      "method": "DELETE",
+      "path": "/api/v1/pasu/connections/{connection_id}",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
+      "name": "lookAtPasuConnection",
+      "method": "POST",
+      "path": "/api/v1/pasu/connections/{connection_id}/look",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
+      "name": "startPasuConnectionSignIn",
+      "method": "POST",
+      "path": "/api/v1/pasu/connections/{connection_id}/sign-in",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
+      "name": "getPasuConnectionUses",
+      "method": "GET",
+      "path": "/api/v1/pasu/connections/{connection_id}/uses",
+      "features": [
+        "ai"
+      ],
+      "scopes": [
+        "ai:admin"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "getPasuChatConnections",
+      "method": "GET",
+      "path": "/api/v1/pasu/chat/connections",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "choosePasuChatConnections",
+      "method": "PUT",
+      "path": "/api/v1/pasu/chat/conversations/{conversation_id}/connections",
+      "features": [
+        "pasu-chat"
+      ],
+      "scopes": [
+        "pasu_chat:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
       "name": "listPasuBots",
       "method": "GET",
       "path": "/api/v1/pasu/bots",

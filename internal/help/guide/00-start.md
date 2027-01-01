@@ -117,6 +117,7 @@ These are for an administrator.
 These are for an administrator.
 
 - Connect AI and choose which model does what: [AI and inference](/help/topics/admin-ai)
+- Let Pasu look things up in CourtListener, PACER, or a server of your own: [Connections](/help/topics/admin-connections)
 - How documents get sorted: [Doc Tender](/help/topics/admin-doc_tender), [Configure a cloud provider for Doc Tender](/help/topics/doc-tender-cloud), [Train a decision model](/help/topics/doc-tender-category-model)
 - Upload limit, starting folders, storage: [Files and storage](/help/topics/admin-files_storage), [Storage](/help/topics/files-storage), [Document editor](/help/topics/admin-document_editor)
 - What the 18 modules do, and which one a job needs: [Modules you can add](/help/topics/modules-list), [Which add-on does that job](/help/topics/which-module)

@@ -1,0 +1,27 @@
+.links-dot{display:inline-flex;align-items:center;gap:.4rem;margin-inline-start:.6rem;font-weight:400;font-size:.9rem;color:var(--muted)}
+.links-dot::before{content:"";inline-size:.6rem;block-size:.6rem;border-radius:50%;background:var(--ok,#2e7d4f)}
+.links-dot.is-off::before{background:var(--danger)}
+.ai-connected>li>.links-more{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:.3rem 1.25rem}
+.links-more summary,.links-more button.link{min-block-size:2.75rem;align-content:center;cursor:pointer}
+.links-privacy{display:grid;gap:.5rem;margin:.2rem 0 .8rem;padding:.8rem 1rem;border:1px solid var(--line);border-radius:.6rem;overflow-wrap:anywhere}
+.links-privacy :is(p,dl,dd,h3){margin:0}
+.links-privacy h3{font-size:1rem;font-family:var(--font-body)}
+.links-privacy dl{display:grid;gap:.45rem}
+.links-privacy dt{font-weight:700}
+.links-tools{list-style:none;margin:0 0 1rem;padding:0;display:grid}
+.links-tools>li{padding:.45rem 0;border-block-end:1px solid var(--line)}
+.ai-dialog .links-tools label,.ai-dialog .links-check{display:flex;gap:.65rem;align-items:start;margin:0;min-block-size:2.75rem;cursor:pointer;overflow-wrap:anywhere}
+.links-tools label>span,.links-check>span{display:grid;gap:.1rem;min-inline-size:0;padding-block:.35rem}
+.ai-dialog .links-tools input,.ai-dialog .links-check input{inline-size:1.25rem;block-size:1.25rem;min-block-size:1.25rem;flex:none;margin:.5rem 0 0;appearance:auto}
+.links-tools .links-looks{margin-inline-start:1.9rem;color:var(--muted);font-size:.9rem}
+.links-group{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.3rem 1rem;margin-block:.8rem .2rem}
+.links-group h3{margin:0;font-size:1rem;font-family:var(--font-body)}
+.links-dialog{inline-size:min(40rem,calc(100vw - 2rem))}
+.links-dialog fieldset{border:0;margin:.75rem 0;padding:0}
+.links-dialog legend{padding:0;margin-block-end:.3rem}
+.links-foot{position:sticky;inset-block-end:-1.4rem;margin:0 -1.4rem -1.4rem;padding:.8rem 1.4rem;background:var(--surface);border-block-start:1px solid var(--line)}
+.links-uses{display:grid;gap:.8rem;list-style:none;margin:0;padding:0}
+.links-uses>li{padding-block-end:.8rem;border-block-end:1px solid var(--line);overflow-wrap:anywhere}
+.links-uses dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.1rem .8rem;margin:.2rem 0 0}
+.links-uses dd{margin:0}
+@media(max-width:700px){.ai-cards>li .ai-actions button{inline-size:100%}}

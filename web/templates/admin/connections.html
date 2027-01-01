@@ -1,0 +1,21 @@
+{{define "connections-panel"}}
+<link rel="stylesheet" href="/ui/static/ai-setup.css">
+<link rel="stylesheet" href="/ui/static/connections.css">
+<div data-connections>
+<section class="card settings ai-setup" id="connected">
+  <h2>What Pasu can reach</h2>
+  <p data-links-state role="status" aria-live="polite">Loading your connections…</p>
+  <ul class="ai-connected" data-links-list></ul>
+</section>
+<section class="card settings ai-setup" id="add-connection">
+  <h2>Add a connection</h2>
+  <p class="hint">Pasu uses it in AI Chat to look things up. You choose what it may do there and who may use it. Nothing that changes something outside goes out without a yes.</p>
+  <ul class="ai-cards" data-links-cards></ul>
+</section>
+<dialog class="ai-dialog links-dialog" data-links-dialog aria-labelledby="links-dialog-title">
+  <h2 id="links-dialog-title"></h2>
+  <div data-links-dialog-body></div>
+</dialog>
+</div>
+<script defer src="/ui/static/connections.js"></script>
+{{end}}

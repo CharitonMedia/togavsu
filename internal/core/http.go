@@ -75,6 +75,7 @@ func (a *App) routes() {
 	a.pasuMeetingRoutes(m)
 	a.pasuAssistantRoutes(m)
 	a.pasuChatRoutes(m)
+	a.pasuConnectRoutes(m)
 	a.pasuBotRoutes(m)
 	a.pasuProjectRoutes(m)
 	a.fileShareRoutes(m)
