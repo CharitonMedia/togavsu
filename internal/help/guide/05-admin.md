@@ -37,7 +37,7 @@ A new firm lands here right after the first admin creates their sign-in. Every b
 
 1. Check the modules you want and click **Install**. They install in the background, one after another, so keep filling in the page or leave it.
 2. Fill in the firm's details, the kinds of cases you take, and the mail account Togavsu sends from.
-3. Connect the AI that Pasu uses. The note there says what makes one safe for client files, and **See how each one compares** lists each company's own rules with a link.
+3. Connect the AI that Pasu uses. The note there says what to look for before it sees client files, and **See how each one compares** lists what each company's own policy says, with a link.
 4. Coming from another program? Pick it and click **Start with my bot**. See [Bring in your old records](/help/topics/pasu-move-in).
 5. Click **Save** at any time. **Save and go to admin** saves and takes you to Administrative.
 
