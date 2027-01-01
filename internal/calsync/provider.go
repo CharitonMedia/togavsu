@@ -61,7 +61,9 @@ type Payload struct {
 	End         time.Time
 	AllDay      bool
 	// Busy shows the time as busy with nothing else (busy_only).
-	Busy      bool
+	Busy bool
+	// Free leaves the time open there, for an event its own calendar marks as free.
+	Free      bool
 	TogavsuID string
 	// TimeZone is the firm's IANA zone. An all-day event's dates are its Start and End
 	// (exclusive) in this zone.
@@ -77,7 +79,9 @@ type Remote struct {
 	Title    string
 	// Description is read for the record only; Togavsu never takes notes from outside.
 	Description string
-	Location    string
+	// Free is set on an event its calendar doesn't count as busy.
+	Free     bool
+	Location string
 	// Start and End are instants; an all-day event comes as midnight UTC on its dates,
 	// with the end date exclusive, and the engine puts it in the firm's zone.
 	Start  time.Time

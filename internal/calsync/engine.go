@@ -410,6 +410,21 @@ func (e *Engine) render(ctx context.Context, row calendar.Event, detail string) 
 	return p, nil
 }
 
+// fromTogavsu starts what Togavsu adds under the notes of an event made outside.
+const fromTogavsu = "From Togavsu:"
+
+// keep puts back what held, the event in the calendar it began in, says of its own: its
+// notes, with Togavsu's lines below them, and whether its time counts as busy.
+func (p *Payload) keep(held Remote) {
+	notes, _, _ := strings.Cut(held.Description, fromTogavsu)
+	if p.Description == "" {
+		p.Description = strings.TrimSpace(notes)
+	} else {
+		p.Description = strings.TrimSpace(strings.TrimSpace(notes) + "\n\n" + fromTogavsu + "\n" + p.Description)
+	}
+	p.Free = held.Free
+}
+
 // zone is the firm's time zone, which all-day dates are in.
 func (e *Engine) zone(ctx context.Context) *time.Location {
 	if e.cal == nil {
@@ -665,6 +680,18 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 		pay.TogavsuID = ""
 	}
 	cal := t.link.ExternalCalendarID
+	var own *Remote
+	if c.Source && c.ExternalID != "" && !busy {
+		// The event began in this calendar, so what it says there of its own stays.
+		held, err := lk.provider.Get(ctx, cal, c.ExternalID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return w.refused(ctx, c, createOrUpdate(c), busy, t.link, next.ID, err)
+		}
+		if err == nil {
+			own = &held
+			pay.keep(held)
+		}
+	}
 	var r Remote
 	op := OpUpdate
 	if c.ExternalID == "" {
@@ -689,6 +716,9 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 		if before, err := e.render(ctx, prev, was); err == nil {
 			if c.Source && prev.IsExternal() {
 				before.TogavsuID = ""
+			}
+			if own != nil {
+				before.keep(*own)
 			}
 			s.prevPay = &before
 		}
