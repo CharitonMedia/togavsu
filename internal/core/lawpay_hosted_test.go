@@ -78,7 +78,7 @@ func TestDepositPageForAnInvoiceCardsOnlyAndOff(t *testing.T) {
 		view      payScreenView
 		has, lack []string
 	}{
-		{"deposit", payScreenView{}, []string{">Deposit to trust</h1>", "Bank account (ACH)", `id="pay-bank"`}, []string{"Pay invoice", "pay-held"}},
+		{"deposit", payScreenView{}, []string{">Deposit to trust</h1>", "Bank account (ACH)", `id="pay-bank"`, "held in the firm's trust account and applied to your invoices"}, []string{"Pay invoice"}},
 		{"invoice", payScreenView{InvoiceID: "inv-1", Invoice: "2027-0007"}, []string{">Pay invoice 2027-0007</h1>", `data-invoice="inv-1"`, "held in the firm's trust account until it's applied to this invoice", ">Pay invoice</button>"}, []string{"Deposit to trust"}},
 		{"cards only", payScreenView{CardOnly: true}, []string{`id="pay-card"`, "Enter your card details."}, []string{"ank account", "ACH", `name="pay_with"`}},
 		{"off", payScreenView{Off: billing.DepositsOff}, []string{"The firm isn&#39;t taking payments online right now."}, []string{"<form", "<button"}},
