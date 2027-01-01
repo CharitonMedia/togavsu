@@ -20,37 +20,59 @@ const lawPayVoided = "VOIDED"
 
 // operatingOnly refuses an operating charge unless LawPay itself says the account under
 // LawPay operating account is the firm's and isn't a trust account. A wrong id pasted on
-// the Payments tab would otherwise put an earned fee into trust. An account LawPay has
-// confirmed isn't asked about again until the core restarts or the settings change.
+// the Payments tab would otherwise put an earned fee into trust.
 func (s *Service) operatingOnly(ctx context.Context, st lawPaySettings) error {
+	why := s.accountKind(ctx, st, st.operating, false, "LawPay operating account")
+	if why == "" {
+		return nil
+	}
+	return &PaymentError{Code: "operating_account_unconfirmed", HTTPStatus: http.StatusConflict,
+		Message: why + " Nothing was charged. An admin can fix LawPay operating account under Administrative > Payments."}
+}
+
+// trustOnly is the same check the other way round: a trust deposit is refused unless LawPay
+// itself says the account under LawPay trust account is the firm's and is a trust account,
+// so client money never lands in operating.
+func (s *Service) trustOnly(ctx context.Context, st lawPaySettings) error {
+	why := s.accountKind(ctx, st, st.trust, true, "LawPay trust account")
+	if why == "" {
+		return nil
+	}
+	return &PaymentError{Code: "trust_account_unconfirmed", HTTPStatus: http.StatusConflict,
+		Message: why + " Nothing was charged. An admin can fix LawPay trust account under Administrative > Payments."}
+}
+
+// accountKind asks LawPay whether id is one of the firm's accounts and whether it is a trust
+// account, and says in words what is wrong with it, or nothing when it is as wanted. An
+// account LawPay has confirmed isn't asked about again until the core restarts or the
+// settings change. setting names the id's box on the Payments tab.
+func (s *Service) accountKind(ctx context.Context, st lawPaySettings, id string, trust bool, setting string) string {
 	reader, ok := s.gateway(st).(adapters.AccountReader)
 	if !ok {
-		return nil
+		return ""
 	}
-	confirmed := sha256.Sum256([]byte(st.base + "\n" + st.secret + "\n" + st.operating))
-	if _, ok := s.operatingSeen.Load(confirmed); ok {
-		return nil
+	confirmed := sha256.Sum256([]byte(st.base + "\n" + st.secret + "\n" + setting + "\n" + id))
+	if _, ok := s.accountsSeen.Load(confirmed); ok {
+		return ""
 	}
-	refuse := func(why string) error {
-		return &PaymentError{Code: "operating_account_unconfirmed", HTTPStatus: http.StatusConflict,
-			Message: why + " Nothing was charged. An admin can fix LawPay operating account under Administrative > Payments."}
+	is, isnt := "is", "isn't"
+	if !trust {
+		is, isnt = isnt, is
 	}
 	accounts, err := reader.Accounts(ctx)
 	if err != nil {
 		log.Printf("lawpay accounts: %v", err)
-		return refuse("LawPay didn't confirm that the operating account isn't a trust account.")
+		return "LawPay didn't confirm that the account under " + setting + " " + is + " a trust account."
 	}
-	for _, a := range accounts {
-		if a.ID != st.operating {
-			continue
-		}
-		if a.Trust {
-			return refuse("LawPay says the account under LawPay operating account is a trust account.")
-		}
-		s.operatingSeen.Store(confirmed, true)
-		return nil
+	a, found := findAccount(accounts, id)
+	if !found {
+		return "LawPay doesn't list the account under " + setting + " as one of the firm's."
 	}
-	return refuse("LawPay doesn't list the account under LawPay operating account as one of the firm's.")
+	if a.Trust != trust {
+		return "LawPay says the account under " + setting + " " + isnt + " a trust account."
+	}
+	s.accountsSeen.Store(confirmed, true)
+	return ""
 }
 
 // CheckLawPayRefund reads one built-in LawPay operating payment from LawPay and records

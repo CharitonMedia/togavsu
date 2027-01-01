@@ -411,7 +411,7 @@ The charge happens right away. Togavsu records a trust deposit on the matter and
 To put the money toward an invoice, open the invoice and use **Apply trust** in its Collections panel.
 
 ### Limits on online deposits
-A client's online deposit in the portal has to be between **Minimum deposit** and **Maximum deposit**, $1 and $50,000 by default. An admin changes them in [Administrative > Payments](/admin?tab=payments). The payment page works for 30 minutes. After that, the client opens it again.
+A client's online deposit in the portal has to be between **Minimum deposit** and **Maximum deposit**, $1 and $50,000 by default. An admin changes them in [Administrative > Payments](/admin?tab=payments). The payment page works for 30 minutes. After that, the client opens it again. A client who comes from an invoice sees its number and its balance filled in. The money still goes into trust, so apply it to the invoice as above.
 
 ### The client was charged but the deposit isn't showing
 If the processor takes the money but Togavsu can't record it, the client sees a message to contact the firm, with a transaction id. Togavsu emails the admins, the lead attorney, and the assigned staff.

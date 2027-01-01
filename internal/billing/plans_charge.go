@@ -80,6 +80,20 @@ func (s *Service) planGateway(ctx context.Context, plan PaymentPlan) (adapters.L
 	return s.gateway(st), st, account, nil
 }
 
+// planChargeGateway is planGateway for a charge: a charge into trust also needs LawPay's own
+// word that the account is a trust account. Reading or canceling a plan doesn't. A client
+// reads plain words when the firm's LawPay settings are what stops it.
+func (s *Service) planChargeGateway(ctx context.Context, p domain.Principal, plan PaymentPlan) (adapters.LawPay, lawPaySettings, string, error) {
+	gw, st, account, err := s.planGateway(ctx, plan)
+	if err == nil && plan.Destination == DestTrust {
+		err = s.trustOnly(ctx, st)
+	}
+	if err != nil && ClientOnly(p) && plan.Processor == BuiltinLawPay {
+		err = s.depositsOff(ctx, plan.MatterID, err)
+	}
+	return gw, st, account, err
+}
+
 // AuthorizePlan takes the client's or the staff phone authorization and sets the plan up in
 // LawPay (PRD 5.5, PLN-03, PLN-04, PLN-09). It never charges twice: a plan that isn't
 // offered is refused, and an unclear answer leaves the plan offered with nothing more done.
@@ -131,7 +145,7 @@ func (s *Service) AuthorizePlan(ctx context.Context, p domain.Principal, id doma
 	if plan.FirstOn <= s.today(ctx) {
 		return PaymentPlan{}, domain.Conflict("The first installment date has passed. Ask the firm to change the plan's first date.")
 	}
-	gw, st, account, err := s.planGateway(ctx, plan)
+	gw, st, account, err := s.planChargeGateway(ctx, p, plan)
 	if err != nil {
 		return PaymentPlan{}, err
 	}
@@ -535,7 +549,7 @@ func (s *Service) TakeInstallment(ctx context.Context, p domain.Principal, id do
 	if strings.TrimSpace(in.TokenID) == "" {
 		return PaymentPlan{}, domain.Invalid("token_id", "Enter the card or bank account details.")
 	}
-	gw, st, account, err := s.planGateway(ctx, plan)
+	gw, st, account, err := s.planChargeGateway(ctx, p, plan)
 	if err != nil {
 		return PaymentPlan{}, err
 	}

@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -29,6 +31,41 @@ func TestPMSHostedFieldsRenderWithoutPrefill(t *testing.T) {
 			tag := re.FindString(buf.String())
 			if tag == "" || regexp.MustCompile(`\bvalue=`).MatchString(tag) {
 				t.Fatalf("missing or prefilled field %s: %s", id, tag)
+			}
+		}
+	}
+}
+
+// The deposit page names the invoice the client came from and says where the money waits;
+// with cards only it has nothing about bank accounts, and with deposits off it has no form.
+func TestDepositPageForAnInvoiceCardsOnlyAndOff(t *testing.T) {
+	draw := func(v payScreenView) string {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := payScreen.Execute(&buf, v); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	for _, c := range []struct {
+		name      string
+		view      payScreenView
+		has, lack []string
+	}{
+		{"deposit", payScreenView{}, []string{">Deposit to trust</h1>", "Bank account (ACH)", `id="pay-bank"`}, []string{"Pay invoice", "pay-held"}},
+		{"invoice", payScreenView{InvoiceID: "inv-1", Invoice: "2027-0007"}, []string{">Pay invoice 2027-0007</h1>", `data-invoice="inv-1"`, "held in the firm's trust account until it's applied to this invoice", ">Pay invoice</button>"}, []string{"Deposit to trust"}},
+		{"cards only", payScreenView{CardOnly: true}, []string{`id="pay-card"`, "Enter your card details."}, []string{"ank account", "ACH", `name="pay_with"`}},
+		{"off", payScreenView{Off: billing.DepositsOff}, []string{"The firm isn&#39;t taking payments online right now."}, []string{"<form", "<button"}},
+	} {
+		out := draw(c.view)
+		for _, want := range c.has {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: no %q in %s", c.name, want, out)
+			}
+		}
+		for _, not := range c.lack {
+			if strings.Contains(out, not) {
+				t.Errorf("%s: %q in %s", c.name, not, out)
 			}
 		}
 	}

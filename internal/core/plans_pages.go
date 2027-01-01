@@ -872,6 +872,8 @@ type planCardView struct {
 	OccurrenceID                                         string
 	Amount                                               domain.Cents
 	Portal                                               bool
+	// CardOnly leaves the bank account out (lawpay.card_only).
+	CardOnly bool
 	// page is the staff screen's layout page (phone or take) and who its viewer; the
 	// client's portal pages have no panels.
 	page string
@@ -902,10 +904,10 @@ var planCard = template.Must(template.New("card").Funcs(planFuncs).Parse(`<link 
 <input type="hidden" name="idempotency_key" value="{{.Key}}">
 <input type="hidden" name="token_id" value="">
 {{if .OccurrenceID}}<input type="hidden" name="occurrence_id" value="{{.OccurrenceID}}">{{end}}
-<fieldset id="plan-pay-with"><legend>Pay with</legend>
+{{if not .CardOnly}}<fieldset id="plan-pay-with"><legend>Pay with</legend>
 <label><input type="radio" name="pay_with" value="card" checked> Card</label>
 <label><input type="radio" name="pay_with" value="bank"> Bank account (ACH)</label>
-</fieldset>
+</fieldset>{{end}}
 <fieldset id="plan-card"><legend>Card</legend>
 <p><label>Name on card<br><input id="billing-name" required autocomplete="{{if .Portal}}cc-name{{else}}off{{end}}"></label></p>
 <p><label>Email<br><input id="billing-email" type="email" required autocomplete="{{if .Portal}}email{{else}}off{{end}}"></label></p>
@@ -916,19 +918,19 @@ var planCard = template.Must(template.New("card").Funcs(planFuncs).Parse(`<link 
 <label>Expiration year<br><input id="exp-year" inputmode="numeric" required ` + yearRule + ` autocomplete="{{if .Portal}}cc-exp-year{{else}}off{{end}}"></label>
 <label>CVV<div id="card-cvv" class="lawpay-field"></div></label></div>
 </fieldset>
-<fieldset id="plan-bank" disabled hidden><legend>Bank account</legend>
+{{if not .CardOnly}}<fieldset id="plan-bank" disabled hidden><legend>Bank account</legend>
 <p><label>Account holder<br><select id="bank-holder"><option value="individual">A person</option><option value="business">A business</option></select></label></p>
 <p id="bank-person"><label>First name<br><input id="bank-given-name" required autocomplete="off"></label><br><label>Last name<br><input id="bank-surname" required autocomplete="off"></label></p>
 <p id="bank-company" hidden><label>Business name<br><input id="bank-business-name" required disabled autocomplete="off"></label></p>
 <p><label>Account type<br><select id="bank-account-type"><option value="checking">Checking</option><option value="savings">Savings</option></select></label></p>
 <label>Routing number<div id="routing-number" class="lawpay-field"></div></label>
 <label>Bank account number<div id="bank-account-number" class="lawpay-field"></div></label>
-</fieldset>
+</fieldset>{{end}}
 {{if .Authorize}}<p><label><input type="checkbox" name="authorize" value="true" required> {{.Authorize}}</label></p>{{end}}
 <p id="plan-error" role="alert"></p>
 <button id="plan-submit" class="lawpay-go" type="submit" disabled>{{.Button}}</button>
 </form>
-<p>Payments processed securely by LawPay. Card and bank account details go straight to LawPay and never reach Togavsu.</p>{{end}}`))
+<p>Payments processed securely by LawPay. Card{{if not .CardOnly}} and bank account{{end}} details go straight to LawPay and never reach Togavsu.</p>{{end}}`))
 
 // planModuleCard is the form for a plan on a payment module (payment.plans.v1). The core
 // loads no payment fields: the post sends the browser to the module's own page.
@@ -1008,6 +1010,8 @@ func (a *App) renderPlanCard(w http.ResponseWriter, r *http.Request, title strin
 	if demo.Enabled {
 		public = ""
 	}
+	cards, _ := a.Settings.Get(r.Context(), "lawpay.card_only")
+	view.CardOnly = cards == "true"
 	view.Hosted, view.PublicKey, view.CSRF, view.Key = hosted, public, csrfOf(r), pageKey()
 	body, err := a.planCardBody(r, planCard, view)
 	if err != nil {
@@ -1323,8 +1327,8 @@ const planHostedFields = cardBoxesJS + `(function () {
  function value(id){return el(id).value;}
  function method(){var on=form.querySelector('input[name=pay_with]:checked');return on?on.value:'card';}
  function business(){return value('bank-holder')==='business';}
- function show(){var m=method(),b=business();cardSet.disabled=cardSet.hidden=m!=='card';bankSet.disabled=bankSet.hidden=m!=='bank';
-  el('bank-person').hidden=b;el('bank-given-name').disabled=el('bank-surname').disabled=b;el('bank-company').hidden=!b;el('bank-business-name').disabled=!b;
+ function show(){var m=method();if(bankSet){var b=business();cardSet.disabled=cardSet.hidden=m!=='card';bankSet.disabled=bankSet.hidden=m!=='bank';
+  el('bank-person').hidden=b;el('bank-given-name').disabled=el('bank-surname').disabled=b;el('bank-company').hidden=!b;el('bank-business-name').disabled=!b;}
   button.disabled=!boxes[m]||sent;}
  function changed(){retoken();show();}
  function loadBank(){if(boxes.bank||!api)return;try{boxes.bank=lawPayBoxes.open(api,key,[{id:'routing-number',type:'routing_number'},{id:'bank-account-number',type:'bank_account_number'}],changed);show();}catch(err){out.textContent=broken;}}
@@ -1332,7 +1336,7 @@ const planHostedFields = cardBoxesJS + `(function () {
  script.onload=function(){try{api=window.AffiniPay.HostedFields;boxes.card=lawPayBoxes.open(api,key,[{id:'card-number',type:'credit_card_number'},{id:'card-cvv',type:'cvv'}],changed);show();if(method()==='bank')loadBank();}catch(err){out.textContent=broken;}};
  script.onerror=function(){out.textContent=broken;};document.head.appendChild(script);
  Array.prototype.forEach.call(form.querySelectorAll('input[name=pay_with]'),function(r){r.addEventListener('change',function(){out.textContent='';if(method()==='bank')loadBank();show();});});
- el('bank-holder').addEventListener('change',show);show();
+ if(bankSet)el('bank-holder').addEventListener('change',show);show();
  // A press also checks LawPay's boxes when one of the page's own stops the form.
  button.addEventListener('click',function(){if(!sent&&boxes[method()]&&!form.elements.token_id.value)boxes[method()].press();});
  form.addEventListener('submit',async function(event){

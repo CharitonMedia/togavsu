@@ -7354,7 +7354,8 @@ def _payments(api: Contract) -> None:
     result = {"type": "object", "additionalProperties": True}
     amount = {"type": "integer", "minimum": 1, "description": "Deposit in cents, bounded by the current Admin > Payments minimum and maximum deposit settings."}
     init = obj({"purpose": {"type":"string","enum":["trust_deposit"]}, "matter_id": ident,
-                "replenishment_request_id": ident, "amount_cents": {"type":"integer","minimum":0,"description":"Zero lets the client enter an amount; otherwise subject to Admin > Payments deposit settings."}}, ["purpose","matter_id"])
+                "replenishment_request_id": ident, "amount_cents": {"type":"integer","minimum":0,"description":"Zero lets the client enter an amount; otherwise subject to Admin > Payments deposit settings."},
+                "invoice_id": {**ident, "description":"An unpaid invoice of this matter: the deposit opens at its balance, in place of amount_cents. The money goes into trust, and the firm applies it to the invoice."}}, ["purpose","matter_id"])
     pay = obj({"token_id":ident,"session_token":ident,"amount_cents":amount,
                "autopay":{"type":"boolean","description":"The pay page's autopay box (batch 3 PRD 5.7). True makes this charge the source for the matter's future invoices. Send it only when pay init returned autopay.offered."},
                "autopay_cap_cents":{"type":"integer","minimum":1,"description":"With autopay: the most autopay charges for one invoice, in cents. An invoice over it isn't charged."},
