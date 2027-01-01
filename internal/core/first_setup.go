@@ -474,8 +474,25 @@ func (f firstSetup) Install(r *http.Request, p domain.Principal) error {
 	if len(r.PostForm["module"]) == none {
 		return domain.Invalid("module", "Check at least one module.")
 	}
-	_, err := f.app.ext.Modules.StartSetup(r.Context(), p, modules.SetupRequest{Modules: r.PostForm["module"]})
-	if err == nil {
+	views, err := f.app.ext.Modules.List(r.Context(), p)
+	if err != nil {
+		return err
+	}
+	var get []string
+	for _, id := range r.PostForm["module"] {
+		// One that installed and then didn't start has nothing left to install: start it again.
+		if slices.ContainsFunc(views, func(v modules.View) bool { return v.ID == id && v.Status != modules.StatusAwaiting }) {
+			if err := f.app.ext.Modules.StartModule(r.Context(), p, id); err != nil {
+				return err
+			}
+			continue
+		}
+		get = append(get, id)
+	}
+	if len(get) == none {
+		return nil
+	}
+	if _, err = f.app.ext.Modules.StartSetup(r.Context(), p, modules.SetupRequest{Modules: get}); err == nil {
 		return nil
 	}
 	var api *domain.APIError
@@ -543,11 +560,15 @@ func (f firstSetup) Left(r *http.Request, p domain.Principal) (any, error) {
 	if cerr != nil {
 		return nil, cerr
 	}
+	views, verr := f.app.ext.Modules.List(ctx, p)
+	if verr != nil {
+		return nil, verr
+	}
 	for _, c := range cards.Cards {
 		url := "/admin/modules/" + c.ID
 		switch step := modules.CatalogFor(c.ID).FirstStep; {
 		case c.State == stateFailed || c.State == stateFinish:
-			if c.Version == "" { // it was never downloaded, so it has no page of its own yet
+			if !slices.ContainsFunc(views, func(v modules.View) bool { return v.ID == c.ID }) { // never downloaded, so it has no page of its own yet
 				url = setupURL(c.ID)
 			}
 			add("failed:"+c.ID, c.Name, "It didn't install.", "Try again", url, notForUs)

@@ -197,13 +197,13 @@
     var button = event.submitter, leave = button && button.value === "admin";
     var label = button ? button.textContent : "";
     if (button) button.textContent = "Saving…";
-    var body = new FormData(form);
+    var body = new FormData(form), picture = logo.files[0];
     dirty = false; // typing while it saves marks the page changed again
     try {
       var answer = await send(form.action, body);
       var first = null;
       Object.keys(answer.refused).forEach(function (name) { first = bad(name, answer.refused[name]) || first; });
-      saved(answer.refused);
+      saved(answer.refused, body, picture);
       if (first) {
         said("Saved, except what's marked.");
         first.focus();
@@ -225,15 +225,17 @@
     if (!document.body.classList.contains("installing")) mini.textContent = "";
   }
   // What is stored now: a password box empties, a picked picture is the logo, and a kind of
-  // case the firm has stays checked.
-  function saved(refused) {
-    var pass = form.elements.mail_password;
-    if (pass.value && !refused.mail_password) { pass.value = ""; pass.placeholder = "Saved. Type to replace it."; }
-    if (logo.files.length && !refused.logo) logo.value = "";
-    form.querySelectorAll('.start-chip input[name="area"]:checked').forEach(function (i) { i.disabled = true; });
+  // case the firm has stays checked. What changed while it was saving isn't stored yet, so it
+  // is left alone for the next save.
+  function saved(refused, body, picture) {
+    var pass = form.elements.mail_password, areas = body.getAll("area").map(function (a) { return a.trim(); });
+    if (pass.value && pass.value === body.get("mail_password") && !refused.mail_password) { pass.value = ""; pass.placeholder = "Saved. Type to replace it."; }
+    if (picture && logo.files[0] === picture && !refused.logo) logo.value = "";
+    form.querySelectorAll('.start-chip input[name="area"]:checked').forEach(function (i) { if (areas.includes(i.value)) i.disabled = true; });
     form.querySelectorAll(".start-own").forEach(function (own) {
       var name = own.value.trim();
-      if (!name) { own.remove(); return; }
+      if (!name && own !== document.activeElement) own.remove();
+      if (!name || !areas.includes(name)) return;
       var chip = document.createElement("label"), i = document.createElement("input");
       chip.className = "start-chip";
       i.type = "checkbox"; i.name = "area"; i.value = name; i.checked = true; i.disabled = true;
