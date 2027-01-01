@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -123,7 +124,7 @@ func TestMoveIn(t *testing.T) {
 			acct := admin.must(http.StatusOK, "POST", "/api/v1/calendar/accounts", map[string]any{"provider": "google", "secret": googleKey, "delegated_admin": "admin@firm.example"})
 			link := admin.must(http.StatusCreated, "POST", "/api/v1/calendar/links", map[string]any{"account_id": str(t, acct.json, "id"), "calendar_id": firmCalendar})
 			admin.must(http.StatusOK, "POST", "/api/v1/calendar/links/"+str(t, link.json, "id")+"/sync", map[string]any{})
-			admin.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "Lunch", "kind": "meeting", "starts_at": "2027-03-01T18:00:00Z", "ends_at": "2027-03-01T19:00:00Z"})
+			admin.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "Lunch", "kind": "other", "starts_at": "2027-03-01T18:00:00Z", "ends_at": "2027-03-01T19:00:00Z"})
 			if staff.do("GET", moveInPath+"/state", nil).code != http.StatusForbidden {
 				t.Error("staff can see the move")
 			}
@@ -218,7 +219,8 @@ func TestMoveIn(t *testing.T) {
 			// Every op again, as after a lost answer: the same ids, nothing new.
 			st := app.moveIn.st
 			p := domain.Principal{UserID: domain.ID(st.By), Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
-			again := &moveTarget{app: app, p: p, run: st.Run, ids: map[string]string{}, sums: map[string]string{}}
+			again := &moveTarget{app: app, p: p, run: st.Run, ids: map[string]string{}, sums: map[string]string{},
+				open: func(path string) (io.ReadCloser, error) { return app.moveIn.read.open[path]() }}
 			ops, err := again.moneyOps(ctx, &app.moveIn.read.found.Plan, st.Bank)
 			if err != nil {
 				t.Fatal(err)
