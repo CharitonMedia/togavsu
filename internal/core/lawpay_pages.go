@@ -132,6 +132,18 @@ func (a *App) consultForm(r *http.Request, p domain.Principal) template.HTML {
 		`"></label><button>Continue to secure card fields</button></form>`)
 }
 
+// lawPayAPI is where LawPay's script sends a finished card or bank account for its token.
+const lawPayAPI = "https://api.affinipay.com"
+
+// hostedFieldsPolicy is what LawPay's script needs of a page's security policy: the script
+// itself, the frames its card boxes are in, and its token call. The script also compiles its
+// own checks from text when it starts, and without unsafe-eval it stops before it draws a
+// box. Only the pages that take a card or bank account allow that.
+func hostedFieldsPolicy(script *url.URL) string {
+	source := script.Scheme + "://" + script.Host
+	return "script-src 'self' 'unsafe-eval' " + source + "; frame-src 'self' " + source + "; connect-src 'self' " + lawPayAPI
+}
+
 // hostedFieldsHeaders lets the page load LawPay's Hosted Fields script and frames and
 // returns the script's address.
 func (a *App) hostedFieldsHeaders(w http.ResponseWriter, r *http.Request) (string, error) {
@@ -140,10 +152,7 @@ func (a *App) hostedFieldsHeaders(w http.ResponseWriter, r *http.Request) (strin
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(u.Host, "* ;'\"\\\r\n\t") {
 		return "", domain.Invalid("lawpay.hosted_fields_url", "must be an HTTPS script URL")
 	}
-	sources := "'self' " + u.Scheme + "://" + u.Host
-	policy := strings.ReplaceAll(help.CSP, "script-src 'self'", "script-src "+sources)
-	// AffiniPay mounts its card and CVV frames from the hosted fields CDN.
-	w.Header().Set("Content-Security-Policy", policy+"; frame-src "+sources)
+	w.Header().Set("Content-Security-Policy", strings.ReplaceAll(help.CSP, "script-src 'self'", hostedFieldsPolicy(u)))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	return hosted, nil
@@ -286,4 +295,4 @@ func staffPayFoot(back string) string {
 	return `<p><a href="` + template.HTMLEscapeString(back) + `">Close</a> · <a href="/portal/pay/help">Payment help</a></p>`
 }
 
-const payStyles = `.lawpay-inline{width:auto;max-height:none;overflow:visible;background:none;padding:0;border-radius:0}.lawpay-overlay{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:#0006;padding:1rem}.lawpay-dialog{width:min(560px,92vw);max-height:92vh;overflow:auto;background:white;padding:1rem;border-radius:8px}.lawpay-dialog label{display:block;margin:.6rem 0}.lawpay-dialog input,.lawpay-dialog select{display:block;box-sizing:border-box;max-width:100%}.lawpay-field{height:42px;border:1px solid #888;border-radius:4px;overflow:hidden}.lawpay-dialog [role=alert]{color:#9b2222}`
+const payStyles = `.lawpay-inline{width:auto;max-height:none;overflow:visible;background:none;padding:0;border-radius:0}.lawpay-overlay{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:#0006;padding:1rem}.lawpay-dialog{width:min(560px,92vw);max-height:92vh;overflow:auto;background:white;padding:1rem;border-radius:8px}.lawpay-dialog label{display:block;margin:.6rem 0}.lawpay-dialog input,.lawpay-dialog select{display:block;box-sizing:border-box;max-width:100%}.lawpay-field{height:42px;border:1px solid #888;border-radius:4px;overflow:hidden}.lawpay-field iframe{display:block;width:100%;height:100%;border:0}.lawpay-dialog [role=alert]{color:#9b2222}`
