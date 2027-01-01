@@ -35,7 +35,7 @@ func saveSettings(f *fin, tab string, fields map[string]string) resp {
 
 func settingSet(f *fin, key string) bool {
 	f.t.Helper()
-	return fmt.Sprint(f.admin.must(200, "GET", "/api/v1/settings/"+key, nil).json["secret_set"]) == "true"
+	return fmt.Sprint(f.admin.must(200, "GET", "/api/v1/settings/"+key, nil).json["configured"]) == "true"
 }
 
 // An admin opens the Payments tab on a new install: the webhook address is there, a refused
