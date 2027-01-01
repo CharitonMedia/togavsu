@@ -62,6 +62,9 @@ func TestClientChoosesFirstPasswordOnPostgres(t *testing.T) {
 	if r := newClient(t, x.srv.URL).do("POST", firstPasswordPath, form(token, "another set of words", "another set of words", "")); r.code == http.StatusSeeOther {
 		t.Fatal("the link worked twice")
 	}
+	if r := newClient(t, x.srv.URL).do("GET", firstPasswordPath+"?"+url.Values{"token": {token}, "next": {"/portal/intake/questionnaire"}}.Encode(), nil); r.code != http.StatusSeeOther || r.loc != "/portal/intake/questionnaire" {
+		t.Fatalf("someone with a password is asked for one: %d %q", r.code, r.loc)
+	}
 	if _, err := x.app.Identity.OfferFirstPassword(ctx, domain.ID(user), nil); err == nil {
 		t.Fatal("offered a first password to someone who has one")
 	}

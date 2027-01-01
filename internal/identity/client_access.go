@@ -231,6 +231,17 @@ func (s *Service) OfferFirstPassword(ctx context.Context, userID domain.ID, unti
 	return token, err
 }
 
+// FirstPasswordChosen reports whether the client an OfferFirstPassword token was for has a
+// password of their own by now, such as from signing in with the emailed one.
+func (s *Service) FirstPasswordChosen(ctx context.Context, token string) bool {
+	body, err := openChallenge(s.key, token)
+	if err != nil || body.Purpose != purposePassword {
+		return false
+	}
+	user, err := s.users.Get(ctx, domain.ID(body.UserID))
+	return err == nil && user.Active && !user.MustChangePassword
+}
+
 // ChooseFirstPassword sets the password a client chose with their OfferFirstPassword token
 // and signs them in with it, two-factor included when they have it on.
 func (s *Service) ChooseFirstPassword(ctx context.Context, token, next string) (LoginResult, error) {

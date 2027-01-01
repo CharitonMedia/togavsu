@@ -40,6 +40,11 @@ func portalPath(next string) string {
 }
 
 func (a *App) firstPasswordPage(w http.ResponseWriter, r *http.Request) {
+	// There is nothing left to choose, so go on to the portal, which asks them to sign in.
+	if a.Identity.FirstPasswordChosen(r.Context(), r.URL.Query().Get("token")) {
+		http.Redirect(w, r, portalPath(r.URL.Query().Get("next")), http.StatusSeeOther)
+		return
+	}
 	a.renderFirstPassword(w, r, http.StatusOK, r.URL.Query().Get("token"), r.URL.Query().Get("next"), "")
 }
 
