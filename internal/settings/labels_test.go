@@ -32,6 +32,7 @@ var expectedLabels = map[string]string{
 	"lawpay.secret_key":                                    "LawPay secret key",
 	"payments.processor":                                   "Payment processor",
 	"client_access.days_after_close":                       "Client access after closing",
+	"client_access.invitation_note":                        "Note in the portal invitation",
 	"practice.conflict_additional_names_max":               "Additional names per conflict check",
 	"practice.conflict_name_max_chars":                     "Conflict name length limit",
 	"payments.processor_pending_grant_days":                "Pending payment window",

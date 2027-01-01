@@ -116,6 +116,8 @@ These are on [Administrative > Security](/admin?tab=security):
 ### Keep a client's access after a matter closes
 **Client access after closing** on [Administrative > Security](/admin?tab=security) is how many days a client can still see a closed matter with its shared files and invoices. The default is 14. Reopening the matter gives them access again.
 
+**Note in the portal invitation** is your own words at the top of the email that gives a client their sign-in, such as news that the portal moved. It isn't in the email a new client gets while booking online. Empty it when it no longer applies.
+
 ### Sign in without a password
 **Sign in without a password** on [Administrative > Security](/admin?tab=security) lets anyone who knows an account's email sign in with no password. Leave it off, the default, unless the install is a test or a demo.
 
@@ -791,10 +793,10 @@ Enter your email and password and click **Sign in**. If two-factor is on for you
 
 ### Reset a forgotten password
 1. On the sign-in page, click **Forgot your password?**
-2. Enter your email and click **Send reset instructions**.
-3. Copy the reset token from the email, click **I have a reset token**, and choose a new password of at least 12 characters.
+2. Enter your email and click **Send reset link**.
+3. Open the link in the email and choose a new password of at least 12 characters.
 
-The page says the same thing whether or not the email has an account. If no mail comes, ask an admin: system mail may not be set up. The token works once and only for a short time, 15 minutes by default. Setting a new password signs you out everywhere else.
+The page says the same thing whether or not the email has an account. If no mail comes, ask an admin: system mail may not be set up. The link works once and only for a short time, 15 minutes by default. Setting a new password signs you out everywhere else.
 
 ### If your account is locked
 After 5 failed sign-ins, the sign-in page says the account is locked. It unlocks by itself after 15 minutes. An admin can change both numbers on [Administrative > Security](/admin?tab=security), or [unlock your account](/help/topics/admin-user) right away. If your account was deactivated, sign-in says the email or password is wrong; ask an admin.

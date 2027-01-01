@@ -312,7 +312,7 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 		}
 		created = true
 	}
-	mailStatus := a.mailClientAccess(r.Context(), u.Email, temp, moduleGrant || body.ChooseUntil != nil)
+	mailStatus := a.mailClientAccess(r.Context(), u.Name, u.Email, temp, moduleGrant || body.ChooseUntil != nil)
 	_ = a.publish(r.Context(), p, "client_access.granted", "user", u.ID, "Client portal access granted")
 	answer := map[string]any{
 		"user_id": u.ID, "created": created, "email": u.Email, "mail_status": mailStatus,
@@ -434,26 +434,30 @@ func (a *App) loadClientAccessUser(ctx context.Context, p domain.Principal, user
 	return u, nil
 }
 
-func (a *App) mailClientAccess(ctx context.Context, to, temporaryPassword string, online bool) string {
+// mailClientAccess sends a client their sign-in. online is true while they are booking,
+// when the firm's own note isn't for them.
+func (a *App) mailClientAccess(ctx context.Context, name, to, temporaryPassword string, online bool) string {
 	if a.sysMail == nil {
 		return "skipped"
 	}
-	firm, _ := a.Settings.Get(ctx, "firm.name")
-	firm = strings.TrimSpace(firm)
-	portal, subject := "the firm's client portal", "Your client portal sign-in details"
-	if firm != "" {
-		portal, subject = "the "+firm+" client portal", "Your "+firm+" client portal sign-in details"
+	firm := a.firmFront(ctx)
+	subject, text := "Your "+firm.Name+" client portal sign-in details", ""
+	if name = strings.TrimSpace(name); name != "" && !strings.Contains(name, "@") {
+		text = name + ",\n\n"
 	}
-	text := "You now have access to " + portal + ".\n\n" +
-		"Sign-in email: " + to + "\n" +
-		"Temporary password: " + temporaryPassword + "\n"
+	if note, _ := a.Settings.Get(ctx, "client_access.invitation_note"); !online && strings.TrimSpace(note) != "" {
+		text += strings.TrimSpace(note) + "\n\n"
+	}
+	text += "You can see your documents, messages and invoices in the " + firm.Name + " client portal. Here is how to sign in.\n\n"
 	if url := a.clientAccessSignInURL(); url != "" {
 		text += "Sign-in address: " + url + "\n"
 	}
-	text += "\nSign in with this temporary password, then change it before you use the portal."
+	text += "Email: " + to + "\nTemporary password: " + temporaryPassword + "\n\n" +
+		"You'll choose your own password the first time you sign in."
 	if online {
-		text += " If you already chose your own password when you booked, use that one instead."
+		text += " If you already chose one when you booked, use that one instead."
 	}
+	text += "\n\n" + firm.helpLine() + firm.Name
 	err := a.sysMail.deliver(ctx, systemMail{
 		Kind: "client_access", To: []string{to},
 		Subject: subject, Text: text,
@@ -469,12 +473,8 @@ func (a *App) mailClientAccess(ctx context.Context, to, temporaryPassword string
 
 // clientAccessSignInURL is the absolute portal sign-in link (CORE-14 / CORE-04 style).
 func (a *App) clientAccessSignInURL() string {
-	host := ""
-	if a != nil && a.Trust != nil {
-		host = strings.TrimSpace(a.Trust.FirmDomain)
-	}
-	if host == "" {
+	if a == nil || a.Trust == nil {
 		return ""
 	}
-	return "https://" + host + "/login"
+	return siteURL(a.Trust.FirmDomain, "/login", nil)
 }

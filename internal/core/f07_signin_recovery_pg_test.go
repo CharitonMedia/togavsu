@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	f07PublicResetNotice = "If that email has an account, reset instructions were sent when mail is available. If you do not receive a message, ask an administrator."
+	f07PublicResetNotice = "If that address has an account, a reset link is on its way."
 	f07WeakPassword      = "aaaaaaaaaaaa"
 	f07StrongPassword    = "correct-horse-battery"
 	f07BackupPass        = "synthetic-backup-passphrase"
@@ -128,7 +128,7 @@ func TestF07TemporaryPasswordRequiresChangeBeforeReady(t *testing.T) {
 		t.Fatalf("temporary password sign-in next action: %d loc=%q", step.code, step.loc)
 	}
 	page := html.must(http.StatusOK, "GET", "/portal/security", nil)
-	if !strings.Contains(page.body, "Change your password") || strings.Contains(page.body, "Back to portal") {
+	if !strings.Contains(page.body, "Choose your own password") || strings.Contains(page.body, "Back to portal") {
 		t.Fatalf("security page did not require the password change: %s", page.body)
 	}
 	if strings.Contains(page.body, "/portal/security/totp") {
@@ -210,7 +210,7 @@ func TestF07RecoveryPublicMessagesAndAdminMailStatus(t *testing.T) {
 		}
 	}
 	relay.mu.Unlock()
-	tok := regexp.MustCompile(`Reset token: (\S+)`).FindStringSubmatch(body)
+	tok := regexp.MustCompile(`/recover/confirm\?token=(\S+)`).FindStringSubmatch(body)
 	if tok == nil {
 		t.Fatalf("successful delivery left no reset mail")
 	}
@@ -249,7 +249,7 @@ func TestF07RecoveryPublicMessagesAndAdminMailStatus(t *testing.T) {
 	}
 
 	reset := anon.do("POST", "/recover/confirm", url.Values{"token": {tok[1]}, "new_password": {"synthetic-reset-password-nia"}})
-	if reset.code != http.StatusSeeOther || reset.loc != "/login" {
+	if reset.code != http.StatusSeeOther || reset.loc != "/login?reset=1" {
 		t.Fatalf("reset confirm next action: %d loc=%q %s", reset.code, reset.loc, reset.body)
 	}
 	done := newClient(t, srv.URL).must(http.StatusOK, "POST", "/api/v1/auth/login", map[string]string{

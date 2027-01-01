@@ -474,7 +474,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	ids, err := identity.New(identity.Deps{
 		Users: pg.Users(), Sessions: pg.Sessions(), Passwords: pg.Passwords(),
 		TOTP: pg.TOTP(), Recovery: pg.Recovery(), Tokens: pg.Tokens(),
-		Audit: aud, Settings: reg, Key: cfg.Key, Now: now, Mail: resetMailer{mail: sysMail, note: recoveryMail},
+		Audit: aud, Settings: reg, Key: cfg.Key, Now: now, Mail: resetMailer{mail: sysMail, note: recoveryMail, setting: reg.Get, domain: cfg.Domain},
 	})
 	if err != nil {
 		return fail(err)

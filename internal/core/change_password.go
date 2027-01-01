@@ -26,7 +26,7 @@ func (a *App) changePasswordCaller(w http.ResponseWriter, r *http.Request) (iden
 
 func (a *App) changePasswordPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.changePasswordCaller(w, r); ok {
-		render(w, http.StatusOK, "change_password", view{Title: "Choose a new password", CSRF: csrfOf(r)})
+		a.front(w, r, http.StatusOK, "change_password", view{Title: "Choose a new password", CSRF: csrfOf(r)})
 	}
 }
 
@@ -36,11 +36,11 @@ func (a *App) changePasswordPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	again := func(code int, text string) {
-		render(w, code, "change_password", view{Title: "Choose a new password", CSRF: csrfOf(r), Error: text})
+		a.front(w, r, code, "change_password", view{Title: "Choose a new password", CSRF: csrfOf(r), Error: text})
 	}
 	next := r.PostFormValue("new_password")
 	if next != r.PostFormValue("confirm_password") {
-		again(http.StatusBadRequest, "The new passwords do not match. Type the same password in both boxes.")
+		again(http.StatusBadRequest, "The two passwords don't match. Type the same one in both boxes.")
 		return
 	}
 	if err := a.Identity.ChangePassword(r.Context(), c, r.PostFormValue("current_password"), next); err != nil {

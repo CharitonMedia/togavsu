@@ -112,7 +112,7 @@ func TestReleaseSystemNotificationsAndMail(t *testing.T) {
 		}
 	}
 	relay.mu.Unlock()
-	tok := regexp.MustCompile(`Reset token: (\S+)`).FindStringSubmatch(body)
+	tok := regexp.MustCompile(`/recover/confirm\?token=(\S+)`).FindStringSubmatch(body)
 	if tok == nil {
 		t.Fatalf("no reset mail reached the relay: %q", body)
 	}

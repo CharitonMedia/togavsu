@@ -69,6 +69,13 @@ SETTINGS: list[dict] = [
         maximum=3650,
     ),
     _s(
+        "client_access.invitation_note",
+        "string",
+        "security",
+        "",
+        "Your own words at the top of the email that gives a client their portal sign-in, such as news that the portal moved. It isn't in the email a new client gets while booking online. Empty for none.",
+    ),
+    _s(
         "practice.case_number_examples",
         "json",
         "practice",
