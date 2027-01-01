@@ -230,3 +230,50 @@ func TestRowsLooksUpOnlyTheGivenIDs(t *testing.T) {
 		t.Fatalf("rows for no ids: %+v, %v", none, err)
 	}
 }
+
+// A row that only says something was looked at doesn't wait for the disk. Every other row
+// does, and so does a look recorded inside a caller's transaction.
+func TestOnlyReadRowsSkipTheDiskWait(t *testing.T) {
+	ctx := context.Background()
+	sqlDB := openCoreDB(t)
+	if err := InstallPrivileges(ctx, sqlDB); err != nil {
+		t.Fatal(err)
+	}
+	store := NewPostgres(sqlDB)
+	setting := func(ctx context.Context) (got string) {
+		t.Helper()
+		if err := store.asWriter(ctx, func(tx *sql.Tx) error {
+			return tx.QueryRowContext(ctx, "SHOW synchronous_commit").Scan(&got)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	read := context.WithValue(ctx, readKey{}, true)
+	if got := setting(read); got != "off" {
+		t.Errorf("a look commits with synchronous_commit %s", got)
+	}
+	if got := setting(ctx); got != "on" {
+		t.Errorf("a change commits with synchronous_commit %s", got)
+	}
+	if err := WithTx(read, sqlDB, func(ctx context.Context) error {
+		if got := setting(ctx); got != "on" {
+			t.Errorf("a look inside a transaction set synchronous_commit %s", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(store, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who := domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceModule, ModuleID: "mod-test"}
+	row, err := svc.Record(ctx, who, Change{Entity: "module:mod-test", EntityID: domain.SystemUserID, Field: "settings_read", Read: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Get(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+}

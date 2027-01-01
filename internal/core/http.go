@@ -700,6 +700,7 @@ func (a *App) auditServiceCall(r *http.Request, p domain.Principal) error {
 	}
 	_, err = a.Audit.Record(r.Context(), p, audit.Change{
 		Entity: "service_call", EntityID: id, Field: "operation", New: t.Name, Reason: "service.call record=" + r.URL.Path,
+		Read: r.Method == http.MethodGet,
 	})
 	return err
 }
