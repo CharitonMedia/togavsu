@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -40,15 +41,17 @@ func NewServices(t *testing.T) *Services {
 		}
 		s.old(w, r)
 	})
-	m.HandleFunc("GET /meta/resource", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, map[string]any{"resource": s.URL + "/signed/mcp", "authorization_servers": []string{s.URL + "/door"}})
-	})
-	m.HandleFunc("GET /.well-known/oauth-authorization-server/door", func(w http.ResponseWriter, _ *http.Request) {
+	for _, at := range []string{"/meta/resource", "/.well-known/oauth-protected-resource/api/openapi.json"} {
+		m.HandleFunc(at, func(w http.ResponseWriter, _ *http.Request) {
+			reply(w, map[string]any{"resource": s.URL + "/signed/mcp", "authorization_servers": []string{s.URL + "/door"}})
+		})
+	}
+	m.HandleFunc("/.well-known/oauth-authorization-server/door", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, map[string]any{"issuer": s.URL + "/door", "authorization_endpoint": s.URL + "/door/page", "token_endpoint": s.URL + "/door/token",
 			"registration_endpoint": s.URL + "/door/register", "code_challenge_methods_supported": []string{"S256"}})
 	})
 	m.HandleFunc("POST /door/register", func(w http.ResponseWriter, _ *http.Request) { reply(w, map[string]any{"client_id": "togavsu-here"}) })
-	m.HandleFunc("GET /door/page", s.page)
+	m.HandleFunc("/door/page", s.page)
 	m.HandleFunc("POST /door/token", s.token)
 	m.HandleFunc("GET /api/openapi.json", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, servicesAPI) })
 	m.HandleFunc("GET /api/v1/statutes/{number}", s.keyed("Bearer ", func(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +60,7 @@ func NewServices(t *testing.T) *Services {
 	}))
 	m.HandleFunc("POST /pacer/login", s.pacerLogin)
 	m.HandleFunc("POST /pacer/search/cases/find", s.pacerCases)
-	m.HandleFunc("GET /plain", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, "<html>Hello</html>") })
+	m.HandleFunc("/plain", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, "<html>Hello</html>") })
 	s.Server = httptest.NewServer(m)
 	t.Cleanup(s.Close)
 	return s
@@ -83,7 +86,7 @@ func (s *Services) Calls() []string {
 
 func (s *Services) keyed(prefix string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != prefix+s.Key {
+		if got := r.Header.Get("Authorization"); got != prefix+s.Key && !strings.HasPrefix(got, "Bearer synthetic-token-") {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}

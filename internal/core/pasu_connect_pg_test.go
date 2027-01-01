@@ -201,8 +201,19 @@ func TestPGPasuConnections(t *testing.T) {
 	if strings.Contains(names(d.staff, ""), "Library") || !strings.Contains(names(peer, ""), "Library") {
 		t.Fatal("the connection is for the wrong people")
 	}
+	// A yes to one connection is no yes to another that gets its name later.
+	d.admin.must(http.StatusOK, "PATCH", path+"/library", map[string]any{"everyone": true})
+	set(block("library.save_alert", `{"query": "late"}`))
+	thread = start(map[string]any{})
+	m = say(thread, "files-no")
 	d.admin.must(http.StatusOK, "DELETE", path+"/library", nil)
 	if strings.Contains(names(peer, ""), "Library") {
 		t.Fatal("a removed connection is still there")
+	}
+	d.admin.must(http.StatusOK, "POST", path, map[string]any{"name": "Library", "address": out.URL + "/old/mcp", "auth": "key", "key": out.Key})
+	d.admin.must(http.StatusOK, "PATCH", path+"/library", map[string]any{"on": []string{"save_alert"}})
+	sent := used("save_alert")
+	if got := answer(d.staff, m, first(m, "offers"), map[string]any{"decision": "yes"}); got.code != http.StatusConflict || used("save_alert") != sent {
+		t.Fatalf("an old yes for a new connection: %d %s", got.code, got.body)
 	}
 }

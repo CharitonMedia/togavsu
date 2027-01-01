@@ -150,16 +150,7 @@ func TestSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stay := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	visit := func(page string) url.Values {
-		res, err := stay.Get(page)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = res.Body.Close()
-		to, _ := url.Parse(res.Header.Get("Location"))
-		return to.Query()
-	}
+	visit := func(page string) url.Values { return visit(t, page) }
 	got := visit(page)
 	if _, err := s.FinishSignIn(t.Context(), "someone else", got); err == nil {
 		t.Fatal("somebody else finished the sign-in")
@@ -187,6 +178,40 @@ func TestSignIn(t *testing.T) {
 	}
 	if calls := strings.Join(out.Calls(), "\n"); !strings.Contains(calls, "token renewed") {
 		t.Fatal(calls)
+	}
+}
+
+// visit opens the service's sign-in page and answers with what it sends back.
+func visit(t *testing.T, page string) url.Values {
+	t.Helper()
+	stay := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := stay.Get(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	to, _ := url.Parse(res.Header.Get("Location"))
+	return to.Query()
+}
+
+func TestPlainAPIWithSignIn(t *testing.T) {
+	s, out, _ := setup(t)
+	c, err := s.Add(t.Context(), me, pasuconnect.New{Name: "Statutes", Address: out.URL + "/api/openapi.json", Auth: pasuconnect.AuthSignIn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.StartSignIn(t.Context(), me, c.ID, "https://firm.example/back")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishSignIn(t.Context(), me, visit(t, page)); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = s.Edit(t.Context(), me, c.ID, pasuconnect.Change{On: list("getStatute")}); err != nil || c.Kind != pasuconnect.KindAPI || c.About != "Made-up statutes" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if back, err := s.Run(t.Context(), me, "chat", c.ID, "getStatute", map[string]any{"number": "4"}); err != nil || !strings.Contains(back.Text, "orchards") {
+		t.Fatal(back, err)
 	}
 }
 

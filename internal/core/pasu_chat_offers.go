@@ -67,6 +67,7 @@ type pasuChatOffer struct {
 	// the person is asked, and what it costs at the least.
 	Connection     string          `json:"connection,omitempty"`
 	ConnectionName string          `json:"connection_name,omitempty"`
+	ConnectionAt   int64           `json:"connection_at,omitempty"` // when it was added, since a new one can get its name
 	Tool           string          `json:"tool,omitempty"`
 	With           json.RawMessage `json:"with,omitempty"`
 	Why            string          `json:"why,omitempty"`

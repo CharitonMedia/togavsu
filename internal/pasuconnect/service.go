@@ -322,6 +322,7 @@ func (s *Service) Look(ctx context.Context, actor domain.ID, id string) (Connect
 		if x.Problem = problem; err != nil {
 			return nil
 		}
+		x.Kind, x.About = c.Kind, c.About // after a sign-in, this is the first look
 		x.Tools, x.Legacy, x.Base, x.CheckedAt, x.Ready = keepChoices(x.Tools, c.Tools), c.Legacy, c.Base, c.CheckedAt, true
 		return nil
 	})
@@ -553,8 +554,11 @@ func (s *Service) run(ctx context.Context, turn *sync.Mutex, user domain.ID, c C
 	}
 	if c.Kind == KindAPI {
 		sent := ""
-		if c.Auth == AuthKey {
+		switch c.Auth {
+		case AuthKey:
 			sent = c.Prefix + key.Key
+		case AuthSignIn:
+			sent = "Bearer " + key.Token
 		}
 		return useAPI(ctx, s.Wire, c, sent, t, with)
 	}

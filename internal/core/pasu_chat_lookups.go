@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -339,6 +340,17 @@ func (l *pasuLookups) use(ctx context.Context, ask pasuLookupAsk, private bool) 
 		return "A block was not understood. Use one of the refs listed, and proper JSON.", nil
 	}
 	t, with := l.tools[at], ask.With
+	// The model took its time, and an administrator may have changed the rules since.
+	c, err := l.a.connect.Get(ctx, t.connection.ID)
+	tool, ok := c.Tool(t.tool.Name)
+	var known *domain.APIError
+	if errors.As(err, &known) && known.Code == domain.CodeNotFound || err == nil && (!ok || !tool.On || !c.For(l.actor.UserID)) {
+		return t.connection.Name + " isn't on for this person any more. Answer without it.", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	t = pasuLookupTool{c, tool}
 	if with == nil {
 		with = map[string]any{}
 	}
@@ -351,7 +363,7 @@ func (l *pasuLookups) use(ctx context.Context, ask pasuLookupAsk, private bool) 
 		if err != nil {
 			return "", err
 		}
-		l.offers = append(l.offers, pasuChatOffer{ID: id, Do: pasuOfferUse, State: pasuOfferOpen, Connection: t.connection.ID, ConnectionName: t.connection.Name,
+		l.offers = append(l.offers, pasuChatOffer{ID: id, Do: pasuOfferUse, State: pasuOfferOpen, Connection: t.connection.ID, ConnectionName: t.connection.Name, ConnectionAt: t.connection.CreatedAt,
 			Tool: t.tool.Name, Title: t.tool.Shown(), With: sent, Why: why, Cents: t.tool.Cents})
 		return "", nil
 	}
@@ -401,6 +413,10 @@ func (l *pasuLookups) approved(ctx context.Context) error {
 			return err
 		}
 		if fresh {
+			if c, err := l.a.connect.Get(ctx, offer.Connection); err != nil || c.CreatedAt != offer.ConnectionAt {
+				l.steps = append(l.steps, pasuChatStep{Connection: offer.ConnectionName, Tool: offer.Title, Sent: offer.With, Problem: "This connection was removed or set up again, so nothing was sent.", OfferID: offer.ID})
+				continue
+			}
 			if _, err := l.run(ctx, offer.Connection, offer.ConnectionName, offer.Tool, offer.Title, offer.With, offer.ID); err != nil {
 				return err
 			}
@@ -461,6 +477,9 @@ func (a *App) answerPasuLookup(w http.ResponseWriter, r *http.Request, p domain.
 		var c pasuconnect.Connection
 		if c, err = a.connect.Get(ctx, offer.Connection); err == nil && !c.For(p.UserID) {
 			err = domain.Forbidden("this connection isn't on for you any more")
+		}
+		if err == nil && c.CreatedAt != offer.ConnectionAt {
+			err = domain.Conflict("this connection was set up again since then. Ask again, and you get this to answer once more")
 		}
 		if err == nil {
 			err = a.pasuChatCheckSelection(ctx, p, class, in)
