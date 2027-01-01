@@ -12,6 +12,7 @@
 
 {{if .ModulesHome}}{{template "modules-home" dict "CSRF" $.CSRF "Page" .ModulesHome}}{{else}}{{if eq .Tab "modules"}}<p><a href="/admin?tab=modules">Back to Modules</a></p>{{end}}
 {{if and (eq .Tab "ai") (not .DemoUnavailable)}}{{template "ai-setup-panel" .}}{{template "bots-admin-panel" .}}{{end}}
+{{if and (eq .Tab "connections") (not .DemoUnavailable)}}{{template "connections-panel" .}}{{end}}
 {{template "admin-arranged" .}}
 {{if eq .Tab "ai"}}<details class="ai-earlier"{{if or .AdvancedOpen .Error}} open{{end}}><summary>Other AI settings</summary>
 <p class="hint">These older settings choose models only until you pick one for Everyday work above. The wait and the prices always apply.</p>{{template "ai-effective-models" .}}{{end}}
@@ -32,7 +33,7 @@
 </form>
 {{template "settings-resets" dict "Rows" .Settings "Root" $ "Tab" .Tab "Advanced" false}}{{template "settings-resets" dict "Rows" .Advanced "Root" $ "Tab" .Tab "Advanced" true}}
 </section>
-{{else if not (or (eq .Tab "help") (eq .Tab "users_roles") (eq .Tab "system") (eq .Tab "home_screen") (eq .Tab "appearance") (eq .Tab "modules") (eq .Tab "migration"))}}<p class="hint">This tab has no settings.</p>
+{{else if not (or (eq .Tab "help") (eq .Tab "users_roles") (eq .Tab "system") (eq .Tab "home_screen") (eq .Tab "appearance") (eq .Tab "modules") (eq .Tab "migration") (eq .Tab "connections"))}}<p class="hint">This tab has no settings.</p>
 {{end}}
 
 {{if eq .Tab "ai"}}</details>{{template "admin-grid" .Grid}}{{end}}

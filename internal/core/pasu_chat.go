@@ -257,6 +257,7 @@ type pasuChatMessageView struct {
 	ModelName          string                          `json:"model_name,omitempty"`
 	Attachments        []pasuChatAttachmentView        `json:"attachments,omitempty"`
 	Offers             []pasuChatOfferView             `json:"offers,omitempty"`
+	Steps              []pasuChatStep                  `json:"steps,omitempty"`
 	Replaced           bool                            `json:"replaced,omitempty"`
 	InputTokens        int                             `json:"input_tokens,omitempty"`
 	OutputTokens       int                             `json:"output_tokens,omitempty"`
@@ -277,7 +278,7 @@ func pasuChatMessageViewOf(m pasuChatMessageRecord) pasuChatMessageView {
 	return pasuChatMessageView{
 		ID: m.ID, Seq: m.Seq, Role: m.Role, Body: m.Body, State: m.State, RetryOf: m.RetryOf,
 		ConnectionID: m.ConnectionID, ConnectionRevision: m.ConnectionRevision, Model: m.Model, Effort: m.Effort,
-		Provider: m.Provider, Marker: m.Marker, Attachments: pasuChatAttachmentViewsOf(m.Attachments), Offers: pasuChatOfferViewsOf(m.Offers), ProjectManifest: manifestView,
+		Provider: m.Provider, Marker: m.Marker, Attachments: pasuChatAttachmentViewsOf(m.Attachments), Offers: pasuChatOfferViewsOf(m.Offers), Steps: m.Steps, ProjectManifest: manifestView,
 		Replaced: m.replaced(), InputTokens: m.InputTokens, OutputTokens: m.OutputTokens,
 		Make: m.Make, Media: m.Media, Problem: m.Problem,
 		CreatedAt: domain.FormatUTC(time.UnixMicro(m.CreatedAt)), UpdatedAt: domain.FormatUTC(time.UnixMicro(m.UpdatedAt)),
@@ -1372,6 +1373,9 @@ func pasuChatTranscript(c pasuChatRecord, messages []pasuChatMessageView) string
 		}
 		sb.WriteString(m.Body)
 		sb.WriteString("\n")
+		for _, s := range m.Steps {
+			fmt.Fprintf(&sb, "\n- %s\n", s.words())
+		}
 		for _, o := range m.Offers {
 			fmt.Fprintf(&sb, "\n- %s\n", o.words())
 		}

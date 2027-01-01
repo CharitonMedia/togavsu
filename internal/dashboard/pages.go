@@ -1221,7 +1221,7 @@ var adminTabs = []struct{ ID, Label string }{
 	{settings.TabPractice, "Practice"}, {settings.TabBilling, "Time and billing"}, {settings.TabPayments, "Payments"}, {settings.TabTrust, "Trust"},
 	{settings.TabCalendar, "Calendar"}, {settings.TabFiles, "Files and storage"}, {settings.TabEditor, "Document editor"},
 	{settings.TabDocTender, "Doc Tender"}, {settings.TabHome, "Home screen"}, {settings.TabSearch, "Lists and search"},
-	{settings.TabMail, "Notifications and mail"}, {settings.TabAppearance, "Appearance"}, {settings.TabAI, "AI and inference"},
+	{settings.TabMail, "Notifications and mail"}, {settings.TabAppearance, "Appearance"}, {settings.TabAI, "AI and inference"}, {settings.TabConnections, "Connections"},
 	{"help", "Help"}, {settings.TabModules, "Modules and marketplace"}, {settings.TabUpdates, "Updates"},
 	{settings.TabBackups, "Backups and logs"}, {settings.TabAPI, "Agents and API"},
 	{settings.TabMigration, "Migration import"}, {"system", "System"},
@@ -1243,7 +1243,7 @@ var adminGroupOrder = []struct {
 	{"Practice", []string{settings.TabPractice, settings.TabCalendar, settings.TabTrust, settings.TabBilling, settings.TabPayments}},
 	{"Documents", []string{settings.TabFiles, settings.TabEditor, settings.TabDocTender}},
 	{"Look and screens", []string{settings.TabHome, settings.TabAppearance, settings.TabSearch, "help"}},
-	{"System", []string{settings.TabMail, settings.TabAI, settings.TabModules, settings.TabUpdates, settings.TabBackups, settings.TabAPI, settings.TabMigration, "system"}},
+	{"System", []string{settings.TabMail, settings.TabAI, settings.TabConnections, settings.TabModules, settings.TabUpdates, settings.TabBackups, settings.TabAPI, settings.TabMigration, "system"}},
 }
 
 // adminTabGroups returns the sidebar groups; every tab in adminTabs appears once.
@@ -1437,7 +1437,7 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	}
 	if demo.Enabled {
 		switch tab {
-		case settings.TabAI, settings.TabUpdates, settings.TabBackups:
+		case settings.TabAI, settings.TabConnections, settings.TabUpdates, settings.TabBackups:
 			v.DemoUnavailable = demo.Unavailable
 		case settings.TabModules:
 			v.DemoUnavailable = demo.ModulesBrowseOnly

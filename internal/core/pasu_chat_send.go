@@ -396,6 +396,9 @@ func pasuChatHistory(rec pasuChatRecord, beforeSeq int64) []pasuChatMessageView 
 			continue
 		}
 		v := pasuChatMessageViewOf(m)
+		for _, s := range v.Steps {
+			v.Body += "\n\n[" + s.words() + "]"
+		}
 		for _, o := range v.Offers {
 			v.Body += "\n\n[" + o.words() + "]" // so that a bot knows what became of its offers
 		}
@@ -663,7 +666,7 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		c.Messages = append(c.Messages, pasuChatMessageRecord{
-			ID: assistantID, Seq: newSeq + 1, Role: "assistant", State: "pending", RetryOf: msgID,
+			ID: assistantID, Seq: newSeq + 1, Role: "assistant", State: "pending", RetryOf: msgID, Follows: msg.Follows,
 			ConnectionID: in.ConnectionID, ConnectionRevision: int64(in.ConnectionRevision), Model: in.Model, Effort: in.Effort,
 			DataClass: string(class), CreatedAt: micros, UpdatedAt: micros})
 		if class == inference.Protected {
@@ -829,6 +832,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		var system string
 		var settings harness.Settings
 		var guide help.Briefing
+		var looks *pasuLookups
 		actor, err := a.pasuChatRunActor(runCtx, p, convID, class, refs)
 		if err == nil {
 			var projectPrompt string
@@ -859,6 +863,9 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 					notes, err = a.pasuChatMayOffer(runCtx, actor, rec, pasuChatRoute{selected, class}, notes)
 				}
 			}
+			if err == nil {
+				looks, err = a.pasuLookupsFor(runCtx, actor, rec, assistantID, reply)
+			}
 			var prompt doctender.Request
 			if err == nil {
 				prompt, err = a.pasuChatPrompt(runCtx, actor, history, text, effort, refs)
@@ -884,31 +891,34 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 					}
 					return err
 				}
-				resp, attempts, err = a.callPasuWithGuide(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt, &guide, protect,
-					func(ctx context.Context, k inference.Key, c inference.DataClass) error {
-						if k != selected || c != class {
+				authorize := func(ctx context.Context, k inference.Key, c inference.DataClass) error {
+					if k != selected || c != class {
+						return inference.ErrDenied
+					}
+					if effort != "" {
+						store, storeErr := a.inferenceStoreForContext(ctx)
+						if storeErr != nil {
 							return inference.ErrDenied
 						}
-						if effort != "" {
-							store, storeErr := a.inferenceStoreForContext(ctx)
-							if storeErr != nil {
-								return inference.ErrDenied
-							}
-							meta, metaErr := store.CatalogMetadata(ctx, []inference.Key{k})
-							if metaErr != nil || !slices.Contains(meta[k].Efforts, effort) {
-								return inference.ErrDenied
-							}
+						meta, metaErr := store.CatalogMetadata(ctx, []inference.Key{k})
+						if metaErr != nil || !slices.Contains(meta[k].Efforts, effort) {
+							return inference.ErrDenied
 						}
-						recheckActor, err := a.pasuChatRunActor(ctx, p, convID, class, refs)
-						if err != nil {
-							return err
+					}
+					recheckActor, err := a.pasuChatRunActor(ctx, p, convID, class, refs)
+					if err != nil {
+						return err
+					}
+					if projectBundle != nil {
+						if err := a.pasuProjectRevalidateBundle(ctx, recheckActor, *projectBundle); err != nil {
+							return inference.ErrDenied
 						}
-						if projectBundle != nil {
-							if err := a.pasuProjectRevalidateBundle(ctx, recheckActor, *projectBundle); err != nil {
-								return inference.ErrDenied
-							}
-						}
-						return nil
+					}
+					return nil
+				}
+				resp, attempts, err = looks.answer(runCtx, prompt, func() bool { return class == inference.Protected },
+					func(ctx context.Context, prompt doctender.Request) (doctender.Response, []inference.Attempt, error) {
+						return a.callPasuWithGuide(ctx, actor, inference.Request{Primary: selected, Class: class}, prompt, &guide, protect, authorize)
 					})
 			}
 		}
@@ -921,6 +931,9 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 				body, offers = a.pasuChatOffered(runCtx, actor, rec, pasuChatRoute{selected, class}, resp.Text)
 			}
 			body = guide.Clean(body)
+			if len(looks.offers) > none {
+				offers = looks.offers // first what the answer waits for
+			}
 		case errors.Is(err, context.Canceled):
 			state = "cancelled"
 			body, _, _ = strings.Cut(reply.written(), pasuOfferFence)
@@ -940,6 +953,10 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		if rowsErr != nil {
 			return
 		}
+		var steps []pasuChatStep
+		if looks != nil {
+			steps = looks.steps
+		}
 		settle := func() error {
 			_, settleErr := rows.mutate(fin, p.UserID, convID, func(c *pasuChatRecord) ([]domain.ID, error) {
 				for i := range c.Messages {
@@ -948,10 +965,10 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 							// Cancel already settled the state; attach the attempted
 							// provider and privacy marker, and the words that had arrived,
 							// without altering cancelled state.
-							if provider == "" && marker == "" && body == "" {
+							if provider == "" && marker == "" && body == "" && len(steps) == none {
 								return nil, errPasuChatSkip
 							}
-							c.Messages[i].Body = body
+							c.Messages[i].Body, c.Messages[i].Steps = body, steps
 							if c.Messages[i].Provider == "" {
 								c.Messages[i].Provider = provider
 							}
@@ -964,7 +981,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 							return nil, errPasuChatSkip
 						}
 						c.Messages[i].State = state
-						c.Messages[i].Body, c.Messages[i].Offers = body, offers
+						c.Messages[i].Body, c.Messages[i].Offers, c.Messages[i].Steps = body, offers, steps
 						c.Messages[i].Provider = provider
 						c.Messages[i].Marker = marker
 						c.Messages[i].ProjectManifest = projectManifest

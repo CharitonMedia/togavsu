@@ -145,6 +145,7 @@
   var listedAt = 0;
   var lastDay = "";
   var renaming = "";
+  var links = window.PasuConnections && root.querySelector("[data-chat-links]") ? window.PasuConnections.start(root, api, notice) : null;
   var files = null; // what goes with the next message, of pasu-chat-files.js
   var voice = null; // talking instead of typing, of pasu-chat-voice.js
   var newChats = 0; // tells one new chat from the next, before either has an ID
@@ -407,6 +408,7 @@
     if (controls && controlsBtn.hidden) showControls(false);
     closeMenu();
     openMatters(false);
+    if (links && (state === "new" || state === "open")) links.show(current && current.id, state === "new" || isOwner);
   }
 
   // awayNow says why the bot of this chat can't answer, or nothing.
@@ -828,6 +830,7 @@
       return el;
     };
     var states = {open: "to do again", done: "done", waived: "waived"};
+    var use = null; // one use of a connection, whose words can be changed first
     if (o.do === "add_task") {
       line("p", current && current.matter_id ? "A new task on this matter, for you" : "A new task for you", "muted");
       line("b", o.title);
@@ -842,6 +845,8 @@
     } else if (o.do === "start_meeting") {
       line("p", "Listen to this meeting, and put each assignment on the board for whoever has to do it", "muted");
       line("b", o.title);
+    } else if (o.do === "use_connection") {
+      use = window.PasuConnections.offer(card, o);
     } else {
       line("p", current && current.matter_id ? "Remember this about the matter" : "Remember this in every chat with your bots", "muted");
       line("b", o.text);
@@ -856,11 +861,12 @@
       b.addEventListener("click", async function () {
         foot.querySelectorAll("button").forEach(function (x) { x.disabled = true; });
         try {
-          var done = await api("POST", "/messages/" + encodeURIComponent(m.id) + "/offers/" + encodeURIComponent(o.id), {decision: decision});
+          var done = await api("POST", "/messages/" + encodeURIComponent(m.id) + "/offers/" + encodeURIComponent(o.id), use && decision === "yes" && use.changed() ? {decision: decision, with: use.changed()} : {decision: decision});
           var made = (done.offers || []).filter(function (x) { return x.id === o.id && x.meeting_id; })[0];
           if (made && decision === "yes") { window.location.href = "/pasu/meetings/" + encodeURIComponent(made.meeting_id) + "?listen=1"; return; }
           notice("");
           await refreshThread();
+          if (use && decision === "yes") toEnd(); // the answer comes below
         } catch (e) {
           notice(e.message);
           foot.querySelectorAll("button").forEach(function (x) { x.disabled = false; });
@@ -870,10 +876,17 @@
     };
     var words = document.createElement("span");
     if (o.state === "open" && isOwner && !m.replaced) {
-      say(o.do === "start_meeting" ? "Start listening" : o.do === "add_task" ? "Yes, add it" : o.do === "remember" ? "Yes, remember it" : "Yes, change it", "yes", "pasu-chat-yes");
+      say(use ? use.yes : o.do === "start_meeting" ? "Start listening" : o.do === "add_task" ? "Yes, add it" : o.do === "remember" ? "Yes, remember it" : "Yes, change it", "yes", "pasu-chat-yes");
+      if (use && Object.keys(o.with || {}).length) {
+        var edit = document.createElement("button");
+        edit.type = "button";
+        edit.textContent = "Change it";
+        edit.addEventListener("click", function () { edit.remove(); use.change(); });
+        foot.appendChild(edit);
+      }
       say("No", "no");
     } else {
-      words.textContent = {open: "Not answered.", done: o.do === "start_meeting" ? "" : o.do === "add_task" ? "It is on your board." : o.do === "remember" ? "Your bots know it now." : "Changed.",
+      words.textContent = {open: "Not answered.", done: use ? "You said yes." : o.do === "start_meeting" ? "" : o.do === "add_task" ? "It is on your board." : o.do === "remember" ? "Your bots know it now." : "Changed.",
         declined: "You said no.", undone: o.do === "add_task" ? "Taken back. The task is marked as waived." : "Taken back."}[o.state];
       foot.appendChild(words);
     }
@@ -890,7 +903,7 @@
         see.textContent = "See it";
         foot.appendChild(see);
       }
-      if (o.do !== "start_meeting") say("Undo", "undo");
+      if (o.do !== "start_meeting" && !use) say("Undo", "undo");
     }
     card.appendChild(foot);
     return card;
@@ -1085,6 +1098,7 @@
     li.appendChild(head);
     var actions = document.createElement("p");
     actions.className = "pasu-chat-message-actions";
+    (m.steps || []).forEach(function (s) { li.appendChild(window.PasuConnections.step(s)); });
     if (m.body) li.appendChild(mine ? plainBody(m.body) : replyBody(m.body));
     if (m.body && !m.media) actions.appendChild(copyTool(m.body));
     if (m.media) li.appendChild(madeNode(m, actions));
@@ -1098,7 +1112,7 @@
       li.appendChild(att);
     });
     (m.offers || []).forEach(function (o) { li.appendChild(offerNode(m, o)); });
-    var asked = (m.offers || []).filter(function (o) { return o.state === "open" && o.do !== "start_meeting"; });
+    var asked = (m.offers || []).filter(function (o) { return o.state === "open" && o.do !== "start_meeting" && o.do !== "use_connection"; });
     if (asked.length > 1 && isOwner && !m.replaced) li.appendChild(yesToAll(m, asked));
     var note = document.createElement("p");
     note.className = "pasu-chat-state muted";
@@ -1455,6 +1469,14 @@
       if (mine.due) return;
       mine.due = true;
       window.requestAnimationFrame(function () { if (live === mine) drawLive(); });
+    });
+    mine.source.addEventListener("doing", function (e) { // such as a look-up
+      var li = live === mine && messagesEl.querySelector('li[data-message-id="' + mine.id + '"]');
+      if (!li) return;
+      var what = JSON.parse(e.data).text;
+      var state = li.querySelector(".pasu-chat-state");
+      state.textContent = what || "Thinking…";
+      state.hidden = !what && !!mine.text;
     });
     mine.source.addEventListener("done", function (e) {
       if (live !== mine) return;
@@ -2420,6 +2442,7 @@
     var like = JSON.stringify(begin);
     if (!unsent || unsent.like !== like) unsent = {id: (await api("POST", "/conversations", begin)).id, like: like};
     var id = unsent.id;
+    if (links) await links.keep(id);
     if (held.length) body.attachments = await files.bind(held, id);
     await api("POST", "/conversations/" + encodeURIComponent(id) + (body.kind ? "/making" : "/messages"), body);
     unsent = null;

@@ -58,10 +58,12 @@ const (
 	TabMail       = "notifications_mail"
 	TabAppearance = "appearance"
 	TabAI         = "ai"
-	TabModules    = "modules"
-	TabUpdates    = "updates"
-	TabBackups    = "backups"
-	TabAPI        = "agents_api"
+	// TabConnections is which outside services Pasu may use. It holds no settings.
+	TabConnections = "connections"
+	TabModules     = "modules"
+	TabUpdates     = "updates"
+	TabBackups     = "backups"
+	TabAPI         = "agents_api"
 )
 
 var (

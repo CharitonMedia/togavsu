@@ -63,6 +63,16 @@ type pasuChatOffer struct {
 	// MeetingID is the meeting that the yes started.
 	MeetingID domain.ID `json:"meeting_id,omitempty"`
 	Added     bool      `json:"added,omitempty"` // the yes put Text in the notes, where it wasn't before
+	// The rest is one use of a connection (pasu_chat_lookups.go): which, with which words, why
+	// the person is asked, and what it costs at the least.
+	Connection     string          `json:"connection,omitempty"`
+	ConnectionName string          `json:"connection_name,omitempty"`
+	ConnectionAt   int64           `json:"connection_at,omitempty"` // when it was added, since a new one can get its name
+	Tool           string          `json:"tool,omitempty"`
+	With           json.RawMessage `json:"with,omitempty"`
+	Why            string          `json:"why,omitempty"`
+	Cents          int64           `json:"cents,omitempty"`
+	Started        bool            `json:"started,omitempty"`
 }
 
 type pasuOfferWas struct {
@@ -91,13 +101,19 @@ type pasuChatOfferView struct {
 	TaskDue   string    `json:"task_due,omitempty"`
 	TaskState string    `json:"task_state,omitempty"`
 	MeetingID domain.ID `json:"meeting_id,omitempty"`
+
+	ConnectionName string          `json:"connection_name,omitempty"`
+	With           json.RawMessage `json:"with,omitempty"`
+	Why            string          `json:"why,omitempty"`
+	Cents          int64           `json:"cents,omitempty"`
 }
 
 func pasuChatOfferViewsOf(offers []pasuChatOffer) []pasuChatOfferView {
 	var out []pasuChatOfferView
 	for _, o := range offers {
 		out = append(out, pasuChatOfferView{ID: o.ID, Do: o.Do, State: o.State, Title: o.Title, Due: o.Due, Details: o.Details,
-			Text: o.Text, TaskID: o.TaskID, TaskTitle: o.TaskTitle, TaskDue: o.TaskDue, TaskState: o.TaskState, MeetingID: o.MeetingID})
+			Text: o.Text, TaskID: o.TaskID, TaskTitle: o.TaskTitle, TaskDue: o.TaskDue, TaskState: o.TaskState, MeetingID: o.MeetingID,
+			ConnectionName: o.ConnectionName, With: o.With, Why: o.Why, Cents: o.Cents})
 	}
 	return out
 }
@@ -122,6 +138,8 @@ func (o pasuChatOfferView) words() string {
 		out += "remember: " + o.Text
 	case pasuOfferMeeting:
 		out += "listen to the meeting \"" + o.Title + "\""
+	case pasuOfferUse:
+		out += "use " + o.ConnectionName + ": " + o.Title + ", with " + pasuSent(o.With)
 	}
 	return out + ". " + map[string]string{pasuOfferOpen: "Not answered yet.", pasuOfferDone: "The answer was yes, and it was done.",
 		pasuOfferDeclined: "The answer was no.", pasuOfferUndone: "It was done and then taken back."}[o.State]
@@ -424,7 +442,8 @@ func (a *App) pasuChatOfferDecide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Decision string `json:"decision"`
+		Decision string         `json:"decision"`
+		With     map[string]any `json:"with"`
 	}
 	if _, err := decodePasu(r, &in); err != nil {
 		writeErr(w, err)
@@ -463,19 +482,14 @@ func (a *App) pasuChatOfferDecide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Forbidden("only the conversation owner can answer an offer"))
 		return
 	}
-	find := func(rec *pasuChatRecord) (*pasuChatMessageRecord, *pasuChatOffer) {
-		for i := range rec.Messages {
-			for j := range rec.Messages[i].Offers {
-				if m := &rec.Messages[i]; m.ID == msgID && m.Offers[j].ID == offerID {
-					return m, &m.Offers[j]
-				}
-			}
-		}
-		return nil, nil
-	}
+	find := func(rec *pasuChatRecord) (*pasuChatMessageRecord, *pasuChatOffer) { return rec.offer(msgID, offerID) }
 	m, offer := find(&rec)
 	if offer == nil {
 		writeErr(w, domain.NotFound("offer"))
+		return
+	}
+	if offer.Do == pasuOfferUse {
+		a.answerPasuLookup(w, r, p, rec, *m, *offer, in.Decision, in.With)
 		return
 	}
 	from, to := pasuOfferOpen, map[string]string{"yes": pasuOfferDone, "no": pasuOfferDeclined, "undo": pasuOfferUndone}[in.Decision]

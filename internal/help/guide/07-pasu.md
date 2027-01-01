@@ -107,6 +107,13 @@ In a chat, **Controls**, the sliders beside the three dots, sets how the model a
 
 An administrator can also write a prompt for the whole firm there. It goes first in everyone's chats, before their own.
 
+### Look things up in CourtListener, PACER, and other services
+When your administrator has [connected a service](/help/topics/admin-connections), Pasu uses it by itself when it helps to answer. Just ask: "Is Smith v. Jones still good law?" Above the answer you see each look-up. Click **What was sent** to read exactly what went out and what came back.
+
+In a chat about a matter, or with a file in it, Pasu shows you the words first. Click **Yes, look it up**, **Change it** to take something out, or **No**. It asks the same way before anything that costs money or changes something at the service. A yes can't be taken back, because the words have gone out.
+
+**Connections**, under the box you type in, turns each one off or on for that chat. Your administrator can see what was sent to a service, by whom and when. Check what comes back, the same as anything else that AI brings you.
+
 ### Ask how Togavsu works
 Type the question in a chat, the way you'd ask a colleague: "How do I void an invoice?" or "Where do I add a court date?" Pasu looks it up in this guide and in the guides of the modules your firm has turned on, answers in steps, and links to the screen or the Help page. When the first look doesn't find it, it goes to [Start here](/help/topics/start) and opens up to three pages at a time, so that answer takes a little longer. It knows your role, so it says when a step needs an administrator. If the guide has no answer, it says so.
 
@@ -116,6 +123,8 @@ It also reads [your firm's own help](/help/topics/admin-help), over a connection
 <!-- where: Pasu > Chat and the bots, and Administrative > AI and inference | roles: admin, attorney, staff | keywords: privacy, confidential, privileged, privilege, client files, who can read my chat, chatgpt training, where does it go, bar rules, ethics, hallucination, fake cases, citations, check the answer, cost, monthly bill, spending limit | summary: Where what you type goes, who can read it, what AI knows, what it costs, and what to check yourself. -->
 ### Where does what I type to AI go?
 To the company whose model you picked at the top of the chat, or to your own server if the model runs there. Togavsu sends your message, what was said before in that chat, and the files in it. A bot's chat also sends the notes that the bot goes by. The chat itself is kept in Togavsu.
+
+If your firm [connected other services](/help/topics/admin-connections), such as CourtListener, the words of a look-up go there too. Administrators can see those words.
 
 A chat about a matter, or with a file in it, goes only to connections that an administrator lets read client files. A chat under **Office** with no file can go to any connected model, so don't put a client's name or story in one. Choose the matter first.
 

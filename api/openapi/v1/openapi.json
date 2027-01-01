@@ -95887,6 +95887,50 @@
                                   },
                                   "maxItems": 8
                                 },
+                                "steps": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "connection": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "tool": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "sent": {
+                                        "type": "object",
+                                        "additionalProperties": true,
+                                        "description": "Exactly what went out."
+                                      },
+                                      "back": {
+                                        "type": "string",
+                                        "description": "What came back, cut when it was long. Written outside the firm."
+                                      },
+                                      "problem": {
+                                        "type": "string"
+                                      },
+                                      "cents": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "description": "What the service billed for it."
+                                      },
+                                      "offer_id": {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "description": "UUIDv7."
+                                      }
+                                    },
+                                    "required": [
+                                      "connection",
+                                      "tool"
+                                    ]
+                                  },
+                                  "description": "What the answer looked up with the firm's connections."
+                                },
                                 "offers": {
                                   "type": "array",
                                   "items": {
@@ -95904,7 +95948,8 @@
                                           "add_task",
                                           "change_task",
                                           "remember",
-                                          "start_meeting"
+                                          "start_meeting",
+                                          "use_connection"
                                         ]
                                       },
                                       "state": {
@@ -95918,7 +95963,7 @@
                                       },
                                       "title": {
                                         "type": "string",
-                                        "description": "A new task's title, or the new title of a changed one."
+                                        "description": "A new task's title, the new title of a changed one, or what a connection would be used for."
                                       },
                                       "due": {
                                         "type": "string",
@@ -95955,6 +96000,28 @@
                                         "type": "string",
                                         "format": "uuid",
                                         "description": "UUIDv7."
+                                      },
+                                      "connection_name": {
+                                        "type": "string"
+                                      },
+                                      "with": {
+                                        "type": "object",
+                                        "additionalProperties": true,
+                                        "description": "Exactly what would go out to the connection."
+                                      },
+                                      "why": {
+                                        "type": "string",
+                                        "enum": [
+                                          "changes",
+                                          "costs",
+                                          "client"
+                                        ],
+                                        "description": "Why a person is asked: it changes something outside, it costs money, or the chat can hold a client's information."
+                                      },
+                                      "cents": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "description": "What it costs at the least."
                                       }
                                     },
                                     "required": [
@@ -96680,6 +96747,50 @@
                             },
                             "maxItems": 8
                           },
+                          "steps": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "connection": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "tool": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "sent": {
+                                  "type": "object",
+                                  "additionalProperties": true,
+                                  "description": "Exactly what went out."
+                                },
+                                "back": {
+                                  "type": "string",
+                                  "description": "What came back, cut when it was long. Written outside the firm."
+                                },
+                                "problem": {
+                                  "type": "string"
+                                },
+                                "cents": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "description": "What the service billed for it."
+                                },
+                                "offer_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                }
+                              },
+                              "required": [
+                                "connection",
+                                "tool"
+                              ]
+                            },
+                            "description": "What the answer looked up with the firm's connections."
+                          },
                           "offers": {
                             "type": "array",
                             "items": {
@@ -96697,7 +96808,8 @@
                                     "add_task",
                                     "change_task",
                                     "remember",
-                                    "start_meeting"
+                                    "start_meeting",
+                                    "use_connection"
                                   ]
                                 },
                                 "state": {
@@ -96711,7 +96823,7 @@
                                 },
                                 "title": {
                                   "type": "string",
-                                  "description": "A new task's title, or the new title of a changed one."
+                                  "description": "A new task's title, the new title of a changed one, or what a connection would be used for."
                                 },
                                 "due": {
                                   "type": "string",
@@ -96748,6 +96860,28 @@
                                   "type": "string",
                                   "format": "uuid",
                                   "description": "UUIDv7."
+                                },
+                                "connection_name": {
+                                  "type": "string"
+                                },
+                                "with": {
+                                  "type": "object",
+                                  "additionalProperties": true,
+                                  "description": "Exactly what would go out to the connection."
+                                },
+                                "why": {
+                                  "type": "string",
+                                  "enum": [
+                                    "changes",
+                                    "costs",
+                                    "client"
+                                  ],
+                                  "description": "Why a person is asked: it changes something outside, it costs money, or the chat can hold a client's information."
+                                },
+                                "cents": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "description": "What it costs at the least."
                                 }
                               },
                               "required": [
@@ -97522,6 +97656,50 @@
                             },
                             "maxItems": 8
                           },
+                          "steps": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "connection": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "tool": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "sent": {
+                                  "type": "object",
+                                  "additionalProperties": true,
+                                  "description": "Exactly what went out."
+                                },
+                                "back": {
+                                  "type": "string",
+                                  "description": "What came back, cut when it was long. Written outside the firm."
+                                },
+                                "problem": {
+                                  "type": "string"
+                                },
+                                "cents": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "description": "What the service billed for it."
+                                },
+                                "offer_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                }
+                              },
+                              "required": [
+                                "connection",
+                                "tool"
+                              ]
+                            },
+                            "description": "What the answer looked up with the firm's connections."
+                          },
                           "offers": {
                             "type": "array",
                             "items": {
@@ -97539,7 +97717,8 @@
                                     "add_task",
                                     "change_task",
                                     "remember",
-                                    "start_meeting"
+                                    "start_meeting",
+                                    "use_connection"
                                   ]
                                 },
                                 "state": {
@@ -97553,7 +97732,7 @@
                                 },
                                 "title": {
                                   "type": "string",
-                                  "description": "A new task's title, or the new title of a changed one."
+                                  "description": "A new task's title, the new title of a changed one, or what a connection would be used for."
                                 },
                                 "due": {
                                   "type": "string",
@@ -97590,6 +97769,28 @@
                                   "type": "string",
                                   "format": "uuid",
                                   "description": "UUIDv7."
+                                },
+                                "connection_name": {
+                                  "type": "string"
+                                },
+                                "with": {
+                                  "type": "object",
+                                  "additionalProperties": true,
+                                  "description": "Exactly what would go out to the connection."
+                                },
+                                "why": {
+                                  "type": "string",
+                                  "enum": [
+                                    "changes",
+                                    "costs",
+                                    "client"
+                                  ],
+                                  "description": "Why a person is asked: it changes something outside, it costs money, or the chat can hold a client's information."
+                                },
+                                "cents": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "description": "What it costs at the least."
                                 }
                               },
                               "required": [
@@ -98270,6 +98471,50 @@
                             },
                             "maxItems": 8
                           },
+                          "steps": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "connection": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "tool": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "sent": {
+                                  "type": "object",
+                                  "additionalProperties": true,
+                                  "description": "Exactly what went out."
+                                },
+                                "back": {
+                                  "type": "string",
+                                  "description": "What came back, cut when it was long. Written outside the firm."
+                                },
+                                "problem": {
+                                  "type": "string"
+                                },
+                                "cents": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "description": "What the service billed for it."
+                                },
+                                "offer_id": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "description": "UUIDv7."
+                                }
+                              },
+                              "required": [
+                                "connection",
+                                "tool"
+                              ]
+                            },
+                            "description": "What the answer looked up with the firm's connections."
+                          },
                           "offers": {
                             "type": "array",
                             "items": {
@@ -98287,7 +98532,8 @@
                                     "add_task",
                                     "change_task",
                                     "remember",
-                                    "start_meeting"
+                                    "start_meeting",
+                                    "use_connection"
                                   ]
                                 },
                                 "state": {
@@ -98301,7 +98547,7 @@
                                 },
                                 "title": {
                                   "type": "string",
-                                  "description": "A new task's title, or the new title of a changed one."
+                                  "description": "A new task's title, the new title of a changed one, or what a connection would be used for."
                                 },
                                 "due": {
                                   "type": "string",
@@ -98338,6 +98584,28 @@
                                   "type": "string",
                                   "format": "uuid",
                                   "description": "UUIDv7."
+                                },
+                                "connection_name": {
+                                  "type": "string"
+                                },
+                                "with": {
+                                  "type": "object",
+                                  "additionalProperties": true,
+                                  "description": "Exactly what would go out to the connection."
+                                },
+                                "why": {
+                                  "type": "string",
+                                  "enum": [
+                                    "changes",
+                                    "costs",
+                                    "client"
+                                  ],
+                                  "description": "Why a person is asked: it changes something outside, it costs money, or the chat can hold a client's information."
+                                },
+                                "cents": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "description": "What it costs at the least."
                                 }
                               },
                               "required": [
@@ -100618,6 +100886,50 @@
                           },
                           "maxItems": 8
                         },
+                        "steps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "connection": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "tool": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sent": {
+                                "type": "object",
+                                "additionalProperties": true,
+                                "description": "Exactly what went out."
+                              },
+                              "back": {
+                                "type": "string",
+                                "description": "What came back, cut when it was long. Written outside the firm."
+                              },
+                              "problem": {
+                                "type": "string"
+                              },
+                              "cents": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "What the service billed for it."
+                              },
+                              "offer_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              }
+                            },
+                            "required": [
+                              "connection",
+                              "tool"
+                            ]
+                          },
+                          "description": "What the answer looked up with the firm's connections."
+                        },
                         "offers": {
                           "type": "array",
                           "items": {
@@ -100635,7 +100947,8 @@
                                   "add_task",
                                   "change_task",
                                   "remember",
-                                  "start_meeting"
+                                  "start_meeting",
+                                  "use_connection"
                                 ]
                               },
                               "state": {
@@ -100649,7 +100962,7 @@
                               },
                               "title": {
                                 "type": "string",
-                                "description": "A new task's title, or the new title of a changed one."
+                                "description": "A new task's title, the new title of a changed one, or what a connection would be used for."
                               },
                               "due": {
                                 "type": "string",
@@ -100686,6 +100999,28 @@
                                 "type": "string",
                                 "format": "uuid",
                                 "description": "UUIDv7."
+                              },
+                              "connection_name": {
+                                "type": "string"
+                              },
+                              "with": {
+                                "type": "object",
+                                "additionalProperties": true,
+                                "description": "Exactly what would go out to the connection."
+                              },
+                              "why": {
+                                "type": "string",
+                                "enum": [
+                                  "changes",
+                                  "costs",
+                                  "client"
+                                ],
+                                "description": "Why a person is asked: it changes something outside, it costs money, or the chat can hold a client's information."
+                              },
+                              "cents": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "What it costs at the least."
                               }
                             },
                             "required": [
@@ -100926,6 +101261,50 @@
                           },
                           "maxItems": 8
                         },
+                        "steps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "connection": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "tool": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sent": {
+                                "type": "object",
+                                "additionalProperties": true,
+                                "description": "Exactly what went out."
+                              },
+                              "back": {
+                                "type": "string",
+                                "description": "What came back, cut when it was long. Written outside the firm."
+                              },
+                              "problem": {
+                                "type": "string"
+                              },
+                              "cents": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "What the service billed for it."
+                              },
+                              "offer_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              }
+                            },
+                            "required": [
+                              "connection",
+                              "tool"
+                            ]
+                          },
+                          "description": "What the answer looked up with the firm's connections."
+                        },
                         "offers": {
                           "type": "array",
                           "items": {
@@ -100943,7 +101322,8 @@
                                   "add_task",
                                   "change_task",
                                   "remember",
-                                  "start_meeting"
+                                  "start_meeting",
+                                  "use_connection"
                                 ]
                               },
                               "state": {
@@ -100957,7 +101337,7 @@
                               },
                               "title": {
                                 "type": "string",
-                                "description": "A new task's title, or the new title of a changed one."
+                                "description": "A new task's title, the new title of a changed one, or what a connection would be used for."
                               },
                               "due": {
                                 "type": "string",
@@ -100994,6 +101374,28 @@
                                 "type": "string",
                                 "format": "uuid",
                                 "description": "UUIDv7."
+                              },
+                              "connection_name": {
+                                "type": "string"
+                              },
+                              "with": {
+                                "type": "object",
+                                "additionalProperties": true,
+                                "description": "Exactly what would go out to the connection."
+                              },
+                              "why": {
+                                "type": "string",
+                                "enum": [
+                                  "changes",
+                                  "costs",
+                                  "client"
+                                ],
+                                "description": "Why a person is asked: it changes something outside, it costs money, or the chat can hold a client's information."
+                              },
+                              "cents": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "What it costs at the least."
                               }
                             },
                             "required": [
@@ -103309,6 +103711,50 @@
                       },
                       "maxItems": 8
                     },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "connection": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "tool": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "sent": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "Exactly what went out."
+                          },
+                          "back": {
+                            "type": "string",
+                            "description": "What came back, cut when it was long. Written outside the firm."
+                          },
+                          "problem": {
+                            "type": "string"
+                          },
+                          "cents": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "What the service billed for it."
+                          },
+                          "offer_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          }
+                        },
+                        "required": [
+                          "connection",
+                          "tool"
+                        ]
+                      },
+                      "description": "What the answer looked up with the firm's connections."
+                    },
                     "offers": {
                       "type": "array",
                       "items": {
@@ -103326,7 +103772,8 @@
                               "add_task",
                               "change_task",
                               "remember",
-                              "start_meeting"
+                              "start_meeting",
+                              "use_connection"
                             ]
                           },
                           "state": {
@@ -103340,7 +103787,7 @@
                           },
                           "title": {
                             "type": "string",
-                            "description": "A new task's title, or the new title of a changed one."
+                            "description": "A new task's title, the new title of a changed one, or what a connection would be used for."
                           },
                           "due": {
                             "type": "string",
@@ -103377,6 +103824,28 @@
                             "type": "string",
                             "format": "uuid",
                             "description": "UUIDv7."
+                          },
+                          "connection_name": {
+                            "type": "string"
+                          },
+                          "with": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "Exactly what would go out to the connection."
+                          },
+                          "why": {
+                            "type": "string",
+                            "enum": [
+                              "changes",
+                              "costs",
+                              "client"
+                            ],
+                            "description": "Why a person is asked: it changes something outside, it costs money, or the chat can hold a client's information."
+                          },
+                          "cents": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "What it costs at the least."
                           }
                         },
                         "required": [
@@ -103730,6 +104199,50 @@
                       },
                       "maxItems": 8
                     },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "connection": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "tool": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "sent": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "Exactly what went out."
+                          },
+                          "back": {
+                            "type": "string",
+                            "description": "What came back, cut when it was long. Written outside the firm."
+                          },
+                          "problem": {
+                            "type": "string"
+                          },
+                          "cents": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "What the service billed for it."
+                          },
+                          "offer_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          }
+                        },
+                        "required": [
+                          "connection",
+                          "tool"
+                        ]
+                      },
+                      "description": "What the answer looked up with the firm's connections."
+                    },
                     "offers": {
                       "type": "array",
                       "items": {
@@ -103747,7 +104260,8 @@
                               "add_task",
                               "change_task",
                               "remember",
-                              "start_meeting"
+                              "start_meeting",
+                              "use_connection"
                             ]
                           },
                           "state": {
@@ -103761,7 +104275,7 @@
                           },
                           "title": {
                             "type": "string",
-                            "description": "A new task's title, or the new title of a changed one."
+                            "description": "A new task's title, the new title of a changed one, or what a connection would be used for."
                           },
                           "due": {
                             "type": "string",
@@ -103798,6 +104312,28 @@
                             "type": "string",
                             "format": "uuid",
                             "description": "UUIDv7."
+                          },
+                          "connection_name": {
+                            "type": "string"
+                          },
+                          "with": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "Exactly what would go out to the connection."
+                          },
+                          "why": {
+                            "type": "string",
+                            "enum": [
+                              "changes",
+                              "costs",
+                              "client"
+                            ],
+                            "description": "Why a person is asked: it changes something outside, it costs money, or the chat can hold a client's information."
+                          },
+                          "cents": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "What it costs at the least."
                           }
                         },
                         "required": [
@@ -104061,7 +104597,7 @@
       "post": {
         "operationId": "answerPasuChatOffer",
         "summary": "Answer what a bot offered to do",
-        "description": "Owner only, and only in a signed-in session: an API token is refused, because a person has to answer. Yes does it as the caller, with the caller's own rights: it adds or changes a task, adds a line to the notes that the caller's bots read, or it starts a staff meeting, whose ID comes back as meeting_id. Undo takes it back after a yes, unless the task or note has changed since; a task that was added is waived, never deleted, and a meeting that started can't be undone, only ended. Repeating an answer does nothing more.",
+        "description": "Owner only, and only in a signed-in session: an API token is refused, because a person has to answer. Yes does it as the caller, with the caller's own rights: it adds or changes a task, adds a line to the notes that the caller's bots read, or it starts a staff meeting, whose ID comes back as meeting_id. Undo takes it back after a yes, unless the task or note has changed since; a task that was added is waived, never deleted, and a meeting that started can't be undone, only ended. Repeating an answer does nothing more. A yes to use_connection sends it once, with the words in with when the person changed them, and the next message in the conversation answers from what came back; it can't be undone.",
         "tags": [
           "Pasu"
         ],
@@ -104197,6 +104733,50 @@
                       },
                       "maxItems": 8
                     },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "connection": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "tool": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "sent": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "Exactly what went out."
+                          },
+                          "back": {
+                            "type": "string",
+                            "description": "What came back, cut when it was long. Written outside the firm."
+                          },
+                          "problem": {
+                            "type": "string"
+                          },
+                          "cents": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "What the service billed for it."
+                          },
+                          "offer_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "description": "UUIDv7."
+                          }
+                        },
+                        "required": [
+                          "connection",
+                          "tool"
+                        ]
+                      },
+                      "description": "What the answer looked up with the firm's connections."
+                    },
                     "offers": {
                       "type": "array",
                       "items": {
@@ -104214,7 +104794,8 @@
                               "add_task",
                               "change_task",
                               "remember",
-                              "start_meeting"
+                              "start_meeting",
+                              "use_connection"
                             ]
                           },
                           "state": {
@@ -104228,7 +104809,7 @@
                           },
                           "title": {
                             "type": "string",
-                            "description": "A new task's title, or the new title of a changed one."
+                            "description": "A new task's title, the new title of a changed one, or what a connection would be used for."
                           },
                           "due": {
                             "type": "string",
@@ -104265,6 +104846,28 @@
                             "type": "string",
                             "format": "uuid",
                             "description": "UUIDv7."
+                          },
+                          "connection_name": {
+                            "type": "string"
+                          },
+                          "with": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "description": "Exactly what would go out to the connection."
+                          },
+                          "why": {
+                            "type": "string",
+                            "enum": [
+                              "changes",
+                              "costs",
+                              "client"
+                            ],
+                            "description": "Why a person is asked: it changes something outside, it costs money, or the chat can hold a client's information."
+                          },
+                          "cents": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "What it costs at the least."
                           }
                         },
                         "required": [
@@ -104511,6 +105114,10 @@
                       "no",
                       "undo"
                     ]
+                  },
+                  "with": {
+                    "type": "object",
+                    "additionalProperties": true
                   }
                 },
                 "required": [
@@ -104848,6 +105455,50 @@
                           },
                           "maxItems": 8
                         },
+                        "steps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "connection": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "tool": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sent": {
+                                "type": "object",
+                                "additionalProperties": true,
+                                "description": "Exactly what went out."
+                              },
+                              "back": {
+                                "type": "string",
+                                "description": "What came back, cut when it was long. Written outside the firm."
+                              },
+                              "problem": {
+                                "type": "string"
+                              },
+                              "cents": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "What the service billed for it."
+                              },
+                              "offer_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              }
+                            },
+                            "required": [
+                              "connection",
+                              "tool"
+                            ]
+                          },
+                          "description": "What the answer looked up with the firm's connections."
+                        },
                         "offers": {
                           "type": "array",
                           "items": {
@@ -104865,7 +105516,8 @@
                                   "add_task",
                                   "change_task",
                                   "remember",
-                                  "start_meeting"
+                                  "start_meeting",
+                                  "use_connection"
                                 ]
                               },
                               "state": {
@@ -104879,7 +105531,7 @@
                               },
                               "title": {
                                 "type": "string",
-                                "description": "A new task's title, or the new title of a changed one."
+                                "description": "A new task's title, the new title of a changed one, or what a connection would be used for."
                               },
                               "due": {
                                 "type": "string",
@@ -104916,6 +105568,28 @@
                                 "type": "string",
                                 "format": "uuid",
                                 "description": "UUIDv7."
+                              },
+                              "connection_name": {
+                                "type": "string"
+                              },
+                              "with": {
+                                "type": "object",
+                                "additionalProperties": true,
+                                "description": "Exactly what would go out to the connection."
+                              },
+                              "why": {
+                                "type": "string",
+                                "enum": [
+                                  "changes",
+                                  "costs",
+                                  "client"
+                                ],
+                                "description": "Why a person is asked: it changes something outside, it costs money, or the chat can hold a client's information."
+                              },
+                              "cents": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "What it costs at the least."
                               }
                             },
                             "required": [
@@ -105156,6 +105830,50 @@
                           },
                           "maxItems": 8
                         },
+                        "steps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "connection": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "tool": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sent": {
+                                "type": "object",
+                                "additionalProperties": true,
+                                "description": "Exactly what went out."
+                              },
+                              "back": {
+                                "type": "string",
+                                "description": "What came back, cut when it was long. Written outside the firm."
+                              },
+                              "problem": {
+                                "type": "string"
+                              },
+                              "cents": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "What the service billed for it."
+                              },
+                              "offer_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              }
+                            },
+                            "required": [
+                              "connection",
+                              "tool"
+                            ]
+                          },
+                          "description": "What the answer looked up with the firm's connections."
+                        },
                         "offers": {
                           "type": "array",
                           "items": {
@@ -105173,7 +105891,8 @@
                                   "add_task",
                                   "change_task",
                                   "remember",
-                                  "start_meeting"
+                                  "start_meeting",
+                                  "use_connection"
                                 ]
                               },
                               "state": {
@@ -105187,7 +105906,7 @@
                               },
                               "title": {
                                 "type": "string",
-                                "description": "A new task's title, or the new title of a changed one."
+                                "description": "A new task's title, the new title of a changed one, or what a connection would be used for."
                               },
                               "due": {
                                 "type": "string",
@@ -105224,6 +105943,28 @@
                                 "type": "string",
                                 "format": "uuid",
                                 "description": "UUIDv7."
+                              },
+                              "connection_name": {
+                                "type": "string"
+                              },
+                              "with": {
+                                "type": "object",
+                                "additionalProperties": true,
+                                "description": "Exactly what would go out to the connection."
+                              },
+                              "why": {
+                                "type": "string",
+                                "enum": [
+                                  "changes",
+                                  "costs",
+                                  "client"
+                                ],
+                                "description": "Why a person is asked: it changes something outside, it costs money, or the chat can hold a client's information."
+                              },
+                              "cents": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "What it costs at the least."
                               }
                             },
                             "required": [
@@ -106034,6 +106775,2240 @@
                       "matter_id"
                     ]
                   }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/connections": {
+      "get": {
+        "operationId": "getPasuConnections",
+        "summary": "List the outside services that Pasu can use",
+        "description": "The services that come ready, each with a summary of its privacy policy, and the ones that the firm connected, with their tools. Never returns a key, a password or a sign-in.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "cards": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "about": {
+                            "type": "string"
+                          },
+                          "auth": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "key",
+                              "sign_in",
+                              "pacer"
+                            ]
+                          },
+                          "key_page": {
+                            "type": "string",
+                            "description": "Where the service gives out accounts or keys."
+                          },
+                          "cost": {
+                            "type": "string"
+                          },
+                          "note": {
+                            "type": "string"
+                          },
+                          "privacy": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "link": {
+                                "type": "string",
+                                "description": "The service's own policy. Absent when nobody gave one."
+                              },
+                              "updated": {
+                                "type": "string",
+                                "description": "A date, as YYYY-MM-DD; absent when there is none."
+                              },
+                              "read_on": {
+                                "type": "string",
+                                "description": "The day the policy was read for this summary."
+                              },
+                              "keeps": {
+                                "type": "string"
+                              },
+                              "trains": {
+                                "type": "string"
+                              },
+                              "shares": {
+                                "type": "string"
+                              },
+                              "silent": {
+                                "type": "string",
+                                "description": "What the policy doesn't say."
+                              }
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "about",
+                          "auth",
+                          "key_page",
+                          "cost",
+                          "note",
+                          "privacy"
+                        ]
+                      }
+                    },
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "card": {
+                            "type": "string",
+                            "description": "The ready-made service, or own."
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "mcp",
+                              "api",
+                              "pacer"
+                            ]
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "about": {
+                            "type": "string"
+                          },
+                          "address": {
+                            "type": "string",
+                            "description": "The server's address without anything that could be a key."
+                          },
+                          "private": {
+                            "type": "boolean",
+                            "description": "It is on the firm's own network."
+                          },
+                          "auth": {
+                            "type": "string",
+                            "enum": [
+                              "none",
+                              "key",
+                              "sign_in",
+                              "pacer"
+                            ]
+                          },
+                          "ready": {
+                            "type": "boolean",
+                            "description": "False until someone has signed in."
+                          },
+                          "problem": {
+                            "type": "string",
+                            "description": "What only an administrator can fix; empty when there is nothing."
+                          },
+                          "everyone": {
+                            "type": "boolean"
+                          },
+                          "users": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "format": "uuid",
+                              "description": "UUIDv7."
+                            }
+                          },
+                          "client_info": {
+                            "type": "boolean",
+                            "description": "Pasu may send words from a client's chat without showing them first."
+                          },
+                          "tools": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "name": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "about": {
+                                  "type": "string"
+                                },
+                                "reads": {
+                                  "type": "boolean",
+                                  "description": "It only looks something up. Every other tool waits for a person's yes."
+                                },
+                                "labeled": {
+                                  "type": "boolean",
+                                  "description": "The service says so itself."
+                                },
+                                "on": {
+                                  "type": "boolean"
+                                },
+                                "cents": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "description": "What one use costs at the least."
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "title",
+                                "about",
+                                "reads",
+                                "labeled",
+                                "on",
+                                "cents"
+                              ]
+                            }
+                          },
+                          "privacy": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "link": {
+                                "type": "string",
+                                "description": "The service's own policy. Absent when nobody gave one."
+                              },
+                              "updated": {
+                                "type": "string",
+                                "description": "A date, as YYYY-MM-DD; absent when there is none."
+                              },
+                              "read_on": {
+                                "type": "string",
+                                "description": "The day the policy was read for this summary."
+                              },
+                              "keeps": {
+                                "type": "string"
+                              },
+                              "trains": {
+                                "type": "string"
+                              },
+                              "shares": {
+                                "type": "string"
+                              },
+                              "silent": {
+                                "type": "string",
+                                "description": "What the policy doesn't say."
+                              }
+                            }
+                          },
+                          "spent_cents": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "What the service billed through Togavsu this quarter."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "card",
+                          "kind",
+                          "name",
+                          "about",
+                          "address",
+                          "private",
+                          "auth",
+                          "ready",
+                          "problem",
+                          "everyone",
+                          "users",
+                          "client_info",
+                          "tools",
+                          "privacy",
+                          "spent_cents"
+                        ]
+                      }
+                    },
+                    "waived_cents": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "PACER bills nothing for a quarter in which the whole account stays at this or less."
+                    }
+                  },
+                  "required": [
+                    "cards",
+                    "connections",
+                    "waived_cents"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPasuConnections",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "addPasuConnection",
+        "summary": "Connect an outside service",
+        "description": "Asks the service what it can do before anything is saved. card is a ready-made service. Without it, address is an MCP server, or the OpenAPI description of a web service; a server on the firm's own network works too. Of a firm's own server no tool is on until someone turns it on. The key is sealed and never returned. With auth sign_in the connection is ready once startPasuConnectionSignIn has been followed.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "card": {
+                      "type": "string",
+                      "description": "The ready-made service, or own."
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "mcp",
+                        "api",
+                        "pacer"
+                      ]
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "about": {
+                      "type": "string"
+                    },
+                    "address": {
+                      "type": "string",
+                      "description": "The server's address without anything that could be a key."
+                    },
+                    "private": {
+                      "type": "boolean",
+                      "description": "It is on the firm's own network."
+                    },
+                    "auth": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "key",
+                        "sign_in",
+                        "pacer"
+                      ]
+                    },
+                    "ready": {
+                      "type": "boolean",
+                      "description": "False until someone has signed in."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "What only an administrator can fix; empty when there is nothing."
+                    },
+                    "everyone": {
+                      "type": "boolean"
+                    },
+                    "users": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUIDv7."
+                      }
+                    },
+                    "client_info": {
+                      "type": "boolean",
+                      "description": "Pasu may send words from a client's chat without showing them first."
+                    },
+                    "tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "about": {
+                            "type": "string"
+                          },
+                          "reads": {
+                            "type": "boolean",
+                            "description": "It only looks something up. Every other tool waits for a person's yes."
+                          },
+                          "labeled": {
+                            "type": "boolean",
+                            "description": "The service says so itself."
+                          },
+                          "on": {
+                            "type": "boolean"
+                          },
+                          "cents": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "What one use costs at the least."
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "title",
+                          "about",
+                          "reads",
+                          "labeled",
+                          "on",
+                          "cents"
+                        ]
+                      }
+                    },
+                    "privacy": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "link": {
+                          "type": "string",
+                          "description": "The service's own policy. Absent when nobody gave one."
+                        },
+                        "updated": {
+                          "type": "string",
+                          "description": "A date, as YYYY-MM-DD; absent when there is none."
+                        },
+                        "read_on": {
+                          "type": "string",
+                          "description": "The day the policy was read for this summary."
+                        },
+                        "keeps": {
+                          "type": "string"
+                        },
+                        "trains": {
+                          "type": "string"
+                        },
+                        "shares": {
+                          "type": "string"
+                        },
+                        "silent": {
+                          "type": "string",
+                          "description": "What the policy doesn't say."
+                        }
+                      }
+                    },
+                    "spent_cents": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "What the service billed through Togavsu this quarter."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "card",
+                    "kind",
+                    "name",
+                    "about",
+                    "address",
+                    "private",
+                    "auth",
+                    "ready",
+                    "problem",
+                    "everyone",
+                    "users",
+                    "client_info",
+                    "tools",
+                    "privacy",
+                    "spent_cents"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "adds a sealed connection; the audit log records it, and no module may learn of it",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "addPasuConnection",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "card": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "address": {
+                    "type": "string"
+                  },
+                  "auth": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "key",
+                      "sign_in",
+                      "pacer"
+                    ]
+                  },
+                  "key": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "key_header": {
+                    "type": "string",
+                    "description": "The header that the key goes in, when it isn't Authorization."
+                  },
+                  "key_prefix": {
+                    "type": "string",
+                    "description": "What stands before the key in key_header."
+                  },
+                  "privacy_link": {
+                    "type": "string",
+                    "description": "The address of the service's privacy policy."
+                  },
+                  "app_id": {
+                    "type": "string",
+                    "description": "The ID of an app made on the service's site, for a service that wants to know Togavsu before a sign-in."
+                  },
+                  "app_secret": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "login": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "password": {
+                        "type": "string",
+                        "minLength": 1,
+                        "writeOnly": true
+                      },
+                      "secret": {
+                        "type": "string",
+                        "writeOnly": true,
+                        "description": "The setup key of an authenticator app, for an account that asks for its codes."
+                      },
+                      "client_code": {
+                        "type": "string"
+                      },
+                      "redaction": {
+                        "type": "boolean",
+                        "description": "The firm's own statement that it follows the redaction rules. PACER asks it of accounts that can file."
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "password"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/connections/{connection_id}": {
+      "patch": {
+        "operationId": "updatePasuConnection",
+        "summary": "Choose a connection's tools, people, name or key",
+        "description": "Changes only the fields sent. on names every tool that Pasu may use, and looks every tool that only looks something up though the service doesn't say so. A new key or login has to work before it takes the place of the old one.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter connection_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "card": {
+                      "type": "string",
+                      "description": "The ready-made service, or own."
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "mcp",
+                        "api",
+                        "pacer"
+                      ]
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "about": {
+                      "type": "string"
+                    },
+                    "address": {
+                      "type": "string",
+                      "description": "The server's address without anything that could be a key."
+                    },
+                    "private": {
+                      "type": "boolean",
+                      "description": "It is on the firm's own network."
+                    },
+                    "auth": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "key",
+                        "sign_in",
+                        "pacer"
+                      ]
+                    },
+                    "ready": {
+                      "type": "boolean",
+                      "description": "False until someone has signed in."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "What only an administrator can fix; empty when there is nothing."
+                    },
+                    "everyone": {
+                      "type": "boolean"
+                    },
+                    "users": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUIDv7."
+                      }
+                    },
+                    "client_info": {
+                      "type": "boolean",
+                      "description": "Pasu may send words from a client's chat without showing them first."
+                    },
+                    "tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "about": {
+                            "type": "string"
+                          },
+                          "reads": {
+                            "type": "boolean",
+                            "description": "It only looks something up. Every other tool waits for a person's yes."
+                          },
+                          "labeled": {
+                            "type": "boolean",
+                            "description": "The service says so itself."
+                          },
+                          "on": {
+                            "type": "boolean"
+                          },
+                          "cents": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "What one use costs at the least."
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "title",
+                          "about",
+                          "reads",
+                          "labeled",
+                          "on",
+                          "cents"
+                        ]
+                      }
+                    },
+                    "privacy": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "link": {
+                          "type": "string",
+                          "description": "The service's own policy. Absent when nobody gave one."
+                        },
+                        "updated": {
+                          "type": "string",
+                          "description": "A date, as YYYY-MM-DD; absent when there is none."
+                        },
+                        "read_on": {
+                          "type": "string",
+                          "description": "The day the policy was read for this summary."
+                        },
+                        "keeps": {
+                          "type": "string"
+                        },
+                        "trains": {
+                          "type": "string"
+                        },
+                        "shares": {
+                          "type": "string"
+                        },
+                        "silent": {
+                          "type": "string",
+                          "description": "What the policy doesn't say."
+                        }
+                      }
+                    },
+                    "spent_cents": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "What the service billed through Togavsu this quarter."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "card",
+                    "kind",
+                    "name",
+                    "about",
+                    "address",
+                    "private",
+                    "auth",
+                    "ready",
+                    "problem",
+                    "everyone",
+                    "users",
+                    "client_info",
+                    "tools",
+                    "privacy",
+                    "spent_cents"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "changes a sealed connection; the audit log records it, and no module may learn of it",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "updatePasuConnection",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "everyone": {
+                    "type": "boolean"
+                  },
+                  "users": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    }
+                  },
+                  "client_info": {
+                    "type": "boolean"
+                  },
+                  "privacy_link": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "login": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "password": {
+                        "type": "string",
+                        "minLength": 1,
+                        "writeOnly": true
+                      },
+                      "secret": {
+                        "type": "string",
+                        "writeOnly": true,
+                        "description": "The setup key of an authenticator app, for an account that asks for its codes."
+                      },
+                      "client_code": {
+                        "type": "string"
+                      },
+                      "redaction": {
+                        "type": "boolean",
+                        "description": "The firm's own statement that it follows the redaction rules. PACER asks it of accounts that can file."
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "password"
+                    ]
+                  },
+                  "on": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "looks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removePasuConnection",
+        "summary": "Remove a connection",
+        "description": "Deletes its key or sign-in and its list of uses. What chats hold stays in them.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter connection_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "card": {
+                      "type": "string",
+                      "description": "The ready-made service, or own."
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "mcp",
+                        "api",
+                        "pacer"
+                      ]
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "about": {
+                      "type": "string"
+                    },
+                    "address": {
+                      "type": "string",
+                      "description": "The server's address without anything that could be a key."
+                    },
+                    "private": {
+                      "type": "boolean",
+                      "description": "It is on the firm's own network."
+                    },
+                    "auth": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "key",
+                        "sign_in",
+                        "pacer"
+                      ]
+                    },
+                    "ready": {
+                      "type": "boolean",
+                      "description": "False until someone has signed in."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "What only an administrator can fix; empty when there is nothing."
+                    },
+                    "everyone": {
+                      "type": "boolean"
+                    },
+                    "users": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUIDv7."
+                      }
+                    },
+                    "client_info": {
+                      "type": "boolean",
+                      "description": "Pasu may send words from a client's chat without showing them first."
+                    },
+                    "tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "about": {
+                            "type": "string"
+                          },
+                          "reads": {
+                            "type": "boolean",
+                            "description": "It only looks something up. Every other tool waits for a person's yes."
+                          },
+                          "labeled": {
+                            "type": "boolean",
+                            "description": "The service says so itself."
+                          },
+                          "on": {
+                            "type": "boolean"
+                          },
+                          "cents": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "What one use costs at the least."
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "title",
+                          "about",
+                          "reads",
+                          "labeled",
+                          "on",
+                          "cents"
+                        ]
+                      }
+                    },
+                    "privacy": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "link": {
+                          "type": "string",
+                          "description": "The service's own policy. Absent when nobody gave one."
+                        },
+                        "updated": {
+                          "type": "string",
+                          "description": "A date, as YYYY-MM-DD; absent when there is none."
+                        },
+                        "read_on": {
+                          "type": "string",
+                          "description": "The day the policy was read for this summary."
+                        },
+                        "keeps": {
+                          "type": "string"
+                        },
+                        "trains": {
+                          "type": "string"
+                        },
+                        "shares": {
+                          "type": "string"
+                        },
+                        "silent": {
+                          "type": "string",
+                          "description": "What the policy doesn't say."
+                        }
+                      }
+                    },
+                    "spent_cents": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "What the service billed through Togavsu this quarter."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "card",
+                    "kind",
+                    "name",
+                    "about",
+                    "address",
+                    "private",
+                    "auth",
+                    "ready",
+                    "problem",
+                    "everyone",
+                    "users",
+                    "client_info",
+                    "tools",
+                    "privacy",
+                    "spent_cents"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "deletes a sealed connection; the audit log records it, and no module may learn of it",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "removePasuConnection",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pasu/connections/{connection_id}/look": {
+      "post": {
+        "operationId": "lookAtPasuConnection",
+        "summary": "Ask a connection again what it can do",
+        "description": "Keeps what was chosen. A tool that is new, or that describes itself differently now, is off.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter connection_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "card": {
+                      "type": "string",
+                      "description": "The ready-made service, or own."
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "mcp",
+                        "api",
+                        "pacer"
+                      ]
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "about": {
+                      "type": "string"
+                    },
+                    "address": {
+                      "type": "string",
+                      "description": "The server's address without anything that could be a key."
+                    },
+                    "private": {
+                      "type": "boolean",
+                      "description": "It is on the firm's own network."
+                    },
+                    "auth": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "key",
+                        "sign_in",
+                        "pacer"
+                      ]
+                    },
+                    "ready": {
+                      "type": "boolean",
+                      "description": "False until someone has signed in."
+                    },
+                    "problem": {
+                      "type": "string",
+                      "description": "What only an administrator can fix; empty when there is nothing."
+                    },
+                    "everyone": {
+                      "type": "boolean"
+                    },
+                    "users": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUIDv7."
+                      }
+                    },
+                    "client_info": {
+                      "type": "boolean",
+                      "description": "Pasu may send words from a client's chat without showing them first."
+                    },
+                    "tools": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "about": {
+                            "type": "string"
+                          },
+                          "reads": {
+                            "type": "boolean",
+                            "description": "It only looks something up. Every other tool waits for a person's yes."
+                          },
+                          "labeled": {
+                            "type": "boolean",
+                            "description": "The service says so itself."
+                          },
+                          "on": {
+                            "type": "boolean"
+                          },
+                          "cents": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "What one use costs at the least."
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "title",
+                          "about",
+                          "reads",
+                          "labeled",
+                          "on",
+                          "cents"
+                        ]
+                      }
+                    },
+                    "privacy": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "link": {
+                          "type": "string",
+                          "description": "The service's own policy. Absent when nobody gave one."
+                        },
+                        "updated": {
+                          "type": "string",
+                          "description": "A date, as YYYY-MM-DD; absent when there is none."
+                        },
+                        "read_on": {
+                          "type": "string",
+                          "description": "The day the policy was read for this summary."
+                        },
+                        "keeps": {
+                          "type": "string"
+                        },
+                        "trains": {
+                          "type": "string"
+                        },
+                        "shares": {
+                          "type": "string"
+                        },
+                        "silent": {
+                          "type": "string",
+                          "description": "What the policy doesn't say."
+                        }
+                      }
+                    },
+                    "spent_cents": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "What the service billed through Togavsu this quarter."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "card",
+                    "kind",
+                    "name",
+                    "about",
+                    "address",
+                    "private",
+                    "auth",
+                    "ready",
+                    "problem",
+                    "everyone",
+                    "users",
+                    "client_info",
+                    "tools",
+                    "privacy",
+                    "spent_cents"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "reads a connection's tools again; the audit log records it, and no module may learn of it",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "lookAtPasuConnection",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pasu/connections/{connection_id}/sign-in": {
+      "post": {
+        "operationId": "startPasuConnectionSignIn",
+        "summary": "Start signing in on a service's own site",
+        "description": "Returns the page to open. The service sends the same administrator back to Togavsu, which finishes the sign-in by itself.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter connection_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "url"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "starts a sign-in on another site; nothing saved changes until it is finished there",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "startPasuConnectionSignIn",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pasu/connections/{connection_id}/uses": {
+      "get": {
+        "operationId": "getPasuConnectionUses",
+        "summary": "See what was sent to a service, by whom and when",
+        "description": "The newest 300 uses, the newest first. What came back stays in the chat that asked.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter connection_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "uses": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "user": {
+                            "type": "string"
+                          },
+                          "tool": {
+                            "type": "string"
+                          },
+                          "sent": {
+                            "type": "object",
+                            "additionalProperties": true
+                          },
+                          "problem": {
+                            "type": "string"
+                          },
+                          "cents": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "at",
+                          "user",
+                          "tool",
+                          "sent",
+                          "problem",
+                          "cents"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "uses"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPasuConnectionUses",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pasu/chat/connections": {
+      "get": {
+        "operationId": "getPasuChatConnections",
+        "summary": "List what Pasu can use in a chat",
+        "description": "The connections that the caller may use. Without conversation_id it answers for a new chat.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "The chat to answer for."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "about": {
+                            "type": "string"
+                          },
+                          "on": {
+                            "type": "boolean"
+                          },
+                          "asks": {
+                            "type": "boolean",
+                            "description": "Pasu shows the words first in this chat, because it can hold a client's information."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "about",
+                          "on",
+                          "asks"
+                        ]
+                      }
+                    },
+                    "manage": {
+                      "type": "string",
+                      "description": "Where an administrator sets them up; empty for everyone else."
+                    }
+                  },
+                  "required": [
+                    "connections",
+                    "manage"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:read"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPasuChatConnections",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pasu/chat/conversations/{conversation_id}/connections": {
+      "put": {
+        "operationId": "choosePasuChatConnections",
+        "summary": "Turn connections off or on in one chat",
+        "description": "Owner only. off names every connection that Pasu may not use in this chat.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter conversation_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "about": {
+                            "type": "string"
+                          },
+                          "on": {
+                            "type": "boolean"
+                          },
+                          "asks": {
+                            "type": "boolean",
+                            "description": "Pasu shows the words first in this chat, because it can hold a client's information."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "about",
+                          "on",
+                          "asks"
+                        ]
+                      }
+                    },
+                    "manage": {
+                      "type": "string",
+                      "description": "Where an administrator sets them up; empty for everyone else."
+                    }
+                  },
+                  "required": [
+                    "connections",
+                    "manage"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-chat"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_chat:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_exemption": "changes what one private conversation may use; private chats send no events",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "choosePasuChatConnections",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "off": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "required": [
+                  "off"
                 ]
               }
             }

@@ -107,6 +107,7 @@
     <symbol id="chat-i-clip" viewBox="0 0 24 24"><path d="M19.5 11.5l-7.8 7.8a4.6 4.6 0 0 1-6.5-6.5l8-8a3 3 0 0 1 4.3 4.3l-7.8 7.8a1.4 1.4 0 0 1-2-2l7-7"/></symbol>
     <symbol id="chat-i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3.5 3.5h-11L10 10zM12 13.5V20"/></symbol>
     <symbol id="chat-i-prompt" viewBox="0 0 24 24"><path d="M6 4h12v16l-6-4-6 4z"/></symbol>
+    <symbol id="chat-i-link" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6.5 8h11v4a5.5 5.5 0 0 1-11 0zM12 17.5V21"/></symbol>
     <symbol id="chat-i-open" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
     <symbol id="chat-i-down" viewBox="0 0 24 24"><path d="M12 5v14M5.5 12.5L12 19l6.5-6.5"/></symbol>
   </svg>
@@ -195,6 +196,10 @@
               <ul data-chat-matter-list role="list" aria-label="Matters"></ul>
               <span class="muted" data-chat-matter-status role="status"></span>
             </span>
+          </span>
+          <span class="pasu-chat-matter" data-chat-links hidden>
+            <button type="button" class="pasu-chat-chip" data-chat-links-button aria-expanded="false" aria-controls="chat-links-panel" title="What Pasu can look things up in"><svg class="chat-i" aria-hidden="true"><use href="#chat-i-link"/></svg><span data-chat-links-label>Connections</span></button>
+            <span class="pasu-chat-matter-panel pasu-links-panel" id="chat-links-panel" data-chat-links-panel role="group" aria-label="Connections in this chat" hidden></span>
           </span>
           <label><span class="pasu-chat-ask">Ask for</span>
             <select data-chat-kind aria-label="Ask for"><option value="">A reply</option><option value="picture">A picture</option><option value="video">A video</option></select>
@@ -337,6 +342,7 @@
 <script defer src="/ui/static/pasu-chat-files.js"></script>
 <script defer src="/ui/static/pasu-chat-prompts.js"></script>
 <script defer src="/ui/static/pasu-chat-voice.js"></script>
+<script defer src="/ui/static/pasu-chat-connections.js"></script>
 <script defer src="/ui/static/pasu-chat.js"></script>
 {{end}}
 

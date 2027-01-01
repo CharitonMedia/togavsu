@@ -58,6 +58,7 @@ type pasuChatRecord struct {
 	SeenAt                  int64                   `json:"seen_at,omitempty"`
 	ProjectSourceIDs        []domain.ID             `json:"project_source_ids,omitempty"`
 	EverProtected           bool                    `json:"ever_protected,omitempty"`
+	ConnectionsOff          []string                `json:"connections_off,omitempty"` // what Pasu may not use in this chat
 	Visibility              string                  `json:"visibility"`
 	DraftText               string                  `json:"draft_text,omitempty"`
 	DraftConnectionID       string                  `json:"draft_connection_id,omitempty"`
@@ -90,7 +91,9 @@ type pasuChatMessageRecord struct {
 	Provider           string                      `json:"provider,omitempty"`
 	Marker             string                      `json:"marker,omitempty"`
 	Attachments        []pasuChatAttachmentRef     `json:"attachments,omitempty"`
-	Offers             []pasuChatOffer             `json:"offers,omitempty"` // what a bot offered to do
+	Offers             []pasuChatOffer             `json:"offers,omitempty"`  // what a bot offered to do
+	Steps              []pasuChatStep              `json:"steps,omitempty"`   // what it looked up with the firm's connections
+	Follows            domain.ID                   `json:"follows,omitempty"` // the message whose look-ups the person approved
 	ProjectManifest    *pasuProjectContextManifest `json:"project_manifest,omitempty"`
 	DataClass          string                      `json:"data_class,omitempty"`
 	// ReplacedAt is set once the owner edited the message, or asked again, from here on. The

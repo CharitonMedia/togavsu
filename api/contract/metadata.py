@@ -1047,6 +1047,12 @@ def require_supported_qualifiers(spec: dict) -> None:
 EVENT_EXEMPTIONS = {
     "sendAiSignInCode": "hands a one-time code to a sign-in that is under way; the connection it leads to is its own event",
     "cancelAiSignIn": "stops a sign-in that is under way; nothing saved changes",
+    "addPasuConnection": "adds a sealed connection; the audit log records it, and no module may learn of it",
+    "updatePasuConnection": "changes a sealed connection; the audit log records it, and no module may learn of it",
+    "lookAtPasuConnection": "reads a connection's tools again; the audit log records it, and no module may learn of it",
+    "removePasuConnection": "deletes a sealed connection; the audit log records it, and no module may learn of it",
+    "startPasuConnectionSignIn": "starts a sign-in on another site; nothing saved changes until it is finished there",
+    "choosePasuChatConnections": "changes what one private conversation may use; private chats send no events",
 
     "cancelScheduledRestore": (
         "Writes an audit row only. The restore never started, so nothing changed in the firm's records; "
