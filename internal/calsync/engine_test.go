@@ -1406,6 +1406,7 @@ func TestOccupancyReadsOutsideCalendarsFirst(t *testing.T) {
 		return f.cal.ListOccupancy(f.ctx, booking, calendar.EventFilter{From: f.at(17, 0), To: f.at(20, 0)})
 	}
 	writes := len(f.fake.Calls())
+	f.clock.Add(2 * time.Minute)
 	f.fake.OutsideAdd(firmCal, Remote{Title: "Hearing in another county", Start: f.at(18, 15), End: f.at(18, 16)}, "jordan@example-law.test")
 	if rows, err := busy(); err != nil || len(rows) != 1 {
 		t.Fatalf("the event added in Google a moment ago isn't busy: %v %v", rows, err)
