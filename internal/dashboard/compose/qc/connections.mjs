@@ -126,10 +126,13 @@ try {
   const box = "[data-chat-text]";
   const ask = async (text) => { await page.click(box); await page.keyboard.type(text); await page.keyboard.press("Enter"); };
   const last = ".pasu-chat-message.is-reply:last-of-type";
+  const pick = async () => {
+    await page.click("[data-chat-picker] .pasu-picker-trigger");
+    await (await visible(`[data-chat-picker] ::-p-xpath(.//*[@role="option"][contains(normalize-space(), "practice-model")])`)).click();
+  };
   await page.goto(plan.base + "/pasu?view=chat", { waitUntil: "networkidle0" });
   await visible(box);
-  await page.click("[data-chat-picker] .pasu-picker-trigger");
-  await (await visible(`[data-chat-picker] ::-p-xpath(.//*[@role="option"][contains(normalize-space(), "practice-model")])`)).click();
+  await pick();
   await shows("[data-chat-links-button]", "2 connections");
   await page.click("[data-chat-links-button]");
   await shows("[data-chat-links-panel]", "Office library");
@@ -164,7 +167,10 @@ try {
   await page.click("[data-chat-matter-button]");
   await (await visible(`[data-chat-matter-list] ::-p-xpath(.//button[contains(normalize-space(), "Estate of Browser")])`)).click();
   await shows("[data-chat-matter-button]", "Estate of Browser");
-  await ask("Does a landlord pay when a rotten tree falls on a tenant's car?");
+  await pick();
+  await page.click(box);
+  await page.keyboard.type("Does a landlord pay when a rotten tree falls on a tenant's car?"); // on a phone, Enter starts a line
+  await page.click("[data-chat-send]");
   await shows(last + " .pasu-chat-offer", "Look this up in Office library?");
   await fits("the card that asks");
   await shot("10-client-chat-phone");

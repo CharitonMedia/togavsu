@@ -331,11 +331,13 @@ func (a *App) writePasuChatConnections(w http.ResponseWriter, r *http.Request, p
 	private := false
 	if rec.ID != "" {
 		class, err := a.pasuChatEffectiveClass(r.Context(), p, rec, int64(none))
-		if err != nil {
+		// A chat whose bot is paused can't be asked anything now, but it can still be read.
+		var known *domain.APIError
+		if err != nil && (!errors.As(err, &known) || known.Code != domain.CodeConflict) {
 			writeErr(w, err)
 			return
 		}
-		private = class == inference.Protected
+		private = err != nil || class == inference.Protected
 	}
 	views := []pasuChatConnectionView{}
 	for _, c := range all {
