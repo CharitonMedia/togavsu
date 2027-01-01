@@ -665,8 +665,7 @@ type LawPayWebhookLog struct {
 }
 
 // LawPayWebhook logs every delivery, then changes only a known payment's pending
-// status and payload. Terminal rows are untouched, except that a refund LawPay made of an
-// operating payment is read back from LawPay (refundNudge). It never writes the trust ledger.
+// status and payload. Terminal rows are untouched. It never calls the gateway or writes the trust ledger.
 // The log and the payment keep only the notice's transaction id, event and status
 // (webhookReceipt), never its whole body, so card or bank details or a token in a
 // notice are never stored (PLN-13).
@@ -691,9 +690,6 @@ func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) error {
 	// A notice that names a scheduled autopay charge makes Togavsu read that charge from
 	// LawPay; the notice itself records nothing.
 	defer s.autopayNudge(ctx, raw)
-	// So is money given back: a notice that names a charge, or a refund of one, makes
-	// Togavsu read the charge and record what LawPay says was refunded.
-	defer s.refundNudge(ctx, body, transactionID)
 	if parseErr != nil || transactionID == "unknown" {
 		return nil
 	}

@@ -91,8 +91,12 @@ func TestLawPayConsoleRefundShowsOnThePayment(t *testing.T) {
 	entries := countKind(t, f, "trust_entry")
 	notice := func(body string) {
 		t.Helper()
-		if err := f.svc.LawPayWebhook(f.ctx, []byte(body)); err != nil {
-			t.Fatal(err)
+		f.svc.NudgeRefunds(f.ctx, []byte(body))
+	}
+	// An ordinary notice reads nothing from LawPay.
+	for _, body := range []string{`{"data":{"id":"` + pay.ReferenceNumber + `","status":"COMPLETED","amount_refunded":0}}`, `not-json`} {
+		if notice(body); g.ReadCalls != 0 {
+			t.Fatalf("%s made Togavsu read LawPay", body)
 		}
 	}
 	// A notice that claims a refund LawPay doesn't have changes nothing.
@@ -160,9 +164,7 @@ func TestLawPayRefundCheckRefusals(t *testing.T) {
 	if _, err := f.svc.CheckLawPayRefund(f.ctx, f.staff, dep.PaymentID); err == nil || !strings.Contains(err.Error(), "trust ledger") {
 		t.Fatalf("%v", err)
 	}
-	if err := f.svc.LawPayWebhook(f.ctx, []byte(`{"data":{"id":"`+dep.TransactionID+`"}}`)); err != nil {
-		t.Fatal(err)
-	}
+	f.svc.NudgeRefunds(f.ctx, []byte(`{"data":{"id":"`+dep.TransactionID+`","amount_refunded":9000}}`))
 	if now, _ := f.refundedPay(t, dep.PaymentID); now.RefundedCents != 0 {
 		t.Fatal("a notice changed a trust deposit")
 	}

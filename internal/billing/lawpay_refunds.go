@@ -3,8 +3,10 @@ package billing
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
@@ -12,6 +14,9 @@ import (
 
 // LawPayRefundReason is the reason on a refund Togavsu read from LawPay.
 const LawPayRefundReason = "Refunded in LawPay"
+
+// lawPayVoided is the status of a charge canceled before it settled.
+const lawPayVoided = "VOIDED"
 
 // operatingOnly refuses an operating charge unless LawPay itself says the account under
 // LawPay operating account is the firm's and isn't a trust account. A wrong id pasted on
@@ -74,19 +79,27 @@ func (s *Service) CheckLawPayRefund(ctx context.Context, p domain.Principal, id 
 	return s.readLawPayRefund(ctx, p, pay)
 }
 
-// refundNudge reads each operating charge a LawPay notice names. The notice itself records
-// nothing: what was refunded is what LawPay answers when asked.
-func (s *Service) refundNudge(ctx context.Context, body map[string]any, transactionID string) {
-	ids := map[string]bool{transactionID: true}
-	for _, at := range []map[string]any{body, object(body, "data"), object(body, "transaction"), object(object(body, "data"), "transaction")} {
-		if id, ok := at["charge_id"].(string); ok {
-			ids[id] = true
+// NudgeRefunds reads from LawPay each operating charge a LawPay notice says was refunded or
+// voided, and records what LawPay answers. The notice itself records nothing, and any other
+// notice reads nothing.
+func (s *Service) NudgeRefunds(ctx context.Context, raw []byte) {
+	var body map[string]any
+	if json.Unmarshal(raw, &body) != nil {
+		return
+	}
+	data := object(body, "data")
+	charges := map[string]bool{}
+	for _, tx := range []map[string]any{body, data, object(body, "transaction"), object(body, "charge"), object(data, "transaction")} {
+		if id, ok := tx["charge_id"].(string); ok {
+			charges[id] = true
+		}
+		status, _ := tx["status"].(string)
+		back, _ := tx["amount_refunded"].(float64)
+		if id, ok := tx["id"].(string); ok && (strings.EqualFold(status, lawPayVoided) || back > 0) {
+			charges[id] = true
 		}
 	}
-	for id := range ids {
-		if id == "" || id == "unknown" {
-			continue
-		}
+	for id := range charges {
 		pays, _, err := findOf[Payment](ctx, s.d.Store, kindPayment, Where{LawPayTransactionID: id})
 		if err != nil {
 			log.Printf("lawpay refund read: %v", err)
@@ -122,7 +135,7 @@ func (s *Service) readLawPayRefund(ctx context.Context, p domain.Principal, pay 
 		return Payment{}, domain.Conflict("LawPay didn't answer, so nothing changed. Try again in a few minutes.")
 	}
 	returned := domain.Cents(tx.RefundedCents)
-	if tx.Status == "VOIDED" {
+	if tx.Status == lawPayVoided {
 		returned = pay.AmountCents
 	}
 	if tx.ID != pay.ReferenceNumber || tx.AmountCents != int64(pay.AmountCents) || returned > pay.AmountCents {
