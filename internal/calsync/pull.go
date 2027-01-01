@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -579,6 +580,54 @@ func (e *Engine) Tick(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Current makes sure the outside calendars were read lately, for a caller about to offer
+// free times. A linked calendar last read more than calendar.sync_fresh_seconds ago is
+// read again first. When one can't be read, Current refuses, because an event added
+// outside since the last read would be booked over; the provider is then asked again
+// only after the same wait. Zero leaves it to the regular check.
+func (e *Engine) Current(ctx context.Context) error {
+	n, err := e.number(ctx, SettingFreshSeconds)
+	if err != nil {
+		return err
+	}
+	var zero int
+	if n == zero {
+		return nil
+	}
+	wait, err := time.ParseDuration(strconv.Itoa(n) + "s")
+	if err != nil {
+		return err
+	}
+	e.readMu.Lock()
+	defer e.readMu.Unlock()
+	links, err := e.d.Store.Links(ctx)
+	if err != nil {
+		return err
+	}
+	for _, l := range links {
+		if e.now().Sub(l.LastSyncAt) <= wait {
+			continue
+		}
+		active, err := e.activeLinkOwner(ctx, l)
+		if err != nil {
+			return err
+		}
+		if !active {
+			continue
+		}
+		unread := &domain.APIError{Code: domain.CodeCalendarUnread, Message: "A connected calendar can't be read right now, so no times can be offered. An admin can see why on Connected calendars."}
+		if at, failed := e.refused[l.ID]; failed && e.now().Sub(at) <= wait {
+			return unread
+		}
+		if _, err := e.SyncLink(detached(ctx), l.ID); err != nil {
+			e.refused[l.ID] = e.now()
+			return unread
+		}
+		delete(e.refused, l.ID)
+	}
+	return nil
 }
 
 // Run ticks every calendar.sync_poll_minutes until ctx ends. A changed setting takes

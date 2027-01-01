@@ -26,7 +26,7 @@ func (a *App) portalSecurityPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	render(w, http.StatusOK, "portal_security", a.portalSecurityView(r, p, ""))
+	a.front(w, r, http.StatusOK, "portal_security", a.portalSecurityView(r, p, ""))
 }
 
 func (a *App) portalSecurityView(r *http.Request, p domain.Principal, errMsg string) view {
@@ -51,11 +51,11 @@ func (a *App) portalSecurityPost(w http.ResponseWriter, r *http.Request) {
 	}
 	current, next, confirm := r.FormValue("current_password"), r.FormValue("new_password"), r.FormValue("confirm_password")
 	if next != confirm {
-		render(w, http.StatusBadRequest, "portal_security", a.portalSecurityView(r, c.Principal, "The new passwords do not match. Type the same password in both boxes."))
+		a.front(w, r, http.StatusBadRequest, "portal_security", a.portalSecurityView(r, c.Principal, "The two passwords don't match. Type the same one in both boxes."))
 		return
 	}
 	if err := a.Identity.ChangePassword(r.Context(), c, current, next); err != nil {
-		render(w, status(err), "portal_security", a.portalSecurityView(r, c.Principal, message(err)))
+		a.front(w, r, status(err), "portal_security", a.portalSecurityView(r, c.Principal, message(err)))
 		return
 	}
 	http.Redirect(w, r, signingReturn(w, r, "/portal"), http.StatusSeeOther)
@@ -79,12 +79,12 @@ func (a *App) portalTOTPPost(w http.ResponseWriter, r *http.Request) {
 	}
 	en, err := a.Identity.ResetTOTP(r.Context(), c, identity.Factor{Password: r.FormValue("password")})
 	if err != nil {
-		render(w, status(err), "portal_security", a.portalSecurityView(r, c.Principal, message(err)))
+		a.front(w, r, status(err), "portal_security", a.portalSecurityView(r, c.Principal, message(err)))
 		return
 	}
 	v := a.portalSecurityView(r, c.Principal, "")
 	v.Enroll = en
-	render(w, http.StatusOK, "portal_security", v)
+	a.front(w, r, http.StatusOK, "portal_security", v)
 }
 
 func (a *App) portalTOTPConfirmPost(w http.ResponseWriter, r *http.Request) {
@@ -105,13 +105,13 @@ func (a *App) portalTOTPConfirmPost(w http.ResponseWriter, r *http.Request) {
 			OTPAuthURI:      r.FormValue("otpauth_uri"),
 			Secret:          r.FormValue("secret"),
 		}
-		render(w, status(err), "portal_security", v)
+		a.front(w, r, status(err), "portal_security", v)
 		return
 	}
 	v := a.portalSecurityView(r, c.Principal, "")
 	v.Form["totp_on"] = "1"
 	v.Codes = codes
-	render(w, http.StatusOK, "portal_security", v)
+	a.front(w, r, http.StatusOK, "portal_security", v)
 }
 
 func (a *App) portalSignOut(w http.ResponseWriter, r *http.Request) {

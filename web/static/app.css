@@ -144,6 +144,9 @@ th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertic
 .settings-advanced summary{cursor:pointer;font-weight:600;padding:.4rem 0}
 .settings-actions{position:sticky;bottom:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:12px -18px -14px;padding:12px 18px;background:var(--surface);border-top:1px solid var(--line);border-radius:0 0 10px 10px}
 .settings-actions .muted{font-size:.82rem}
+.lawpay-setup{margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:10px}
+.lawpay-setup p{margin:0 0 8px}.lawpay-setup .hint{padding:0}.lawpay-setup form{margin:0 0 8px}
+.lawpay-setup .copy-line{display:flex;flex-wrap:wrap;gap:8px}.lawpay-setup .copy-line input{flex:1 1 18rem;min-width:0}
 @media (max-width:430px){
   .setting{grid-template-columns:minmax(0,1fr);gap:6px}
   .setting-head{padding-top:0}
@@ -237,42 +240,25 @@ tr.changed td:first-child{border-left:3px solid var(--accent)}
   .color-row{flex-direction:column;align-items:flex-start}
   .card{max-width:100%;min-width:0}
   .card.settings{padding:12px}
-  /* Modules marketplace catalog: keep listings and search inside a phone viewport. */
-  #marketplace,.listing,.market-search{max-width:100%;min-width:0;overflow-wrap:anywhere;word-break:break-word}
-  .market-search{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-  .market-search input{min-width:0;flex:1 1 8rem;max-width:100%;box-sizing:border-box}
-  .listing h3,.listing code,.listing-perms{max-width:100%;overflow-wrap:anywhere}
-  /* Install-from-file (#pkg) and update file inputs: grid items default to
      min-width:auto and input[type=file] has a large intrinsic width, so the
      Modules tab overflows a 390px viewport (QC modules-marketplace-phone). */
   #install-module,#install-module > *,.form-grid input[type=file]{max-width:100%;min-width:0}
   .form-grid input[type=file]{width:100%;box-sizing:border-box}
   #replacements,#trusted-keys{max-width:100%;min-width:0;overflow-x:auto}
 }
-.listing{margin:0 0 14px;padding:0 0 12px;border-bottom:1px solid var(--line);max-width:100%;min-width:0}
-.listing:last-child{border-bottom:0;padding-bottom:0}
 .listing-perms{margin:8px 0}
-.listing-perms ul{margin:6px 0 0;padding-left:1.2rem}
-.market-search{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
 @media (prefers-color-scheme:dark){:root[data-mode=device]{--surface:#1f242b;--text:#e8e6e1;--muted:#a9b0ba;--line:#343b45}}
 :root[data-mode=dark]{--surface:#1f242b;--text:#e8e6e1;--muted:#a9b0ba;--line:#343b45}
 /* Account screens: user chip picture, role and scope checkboxes, one-time secrets. */
 .chip img.avatar{width:34px;height:34px;border-radius:50%;object-fit:cover;display:block}
 img.avatar.large{width:96px;height:96px;border-radius:50%;object-fit:cover}
 .form-grid fieldset{grid-column:1/-1;border:1px solid var(--line,#ccc);border-radius:6px;padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px 18px}
-.form-grid fieldset.scope-list{flex-direction:column;flex-wrap:nowrap;max-height:320px;overflow:auto}
-.permissions{container:module-permissions / inline-size;grid-template-columns:minmax(0,1fr)}
-.permissions [data-approve-all][hidden]{display:none}
-.permissions fieldset{display:block;min-width:0;overflow-wrap:anywhere}
-.permission-row{display:grid;grid-template-columns:minmax(0,1fr) max-content max-content;gap:6px 18px;align-items:center}
-.permission-row p{margin:0}
-@container module-permissions (max-width:28rem){
-  .permission-row{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .permission-row p{grid-column:1/-1}
-}
-@container module-permissions (max-width:13rem){
-  .permission-row{grid-template-columns:minmax(0,1fr)}
-}
+.form-grid fieldset.scope-list{display:block;min-width:0}
+.scope-tools{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin:0 0 8px}
+.scope-tools [hidden],.scope-choices [hidden]{display:none}
+.scope-choices{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto}
+.scope-choices label.check{flex:0 0 auto;overflow-wrap:anywhere}
+.scope-choices input{flex:none}
 label.check{display:inline-flex;gap:6px;align-items:baseline}
 code.secret{word-break:break-all;font-size:1.05em;padding:4px 6px;background:rgba(127,127,127,.15);border-radius:4px}
 .card.issued{border-left:4px solid var(--accent)}

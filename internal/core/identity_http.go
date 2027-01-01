@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // identityRoutes mounts the contract's user, session, password, two-factor reset,
@@ -550,7 +552,7 @@ func (a *App) passwordResetConfirmJSON(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// resetMailer sends the password-reset token by system mail (PRD 8.8: password resets
+// resetMailer sends the password-reset link by system mail (PRD 8.8: password resets
 // are system mail). Until the admin sets the SMTP settings the send fails, the request
 // still answers 202, and the admin resets the user's password instead.
 type resetMailer struct {
@@ -558,6 +560,33 @@ type resetMailer struct {
 		Send(context.Context, billing.Message) error
 	}
 	note *recoveryMailStatus
+	// setting and domain put the firm's name and a working link in the email.
+	setting func(context.Context, string) (string, error)
+	domain  string
+}
+
+// resetMessage is the email: who it's from, the link, and how long it works. A server
+// with no domain can't make a link, so its email carries the code to type instead.
+func (m resetMailer) resetMessage(ctx context.Context, email, token string) billing.Message {
+	get := func(key string) string {
+		if m.setting == nil {
+			return ""
+		}
+		v, _ := m.setting(ctx, key)
+		return strings.TrimSpace(v)
+	}
+	firm, lasts := firmFrontFrom(get), ""
+	if d, err := settings.FormatDurationPlain(get("security.lockout_length")); err == nil {
+		lasts = " within " + d
+	}
+	text := "Someone asked to reset the password you use to sign in with " + firm.Name + ".\n\n"
+	if link := siteURL(m.domain, "/recover/confirm", url.Values{"token": {token}}); link != "" {
+		text += "To choose a new password, open this link" + lasts + ":\n" + link + "\n\nThe link works once."
+	} else {
+		text += "To choose a new password, open /recover/confirm on the site where you sign in and type this code" + lasts + ":\n" + token + "\n\nThe code works once."
+	}
+	return billing.Message{To: []string{email}, Subject: "Reset your " + firm.Name + " password",
+		Text: text + " If you didn't ask for this, ignore this email. Your password stays the same.\n\n" + firm.helpLine() + firm.Name}
 }
 
 func (m resetMailer) SendPasswordReset(ctx context.Context, email, token string) error {
@@ -565,14 +594,7 @@ func (m resetMailer) SendPasswordReset(ctx context.Context, email, token string)
 		ctx = context.Background()
 	}
 	// Each send is bounded by mail.smtp_timeout_seconds; Close cancels ctx.
-	err := m.mail.Send(ctx, billing.Message{
-		To:      []string{email},
-		Subject: "Reset your Togavsu password",
-		Text: "Someone asked to reset the password for this Togavsu account.\n\n" +
-			"Reset token: " + token + "\n\n" +
-			"To set a new password, open /recover/confirm and enter the token, or send the token and the new password to POST /api/v1/auth/password-resets/confirm. " +
-			"The token works once and expires after 15 minutes, or the lockout length an admin set. If you didn't ask for this, ignore this message; your password stays the same.",
-	})
+	err := m.mail.Send(ctx, m.resetMessage(ctx, email, token))
 	if m.note != nil {
 		m.note.set(recoveryMailOutcome(err))
 	}

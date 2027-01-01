@@ -323,7 +323,7 @@ func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domai
 		name, title, page, err := fn(w, r, p)
 		if err != nil {
 			if isCode(err, domain.CodeNotFound) {
-				http.NotFound(w, r)
+				h.renderError(w, r, p, http.StatusNotFound, "This page isn't here. What it showed may have been removed.")
 				return
 			}
 			if isCode(err, domain.CodeForbidden) {
@@ -341,6 +341,10 @@ func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domai
 			help.WriteErr(w, err)
 			return
 		}
+		code := http.StatusOK
+		if s, ok := page.(interface{ pageStatus() int }); ok {
+			code = s.pageStatus()
+		}
 		// A screen the viewer arranges draws its panels as they keep them (screenlayouts.go).
 		if d, ok := screenDecls[name]; ok {
 			if page, err = h.arrangeScreen(r, p, c, d, page); err != nil {
@@ -348,7 +352,7 @@ func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domai
 				return
 			}
 		}
-		h.render(w, r, http.StatusOK, name, view{Chrome: c, Page: page})
+		h.render(w, r, code, name, view{Chrome: c, Page: page})
 	}
 }
 
@@ -487,6 +491,8 @@ func (h *Handler) pageRoutes(m *http.ServeMux) {
 	})
 	m.HandleFunc("POST /admin/settings", h.screen(h.settingsSavePost))
 	m.HandleFunc("POST /admin/settings/{setting_key}", h.form(h.settingPost))
+	m.HandleFunc("POST /admin/payments/webhook-address", h.form(h.webhookAddressPost))
+	m.HandleFunc("POST /admin/payments/check-lawpay", h.form(h.checkLawPayPost))
 	m.HandleFunc("POST /admin/settings/{setting_key}/reset", h.form(h.settingResetPost))
 	m.HandleFunc("POST /admin/appearance", h.form(h.appearancePost))
 	m.HandleFunc("POST /admin/role-layouts/{role}", h.form(h.roleLayoutPost))
@@ -1363,7 +1369,7 @@ type adminView struct {
 	Tabs             []struct{ ID, Label string }
 	TabGroups        []adminTabGroup
 	Tab              string
-	LawPayWebhookURL string
+	LawPayConnection *lawPaySetup
 	Settings         []settingRow
 	Advanced         []settingRow
 	AdvancedOpen     bool
@@ -1377,16 +1383,17 @@ type adminView struct {
 	Users            []UserRow
 	Roles5           []domain.Role
 	Tokens           []TokenRow
-	Scopes           []ScopeInfo
+	TokenForm        *tokenForm
 	Issued           *IssuedView
-	Owners           []domain.User
 	Seats            Seats
 	Problems         []ProblemReport
 	Audit            *AuditPanel
 	HelpPath         string
-	Modules          any
-	AICalls          any
-	EffectiveStages  any
+	// ModulesHome is the Modules tab's cards; Modules is its advanced view instead.
+	ModulesHome     any
+	Modules         any
+	AICalls         any
+	EffectiveStages any
 	// BackupsTab and UpdatesTab are the Backups and Updates tabs' panels (BackupsAdmin).
 	BackupsTab       *BackupsPanel
 	UpdatesTab       *UpdatesPanel
@@ -1430,16 +1437,9 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	}
 	if tab == settings.TabPayments {
 		w.Header().Set("Cache-Control", "no-store")
-		token, err := h.Svc.d.Settings.Get(ctx, "lawpay.webhook_token")
-		if err != nil {
+		var err error
+		if v.LawPayConnection, err = h.lawPaySetup(r); err != nil {
 			return "", "", nil, err
-		}
-		if token != "" {
-			scheme := "http"
-			if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-				scheme = "https"
-			}
-			v.LawPayWebhookURL = scheme + "://" + r.Host + "/hooks/lawpay?" + url.Values{"token": {token}}.Encode()
 		}
 	}
 	entries, err := h.Svc.d.Settings.List(ctx)
@@ -1467,10 +1467,15 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 		}
 	}
 	for _, e := range entries {
-		if e.Tab != tab {
+		if e.Tab != tab || e.Key == keyWebhookToken { // the token is part of the address above the settings
 			continue
 		}
 		row := buildSettingRow(e, byKey, presetColors)
+		if e.Key == keyCoreTrust && h.TrustAccounts != nil {
+			if row.ProcessorChoices, err = h.trustChoices(ctx, p, e.Value); err != nil {
+				return "", "", nil, err
+			}
+		}
 		if e.Key == "payments.processor" && h.PaymentProcessors != nil {
 			var err error
 			row.ProcessorChoices, err = h.PaymentProcessors(ctx)
@@ -1525,7 +1530,12 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 		}
 	case settings.TabModules:
 		if h.Modules != nil {
-			if v.Modules, err = h.Modules.Panel(r, p); err != nil {
+			if r.URL.Query().Get("view") == modulesView {
+				v.Modules, err = h.Modules.Panel(r, p)
+			} else {
+				v.ModulesHome, err = h.Modules.Home(r, p)
+			}
+			if err != nil {
 				return "", "", nil, err
 			}
 		}
@@ -1568,12 +1578,13 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			if err != nil {
 				return "", "", nil, err
 			}
+			var owners []domain.User
 			for _, row := range rows {
 				if row.User.Active {
-					v.Owners = append(v.Owners, row.User)
+					owners = append(owners, row.User)
 				}
 			}
-			v.Scopes = TokenScopes
+			v.TokenForm = newTokenForm("tk", owners, p.UserID)
 		}
 	case tabUsers, "system":
 		if tab == tabUsers && h.Accounts != nil {
@@ -1606,6 +1617,9 @@ func adminBack(r *http.Request) string {
 	tab := r.FormValue("tab")
 	for _, t := range adminTabs {
 		if t.ID == tab {
+			if tab == settings.TabModules {
+				return "/admin?tab=" + tab + "&view=" + modulesView // where its settings are
+			}
 			return "/admin?tab=" + url.QueryEscape(tab)
 		}
 	}

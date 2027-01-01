@@ -21,6 +21,7 @@ import (
 const (
 	SettingPaused         = "calendar.sync_writes_paused"
 	SettingPollMinutes    = "calendar.sync_poll_minutes"
+	SettingFreshSeconds   = "calendar.sync_fresh_seconds"
 	SettingPush           = "calendar.sync_push"
 	SettingUsersChoose    = "calendar.sync_users_choose"
 	SettingDetail         = "calendar.sync_detail"
@@ -74,6 +75,10 @@ type Engine struct {
 	flushMu sync.Mutex
 	// pullMu keeps one pull of a linked calendar at a time.
 	pullMu sync.Mutex
+	// readMu keeps one read-before-offering at a time, and refused is when a read of a
+	// link last failed (Current).
+	readMu  sync.Mutex
+	refused map[domain.ID]time.Time
 	// conns caches each account's signed-in provider; Forget drops one.
 	connMu sync.Mutex
 	conns  map[domain.ID]Provider
@@ -115,7 +120,7 @@ func New(d Deps) (*Engine, error) {
 	if d.Providers == nil {
 		d.Providers = map[string]Connector{}
 	}
-	return &Engine{d: d, conns: map[domain.ID]Provider{}, pending: map[domain.ID]bool{}, bg: context.Background(),
+	return &Engine{d: d, conns: map[domain.ID]Provider{}, refused: map[domain.ID]time.Time{}, pending: map[domain.ID]bool{}, bg: context.Background(),
 		spawn: func(f func()) bool { go f(); return true }}, nil
 }
 
@@ -405,6 +410,21 @@ func (e *Engine) render(ctx context.Context, row calendar.Event, detail string) 
 	return p, nil
 }
 
+// fromTogavsu starts what Togavsu adds under the notes of an event made outside.
+const fromTogavsu = "From Togavsu:"
+
+// keep puts back what held, the event in the calendar it began in, says of its own: its
+// notes, with Togavsu's lines below them, and whether its time counts as busy.
+func (p *Payload) keep(held Remote) {
+	notes, _, _ := strings.Cut(held.Description, fromTogavsu)
+	if p.Description == "" {
+		p.Description = strings.TrimSpace(notes)
+	} else {
+		p.Description = strings.TrimSpace(strings.TrimSpace(notes) + "\n\n" + fromTogavsu + "\n" + p.Description)
+	}
+	p.Free = held.Free
+}
+
 // zone is the firm's time zone, which all-day dates are in.
 func (e *Engine) zone(ctx context.Context) *time.Location {
 	if e.cal == nil {
@@ -660,6 +680,18 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 		pay.TogavsuID = ""
 	}
 	cal := t.link.ExternalCalendarID
+	var own *Remote
+	if c.Source && c.ExternalID != "" && !busy {
+		// The event began in this calendar, so what it says there of its own stays.
+		held, err := lk.provider.Get(ctx, cal, c.ExternalID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return w.refused(ctx, c, createOrUpdate(c), busy, t.link, next.ID, err)
+		}
+		if err == nil {
+			own = &held
+			pay.keep(held)
+		}
+	}
 	var r Remote
 	op := OpUpdate
 	if c.ExternalID == "" {
@@ -684,6 +716,9 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 		if before, err := e.render(ctx, prev, was); err == nil {
 			if c.Source && prev.IsExternal() {
 				before.TogavsuID = ""
+			}
+			if own != nil {
+				before.keep(*own)
 			}
 			s.prevPay = &before
 		}

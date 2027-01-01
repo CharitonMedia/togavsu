@@ -2,7 +2,9 @@ package trust
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"net/mail"
 	"strings"
 	"unicode/utf8"
 
@@ -20,6 +22,9 @@ type ModuleMailWrite struct {
 	MatterID     domain.ID   `json:"matter_id"`
 	ToUserIDs    []domain.ID `json:"to_user_ids"`
 	ToContactIDs []domain.ID `json:"to_contact_ids"`
+	// ToVisitor is the address the visitor of a module's public page typed there: that visit's
+	// own step writes to it, and then staff can answer.
+	ToVisitor string `json:"to_visitor"`
 }
 
 // ModuleMailRecipientResult is one recipient outcome. Never includes an address.
@@ -40,6 +45,8 @@ const (
 	mailStatusFailed  = "failed"
 	mailStatusSkipped = "skipped"
 	mailKindModule    = "module_mail"
+	mailKindVisitor   = "visitor_mail"
+	mailKindReply     = "visitor_reply"
 )
 
 // SendModuleMail resolves recipients, queues and delivers each message through the
@@ -68,6 +75,12 @@ func (s *Service) SendModuleMail(ctx context.Context, who domain.Principal, in M
 			return ModuleMailResult{}, domain.Invalid("link_path", "firm domain is not configured")
 		}
 		text = strings.TrimRight(text, "\r\n") + "\n\nhttps://" + host + linkPath + "\n"
+	}
+	if in.ToVisitor != "" {
+		if who.PublicWorkflowID == "" && (who.HasRole(domain.RoleAdmin) || who.HasRole(domain.RoleAttorney) || who.HasRole(domain.RoleStaff)) {
+			return s.replyToVisitor(ctx, who, in, subject, text)
+		}
+		return s.mailVisitor(ctx, who, in, subject, text)
 	}
 	hasUsers := len(in.ToUserIDs) > 0
 	hasContacts := len(in.ToContactIDs) > 0
@@ -171,6 +184,69 @@ func (s *Service) SendModuleMail(ctx context.Context, who domain.Principal, in M
 		}
 	}
 	return out, nil
+}
+
+// mailVisitor answers someone on a module's public page, such as a case that has arrived,
+// before the firm has a contact for them. Anyone can type anyone's address there, so it
+// goes only with that visit's own step, a few times at most, and carries no link.
+func (s *Service) mailVisitor(ctx context.Context, who domain.Principal, in ModuleMailWrite, subject, text string) (ModuleMailResult, error) {
+	if who.PublicWorkflowID == "" || !who.UserID.IsZero() {
+		return ModuleMailResult{}, domain.Forbidden("to_visitor is only for a public page's own visitor")
+	}
+	if err := visitorOnly(in); err != nil {
+		return ModuleMailResult{}, err
+	}
+	if strings.Contains(text, "://") {
+		return ModuleMailResult{}, domain.Invalid("text", "an email to a visitor can't carry a link")
+	}
+	return s.sendVisitorMail(ctx, who, mailKindVisitor, domain.ID(who.ModuleID+":"+who.PublicWorkflowID), in.ToVisitor, subject, text)
+}
+
+// replyToVisitor is a member of staff answering someone who wrote through the module's public
+// page, before there is a contact for them, such as a case the firm can't take. It reaches only
+// an address this module already answered from that page, a few times a visit. A person presses
+// send here, so the text may carry a link.
+func (s *Service) replyToVisitor(ctx context.Context, who domain.Principal, in ModuleMailWrite, subject, text string) (ModuleMailResult, error) {
+	if err := visitorOnly(in); err != nil {
+		return ModuleMailResult{}, err
+	}
+	var visit string
+	err := s.q(ctx).QueryRowContext(ctx, `SELECT record_id FROM mail_outbox WHERE kind = $1 AND starts_with(record_id, $2) AND to_address = $3 ORDER BY created_at DESC, id DESC LIMIT 1`,
+		mailKindVisitor, who.ModuleID+":", in.ToVisitor).Scan(&visit)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ModuleMailResult{}, domain.Forbidden("to_visitor reaches only someone this module already answered from its public page")
+	}
+	if err != nil {
+		return ModuleMailResult{}, err
+	}
+	return s.sendVisitorMail(ctx, who, mailKindReply, domain.ID(visit), in.ToVisitor, subject, text)
+}
+
+func visitorOnly(in ModuleMailWrite) error {
+	if in.ToUserIDs != nil || in.ToContactIDs != nil || !in.MatterID.IsZero() || in.LinkPath != "" {
+		return domain.Invalid("to_visitor", "to_visitor goes alone, with a subject and text")
+	}
+	if addr, err := mail.ParseAddress(in.ToVisitor); err != nil || addr.Address != in.ToVisitor {
+		return domain.Invalid("to_visitor", "enter a valid email address")
+	}
+	return nil
+}
+
+// sendVisitorMail sends one email about a visit, if that visit has any left of this kind.
+func (s *Service) sendVisitorMail(ctx context.Context, who domain.Principal, kind string, visit domain.ID, to, subject, text string) (ModuleMailResult, error) {
+	var sent int
+	if err := s.q(ctx).QueryRowContext(ctx, `SELECT count(*) FROM mail_outbox WHERE kind = $1 AND record_id = $2`, kind, string(visit)).Scan(&sent); err != nil {
+		return ModuleMailResult{}, err
+	}
+	if sent >= domain.VisitorMailMax {
+		return ModuleMailResult{}, domain.Conflict("this visit has sent all the emails it can")
+	}
+	id, err := s.queueMailID(ctx, who, kind, visit, to, subject, text)
+	if err != nil {
+		return ModuleMailResult{}, err
+	}
+	status, problem := s.deliverQueuedModuleMail(ctx, id, to, subject, text)
+	return ModuleMailResult{Results: []ModuleMailRecipientResult{{Status: status, Error: problem}}}, nil
 }
 
 func (s *Service) queueMailID(ctx context.Context, who domain.Principal, kind string, record domain.ID, to, subject, body string) (domain.ID, error) {

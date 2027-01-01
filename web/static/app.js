@@ -132,13 +132,47 @@
     if (clientColor) clientColor.addEventListener("input", function () { preview.style.background = clientColor.value; });
   }
 
-  document.querySelectorAll(".permissions [data-approve-all]").forEach(function (button) {
-    button.addEventListener("click", function () {
-      button.form.querySelectorAll('.permission-row input[type="radio"][value="approve"]').forEach(function (radio) {
-        radio.checked = true;
-      });
+  // Issue a token (Agents and API, My profile): Select all, Clear all and the count, and
+  // only the scopes the user picked under Acts as can have. A scope that user can't have
+  // is hidden and not sent; its tick comes back if the admin picks the first user again.
+  document.querySelectorAll("[data-token-scopes]").forEach(function (list) {
+    var owner = list.form.querySelector("[data-token-owner]");
+    var labels = Array.prototype.slice.call(list.querySelectorAll("label[data-roles]"));
+    var count = list.querySelector("[data-tick-count]");
+    function box(label) { return label.querySelector("input"); }
+    function offered() { return labels.filter(function (l) { return !l.hidden; }); }
+    function tally() {
+      var now = offered();
+      var text = now.filter(function (l) { return box(l).checked; }).length + " of " + now.length + " selected";
+      if (count.textContent !== text) count.textContent = text;
+    }
+    function pick() {
+      var chosen = owner && owner.options[owner.selectedIndex];
+      if (chosen) {
+        var roles = chosen.getAttribute("data-roles").split(" ");
+        labels.forEach(function (l) {
+          l.hidden = !l.getAttribute("data-roles").split(" ").some(function (r) { return roles.indexOf(r) >= 0; });
+          box(l).disabled = l.hidden;
+        });
+      }
+      tally();
+    }
+    function tick(on) {
+      return function () {
+        offered().forEach(function (l) { box(l).checked = on; });
+        tally();
+      };
+    }
+    [["[data-tick-all]", true], ["[data-tick-none]", false]].forEach(function (b) {
+      var button = list.querySelector(b[0]);
+      button.addEventListener("click", tick(b[1]));
+      button.hidden = false;
+      if (button.hasAttribute("autofocus")) button.focus(); // it was hidden when the page drew
     });
-    button.hidden = false;
+    if (owner) owner.addEventListener("change", pick);
+    list.addEventListener("change", tally);
+    window.addEventListener("pageshow", pick); // Back restores the choices without a change event
+    pick();
   });
 
   // Automatic sign-out after the user's idle time (My settings). The server's session
@@ -216,6 +250,21 @@
     if (e.target.closest("[data-popout-close]") && popoutOpen()) { e.preventDefault(); closePopout(); }
   });
   if (popScrim) popScrim.addEventListener("click", closePopout);
+  // A Copy button names the box whose text it copies. With no clipboard the text is left
+  // selected, ready for Ctrl-C.
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest ? e.target.closest("[data-copy-from]") : null;
+    var box = btn && document.getElementById(btn.getAttribute("data-copy-from"));
+    if (!box) return;
+    var name = btn.textContent;
+    box.focus();
+    box.select();
+    if (!navigator.clipboard) return;
+    navigator.clipboard.writeText(box.value).then(function () {
+      btn.textContent = "Copied";
+      setTimeout(function () { btn.textContent = name; }, 1500);
+    }, function () {});
+  });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && popoutOpen()) closePopout(); });
   function said(e) {
     var v = e.detail && (e.detail.value || e.detail);

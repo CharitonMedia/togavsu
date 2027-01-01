@@ -102,83 +102,6 @@ for (const toggle of document.querySelectorAll('[data-secret-toggle]')) {
 <p><a href="/">Continue</a></p>
 {{template "bottom" .}}{{end}}
 
-{{define "login"}}{{template "top" .}}{{if .Demo}}
-<p class="card">{{.DemoPrompt}}</p>{{end}}
-<form class="card" method="post" action="/login">
-<p><label>{{if .Demo}}Username{{else}}Email{{end}}<br><input name="email" type="{{if .Demo}}text{{else}}email{{end}}" required value="{{.Form.email}}" autocomplete="username"></label></p>
-<p><label>{{if .PasswordOptional}}Password (optional on this install){{else}}Password{{end}}<br><input name="password" type="password"{{if not .PasswordOptional}} required{{end}} autocomplete="current-password"></label></p>
-<p><button type="submit">Sign in</button></p></form>
-<p><a href="/recover">Forgot your password?</a></p>{{if .Demo}}
-<div class="card" aria-label="Demo roles"><p>{{.DemoRolesPrompt}}</p>{{range .DemoRoles}}<form method="post" action="/demo/sign-in/{{.}}" style="display:inline"><button type="submit">{{.}}</button></form>{{end}}</div>{{end}}
-{{template "bottom" .}}{{end}}
-
-{{define "recover"}}{{template "top" .}}
-<p>Enter the email for your account. If that email has an account, reset instructions were sent when mail is available. If you do not receive a message, ask an administrator.</p>
-{{if .Form.sent}}<p role="status">If that email has an account, reset instructions were sent when mail is available. If you do not receive a message, ask an administrator.</p>{{end}}
-<form class="card" method="post" action="/recover">
-<p><label>Email<br><input name="email" type="email" required value="{{.Form.email}}" autocomplete="username"></label></p>
-<p><button type="submit">Send reset instructions</button></p></form>
-<p><a href="/recover/confirm">I have a reset token</a> · <a href="/login">Back to sign in</a></p>
-{{template "bottom" .}}{{end}}
-
-{{define "recover_confirm"}}{{template "top" .}}
-<p>Enter the reset token from your email and choose a new password of at least 12 characters.</p>
-<form class="card" method="post" action="/recover/confirm">
-<p><label>Reset token<br><input name="token" required value="{{.Form.token}}" autocomplete="one-time-code"></label></p>
-<p><label>New password<br><input name="new_password" type="password" required autocomplete="new-password" minlength="12"></label></p>
-<p><button type="submit">Set new password</button></p></form>
-<p><a href="/login">Back to sign in</a></p>
-{{template "bottom" .}}{{end}}
-
-{{define "totp"}}{{template "top" .}}
-<form class="card" method="post" action="/login/totp"><input type="hidden" name="totp_token" value="{{.Token}}">
-<p><label>Authenticator code<br><input name="code" inputmode="numeric" autocomplete="one-time-code" required></label></p>
-<p><label><input type="checkbox" name="recovery" value="1"> This is a recovery code</label></p>
-<p><button type="submit">Verify</button></p></form>
-{{template "bottom" .}}{{end}}
-
-{{define "portal_security"}}{{template "top" .}}
-{{if .MustChangePassword}}<p>Change your password before continuing. This temporary password cannot open the rest of the portal.</p>
-{{else}}<p>Change the password you use to sign in to the client portal. Two-factor is optional.</p>{{end}}
-<form class="card" method="post" action="/portal/security"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<p><label>Current password<br><input name="current_password" type="password" required autocomplete="current-password"></label></p>
-<p><label>New password<br><input name="new_password" type="password" required autocomplete="new-password" minlength="12"></label></p>
-<p><label>Confirm new password<br><input name="confirm_password" type="password" required autocomplete="new-password" minlength="12"></label></p>
-<p><button type="submit">Change password</button>{{if not .MustChangePassword}} <a href="/portal">Back to portal</a>{{end}}</p></form>
-{{if .Codes}}<section class="card" id="recovery-codes"><h2>Your new recovery codes</h2>
-<p>Save these somewhere safe; they are shown only once.</p>
-<ul>{{range .Codes}}<li><code>{{.}}</code></li>{{end}}</ul></section>{{end}}
-{{if not .MustChangePassword}}{{if .Enroll.EnrollmentToken}}<section class="card" id="totp-reset"><h2>Finish setting up two-factor</h2>
-<p>Scan this code with your authenticator app, then enter the 6-digit code it shows.</p>
-<div class="qr">{{qr .Enroll.OTPAuthURI}}</div>
-<p>Can't scan it? Enter this key instead: <code>{{.Enroll.Secret}}</code></p>
-<form method="post" action="/portal/security/totp/confirm"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<input type="hidden" name="enrollment_token" value="{{.Enroll.EnrollmentToken}}">
-<input type="hidden" name="otpauth_uri" value="{{.Enroll.OTPAuthURI}}">
-<input type="hidden" name="secret" value="{{.Enroll.Secret}}">
-<p><label>Code from the authenticator<br><input name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="6"></label></p>
-<p><button type="submit">Confirm</button></p></form></section>
-{{else}}<section class="card" id="two-factor"><h2>Two-factor</h2>
-{{if eq .Form.totp_on "1"}}<p>Two-factor is on. Set it up again to move it to a new authenticator.</p>{{else}}<p>Two-factor is optional. Turn it on to require an authenticator code at sign-in.</p>{{end}}
-<form method="post" action="/portal/security/totp"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<p><label>Password<br><input name="password" type="password" required autocomplete="current-password"></label></p>
-<p><button type="submit">{{if eq .Form.totp_on "1"}}Replace authenticator{{else}}Set up two-factor{{end}}</button></p></form></section>{{end}}{{end}}
-<form class="card" method="post" action="/portal/sign-out"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<p><button type="submit">Sign out</button></p></form>
-{{template "bottom" .}}{{end}}
-{{define "change_password"}}{{template "top" .}}
-<p>An admin gave you a temporary password. Choose your own to go on.</p>
-<form class="card" method="post" action="/change-password"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<p><label>Temporary password<br><input name="current_password" type="password" required autocomplete="current-password"></label></p>
-<p><label>New password (at least 12 characters)<br><input name="new_password" type="password" required autocomplete="new-password" minlength="12"></label></p>
-<p><label>New password again<br><input name="confirm_password" type="password" required autocomplete="new-password" minlength="12"></label></p>
-<p><button type="submit">Change password</button> <a href="/logout">Sign out</a></p></form>
-{{template "bottom" .}}{{end}}
-{{define "logout"}}{{template "top" .}}
-<form class="card" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<p>Sign out of Togavsu on this browser?</p><p><button type="submit">Sign out</button> <a href="/">Cancel</a></p></form>
-{{template "bottom" .}}{{end}}
-
 {{define "settings"}}{{template "top" .}}
 <nav class="tabs" aria-label="Settings tabs">{{range .Tabs}}<a href="/admin/settings?tab={{.}}" {{if eq . $.Tab}}aria-current="page"{{end}}>{{label .}}</a>{{end}}</nav>
 <table><thead><tr><th>Name</th><th>Value</th><th>Default</th><th></th></tr></thead><tbody>
@@ -191,7 +114,7 @@ for (const toggle of document.querySelectorAll('[data-secret-toggle]')) {
 {{if and (not .Secret) (ne .Value .Default)}}<form method="post" action="/admin/settings/{{.Key}}/reset"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="tab" value="{{$.Tab}}"><button type="submit">Reset to default</button></form>{{end}}{{end}}</td></tr>
 {{end}}</tbody></table>
 {{template "bottom" .}}{{end}}
-`))
+` + frontPages))
 
 // tabLabel turns a settings tab key such as "agents_api" into "Agents API".
 func tabLabel(tab string) string {
@@ -229,6 +152,10 @@ type view struct {
 	MustChangePassword bool
 	// Notice shows the restore notice on a signed-in page outside the shell.
 	Notice bool
+	// Firm, Done and Hint are on the pages a client sees before the portal (frontPages):
+	// whose they are, what just went right, and what to do about Error.
+	Firm       frontFirm
+	Done, Hint string
 }
 
 func render(w http.ResponseWriter, code int, name string, v view) {
@@ -356,7 +283,13 @@ func (a *App) renderLogin(w http.ResponseWriter, r *http.Request, code int, errT
 	if on, err := a.Identity.PasswordOptional(r.Context()); err == nil {
 		v.PasswordOptional = on
 	}
-	render(w, code, "login", v)
+	if code == http.StatusUnauthorized && errText != "" {
+		v.Hint = "First time here? Use the temporary password we emailed you, or press Forgot your password."
+	}
+	if r.Method == http.MethodGet && r.URL.Query().Get("reset") != "" {
+		v.Done = "Your password is changed. Sign in with it now."
+	}
+	a.front(w, r, code, "login", v)
 }
 
 func (a *App) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -387,7 +320,7 @@ func (a *App) loginStep(w http.ResponseWriter, r *http.Request, res identity.Log
 			MustChangePassword: res.User.MustChangePassword,
 		})), http.StatusSeeOther)
 	case res.TOTPToken != "":
-		render(w, http.StatusOK, "totp", view{Title: "Two-factor code", Token: res.TOTPToken})
+		a.front(w, r, http.StatusOK, "totp", view{Title: "Two-factor code", Token: res.TOTPToken})
 	case res.EnrollmentToken != "":
 		e, err := a.Identity.StartEnrollment(r.Context(), res.EnrollmentToken)
 		if err != nil {
@@ -408,41 +341,59 @@ func (a *App) totpPost(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := verify(r.Context(), token, code)
 	if err != nil {
-		render(w, status(err), "totp", view{Title: "Two-factor code", Error: message(err), Token: token})
+		a.front(w, r, status(err), "totp", view{Title: "Two-factor code", Error: message(err), Token: token})
 		return
 	}
 	a.loginStep(w, r, res)
 }
 
-const publicResetNotice = "If that email has an account, reset instructions were sent when mail is available. If you do not receive a message, ask an administrator."
+// publicResetNotice is the same for every address, so it doesn't say who has an account.
+const publicResetNotice = "If that address has an account, a reset link is on its way. If it doesn't arrive in a few minutes, check your spam folder, then ask the firm for help."
 
 func (a *App) recoverPage(w http.ResponseWriter, r *http.Request) {
-	render(w, http.StatusOK, "recover", view{Title: "Reset your password", Form: map[string]string{}})
+	a.front(w, r, http.StatusOK, "recover", view{Title: "Reset your password", Form: map[string]string{}})
 }
 
 func (a *App) recoverPost(w http.ResponseWriter, r *http.Request) {
 	email := r.FormValue("email")
 	if strings.TrimSpace(email) == "" {
 		if err := a.Identity.RequestPasswordReset(r.Context(), email); err != nil {
-			render(w, status(err), "recover", view{Title: "Reset your password", Error: message(err), Form: map[string]string{"email": email}})
+			a.front(w, r, status(err), "recover", view{Title: "Reset your password", Error: message(err), Form: map[string]string{"email": email}})
 			return
 		}
 	}
 	a.enqueuePasswordReset(email)
-	render(w, http.StatusOK, "recover", view{Title: "Reset your password", Form: map[string]string{"sent": "1"}})
+	a.front(w, r, http.StatusOK, "recover", view{Title: "Reset your password", Done: publicResetNotice, Form: map[string]string{"sent": "1"}})
 }
 
+// recoverConfirmPage is where the link in the reset email leads. Opening it uses nothing
+// up, so a mail filter that follows links does no harm.
 func (a *App) recoverConfirmPage(w http.ResponseWriter, r *http.Request) {
-	render(w, http.StatusOK, "recover_confirm", view{Title: "Set a new password", Form: map[string]string{}})
+	a.front(w, r, http.StatusOK, "recover_confirm", view{Title: "Choose a new password", Form: map[string]string{"token": r.URL.Query().Get("token")}})
 }
 
 func (a *App) recoverConfirmPost(w http.ResponseWriter, r *http.Request) {
-	token, next := r.FormValue("token"), r.FormValue("new_password")
-	if err := a.Identity.ConfirmPasswordReset(r.Context(), token, next); err != nil {
-		render(w, status(err), "recover_confirm", view{Title: "Set a new password", Error: message(err), Form: map[string]string{"token": token}})
+	token, next := r.PostFormValue("token"), r.PostFormValue("new_password")
+	again := func(code int, text string, stale bool) {
+		form := map[string]string{"token": token}
+		if stale {
+			form["stale"] = "1"
+		}
+		a.front(w, r, code, "recover_confirm", view{Title: "Choose a new password", Error: text, Form: form})
+	}
+	if typed, ok := r.PostForm["confirm_password"]; ok && typed[0] != next {
+		again(http.StatusBadRequest, "The two passwords don't match. Type the same one in both boxes.", false)
 		return
 	}
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	if err := a.Identity.ConfirmPasswordReset(r.Context(), token, next); err != nil {
+		if status(err) == http.StatusUnauthorized {
+			again(status(err), "This link has expired or was already used.", true)
+			return
+		}
+		again(status(err), message(err), false)
+		return
+	}
+	http.Redirect(w, r, "/login?reset=1", http.StatusSeeOther)
 }
 
 func (a *App) logoutPage(w http.ResponseWriter, r *http.Request) {
@@ -450,7 +401,7 @@ func (a *App) logoutPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	render(w, http.StatusOK, "logout", view{Title: "Sign out", CSRF: csrfOf(r), Notice: true})
+	a.front(w, r, http.StatusOK, "logout", view{Title: "Sign out", CSRF: csrfOf(r), Notice: true})
 }
 
 func (a *App) logoutPost(w http.ResponseWriter, r *http.Request) {

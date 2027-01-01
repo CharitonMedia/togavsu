@@ -59,7 +59,9 @@ type OccupancyBlock struct {
 }
 
 // ListOccupancy allows a calendar service principal to read firm-wide occupancy.
-// Only start, end and all_day are exposed; no event details or identifiers.
+// Only start, end and all_day are exposed; no event details or identifiers. A module
+// offers times from this, so connected outside calendars are read again first when the
+// last read is old, and it refuses when one can't be read.
 func (s *Service) ListOccupancy(ctx context.Context, p domain.Principal, f EventFilter) ([]OccupancyBlock, error) {
 	var zero int
 	if p.Source != domain.SourceService || p.ModuleID == "" || !p.UserID.IsZero() {
@@ -82,6 +84,11 @@ func (s *Service) ListOccupancy(ctx context.Context, p domain.Principal, f Event
 	}
 	if f.From.IsZero() || f.To.IsZero() || !f.To.After(f.From) || f.To.After(f.From.UTC().AddDate(zero, maxRangeMonths(), zero)) {
 		return nil, domain.Invalid("to_time", "occupancy needs an ordered from_time/to_time interval within the available dates range")
+	}
+	if s.d.Current != nil {
+		if err := s.d.Current(ctx); err != nil {
+			return nil, err
+		}
 	}
 	rows, err := s.d.Store.EventsBetween(ctx, f.From, f.To)
 	if err != nil {

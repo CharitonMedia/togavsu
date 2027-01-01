@@ -325,6 +325,13 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		return io.NopCloser(bytes.NewReader(body)), nil
 	}
 	passCSRF := csrfTok
+	// The module is told one address, the visitor's own. ReverseProxy adds the peer's
+	// address last, and behind Caddy the peer is Caddy, so a module that reads the last
+	// hop would take every visitor for the same one.
+	visitor := clientIP(r)
+	r = r.Clone(r.Context())
+	r.Header.Del("X-Forwarded-For")
+	r.RemoteAddr = net.JoinHostPort(visitor, "0")
 	proxy := &httputil.ReverseProxy{
 		Director: func(req *http.Request) {
 			req.URL.Scheme = target.Scheme

@@ -39,6 +39,8 @@ type paymentScreen struct {
 	Key string
 	// What this viewer may do now.
 	CanReverse, CanRefund, CanPayRefund, CanFailRefund, CanComplete, CanFail bool
+	// CanCheck is set on a LawPay operating payment that may have a refund to bring in.
+	CanCheck bool
 }
 
 // refundLine is one refund and the day it was recorded, in the firm's time zone.
@@ -186,7 +188,12 @@ func (h *Handler) paymentPage(_ http.ResponseWriter, r *http.Request, p domain.P
 // ReversePaymentOn, CreatePaymentRefund, SetPaymentRefundStatus and UpdatePaymentStatus make.
 func (h *Handler) paymentActions(ctx context.Context, p domain.Principal, v *paymentScreen) {
 	s, pay := h.Svc, v.Payment
-	if v.Console || viewerless(p) != nil {
+	if viewerless(p) != nil {
+		return
+	}
+	if v.Console {
+		v.CanCheck = pay.Status == PayCompleted && pay.Destination == DestOperating && pay.ReferenceNumber != "" && positive(int64(pay.AmountCents-pay.RefundedCents)) &&
+			domain.FirmPerson(p) && s.allowPayment(ctx, p, domain.ActionWrite, pay) == nil
 		return
 	}
 	trustOK := func(act domain.Action) bool {
@@ -226,6 +233,16 @@ func (h *Handler) paymentRoutes(post func(string, func(*http.Request, domain.Pri
 	action("reverse", func(ctx context.Context, r *http.Request, p domain.Principal, id domain.ID) (string, error) {
 		_, err := h.Svc.ReversePaymentOn(ctx, p, id, r.FormValue("reason"), r.FormValue("effective_on"))
 		return "Payment reversed.", err
+	})
+	action("check-refund", func(ctx context.Context, _ *http.Request, p domain.Principal, id domain.ID) (string, error) {
+		pay, err := h.Svc.CheckLawPayRefund(ctx, p, id)
+		if err != nil {
+			return "", err
+		}
+		if !positive(int64(pay.RefundedCents)) {
+			return "LawPay shows no refund of this payment.", nil
+		}
+		return "LawPay shows " + money(pay.RefundedCents) + " refunded.", nil
 	})
 	action("refund", func(ctx context.Context, r *http.Request, p domain.Principal, id domain.ID) (string, error) {
 		amount, err := formCents(r, "amount")

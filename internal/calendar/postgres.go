@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -76,7 +78,7 @@ func (p *Postgres) tx(ctx context.Context, f func(*sql.Tx) error) error {
 func (p *Postgres) WithEventLock(ctx context.Context, id domain.ID, fn func(context.Context) error) error {
 	return audit.WithTx(ctx, p.DB, func(ctx context.Context) error {
 		var locked string
-		err := p.q(ctx).QueryRowContext(ctx, `SELECT id FROM calendar_events WHERE id = $1 FOR UPDATE`, string(id)).Scan(&locked)
+		err := p.q(ctx).QueryRowContext(ctx, `SELECT id FROM calendar_events WHERE id = $1 AND deleted_at = 0 FOR UPDATE`, string(id)).Scan(&locked)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.NotFound("calendar event")
 		}
@@ -87,7 +89,8 @@ func (p *Postgres) WithEventLock(ctx context.Context, id domain.ID, fn func(cont
 	})
 }
 
-// PutEvent upserts the event and replaces its attendees in one transaction.
+// PutEvent upserts the event and replaces its attendees in one transaction. Putting back an
+// event whose row stayed for a module (DeleteEvent) shows it on the calendar again.
 func (p *Postgres) PutEvent(ctx context.Context, row Event) error {
 	return p.tx(ctx, func(tx *sql.Tx) error {
 		e := row.CalendarEvent
@@ -105,7 +108,8 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, title = EXCLUDED.title, kind = EXCLUDED.kind,
 starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, all_day = EXCLUDED.all_day, matter_id = EXCLUDED.matter_id,
 location = EXCLUDED.location, travel_minutes = EXCLUDED.travel_minutes, notes = EXCLUDED.notes, video = EXCLUDED.video,
-origin = EXCLUDED.origin, external_owner_user_id = EXCLUDED.external_owner_user_id, external_busy_only = EXCLUDED.external_busy_only`,
+origin = EXCLUDED.origin, external_owner_user_id = EXCLUDED.external_owner_user_id, external_busy_only = EXCLUDED.external_busy_only,
+deleted_at = 0`,
 			string(e.ID), domain.UnixMicroUTC(e.CreatedAt), domain.UnixMicroUTC(e.UpdatedAt), string(e.CreatedBy), e.Title, e.Kind,
 			e.StartsAt, e.EndsAt, bit(e.AllDay), nullID(e.MatterID), e.Location, e.TravelMinutes, e.Notes, video,
 			originOf(row), nullID(row.ExternalOwner), bit(row.BusyOnly)); err != nil {
@@ -128,7 +132,9 @@ VALUES ($1,$2,$3,$4,$5,$6)`, string(aid), domain.UnixMicroUTC(e.UpdatedAt), doma
 	})
 }
 
-// DeleteEvent removes an event and its attendees.
+// DeleteEvent removes an event and its attendees. A module's row may point at the event,
+// as an intake booking does; the event's row then stays for the module, marked deleted,
+// and no read here returns it.
 func (p *Postgres) DeleteEvent(ctx context.Context, id domain.ID) error {
 	return p.tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM calendar_event_attendees WHERE event_id = $1`, string(id)); err != nil {
@@ -137,16 +143,34 @@ func (p *Postgres) DeleteEvent(ctx context.Context, id domain.ID) error {
 		if _, err := tx.ExecContext(ctx, dropBell, NoticeEvent, "/calendar/events/"+string(id)); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM calendar_events WHERE id = $1`, string(id))
+		if _, err := tx.ExecContext(ctx, `SAVEPOINT calendar_event_delete`); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM calendar_events WHERE id = $1 AND deleted_at = 0`, string(id))
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == pgForeignKeyViolation {
+			if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT calendar_event_delete`); err != nil {
+				return err
+			}
+			res, err = tx.ExecContext(ctx, `UPDATE calendar_events SET deleted_at = $2 WHERE id = $1 AND deleted_at = 0`,
+				string(id), domain.UnixMicroUTC(time.Now()))
+		}
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n == int64(pgFalse) {
 			return repository.ErrNotFound
 		}
-		return nil
+		_, err = tx.ExecContext(ctx, `RELEASE SAVEPOINT calendar_event_delete`)
+		return err
 	})
 }
+
+// pgForeignKeyViolation is Postgres' SQLSTATE for a row another table still points at.
+const pgForeignKeyViolation = "23503"
+
+// liveEvents is the events table without the deleted events whose rows stayed for a module.
+const liveEvents = `(SELECT * FROM calendar_events WHERE deleted_at = 0) calendar_events`
 
 const eventCols = `id, created_at, updated_at, created_by, title, kind, starts_at, ends_at, all_day, matter_id, location, travel_minutes, notes, video,
 origin, external_owner_user_id, external_busy_only`
@@ -158,7 +182,7 @@ func (p *Postgres) events(ctx context.Context, where string, args ...any) ([]Eve
 // eventsTail is events with tail (a LIMIT) after its order; the attendee read covers the
 // same events.
 func (p *Postgres) eventsTail(ctx context.Context, where, tail string, args ...any) ([]Event, error) {
-	rows, err := p.q(ctx).QueryContext(ctx, `SELECT `+eventCols+` FROM calendar_events `+where+` ORDER BY starts_at, id`+tail, args...)
+	rows, err := p.q(ctx).QueryContext(ctx, `SELECT `+eventCols+` FROM `+liveEvents+` `+where+` ORDER BY starts_at, id`+tail, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +217,7 @@ func (p *Postgres) eventsTail(ctx context.Context, where, tail string, args ...a
 	attQ, attArgs := `SELECT event_id, user_id FROM calendar_event_attendees ORDER BY created_at, id`, []any(nil)
 	if where != "" {
 		// Only the listed events' attendees (migration 1263 indexes event_id).
-		attQ, attArgs = `SELECT event_id, user_id FROM calendar_event_attendees WHERE event_id IN (SELECT id FROM calendar_events `+where+` ORDER BY starts_at, id`+tail+`) ORDER BY created_at, id`, args
+		attQ, attArgs = `SELECT event_id, user_id FROM calendar_event_attendees WHERE event_id IN (SELECT id FROM `+liveEvents+` `+where+` ORDER BY starts_at, id`+tail+`) ORDER BY created_at, id`, args
 	}
 	att, err := p.q(ctx).QueryContext(ctx, attQ, attArgs...)
 	if err != nil {
@@ -548,7 +572,7 @@ SELECT id, created_at, created_at, $11, user_id, kind, body, path, matter_id, 0 
 // Notices lists a user's reminders in the order they were made.
 func (p *Postgres) Notices(ctx context.Context, user domain.ID) ([]Notice, error) {
 	rows, err := p.q(ctx).QueryContext(ctx, `SELECT id, created_at, user_id, kind, title, body, path, matter_id, record_id, emailed,
-path LIKE '/calendar/events/%' AND NOT EXISTS (SELECT 1 FROM calendar_events e WHERE e.id = n.record_id)
+path LIKE '/calendar/events/%' AND NOT EXISTS (SELECT 1 FROM calendar_events e WHERE e.id = n.record_id AND e.deleted_at = 0)
 OR path LIKE '/calendar/deadlines/%' AND NOT EXISTS (SELECT 1 FROM deadlines d WHERE d.id = n.record_id)
 FROM calendar_notices n WHERE user_id = $1 ORDER BY created_at, id`, string(user))
 	if err != nil {

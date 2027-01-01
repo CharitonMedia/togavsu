@@ -47,6 +47,13 @@ func TestModuleCardScriptChecksRealMessages(t *testing.T) {
  assert.equal(configs,0);assert.equal(scripts.length,0);
  listener({source:opener,origin:'null',data:d,ports:[port]});assert.equal(configs,1);assert.equal(tokenized,0);
  listener({source:opener,origin:'null',data:d,ports:[port]});assert.equal(configs,1);
+ const said={type:'togavsu:card.fill',request_id:'0123456789abcdef',name:'Avery Sample',email:'avery@example.test',address:'100 Sample Street',postal:'65000'};
+ elements.email.value='';elements.address.value='';
+ for(const bad of [{...said,request_id:'different'},{...said,month:'12'},{...said,type:'togavsu:card.collect'},null,[said]])port.onmessage({data:bad});
+ assert.equal(elements.email.value,'');
+ port.onmessage({data:{...said,address:'x'.repeat(201)}});
+ assert.equal(elements.email.value,'avery@example.test');assert.equal(elements.address.value,'');assert.equal(elements.name.value,'Typed name');assert.equal(elements.month.value,'Typed month');
+ elements.address.value='Typed address';
  await elements['card-form'].handlers.submit({preventDefault(){}});
  assert.equal(tokenized,1);
  assert.deepEqual(JSON.parse(JSON.stringify(replies[0])),{type:'togavsu:card.token',request_id:'0123456789abcdef',token_id:'single-use'});

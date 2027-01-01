@@ -1046,7 +1046,8 @@ def _identity(api: Contract) -> None:
         description=(
             "Returns name, short_name, address, phone, email, website, logo_file_id, and time_zone from the "
             "firm.* settings, plus client_portal, the client portal colors and label from Appearance. Every role "
-            "may read it, clients included. Change these values through the admin settings."
+            "may read it, clients included. A client, and the client portal and intake modules, get firm.client_email "
+            "as email when it is set. Change these values through the admin settings."
         ),
         tag="Settings",
         features=["firm-profile"],
@@ -1164,7 +1165,8 @@ def _identity(api: Contract) -> None:
             "created by its own core-verified public workflow. A public step must match that workflow and list "
             "grantClientAccess in public_operations. Approved client_access:write is required. Module calls "
             "ignore the email override and refuse every existing account, including inactive accounts, without "
-            "changing credentials or sending mail. Wrong creation provenance or a hidden contact returns not_found."
+            "changing credentials or sending mail. Wrong creation provenance or a hidden contact returns not_found. "
+            "A public step that created the access also gets choose_password_path once, for its visitor's browser only."
         ),
         tag="Identity",
         features=["client-access"],
@@ -2730,6 +2732,26 @@ def _billing(api: Contract) -> None:
     )
     api.add(
         "post",
+        "/api/v1/payments/{payment_id}/check-refund",
+        operation_id="checkLawPayRefund",
+        summary="Bring in a refund made in LawPay",
+        description=(
+            "Reads a built-in LawPay operating payment from LawPay and records money LawPay gave back that Togavsu "
+            "doesn't show yet, as a completed refund. It refunds nothing. A charge voided in LawPay counts as "
+            "refunded in full. Returns the payment, changed or not. Admin, attorney, and staff, with payments:write. "
+            "A trust deposit returns conflict; reverse its entry in the trust ledger."
+        ),
+        tag="Billing",
+        features=["payments"],
+        roles=STAFF,
+        scopes=["payments:write"],
+        response="Payment",
+        events=["payment.refund_created", "payment.refunded"],
+        error_codes=["forbidden", "scope_denied", "conflict"],
+        extra_access={**MATTER, "event_read_scopes": ["payments:read"]},
+    )
+    api.add(
+        "post",
         "/api/v1/payments/{payment_id}/refunds/{refund_id}/status",
         operation_id="updatePaymentRefundStatus",
         summary="Update a payment refund status",
@@ -3442,7 +3464,8 @@ def _calendar(api: Contract) -> None:
         calendar_op["description"] += " Optional video marks a video booking: requested (boolean, required on create), provider (a manifest module id of 2 to 42 lowercase slug characters, or null), host_user_id (a new or changed host must be an active core user; null clears it), and provider_meeting_id (an opaque string up to 200 characters, or null). location carries the join link. On PATCH, omitted video is kept, null clears it, and an object merges only the fields it carries against the current row, even with other writers at work. requested is optional on PATCH; a null field clears it, and requested resets to false. An event with no video starts with requested false and null fields. A host who is later deactivated stays on an unchanged event. A bad video field returns validation naming that field. Changing the meeting id doesn't set requested. The usual staff and service write rules apply. Calendar event notifications carry record ids only; recipients read the video fields with getCalendarEvent."
         calendar_op["x-togavsu-mcp"]["description"] = calendar_op["description"]
     busy_read = api.spec["paths"]["/api/v1/calendar-events"]["get"]
-    busy_read["description"] += " view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Ordinary event reads include video fields where the event is readable."
+    busy_read["description"] += " view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. When a connected outside calendar was last read more than calendar.sync_fresh_seconds ago, it is read again first; if it can't be read, the answer is 503 calendar_unavailable, and a booking module offers no times. Ordinary event reads include video fields where the event is readable."
+    busy_read["responses"]["503"] = {"$ref": "#/components/responses/Problem"}
     busy_read["description"] += " origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
     busy_read["responses"]["200"]["content"]["application/json"]["schema"] = {"anyOf": [_page("CalendarEvent"), _page("CalendarBusyBlock"), _page("CalendarOccupancyBlock")]}
     busy_read["x-togavsu-mcp"]["description"] = busy_read["description"]
@@ -6173,7 +6196,9 @@ def _modules(api: Contract) -> None:
             "a token holding only the approved scopes. New permissions on an update wait here while the old "
             "version keeps running. Scopes approved earlier stay unless the new manifest drops them or this "
             "decision declines them. Approving one new scope leaves the earlier approvals in place, and no new "
-            "scope is ever approved automatically."
+            "scope is ever approved automatically. An admin's API token with modules:write can approve whatever "
+            "the admin can approve on screen, including scopes that token doesn't hold; the audit log names the "
+            "token on each decision."
         ),
         tag="Modules",
         features=["modules"],
@@ -6502,6 +6527,62 @@ def _modules(api: Contract) -> None:
         roles=ADMIN,
         scopes=["modules:read"],
         response_schema=_page("ModuleContractLink"),
+        paginate=True,
+    )
+    api.add(
+        "get",
+        "/api/v1/modules/setup-plan",
+        operation_id="planModuleSetup",
+        summary="See what setting up modules would do",
+        description=(
+            "What startModuleSetup would do for modules, or with all for everything that isn't running yet: each module's "
+            "version, every permission it asks for with the reason, and the modules that would work together. A module that "
+            "shows its work in another one, such as Zoom in Phone and meetings, brings that one along, and added_for says "
+            "why. Changes nothing. Show this to the person before you start it."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:read"],
+        response="ModuleSetupPlan",
+        extra_parameters=[
+            {"name": "modules", "in": "query", "required": False, "schema": {"type": "string"}, "description": "Module ids, separated by commas."},
+            {"name": "all", "in": "query", "required": False, "schema": {"type": "boolean"}, "description": "Every marketplace module that isn't running yet."},
+        ],
+        error_codes=["forbidden", "scope_denied", "validation", "conflict"],
+    )
+    api.add(
+        "post",
+        "/api/v1/modules/setup",
+        operation_id="startModuleSetup",
+        summary="Install, approve, finish, or update modules in one call",
+        description=(
+            "Approves every permission planModuleSetup lists, less those in decline, and sets the modules up one after "
+            "another in the background: it downloads, installs, starts, and links them. all leaves out the modules marked "
+            "optional unless modules names them. Send the plan's id as plan_id, and nothing happens if the plan has changed "
+            "since. Answers at once with what it started; listModuleSetup has the progress."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:write"],
+        body="ModuleSetupRequest",
+        response="ModuleSetupPlan",
+        success="202",
+        events=["module.install_requested", "module.permissions_decided", "module.enabled", "module.update_requested", "module.contract_linked"],
+        error_codes=["forbidden", "scope_denied", "validation", "conflict"],
+    )
+    api.add(
+        "get",
+        "/api/v1/modules/setup",
+        operation_id="listModuleSetup",
+        summary="Follow a module setup",
+        description="How far the latest setup is, one entry per module, in the order they run. A restart of Togavsu clears it.",
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:read"],
+        response_schema=_page("ModuleSetupJob"),
         paginate=True,
     )
     api.add(
@@ -7274,7 +7355,8 @@ def _payments(api: Contract) -> None:
     result = {"type": "object", "additionalProperties": True}
     amount = {"type": "integer", "minimum": 1, "description": "Deposit in cents, bounded by the current Admin > Payments minimum and maximum deposit settings."}
     init = obj({"purpose": {"type":"string","enum":["trust_deposit"]}, "matter_id": ident,
-                "replenishment_request_id": ident, "amount_cents": {"type":"integer","minimum":0,"description":"Zero lets the client enter an amount; otherwise subject to Admin > Payments deposit settings."}}, ["purpose","matter_id"])
+                "replenishment_request_id": ident, "amount_cents": {"type":"integer","minimum":0,"description":"Zero lets the client enter an amount; otherwise subject to Admin > Payments deposit settings."},
+                "invoice_id": {**ident, "description":"An unpaid invoice of this matter: the deposit opens at its balance, in place of amount_cents. The money goes into trust, and the firm applies it to the invoice."}}, ["purpose","matter_id"])
     pay = obj({"token_id":ident,"session_token":ident,"amount_cents":amount,
                "autopay":{"type":"boolean","description":"The pay page's autopay box (batch 3 PRD 5.7). True makes this charge the source for the matter's future invoices. Send it only when pay init returned autopay.offered."},
                "autopay_cap_cents":{"type":"integer","minimum":1,"description":"With autopay: the most autopay charges for one invoice, in cents. An invoice over it isn't charged."},
@@ -7300,6 +7382,28 @@ def _payments(api: Contract) -> None:
     operating["description"] += " Send expected_amount_cents with the price shown to the client. It is optional for every fee type and checked when supplied. Modules taking consultation fees should always send it. Omitting it keeps the existing charge behavior. A different current fee returns HTTP 409 consult_fee_changed with details.amount_cents and details.enabled before any LawPay call or write, including a charge reservation. A supplied null or non-integer expectation returns a validation error. An unchanged idempotent replay returns the original stored result even when fees have changed or been turned off; changing fee_type on a used key returns idempotency_conflict."
     operating["x-togavsu-mcp"]["description"] = "Charge the consultation price. Optional integer expected_amount_cents checks the price shown to the client; modules taking consultation fees should always send it. Omitting it keeps the existing charge behavior. A mismatch returns 409 consult_fee_changed with details.amount_cents and details.enabled before any write or LawPay call. Completed idempotent replays return the original result after fee changes."
     operating["responses"]["409"] = {"description": "The fee changed, or the idempotency key conflicts or has an unconfirmed payment outcome.", "content": {"application/json": {"schema": {"oneOf": [{"$ref":"#/components/schemas/ConsultFeeChanged"}, {"type":"object", "properties":{"code":{"enum":["idempotency_conflict","payment_outcome_unknown"]}}, "required":["code"], "additionalProperties":True}]}}}}
+    api.add(
+        "post",
+        "/api/v1/payments/check-lawpay",
+        operation_id="checkLawPaySettings",
+        summary="Check the LawPay settings with LawPay",
+        description=(
+            "Reads the firm's accounts from LawPay with the saved secret key and compares them with the Payments tab. "
+            "It charges and changes nothing. ok is true when LawPay took the key and lists LawPay operating account as "
+            "one that isn't a trust account; otherwise message says what to fix. It can't test the public key. Admin only, "
+            "with payments:read. Returns conflict until a secret key is saved."
+        ),
+        tag="Billing",
+        features=["payments"],
+        roles=["admin"],
+        scopes=["payments:read"],
+        response_schema=obj(
+            {"ok": {"type": "boolean"}, "secret_key_accepted": {"type": "boolean"}, "operating_account_name": {"type": "string"}, "message": {"type": "string"}},
+            ["ok", "secret_key_accepted", "operating_account_name", "message"],
+        ),
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "conflict"],
+    )
     api.add("get", "/api/v1/payments/consult-fees", operation_id="getConsultFees", summary="Read consultation fees for every intake channel", description="Signed-in staff may read. Modules require settings:read and may use a delegated viewer or service principal. Public steps must list getConsultFees in public_operations. Admins must save whole-dollar fees of at least $1; blank and zero values are refused without changing saved amounts. Legacy blank fees saved before validation are null. A consultation charge needing a legacy blank fee returns consult_fee_unset: Set the consultation fee in Admin > Payments. When off, consultation charges return consult_fee_off before LawPay or a processor runs. Manual and bulk entries keep entered amounts. Consultation processor initialization uses the configured fee and completion keeps the authorized amount. Trust deposits and other payments keep their existing behavior. Currency is USD.", tag="Billing", features=["payments"], roles=BILLING, scopes=["settings:read"], response_schema=obj({"enabled":{"type":"boolean"},"standard_cents":{"type":["integer","null"]},"emergency_cents":{"type":["integer","null"]},"currency":{"type":"string","const":"usd"}},["enabled","standard_cents","emergency_cents","currency"]), extra_access={"module_delegation":"delegated_viewer_or_service_principal"})
     api.add("post", "/api/v1/operating/payments/{payment_id}/attach", operation_id="attachOperatingIntakePayment", summary="Attach an approved intake receipt to its matter", events=["payment.created","payment.completed"], description="Only the originating module with payments:write may attach its approved operating receipt. Delegated viewer and service principal supported. Matter and contact access apply. Repeating the same attachment returns the same payment. A different matter or contact returns 409. No new gateway charge. Requires Idempotency-Key.", tag="Billing", features=["payments"], roles=STAFF, scopes=["payments:write"], body_schema=obj({"matter_id":ident,"contact_id":ident},["matter_id","contact_id"]), response_schema=obj({"ok":{"type":"boolean"},"payment_id":ident,"lawpay_transaction_id":ident,"amount_cents":{"type":"integer"},"status":{"type":"string"}},["ok","payment_id","lawpay_transaction_id","amount_cents","status"]), extra_access={**MATTER,"module_delegation":"delegated_viewer_or_service_principal"})
     saved_request = obj(
@@ -7375,7 +7479,7 @@ def _payments(api: Contract) -> None:
         ("post", "/api/v1/operating/payments/{payment_id}/write-failure", "reportOperatingIntakeWriteFailure", ["payments:write"]),
     ]:
         api.add(method, path, operation_id=op, summary="Read an intake operating receipt" if method=="get" else "Report failed module intake recording after an approved charge", description="Only the originating module, the one that started the intake, can read the core receipt. The core stores an operating payment, made before any matter exists, bound to contact_id or the module's intake_reference. A failure report uses the core's amount and transaction id, logs PAY-DB-POST, and sends the missed-charge email to the admins and any extra Payments-tab recipients. It returns 500 post_charge_write_failed with the contact-the-firm message and the transaction id. No charge or retry follows, and the stored receipt stays as it was.", tag="Billing", features=["payments"], roles=STAFF, scopes=scopes, body_schema=obj({"error_message":ident}) if method=="post" else None, response_schema=result, extra_access={"module_delegation":"delegated_viewer_or_service_principal"})
-    api.add("post", "/hooks/lawpay", operation_id="receiveLawPayWebhook", summary="Log every LawPay webhook", description="Needs the URL token the admin entered. An unset, missing, or wrong token gets 401, and nothing is stored or changed. Only application/json is accepted (415 otherwise), and a body over 1 MiB gets 413. An accepted delivery returns 200. The hook saves the raw payload first. Only a known pending LawPay payment can become completed or failed. Completed, failed and reversed payments remain untouched. An unknown transaction id is logged and nothing more. Never writes the trust ledger or calls LawPay.", tag="Billing", features=["payments"], roles=None, scopes=[], public=True, body_schema=result, response_schema=result, extra_responses={"401":{"description":"Webhook token unset, missing, or wrong. Nothing stored or changed."},"413":{"description":"Body exceeds 1 MiB."},"415":{"description":"Content-Type must be application/json."}}, extra_parameters=[{"name":"token", "in":"query", "required":True, "schema":{"type":"string"}, "description":"Sealed runtime webhook token from Admin > Payments."}])
+    api.add("post", "/hooks/lawpay", operation_id="receiveLawPayWebhook", summary="Log every LawPay webhook", description="Needs the token in the address shown on Administrative > Payments. An unset, missing, or wrong token gets 401, and nothing is stored or changed. Only application/json is accepted (415 otherwise), and a body over 1 MiB gets 413. An accepted delivery returns 200. The hook saves the raw payload first. Only a known pending LawPay payment can become completed or failed. Completed, failed and reversed payments remain untouched. An unknown transaction id is logged and nothing more. Never writes the trust ledger or calls LawPay.", tag="Billing", features=["payments"], roles=None, scopes=[], public=True, body_schema=result, response_schema=result, extra_responses={"401":{"description":"Webhook token unset, missing, or wrong. Nothing stored or changed."},"413":{"description":"Body exceeds 1 MiB."},"415":{"description":"Content-Type must be application/json."}}, extra_parameters=[{"name":"token", "in":"query", "required":True, "schema":{"type":"string"}, "description":"Sealed runtime webhook token from Admin > Payments."}])
 
 
 def _payment_plans(api: Contract) -> None:

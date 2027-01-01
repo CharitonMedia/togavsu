@@ -234,6 +234,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `POST` | `/api/v1/payments/{payment_id}/reverse` | `reversePayment` | required:reversePayment | admin, attorney, staff | payments:write |
 | payments | `GET` | `/api/v1/payments/{payment_id}/refunds` | `listPaymentRefunds` | required:listPaymentRefunds | admin, attorney, staff, accountant | payments:read |
 | payments | `POST` | `/api/v1/payments/{payment_id}/refunds` | `createPaymentRefund` | required:createPaymentRefund | admin, attorney, staff | payments:write |
+| payments | `POST` | `/api/v1/payments/{payment_id}/check-refund` | `checkLawPayRefund` | required:checkLawPayRefund | admin, attorney, staff | payments:write |
 | payments | `POST` | `/api/v1/payments/{payment_id}/refunds/{refund_id}/status` | `updatePaymentRefundStatus` | required:updatePaymentRefundStatus | admin, attorney, staff | payments:write |
 | billing-worklist | `GET` | `/api/v1/billing/worklist` | `getBillingWorklist` | required:getBillingWorklist | admin, attorney, staff, accountant | invoices:read |
 | billing-worklist, trust-ledger | `POST` | `/api/v1/billing/flat-fees/{matter_id}/apply` | `applyFlatFee` | required:applyFlatFee | admin, attorney, staff | trust:withdraw |
@@ -555,6 +556,9 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | modules | `POST` | `/api/v1/modules/{module_id}/context-tokens` | `createModuleContextToken` | required:createModuleContextToken | admin, attorney, staff, accountant, client | modules:read |
 | modules | `GET` | `/api/v1/modules/contract-links` | `listModuleContractLinks` | required:listModuleContractLinks | admin | modules:read |
 | modules | `POST` | `/api/v1/modules/contract-links` | `createModuleContractLink` | required:createModuleContractLink | admin | modules:write |
+| modules | `GET` | `/api/v1/modules/setup-plan` | `planModuleSetup` | required:planModuleSetup | admin | modules:read |
+| modules | `POST` | `/api/v1/modules/setup` | `startModuleSetup` | required:startModuleSetup | admin | modules:write |
+| modules | `GET` | `/api/v1/modules/setup` | `listModuleSetup` | required:listModuleSetup | admin | modules:read |
 | modules | `GET` | `/api/v1/modules/contract-link-options` | `listModuleContractLinkOptions` | required:listModuleContractLinkOptions | admin | modules:read |
 | modules | `DELETE` | `/api/v1/modules/contract-links/{link_id}` | `deleteModuleContractLink` | required:deleteModuleContractLink | admin | modules:write |
 | modules | `GET` | `/api/v1/modules/contracts/{contract}/providers` | `listModuleContractProviders` | required:listModuleContractProviders | public | contracts:call |
@@ -582,6 +586,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `GET` | `/api/v1/payments/hosted-fields` | `getPaymentHostedFields` | required:getPaymentHostedFields | admin, attorney, staff, accountant, client | payments:read |
 | payments | `GET` | `/api/v1/invoices/{invoice_id}/payability` | `getInvoicePayability` | required:getInvoicePayability | admin, attorney, staff, accountant, client | invoices:read |
 | payments | `GET` | `/api/v1/matters/{matter_id}/payability` | `getMatterPayability` | required:getMatterPayability | admin, attorney, staff, client | matters:read |
+| payments | `POST` | `/api/v1/payments/check-lawpay` | `checkLawPaySettings` | required:checkLawPaySettings | admin | payments:read |
 | payments | `GET` | `/api/v1/payments/consult-fees` | `getConsultFees` | required:getConsultFees | admin, attorney, staff, accountant | settings:read |
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/attach` | `attachOperatingIntakePayment` | required:attachOperatingIntakePayment | admin, attorney, staff | payments:write |
 | modules | `POST` | `/api/v1/intake-workflow-adoptions` | `adoptIntakeWorkflow` | required:adoptIntakeWorkflow | admin, attorney, staff | matters:write |
@@ -705,4 +710,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 699.
+Operations: 704.

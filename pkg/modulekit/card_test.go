@@ -33,6 +33,10 @@ func TestCardHelperOriginSourceAndPort(t *testing.T) {
  channels[0].port1.onmessage({data:{type:'togavsu:card.token',request_id:id,token_id:'single-use'}});
  assert.deepEqual(JSON.parse(JSON.stringify(await result)),{token_id:'single-use'});assert.equal(removed,1);
  assert.deepEqual(JSON.parse(JSON.stringify(sent[1].ack)),{type:'togavsu:card.received',request_id:id});
+ // What the person already typed goes over the port once the window is ready, and nothing else does.
+ window.TogavsuCard.collect({coreOrigin:'https://firm.test',module:'intake',context:'context',purpose:'standard_consultation',fill:{name:'Avery Sample',email:'avery@example.test',postal:65000,month:'12'}});
+ receive({source:popup,origin:'https://firm.test',data:{type:'togavsu:card.ready',request_id:url.searchParams.get('request_id')}});
+ assert.deepEqual(JSON.parse(JSON.stringify(sent[3].ack)),{type:'togavsu:card.fill',request_id:url.searchParams.get('request_id'),name:'Avery Sample',email:'avery@example.test',address:'',postal:'65000'});
 })().catch(e=>{console.error(e);process.exitCode=1;});`
 	if out, err := exec.Command("node", "-e", exchange, string(modulekit.CardCaptureJS)).CombinedOutput(); err != nil {
 		t.Fatalf("helper: %v\n%s", err, out)

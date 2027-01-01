@@ -64,9 +64,9 @@ Modules add features such as email, a client portal, intake, and QuickBooks sync
 
 Modules install from Administrative > Modules and marketplace. A new install looks for them on the public Togavsu marketplace, <https://marketplace.togavsu.com>, with no setup:
 
-1. Open Administrative > Modules and marketplace and search the marketplace.
-2. Click **Install** on the module you want.
-3. Approve each permission it asks for, then click **Save decisions**. A required permission you decline cancels the install.
+1. Open Administrative > Modules and marketplace and click the module you want, or click **Install several at once** and untick any you don't want.
+2. Read what it can see, change, and connect to.
+3. Click **Approve and install**. The install keeps going if you leave the page.
 
 The second way is from a file, for a server that can't reach the marketplace or a module that isn't listed there:
 

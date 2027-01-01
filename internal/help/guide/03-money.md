@@ -387,7 +387,7 @@ On the payment page, use **Refund**.
 This records the refund. You send the money yourself. A refund of a trust deposit also posts a refund entry in the trust ledger. Finish a pending refund under Refunds with **Completed** or **Failed**. The client isn't emailed.
 
 ### Refund a LawPay payment
-You can't refund a LawPay payment in Togavsu, so its payment page has no refund or reverse buttons. Refund it in the LawPay console. If it was a trust deposit, also reverse its entry in the [trust ledger](/trust/ledger), so the ledger matches the bank. A reversal is always for the whole entry.
+You can't refund a LawPay payment in Togavsu, so its payment page has no refund or reverse buttons. Refund it in the LawPay console. For a payment into operating, such as a consultation fee, the payment page then shows what LawPay gave back, usually within a minute. If it doesn't, open the payment and click **Check LawPay for a refund**. If it was a trust deposit, also reverse its entry in the [trust ledger](/trust/ledger), so the ledger matches the bank. A reversal is always for the whole entry.
 
 ### Finish a pending payment
 A pending payment's page has **Completed** and **Failed** buttons. Click **Completed** once the money arrives, and it's credited. Click **Failed** if it didn't go through. Check the bank or the processor before you choose. A failed payment can't be changed back; record a new one.
@@ -411,7 +411,7 @@ The charge happens right away. Togavsu records a trust deposit on the matter and
 To put the money toward an invoice, open the invoice and use **Apply trust** in its Collections panel.
 
 ### Limits on online deposits
-A client's online deposit in the portal has to be between **Minimum deposit** and **Maximum deposit**, $1 and $50,000 by default. An admin changes them in [Administrative > Payments](/admin?tab=payments). The payment page works for 30 minutes. After that, the client opens it again.
+A client's online deposit in the portal has to be between **Minimum deposit** and **Maximum deposit**, $1 and $50,000 by default. An admin changes them in [Administrative > Payments](/admin?tab=payments). The payment page works for 30 minutes. After that, the client opens it again. A client who comes from an invoice sees its number and its balance filled in. The money still goes into trust, so apply it to the invoice as above.
 
 ### The client was charged but the deposit isn't showing
 If the processor takes the money but Togavsu can't record it, the client sees a message to contact the firm, with a transaction id. Togavsu emails the admins, the lead attorney, and the assigned staff.

@@ -3,6 +3,8 @@ package calsync_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -149,7 +151,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.cal, err = calendar.New(calendar.Deps{
 		Store: f.store, Policy: ps.Policy, Matters: calendar.PracticeMatters{Svc: ps}, Users: calendar.UsersFunc(pm.User),
-		Settings: reg, Audit: aud, Sync: f.sync, Now: f.clock.Now, IDs: ids,
+		Settings: reg, Audit: aud, Sync: f.sync, Current: f.sync.Current, Now: f.clock.Now, IDs: ids,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1393,4 +1395,174 @@ func TestTogavsuIDAdoptsTheCopyOnItsOwnCalendar(t *testing.T) {
 	if got := f.mapping(e.ID); got[riley.ID] != r.ID {
 		t.Fatalf("copies %v", got)
 	}
+}
+
+// A module offering times reads firm occupancy. Connected calendars are read again first
+// when the last read is old, and no times come back when one can't be read.
+func TestOccupancyReadsOutsideCalendarsFirst(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingPaused, "true")
+	booking := domain.Principal{Source: domain.SourceService, ModuleID: "intake", Scopes: []string{"calendar:read"}, Roles: []domain.Role{domain.RoleStaff}}
+	busy := func() ([]calendar.OccupancyBlock, error) {
+		return f.cal.ListOccupancy(f.ctx, booking, calendar.EventFilter{From: f.at(17, 0), To: f.at(20, 0)})
+	}
+	writes := len(f.fake.Calls())
+	f.clock.Add(2 * time.Minute)
+	f.fake.OutsideAdd(firmCal, Remote{Title: "Hearing in another county", Start: f.at(18, 15), End: f.at(18, 16)}, "jordan@example-law.test")
+	if rows, err := busy(); err != nil || len(rows) != 1 {
+		t.Fatalf("the event added in Google a moment ago isn't busy: %v %v", rows, err)
+	}
+	// Within the wait, the last read stands.
+	f.fake.OutsideAdd(firmCal, Remote{Title: "Lunch", Start: f.at(19, 15), End: f.at(19, 16)}, "jordan@example-law.test")
+	if rows, err := busy(); err != nil || len(rows) != 1 {
+		t.Fatalf("read again too soon: %v %v", rows, err)
+	}
+	f.clock.Add(2 * time.Minute)
+	if rows, err := busy(); err != nil || len(rows) != 2 {
+		t.Fatalf("an old read was used: %v %v", rows, err)
+	}
+	f.clock.Add(2 * time.Minute)
+	f.fake.FailNext("list", errors.New("Google can't be reached"))
+	for range 2 {
+		// The second call comes too soon to ask Google again, and still refuses.
+		var api *domain.APIError
+		if rows, err := busy(); !errors.As(err, &api) || api.Code != domain.CodeCalendarUnread || api.HTTPStatus() != http.StatusServiceUnavailable {
+			t.Fatalf("offered times from a calendar that can't be read: %v %v", rows, err)
+		}
+	}
+	f.clock.Add(2 * time.Minute)
+	if rows, err := busy(); err != nil || len(rows) != 2 {
+		t.Fatalf("still refusing after the calendar came back: %v %v", rows, err)
+	}
+	f.clock.Add(time.Hour)
+	f.set(SettingFreshSeconds, "0")
+	f.fake.FailNext("list", errors.New("Google can't be reached"))
+	if rows, err := busy(); err != nil || len(rows) != 2 {
+		t.Fatalf("0 should go by the regular check: %v %v", rows, err)
+	}
+	if got := ops(f.fake.Calls()[writes:]); len(got) != 0 {
+		t.Fatalf("reading wrote to Google: %v", got)
+	}
+}
+
+// Connecting a calendar with sending paused reads it and writes nothing there, even with
+// events already in Togavsu.
+func TestConnectingWhilePausedWritesNothing(t *testing.T) {
+	f := newFixture(t)
+	if err := f.sync.DeleteLink(f.ctx, f.jordan, f.firm.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.hearing("Already in Togavsu")
+	f.set(SettingPaused, "true")
+	f.fake.OutsideAdd("other@example-law.test", Remote{Title: "Already in Google", Start: f.at(18, 15), End: f.at(18, 16)}, "jordan@example-law.test")
+	before := len(f.fake.Calls())
+	link := f.link(LinkInput{AccountID: f.acct.ID, CalendarID: "other@example-law.test"})
+	if _, err := f.sync.SyncNow(f.ctx, f.jordan, link.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := f.cal.ListEvents(f.ctx, f.jordan, calendar.EventFilter{Origin: calendar.OriginExternal}); err != nil || len(rows) != 1 {
+		t.Fatalf("read %v: %v", rows, err)
+	}
+	if got := ops(f.fake.Calls()[before:]); len(got) != 0 {
+		t.Fatalf("Google got %v while sending was paused", got)
+	}
+}
+
+// Turning sending on after a calendar was connected for reading sends only what is booked
+// from then on: nothing that came from Google is sent back, changed or doubled, and a
+// booking carries the client's details when the firm sends full details.
+func TestTurningSendingOnSendsOnlyNewBookings(t *testing.T) {
+	f := newFixture(t)
+	if err := f.sync.DeleteLink(f.ctx, f.jordan, f.firm.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.set(SettingPaused, "true")
+	const firm = "office@example-law.test"
+	for i := range 20 {
+		f.fake.OutsideAdd(firm, Remote{Title: fmt.Sprintf("Existing %d", i), Description: "Call first", Start: f.at(10+i%15, 15), End: f.at(10+i%15, 16)}, "jordan@example-law.test")
+	}
+	link := f.link(LinkInput{AccountID: f.acct.ID, CalendarID: firm})
+	held := f.fake.Events(firm)
+	before := len(f.fake.Calls())
+	f.set(SettingDetail, DetailFull)
+	f.set(SettingPaused, "false")
+	for range 3 {
+		if err := f.sync.Tick(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := ops(f.fake.Calls()[before:]); len(got) != 0 {
+		t.Fatalf("Google got %v when sending was turned on", got)
+	}
+	booking := domain.Principal{Source: domain.SourceService, ModuleID: "intake", Scopes: []string{"calendar:read", "calendar:write"}, Roles: []domain.Role{domain.RoleStaff}}
+	e := f.event(booking, calendar.EventInput{Title: "Consultation — Jane Placeholder (Telephone)", Kind: calendar.KindClientMeeting,
+		StartsAt: f.at(21, 15), EndsAt: f.at(21, 16), Notes: "Phone: +15550100\nEmail: jane@example.test"})
+	if err := f.sync.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := ops(f.fake.Calls()[before:]); strings.Join(got, ",") != "insert" {
+		t.Fatalf("Google got %v for one booking", got)
+	}
+	if r := f.remote(firm, e); r.Title != e.Title || r.Description != e.Notes {
+		t.Fatalf("booking in Google %+v", r)
+	}
+	after := map[string]Remote{}
+	for _, r := range f.fake.Events(firm) {
+		after[r.ID] = r
+	}
+	if len(after) != len(held)+1 {
+		t.Fatalf("%d events in Google, want %d and the booking", len(after), len(held))
+	}
+	for _, r := range held {
+		if after[r.ID] != r {
+			t.Fatalf("changed in Google: %+v, was %+v", after[r.ID], r)
+		}
+	}
+	if res := f.pull(link); res.Added != 0 {
+		t.Fatalf("the booking came back as %d new events", res.Added)
+	}
+}
+
+// An event made in Google keeps its own notes there, and stays free if it was, when it's
+// moved or put on a matter in Togavsu.
+func TestEventMadeOutsideKeepsItsNotes(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingDetail, DetailFull)
+	r := f.fake.OutsideAdd(firmCal, Remote{Title: "Site visit", Description: "Gate code is with Riley", Free: true, Start: f.at(16, 15), End: f.at(16, 16)}, "jordan@example-law.test")
+	f.pull(f.firm)
+	rows, err := f.cal.ListEvents(f.ctx, f.jordan, calendar.EventFilter{Origin: calendar.OriginExternal})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("%v %v", rows, err)
+	}
+	check := func(step, title, notes string) {
+		t.Helper()
+		got, err := f.fake.Get(f.ctx, firmCal, r.ID)
+		if err != nil || got.Title != title || got.Description != notes || !got.Free {
+			t.Fatalf("%s: Google holds %+v %v", step, got, err)
+		}
+	}
+	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, rows[0].ID, calendar.EventPatch{Title: ptr("Site visit, moved")}); err != nil {
+		t.Fatal(err)
+	}
+	check("edited", "Site visit, moved", "Gate code is with Riley")
+	linked, err := f.sync.LinkEvent(f.ctx, f.jordan, rows[0].ID, f.matter.ID, calendar.KindClientMeeting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := "Gate code is with Riley\n\nFrom Togavsu:\nMatter " + f.matter.Number
+	check("put on a matter", "Site visit, moved", own)
+	for _, note := range []string{"Bring boots", "Bring boots and a tape"} {
+		if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, linked.ID, calendar.EventPatch{Notes: ptr(note)}); err != nil {
+			t.Fatal(err)
+		}
+		check("new notes", "Site visit, moved", own+"\n\n"+note)
+	}
+	// A save that fails puts Google back as it was.
+	f.store.mu.Lock()
+	f.store.failTitle = "Never saved"
+	f.store.mu.Unlock()
+	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, linked.ID, calendar.EventPatch{Title: ptr("Never saved")}); err == nil {
+		t.Fatal("saved")
+	}
+	check("rolled back", "Site visit, moved", own+"\n\nBring boots and a tape")
 }

@@ -147,10 +147,10 @@ Open Help & Training > Getting started > Admin next. It walks through every admi
 
 Modules add features such as email, a client portal, and intake. They install from Administrative > Modules and marketplace. A new install looks for them on the public Togavsu marketplace, `https://marketplace.togavsu.com`, with no setup, so the server needs to reach that address over https.
 
-1. Open Administrative > Modules and marketplace and search the marketplace.
-2. Click **Install** on the module you want.
-3. Approve each permission it asks for, then click **Save decisions**. A required permission you decline cancels the install.
-4. The module's card then reports its actual startup: starting while the container comes up, and running once it answers. A failed start names the module's error on the card; **Retry start** under it tries the same module again instead of installing a second copy.
+1. Open Administrative > Modules and marketplace and click the module you want, or click **Install several at once** and untick any you don't want.
+2. Read what it can see, change, and connect to. You can untick an optional permission.
+3. Click **Approve and install**. The install keeps going if you leave the page.
+4. The module's card then says how it's doing: Installing while the container comes up, and Running once it answers. If it says Failed, open it: **Technical details** has the module's error, and **Try again** starts the same module again instead of installing a second copy.
 
 The second way is from a file. Use it when the server can't reach the marketplace or the module isn't listed there. Download the module's `<id>.signed.json`, pick it under **Install from a file** on the same tab, and click **Install**. A file from Chariton Media, or from any maker who has published on the marketplace, installs with no key step: Togavsu gets the maker's key from the marketplace. Only a file from a maker the marketplace doesn't know needs one. Add that maker's public key under **Trusted signing keys** first.
 

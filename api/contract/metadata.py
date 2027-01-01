@@ -399,6 +399,16 @@ CORE_EXTENSION_EXCLUSIONS = {
         'the module registry. PRD 8.7: "installed modules with install, configure ..., permissions, enable, disable and remove". '
         "A module does not extend another module's registration.",
     ),
+    "ModuleSetupPlan": (
+        "module setup plan",
+        'computed, not stored: what one install would add. PRD 8.7: "installed modules with install, configure ..., permissions". '
+        "Its id is a fingerprint of the plan, not a record id.",
+    ),
+    "ModuleSetupJob": (
+        "module setup progress",
+        'progress of the latest install, held in memory. PRD 8.7: "installed modules with install, configure ..., permissions". '
+        "Its id is the module's own.",
+    ),
     "MarketplaceListing": ("marketplace listings", 'marketplace data. PRD 10.2: "Each listing shows the author, the author\'s verified signing key ..."'),
     "TrustedKey": ("trusted signing keys", 'package trust. PRD 8.7: "trusted local signing keys". Changing what a key means is not a module\'s job.'),
     "Backup": ("backups", _OPERATIONS),

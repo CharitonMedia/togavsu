@@ -120,6 +120,9 @@ type Service struct {
 	// AIConnections are the connections and jobs from the AI screen.
 	AIConnections doctender.Connections
 
+	// setup is the background queue of installs, updates and starts (setup.go).
+	setup setupQueue
+
 	inboundOnce sync.Once
 	inbound     *inboundRate
 
@@ -535,6 +538,12 @@ func (s *Service) audit(ctx context.Context, p domain.Principal, module, field, 
 	return err
 }
 
+// auditRead records that a module looked at something. The row doesn't wait for the disk.
+func (s *Service) auditRead(ctx context.Context, p domain.Principal, module, field, what, reason string) error {
+	_, err := s.d.Audit.Record(ctx, p, audit.Change{Entity: "module:" + module, EntityID: moduleEntityID(module), Field: field, New: what, Reason: reason, Read: true})
+	return err
+}
+
 func (s *Service) event(ctx context.Context, p domain.Principal, action, module, summary string, matter domain.ID) error {
 	id, err := domain.NewID()
 	if err != nil {
@@ -738,6 +747,19 @@ func (s *Service) Get(ctx context.Context, p domain.Principal, id string) (View,
 		return View{}, domain.NotFound("module")
 	}
 	return s.view(ctx, s.reconcile(ctx, r))
+}
+
+// Manifest is a present module's signed manifest, undecided ones included.
+func (s *Service) Manifest(ctx context.Context, p domain.Principal, id string) (Manifest, error) {
+	if err := requireAdmin(p); err != nil {
+		return Manifest{}, err
+	}
+	r, err := s.row(ctx, id)
+	if err != nil {
+		return Manifest{}, err
+	}
+	pkg, err := s.loadPackage(ctx, r.PackageID)
+	return pkg.Manifest, err
 }
 
 // --- install ---
@@ -1101,6 +1123,10 @@ func (s *Service) decidePermissions(ctx context.Context, p domain.Principal, id 
 	if err := s.requireCapabilities(ctx, candidate.Manifest); err != nil {
 		return View{}, err
 	}
+	// From here the decisions are saved, so the install or update they allow has to
+	// finish too: a page closed or reloaded now would leave the module approved but never
+	// started, with nothing left to approve.
+	ctx = context.WithoutCancel(ctx)
 	if err := s.commit(ctx, func(ctx context.Context) error {
 		for _, c := range changes {
 			if err := s.putPermission(ctx, p, id, c.scope, c.required, c.to); err != nil {
@@ -1336,8 +1362,8 @@ func (s *Service) deployWhenFree(ctx context.Context, dep Deployment) error {
 	return whenFree(dep.Module, "start", func() error { return s.d.Runtime.Deploy(ctx, dep) })
 }
 
-// whenFree runs step, waiting while a backup or restore holds the modules
-// (ErrSupervisorBusy) and running it again once it lets go.
+// whenFree runs step, waiting while a backup, a restore or another module's change holds
+// the modules (ErrSupervisorBusy) and running it again once it lets go.
 func whenFree(module, what string, step func() error) error {
 	pause, err := time.ParseDuration(strconv.Itoa(int(limits().BusyRetryMillis)) + "ms")
 	if err != nil {
@@ -1350,7 +1376,7 @@ func whenFree(module, what string, step func() error) error {
 			return err
 		}
 		if !logged {
-			log.Printf("modules: %s waits to %s until the running backup or restore ends", module, what)
+			log.Printf("modules: %s waits to %s until the running backup, restore or other module's change ends", module, what)
 			logged = true
 		}
 		time.Sleep(pause)

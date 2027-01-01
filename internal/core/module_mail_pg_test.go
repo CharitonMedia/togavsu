@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 // TestPGSendModuleMail covers CORE-04: module mail to users and contacts, SMTP success
@@ -192,5 +194,89 @@ func TestPGSendModuleMailOutboxIdempotencyKey(t *testing.T) {
 	defer mu.Unlock()
 	if len(keys) != 1 || keys[0] != outboxID {
 		t.Fatalf("Idempotency-Key=%v want outbox id %q", keys, outboxID)
+	}
+}
+
+// TestPGModuleMailsItsVisitor: a public page can answer the person using it, by email, before
+// the firm has a contact for them. Only that visit can, a few times, and with no link.
+func TestPGModuleMailsItsVisitor(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Synthetic intake key", x.priv.Public().(ed25519.PublicKey))
+	const id = "visitor-intake"
+	x.rt.Serve(id, func(m testkit.Module) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte(r.Header.Get(modules.PublicStepHeader)))
+		})
+	})
+	pkg := x.build(func(files map[string][]byte) {
+		files[modules.ManifestFile] = patchManifest(files[modules.ManifestFile], id, "Synthetic intake",
+			"  - scope: public_pages:serve\n    reason: Intake page.\n  - scope: mail:send\n    reason: Answer visitors.\n",
+			"public_pages:\n  - path: /intake\npublic_operations:\n  - sendModuleMail\n")
+	})
+	if _, problem := x.tabForm(x.admin, "install", nil, pkg); problem != "" {
+		t.Fatal(problem)
+	}
+	x.approveOnTab(id)
+	visitor := newClient(t, x.srv.URL)
+	visitor.bearer = newClient(t, x.srv.URL).must(http.StatusOK, "GET", "/p/"+id+"/intake", nil).body
+	service := newClient(t, x.srv.URL)
+	service.bearer = x.rt.Last(id).Secrets["togavsu_api_token"]
+	send := func(c *client, key string, change map[string]any, hdr ...string) resp {
+		t.Helper()
+		body := map[string]any{"subject": "We have your case", "text": "Thank you.", "to_visitor": "visitor@example.com"}
+		for k, v := range change {
+			body[k] = v
+		}
+		return c.do("POST", "/api/v1/mail/messages", body, append(hdr, "Idempotency-Key", key)...)
+	}
+	if r := send(service, "service", nil); r.code != http.StatusForbidden {
+		t.Fatalf("outside a visit: %d %s", r.code, r.body)
+	}
+	for name, change := range map[string]map[string]any{
+		"two recipients": {"to_user_ids": []string{x.staffID}}, "a name": {"to_visitor": "Avery <visitor@example.com>"},
+		"a list": {"to_visitor": "visitor@example.com, other@example.com"}, "a link": {"text": "See https://elsewhere.example"},
+		"a path": {"link_path": "/portal/x"},
+	} {
+		if r := send(visitor, name, change); r.code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", name, r.code, r.body)
+		}
+	}
+	for i := range domain.VisitorMailMax {
+		if r := send(visitor, fmt.Sprint("sent-", i), nil); r.code != http.StatusOK || !strings.Contains(r.body, `"sent"`) || strings.Contains(r.body, "visitor@") {
+			t.Fatalf("send %d: %d %s", i, r.code, r.body)
+		}
+	}
+	send(visitor, "sent-0", nil)
+	if r := send(visitor, "over", nil); r.code != http.StatusConflict {
+		t.Fatalf("over the limit: %d %s", r.code, r.body)
+	}
+	if got := len(x.smtp.to("visitor@example.com")); got != domain.VisitorMailMax {
+		t.Fatalf("delivered %d", got)
+	}
+
+	// Staff can then answer that visitor, with a link, and nobody else that way.
+	viewer := str(t, x.staff.must(http.StatusCreated, "POST", "/api/v1/modules/"+id+"/context-tokens", map[string]any{}).json, "token")
+	answer := func(key string, change map[string]any) resp {
+		t.Helper()
+		return send(service, key, change, modules.ContextHeader, viewer)
+	}
+	said := map[string]any{"subject": "About your case", "text": "We can't take it. Free help: https://firm.example/help"}
+	for i := range domain.VisitorMailMax {
+		if r := answer(fmt.Sprint("staff-", i), said); r.code != http.StatusOK || !strings.Contains(r.body, `"sent"`) || strings.Contains(r.body, "visitor@") {
+			t.Fatalf("staff answer %d: %d %s", i, r.code, r.body)
+		}
+	}
+	if r := answer("staff-over", said); r.code != http.StatusConflict {
+		t.Fatalf("staff over the limit: %d %s", r.code, r.body)
+	}
+	if got := len(x.smtp.to("visitor@example.com")); got != 2*domain.VisitorMailMax {
+		t.Fatalf("delivered %d with the staff answers", got)
+	}
+	if r := answer("staff-stranger", map[string]any{"to_visitor": "stranger@example.com"}); r.code != http.StatusForbidden {
+		t.Fatalf("staff to a stranger: %d %s", r.code, r.body)
+	}
+	if r := answer("staff-matter", map[string]any{"link_path": "/portal/x"}); r.code != http.StatusBadRequest {
+		t.Fatalf("staff with a path: %d %s", r.code, r.body)
 	}
 }

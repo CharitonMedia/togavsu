@@ -209,7 +209,7 @@ func (h *Handler) layoutGet(w http.ResponseWriter, r *http.Request, c Caller) {
 	// A delegated read is audited under the module. The answer after a write is that
 	// write's own record; this row is only the read.
 	if r.Method == http.MethodGet {
-		if err := h.Svc.audit(r.Context(), c.Principal, module, "layout.read", "", page, "module.layout.read"); err != nil {
+		if err := h.Svc.auditRead(r.Context(), c.Principal, module, "layout.read", page, "module.layout.read"); err != nil {
 			writeErr(w, err)
 			return
 		}

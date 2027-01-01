@@ -131,6 +131,19 @@ func scopesForRoles(roles []domain.Role) map[string]struct{} {
 	return out
 }
 
+// UserScopes is every scope a token that acts as a user with roles may hold, sorted: what
+// those roles reach, less the scopes only a module's token carries.
+func UserScopes(roles []domain.Role) []string {
+	var out []string
+	for scope := range scopesForRoles(roles) {
+		if !ModuleOnlyScope(scope) {
+			out = append(out, scope)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func copyCatalog() map[string]struct{} {
 	out := make(map[string]struct{}, len(catalog))
 	for scope := range catalog {

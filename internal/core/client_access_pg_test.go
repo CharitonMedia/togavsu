@@ -48,6 +48,10 @@ func TestCORE14ClientAccess(t *testing.T) {
 	if !strings.Contains(mailBody, "Temporary password:") {
 		t.Fatalf("client-access mail missing temporary password line: %s", mailBody)
 	}
+	const note = "Our client portal has moved, and your old password no longer works."
+	if strings.Contains(mailBody, note) || strings.Contains(mailBody, "Togavsu") {
+		t.Fatalf("client-access mail has words the firm didn't set, or names Togavsu: %s", mailBody)
+	}
 	tempFromMail := ""
 	for _, line := range strings.Split(mailBody, "\n") {
 		if strings.HasPrefix(line, "Temporary password: ") {

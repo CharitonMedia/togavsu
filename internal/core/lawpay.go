@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -20,7 +21,25 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
+
+// ensureWebhookToken makes the secret in LawPay's webhook address on the first start, so the
+// Payments tab has an address to paste before anyone types a key. A saved one is kept. It looks at
+// the stored text and doesn't open it: after a restore without the old key nothing sealed opens,
+// and Togavsu must still start so that an admin can enter the secrets again.
+func ensureWebhookToken(ctx context.Context, sealed *settings.SealingStore, reg *settings.Registry) error {
+	const key = "lawpay.webhook_token"
+	if demo.Enabled {
+		return nil
+	}
+	stored, _, err := sealed.Raw(ctx, key)
+	if err != nil || stored != "" {
+		return err
+	}
+	_, err = reg.Set(ctx, key, rand.Text(), domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceSystem})
+	return err
+}
 
 func (a *App) openLawPay(gateway func(string, string) adapters.LawPay, key []byte) {
 	a.Billing.SetLawPay(billing.LawPayDeps{Gateway: gateway, SigningKey: key,
@@ -113,6 +132,8 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 		}
 		// A delivery naming a plan's recurring charge reads that plan from LawPay now.
 		a.Billing.NudgePlans(r.Context(), raw)
+		// One naming a refund or a void reads that charge, to show money LawPay gave back.
+		a.Billing.NudgeRefunds(r.Context(), raw)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	a.payPageRoutes(m)
@@ -381,7 +402,7 @@ func (a *App) hostedFieldsJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	public, _ := a.Settings.Get(r.Context(), "lawpay.public_key")
-	script, _ := a.Settings.Get(r.Context(), "lawpay.hosted_fields_url")
+	script := a.hostedFieldsScript(r.Context())
 	if demo.Enabled {
 		public, script = "", ""
 	}

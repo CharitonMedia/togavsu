@@ -207,7 +207,7 @@ func TestCORE32PublicPages(t *testing.T) {
 		t.Fatalf("install: %s", problem)
 	}
 	// Install/approval view must name public pages and operations (CORE-32).
-	tab := x.admin.do("GET", "/admin?tab=modules", nil)
+	tab := x.admin.do("GET", "/admin/modules/intake-mod", nil)
 	if tab.code != http.StatusOK || !strings.Contains(tab.body, "/intake") || !strings.Contains(tab.body, "createContact") || !strings.Contains(tab.body, "id=\"public-intake-mod\"") {
 		snip := tab.body
 		if len(snip) > 800 {
@@ -398,7 +398,7 @@ func TestCORE34StaffBanner(t *testing.T) {
 		"order": []string{"banner-mod"},
 	})
 
-	tab := x.admin.do("GET", "/admin?tab=modules", nil)
+	tab := x.admin.do("GET", "/admin?tab=modules&view=advanced", nil)
 	if tab.code != http.StatusOK || !strings.Contains(tab.body, `id="banner-order"`) || !strings.Contains(tab.body, "banner-mod") {
 		t.Fatalf("modules tab missing banner-order form: %d", tab.code)
 	}
@@ -877,7 +877,7 @@ func TestCORE32PublicOperationsCredentialLabel(t *testing.T) {
 	if _, problem := x.tabForm(x.admin, "install", nil, pkg); problem != "" {
 		t.Fatalf("install: %s", problem)
 	}
-	tab := x.admin.do("GET", "/admin?tab=modules", nil)
+	tab := x.admin.do("GET", "/admin/modules/intake-label", nil)
 	if tab.code != http.StatusOK || !strings.Contains(tab.body, "X-Togavsu-Public-Step") || !strings.Contains(tab.body, "required core-signed public credential") {
 		t.Fatalf("install view must name required public credential: %d", tab.code)
 	}

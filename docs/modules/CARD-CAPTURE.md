@@ -17,6 +17,7 @@ const card = await TogavsuCard.collect({
   purpose: 'standard_consultation', // or emergency_consultation
   context: viewerContextToken,    // staff: current frame context token
   // step: publicStepToken,       // public: X-Togavsu-Public-Step from the proxy
+  // fill: {name, email, address, postal}, // optional: what the person already typed
 });
 // card contains only {token_id}. Submit it once through your intake payment API.
 ```
@@ -46,6 +47,7 @@ The message format is strict, with no additional properties:
 | --- | --- |
 | Popup to module | `{type: "togavsu:card.ready", request_id}` |
 | Module to popup | `{type: "togavsu:card.collect", request_id, purpose}` with one transferred MessagePort |
+| Module over the bound port | `{type: "togavsu:card.fill", request_id, name, email, address, postal}`, optional |
 | Popup over the bound port | `{type: "togavsu:card.token", request_id, token_id}` |
 | Popup over the bound port | `{type: "togavsu:card.cancel", request_id}` |
 | Module over the bound port | `{type: "togavsu:card.received", request_id}` |

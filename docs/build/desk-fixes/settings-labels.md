@@ -13,6 +13,7 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | firm.address | Firm mailing address |
 | firm.phone | Firm phone |
 | firm.email | Firm email |
+| firm.client_email | Help email for clients |
 | firm.website | Firm website |
 | firm.logo_file_id | Firm logo |
 | firm.time_zone | Time zone |
@@ -172,6 +173,7 @@ These names extend the same catalog requirement without changing keys or default
 | Key | Label |
 | --- | --- |
 | `client_access.days_after_close` | Client access after closing |
+| `client_access.invitation_note` | Note in the portal invitation |
 | `practice.conflict_additional_names_max` | Additional names per conflict check |
 | `practice.conflict_name_max_chars` | Conflict name length limit |
 | `payments.processor_pending_grant_days` | Pending payment window |
@@ -253,6 +255,7 @@ These names extend the same catalog requirement without changing keys or default
 | `lawpay.emergency_fee_cents` | Emergency consultation fee |
 | `lawpay.min_deposit_cents` | Minimum deposit |
 | `lawpay.max_deposit_cents` | Maximum deposit |
+| `lawpay.card_only` | Take cards only |
 | `lawpay.pay_session_minutes` | Pay session length |
 | `lawpay.webhook_token` | Webhook token |
 | `lawpay.missed_charge_email_extra` | Extra missed-charge recipients |

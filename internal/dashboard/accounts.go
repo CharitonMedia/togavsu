@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1043,21 +1044,29 @@ func (a *Accounts) IssueToken(ctx context.Context, p domain.Principal, name stri
 		return identity.IssuedToken{}, err
 	}
 	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > fixed.FieldMax {
-		return identity.IssuedToken{}, domain.Invalid("name", "give the token a name")
+	if name == "" {
+		return identity.IssuedToken{}, domain.Invalid("name", "Give the token a name.")
+	}
+	if utf8.RuneCountInString(name) > fixed.FieldMax {
+		return identity.IssuedToken{}, domain.Invalid("name", "Use a name of "+strconv.Itoa(fixed.FieldMax)+" characters or fewer.")
 	}
 	if owner.IsZero() {
-		return identity.IssuedToken{}, domain.Invalid("owner_user_id", "choose the user the token acts as")
-	}
-	if len(scopes) == 0 {
-		return identity.IssuedToken{}, domain.Invalid("scopes", "choose at least one scope")
+		return identity.IssuedToken{}, domain.Invalid("owner_user_id", "Choose the user the token acts as.")
 	}
 	u, err := a.Users.Get(ctx, owner)
 	if err != nil {
-		return identity.IssuedToken{}, domain.Invalid("owner_user_id", "unknown user")
+		return identity.IssuedToken{}, domain.Invalid("owner_user_id", "That user isn't there anymore. Choose another user.")
 	}
 	if !u.Active {
-		return identity.IssuedToken{}, domain.Invalid("owner_user_id", "that user is deactivated")
+		return identity.IssuedToken{}, domain.Invalid("owner_user_id", u.Name+" is deactivated. Choose another user, or reactivate them first.")
+	}
+	if len(scopes) == 0 {
+		return identity.IssuedToken{}, domain.Invalid("scopes", "Choose at least one scope, or click Select all.")
+	}
+	// Each scope counts once, so the list is never longer than what the owner can hold.
+	scopes = slices.Compact(slices.Sorted(slices.Values(scopes)))
+	if err := beyondOwner(u, scopes); err != nil {
+		return identity.IssuedToken{}, err
 	}
 	return a.Identity.IssueToken(ctx, caller(p), identity.Issue{Name: name, UserID: owner, Scopes: scopes})
 }

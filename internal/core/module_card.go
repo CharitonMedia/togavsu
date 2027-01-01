@@ -117,46 +117,61 @@ func (a *App) moduleCardPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	public, _ := a.Settings.Get(r.Context(), "lawpay.public_key")
-	hosted, _ := a.Settings.Get(r.Context(), "lawpay.hosted_fields_url")
+	hosted := a.hostedFieldsScript(r.Context())
 	u, err := url.Parse(hosted)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(u.Host, "* ;'\"\\\r\n\t") || public == "" {
 		moduleCardError(w, domain.Conflict("Set up LawPay in Admin > Payments."))
 		return
 	}
-	source := "https://" + u.Host
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self' "+source+"; style-src 'self'; frame-src "+source+"; connect-src 'self' "+source+"; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; "+hostedFieldsPolicy(u)+"; style-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
 	var body bytes.Buffer
-	_ = moduleCardScreen.Execute(&body, map[string]string{"Request": requestID, "Purpose": purpose, "Public": public, "Hosted": hosted, "Fee": "$" + amount.String()})
+	_ = moduleCardScreen.Execute(&body, moduleCardView{Request: requestID, Purpose: purpose, Public: public, Hosted: hosted, Fee: "$" + amount.String(), Client: q.Get("step") != ""})
 	frame.Bare(w, frame.Page{Title: "Consultation card", Body: template.HTML(body.String()), Scripts: []string{"/payments/card.js"}})
 }
 
-var moduleCardScreen = template.Must(template.New("module-card").Parse(`<link rel="stylesheet" href="/portal/pay/hostedfields.css"><form class="lawpay-dialog" id="card-form" data-request="{{.Request}}" data-purpose="{{.Purpose}}" data-public="{{.Public}}" data-hosted="{{.Hosted}}"><p>Consultation fee: {{.Fee}}. The intake page will confirm the payment.</p><label>Name on card <input id="name" required autocomplete="off"></label><label>Email <input id="email" type="email" required autocomplete="off"></label><label>Billing address <input id="address" required autocomplete="off"></label><label>Billing ZIP <input id="postal" required autocomplete="off"></label><label>Card number <div id="number" class="lawpay-field"></div></label><label>Expiration month <input id="month" required inputmode="numeric" autocomplete="off"></label><label>Expiration year <input id="year" required inputmode="numeric" autocomplete="off"></label><label>CVV <div id="cvv" class="lawpay-field"></div></label><p id="card-error" role="alert"></p><button id="card-submit" disabled>Use this card</button><button id="card-cancel" type="button">Cancel</button></form>`))
+// moduleCardView is the card window's page. Client is a person paying on a public page; their
+// browser may offer the card it has saved for them, which staff taking a card don't want.
+type moduleCardView struct {
+	Request, Purpose, Public, Hosted, Fee string
+	Client                                bool
+}
 
-const moduleCardJS = `(function(){
+var moduleCardScreen = template.Must(template.New("module-card").Parse(`<link rel="stylesheet" href="/ui/appearance.css"><link rel="stylesheet" href="/portal/pay/hostedfields.css"><form class="lawpay-dialog lawpay-window" id="card-form" data-request="{{.Request}}" data-purpose="{{.Purpose}}" data-public="{{.Public}}" data-hosted="{{.Hosted}}"><p>Consultation fee: {{.Fee}}. The intake page will confirm the payment.</p><label>Name on card <input id="name" required autocomplete="{{if .Client}}cc-name{{else}}off{{end}}"></label><label>Email <input id="email" type="email" required autocomplete="{{if .Client}}email{{else}}off{{end}}"></label><div class="lawpay-row"><label class="wide">Billing address <input id="address" required autocomplete="{{if .Client}}billing address-line1{{else}}off{{end}}"></label><label>Billing ZIP <input id="postal" required autocomplete="{{if .Client}}billing postal-code{{else}}off{{end}}"></label></div><label>Card number <div id="number" class="lawpay-field"></div></label><div class="lawpay-row"><label>Expiration month <input id="month" required inputmode="numeric" ` + monthRule + ` autocomplete="{{if .Client}}cc-exp-month{{else}}off{{end}}"></label><label>Expiration year <input id="year" required inputmode="numeric" ` + yearRule + ` autocomplete="{{if .Client}}cc-exp-year{{else}}off{{end}}"></label><label>CVV <div id="cvv" class="lawpay-field"></div></label></div><p id="card-error" role="alert"></p><p class="lawpay-actions"><button id="card-submit" class="lawpay-go" disabled>Use this card</button><button id="card-cancel" type="button">Cancel</button></p><p class="lawpay-by">LawPay takes your card. Its number never reaches our servers.</p></form>`))
+
+const moduleCardJS = cardBoxesJS + `(function(){
 'use strict';
 var form=document.getElementById('card-form'),opener=window.opener;
 if(!form){var close=document.getElementById('card-cancel');if(close)close.addEventListener('click',function(){window.close();});return;}
-if(!opener)return;
-var id=form.dataset.request,purpose=form.dataset.purpose,fields,port,ready=false,busy=false,started=false,done=false;
 var button=document.getElementById('card-submit'),error=document.getElementById('card-error');
+if(!opener){error.textContent='Close this window and open it again from the intake page.';return;}
+var id=form.dataset.request,purpose=form.dataset.purpose,boxes,port,busy=false,started=false,done=false;
 function send(value){opener.postMessage(value,'*');}
-function finish(value){if(done)return;done=true;button.disabled=true;if(port){port.postMessage(value);}else{window.close();}}
+function draw(){button.disabled=!boxes||busy||done;}
+function finish(value){if(done)return;done=true;draw();if(port){port.postMessage(value);
+  // The page that opened this window closes it. One that moved on or timed out never will.
+  if(window.setTimeout)window.setTimeout(function(){lawPayBoxes.working(button);error.textContent='The intake page didn\'t answer. Close this window and start again there.';},10000);
+ }else{window.close();}}
+// What the person already typed on the page that opened this window. They can change any of it.
+function fill(d){if(done||!d||typeof d!=='object'||Array.isArray(d)||d.type!=='togavsu:card.fill'||d.request_id!==id||Object.keys(d).sort().join(',')!=='address,email,name,postal,request_id,type')return;
+ ['name','email','address','postal'].forEach(function(key){var box=document.getElementById(key);if(typeof d[key]==='string'&&d[key].length<=200&&!box.value)box.value=d[key];});}
 window.addEventListener('message',function(e){
  var d=e.data;
  if(e.source!==opener||e.origin!=='null'||!e.ports||e.ports.length!==1||!d||typeof d!=='object'||Array.isArray(d)||Object.keys(d).sort().join(',')!=='purpose,request_id,type'||d.type!=='togavsu:card.collect'||d.request_id!==id||d.purpose!==purpose||!(/^[A-Za-z0-9_-]{16,128}$/).test(d.request_id)||!['standard_consultation','emergency_consultation'].includes(d.purpose)||started)return;
- started=true;port=e.ports[0];port.onmessage=function(e){var reply=e.data;if(done&&reply&&reply.type==='togavsu:card.received'&&reply.request_id===id&&Object.keys(reply).sort().join(',')==='request_id,type'){port.close();window.close();}};
+ started=true;port=e.ports[0];port.onmessage=function(e){var reply=e.data;fill(reply);if(done&&reply&&reply.type==='togavsu:card.received'&&reply.request_id===id&&Object.keys(reply).sort().join(',')==='request_id,type'){port.close();window.close();}};
  var script=document.createElement('script');script.src=form.dataset.hosted;
- script.onload=function(){try{fields=window.AffiniPay.HostedFields.initializeFields({publicKey:form.dataset.public,fields:[{selector:'#number',input:{type:'credit_card_number'}},{selector:'#cvv',input:{type:'cvv'}}]},function(state){ready=state.isReady;button.disabled=!ready||busy||done;});}catch(err){error.textContent=err.message;}};
+ script.onload=function(){try{boxes=lawPayBoxes.open(window.AffiniPay.HostedFields,form.dataset.public,[{id:'number',type:'credit_card_number'},{id:'cvv',type:'cvv'}],draw);draw();}catch(err){error.textContent='The card boxes could not open. Close this window and try again.';}};
  script.onerror=function(){error.textContent='Card fields could not load. Close this window and try again.';};document.head.appendChild(script);
 });
-form.addEventListener('submit',async function(e){e.preventDefault();if(!ready||busy||done)return;busy=true;button.disabled=true;
+// A press also checks LawPay's boxes when one of the page's own stops the form.
+button.addEventListener('click',function(){if(boxes&&!busy&&!done)boxes.press();});
+form.addEventListener('submit',async function(e){e.preventDefault();if(!boxes||busy||done)return;error.textContent='';if(!boxes.press())return;busy=true;draw();lawPayBoxes.working(button,'Checking the card…');
  function value(id){return document.getElementById(id).value;}
- try{var token=await fields.getPaymentToken({name:value('name'),email:value('email'),address1:value('address'),postal_code:value('postal'),exp_month:value('month'),exp_year:value('year')});
- if(!token||typeof token.id!=='string'||!token.id)throw new Error('Card token was not returned. Try again.');
+ try{var token=await boxes.fields.getPaymentToken({name:value('name'),email:value('email'),address1:value('address'),postal_code:value('postal'),exp_month:value('month'),exp_year:lawPayBoxes.year(value('year'))});
+ if(!token||typeof token.id!=='string'||!token.id)throw new Error('no token');
  finish({type:'togavsu:card.token',request_id:id,token_id:token.id});
- }catch(err){error.textContent=err.message;}finally{busy=false;button.disabled=!ready||done;}
+ }catch(err){error.textContent=lawPayBoxes.refusal(err);}finally{busy=false;if(!done)lawPayBoxes.working(button);draw();}
 });
 document.getElementById('card-cancel').addEventListener('click',function(){finish({type:'togavsu:card.cancel',request_id:id});});
 send({type:'togavsu:card.ready',request_id:id});

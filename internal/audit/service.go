@@ -28,6 +28,11 @@ type Change struct {
 	New      string
 	Reason   string
 	Secret   bool
+	// Read marks a row that only says something was looked at. Written on its own, it
+	// commits without waiting for the disk, so a page that makes a dozen reads doesn't
+	// wait a dozen times. A crash in that moment can lose the record of a look, never of
+	// a change: inside a caller's transaction the row commits with it, as any other.
+	Read bool
 	// ID, when set, is the row's id, so the caller can look the row up by it
 	// later. Otherwise the row gets a new one.
 	ID domain.ID
@@ -121,11 +126,17 @@ func (s *Service) Record(ctx context.Context, who domain.Principal, change Chang
 		NewValue: newValue,
 		Reason:   provenance(who, change.Reason),
 	}
+	if change.Read {
+		ctx = context.WithValue(ctx, readKey{}, true)
+	}
 	if err := s.store.Append(ctx, row); err != nil {
 		return domain.AuditEntry{}, err
 	}
 	return row, nil
 }
+
+// readKey marks an append whose row is a Change with Read set.
+type readKey struct{}
 
 // Recover appends row, a row an earlier copy of this log held, exactly as it was, when
 // this log lacks it. A restore replaces the database with a backup's, which loses the

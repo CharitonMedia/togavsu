@@ -22,7 +22,7 @@ func TestCORE10PortalSecurityTOTPAndSignOut(t *testing.T) {
 	pw := testkit.UserPassword("Portal Sec")
 
 	page := cli.must(http.StatusOK, "GET", "/portal/security", nil)
-	if !strings.Contains(page.body, "Change the password") || !strings.Contains(page.body, "/portal/security/totp") {
+	if !strings.Contains(page.body, "Change your password") || !strings.Contains(page.body, "/portal/security/totp") {
 		t.Fatalf("security page missing password or TOTP: %s", page.body)
 	}
 	if !strings.Contains(page.body, `action="/portal/sign-out"`) {
@@ -31,7 +31,7 @@ func TestCORE10PortalSecurityTOTPAndSignOut(t *testing.T) {
 
 	if r := cli.do("POST", "/portal/security", url.Values{
 		"csrf": {cli.csrf}, "current_password": {pw}, "new_password": {"synthetic-portal-next"}, "confirm_password": {"mismatch"},
-	}); r.code != http.StatusBadRequest || !strings.Contains(r.body, "do not match") {
+	}); r.code != http.StatusBadRequest || !strings.Contains(r.body, "match. Type the same") {
 		t.Fatalf("mismatch: %d %s", r.code, r.body)
 	}
 	changed := cli.do("POST", "/portal/security", url.Values{

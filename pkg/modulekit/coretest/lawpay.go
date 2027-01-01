@@ -37,6 +37,12 @@ func newLawPay(c *Core) *LawPay {
 		if l.serveScheduled(w, r) || l.serveRecurring(w, r) {
 			return
 		}
+		if r.Method == http.MethodGet && r.URL.Path == "/merchant" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"merchant_accounts": []map[string]any{
+				{"id": "synthetic-operating", "name": "Operating", "trust_account": false},
+				{"id": "synthetic-trust", "name": "Trust", "trust_account": true}}})
+			return
+		}
 		if r.Method != "POST" || r.URL.Path != "/charges" {
 			http.NotFound(w, r)
 			return

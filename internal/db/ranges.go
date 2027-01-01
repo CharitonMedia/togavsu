@@ -87,6 +87,9 @@ func MigrationRanges() []MigrationRange {
 		// 2640 continues Pasu tasks. 2471 is below installs that have already applied
 		// 2630, and goose refuses a lower version that arrives later.
 		{Task: "pasu-task-progress", Min: 2640, Max: 2649},
+		// 2650 continues the calendar. 500-599 and 1260-1279 are below installs that have
+		// already applied 2641, and goose refuses a lower version that arrives later.
+		{Task: "calendar-event-delete", Min: 2650, Max: 2659},
 	}
 }
 

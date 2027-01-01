@@ -465,13 +465,16 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(err)
 	}
+	if err := ensureWebhookToken(ctx, sealed, reg); err != nil {
+		return fail(fmt.Errorf("core: LawPay webhook address: %w", err))
+	}
 	sysMail := &systemMailer{Settings: reg, Now: now}
 	recoveryMail := &recoveryMailStatus{}
 	pg := identity.NewPG(pool)
 	ids, err := identity.New(identity.Deps{
 		Users: pg.Users(), Sessions: pg.Sessions(), Passwords: pg.Passwords(),
 		TOTP: pg.TOTP(), Recovery: pg.Recovery(), Tokens: pg.Tokens(),
-		Audit: aud, Settings: reg, Key: cfg.Key, Now: now, Mail: resetMailer{mail: sysMail, note: recoveryMail},
+		Audit: aud, Settings: reg, Key: cfg.Key, Now: now, Mail: resetMailer{mail: sysMail, note: recoveryMail, setting: reg.Get, domain: cfg.Domain},
 	})
 	if err != nil {
 		return fail(err)

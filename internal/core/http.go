@@ -98,6 +98,8 @@ func (a *App) routes() {
 	m.HandleFunc("POST /recover", a.recoverPost)
 	m.HandleFunc("GET /recover/confirm", a.recoverConfirmPage)
 	m.HandleFunc("POST /recover/confirm", a.recoverConfirmPost)
+	m.HandleFunc("GET "+firstPasswordPath, a.firstPasswordPage)
+	m.HandleFunc("POST "+firstPasswordPath, a.firstPasswordPost)
 	m.HandleFunc("GET "+changePasswordPath, a.changePasswordPage)
 	m.HandleFunc("POST "+changePasswordPath, a.changePasswordPost)
 	m.HandleFunc("GET /logout", a.logoutPage)
@@ -698,6 +700,7 @@ func (a *App) auditServiceCall(r *http.Request, p domain.Principal) error {
 	}
 	_, err = a.Audit.Record(r.Context(), p, audit.Change{
 		Entity: "service_call", EntityID: id, Field: "operation", New: t.Name, Reason: "service.call record=" + r.URL.Path,
+		Read: r.Method == http.MethodGet,
 	})
 	return err
 }

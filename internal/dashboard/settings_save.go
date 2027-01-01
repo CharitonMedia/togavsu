@@ -58,8 +58,9 @@ func settingMessage(key string, err error) string {
 
 // settingsSavePost saves one admin tab's settings form. Only fields whose value changed
 // are saved. Every changed value is checked before any is written; if one is refused,
-// nothing is saved and the tab is drawn again with the typed values and a message next
-// to each refused field. Each saved change is audited with its old and new value.
+// the tab is drawn again with the typed values and a message next to each refused field,
+// and only the keys and passwords are saved, because their boxes come back empty. Each
+// saved change is audited with its old and new value.
 func (h *Handler) settingsSavePost(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
 	if err := admin(p); err != nil {
 		return "", "", nil, err
@@ -166,15 +167,19 @@ func (h *Handler) settingsSavePost(w http.ResponseWriter, r *http.Request, p dom
 				}
 			}
 		}
-		return h.settingsRefused(w, r, p, tab, fieldErrs, typed, posted, baseline, byKey)
+		notice, err := h.refusedNotice(r, p, seen, updates, fieldErrs, byKey)
+		if err != nil {
+			return "", "", nil, err
+		}
+		return h.settingsRefused(w, r, p, tab, notice, fieldErrs, typed, posted, baseline, byKey)
 	}
 	http.Redirect(w, r, withParam(back, "notice", savedNotice(changes)), http.StatusSeeOther)
 	return "", "", nil, nil
 }
 
 // savedNotice names what one Save changed, with each old and new value written the
-// way the page shows it ("$175.00 → $200.00", "12 hours"). A secret keeps its
-// redacted text, and a JSON setting is named without its values, which can be long.
+// way the page shows it ("$175.00 → $200.00", "12 hours"). A secret is only named, and a
+// JSON setting is named without its values, which can be long.
 func savedNotice(changes []settings.Change) string {
 	if len(changes) == 0 {
 		return "No changes to save."
@@ -187,13 +192,46 @@ func savedNotice(changes []settings.Change) string {
 		case !ok || def.Kind == settings.KindJSON:
 			parts[i] = label + " changed"
 		case c.Redacted:
-			parts[i] = fmt.Sprintf("%s: %s → %s", label, c.Old, c.New)
+			parts[i] = label
 		default:
 			parts[i] = fmt.Sprintf("%s: %s → %s", label, settings.DisplayPlain(def, c.Old), settings.DisplayPlain(def, c.New))
 		}
 	}
 	return "Saved " + strings.Join(parts, "; ") + "."
 }
+
+// refusedNotice says what happened to a Save with a refused field: which boxes to fix, and
+// what became of the keys and passwords typed beside them. Those are saved on their own,
+// because the page never shows one again and the admin would have to fetch it once more.
+func (h *Handler) refusedNotice(r *http.Request, p domain.Principal, seen map[string]bool, updates []settings.Update, fieldErrs map[string]string, byKey map[string]settings.Entry) (string, error) {
+	var fix, secrets []string
+	var keep []settings.Update
+	for _, key := range r.PostForm["keys"] {
+		if seen[key] && fieldErrs[key] != "" {
+			fix = append(fix, settings.MessageLabel(key))
+		}
+		seen[key] = false
+	}
+	for _, u := range updates {
+		if byKey[u.Key].Secret && fieldErrs[u.Key] == "" {
+			keep, secrets = append(keep, u), append(secrets, settings.MessageLabel(u.Key))
+		}
+	}
+	box := "the box"
+	if len(fix) != oneBox {
+		box = "the boxes"
+	}
+	again := "Fix " + andList(fix) + ", " + box + " marked below, then save again."
+	if len(keep) == 0 {
+		return "Nothing was saved. " + again, nil
+	}
+	if _, err := h.Svc.d.Settings.SetMany(r.Context(), keep, p); err != nil {
+		return "", err
+	}
+	return "Saved " + andList(secrets) + ". Nothing else was saved. " + again, nil
+}
+
+const oneBox = int(0) + 1
 
 // keepTyped puts back what the admin typed after a refused Save. The color and
 // notification editors are drawn again from their posted fields, since their stored
@@ -239,8 +277,8 @@ func keepTyped(row *settingRow, fields url.Values, readable bool) {
 
 // settingsRefused draws the tab again after a refused Save: the values the admin typed
 // stay in their fields, and each refused field carries its reason.
-func (h *Handler) settingsRefused(w http.ResponseWriter, r *http.Request, p domain.Principal, tab string, fieldErrs, typed map[string]string, posted map[string]url.Values, baseline map[string]string, byKey map[string]settings.Entry) (string, string, any, error) {
-	q := url.Values{"tab": {tab}, "error": {"Nothing was saved. Fix the settings marked below, then save again."}}
+func (h *Handler) settingsRefused(w http.ResponseWriter, r *http.Request, p domain.Principal, tab, notice string, fieldErrs, typed map[string]string, posted map[string]url.Values, baseline map[string]string, byKey map[string]settings.Entry) (string, string, any, error) {
+	q := url.Values{"tab": {tab}, "error": {notice}}
 	for key := range fieldErrs {
 		if e, ok := byKey[key]; ok && (settings.AdvancedOnly(e.Definition) || settings.HasAdvancedJSON(e.Definition)) {
 			q.Set("advanced", "1")

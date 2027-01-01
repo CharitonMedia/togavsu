@@ -604,3 +604,20 @@ func TestAutopayFirmNoticesReachAssignedStaff(t *testing.T) {
 		})
 	}
 }
+
+// LawPay's notice has an id of its own beside the transaction it is about.
+func TestLawPayNoticeNamesItsTransaction(t *testing.T) {
+	for _, c := range []struct{ name, body, id, status string }{
+		{"notice around a transaction", `{"id":"notice-1","type":"transaction.voided","data":{"id":"charge-1","status":"VOIDED"}}`, "charge-1", "VOIDED"},
+		{"the transaction itself", `{"id":"charge-2","status":"AUTHORIZED"}`, "charge-2", "AUTHORIZED"},
+		{"neither", `{"type":"ping"}`, "unknown", ""},
+	} {
+		var body map[string]any
+		if err := json.Unmarshal([]byte(c.body), &body); err != nil {
+			t.Fatal(err)
+		}
+		if id, _, status := webhookFields(body); id != c.id || status != c.status {
+			t.Errorf("%s: read %q %q", c.name, id, status)
+		}
+	}
+}

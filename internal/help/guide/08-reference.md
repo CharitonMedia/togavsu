@@ -174,7 +174,7 @@ Sharing sends no email about the file itself. New files start unshared, and movi
 ### Give a client a portal sign-in or a new password
 The Client Portal module must be on. Open the client's matter and find the Portal access panel. The client has to be a client party on the matter and have an email on their contact.
 
-- "Send portal access" emails a sign-in address and a temporary password.
+- "Send portal access" emails a sign-in address and a temporary password. An admin can put the firm's own words at its top with **Note in the portal invitation** on [Administrative > Security](/admin?tab=security).
 - "Temporary password" shows you a new one, once, to read to a client who is stuck.
 - "Turn off" stops their sign-in, and "Turn on" restores it.
 
@@ -194,8 +194,8 @@ Togavsu doesn't email them. Tell them the address and starting password yourself
 Nobody can see another user's password. The colleague sets a new one:
 
 1. On the sign-in page, click **Forgot your password?**
-2. Type the account's email and click **Send reset instructions**.
-3. Open the emailed page address, paste the token, and set a new password. The token works once and lasts 15 minutes by default.
+2. Type the account's email and click **Send reset link**.
+3. Open the link in the email and set a new password. The link works once and lasts 15 minutes by default.
 
 This needs the firm's mail server to be set up on [Administrative > Notifications and mail](/admin?tab=notifications_mail). If the email goes to an old address, an admin first corrects it on [Administrative > Users and roles](/admin?tab=users_roles) with **Edit**. If they still know their password, they change it on [My profile](/me/profile).
 
@@ -539,11 +539,11 @@ If it happens too often, look at the minutes under Sign-out on My settings. An a
 
 ### I forgot my password
 1. On the sign-in page, click **Forgot your password?**
-2. Type your account's email and click **Send reset instructions**.
-3. The email holds a reset token. Open **I have a reset token** on the same page, paste the token, type a new password of at least 12 characters, and click **Set new password**.
+2. Type your account's email and click **Send reset link**.
+3. Open the link in the email, type a new password of at least 12 characters twice, and click **Save new password**. If this server has no web address set, the email has a code instead, and says where to type it.
 4. Sign in with the new password. Two-factor still asks for its code if it's on.
 
-The token works once and lasts 15 minutes by default. Togavsu shows the same message whether or not the email has an account. If nothing arrives, check your spam folder and the spelling, then ask an admin whether the mail server is set up on [Administrative > Notifications and mail](/admin?tab=notifications_mail). If email isn't an option, an admin can give you [a temporary password](/help/topics/admin-user).
+The link works once and lasts 15 minutes by default. Togavsu shows the same message whether or not the email has an account. If nothing arrives, check your spam folder and the spelling, then ask an admin whether the mail server is set up on [Administrative > Notifications and mail](/admin?tab=notifications_mail). If email isn't an option, an admin can give you [a temporary password](/help/topics/admin-user).
 
 ### Sign-in says the account is locked
 Five wrong passwords or codes within 15 minutes lock an account for 15 minutes. Those are the defaults. Wait, then try again, or ask an admin to [unlock your account](/help/topics/admin-user) now. A password reset by email doesn't lift the lock early.
@@ -607,7 +607,7 @@ Click **Report a problem** near the bottom of the sidebar, say what you were doi
 - [Administrative > System](/admin?tab=system): problem reports, and the audit log of who changed what. It lists changed settings too, with the old and the new value.
 - [Administrative > Backups and logs](/admin?tab=backups): recent backups, restores, and work saved after a restore.
 - [Administrative > Updates](/admin?tab=updates): **Update history**, with why an update failed.
-- [Administrative > Modules and marketplace](/admin?tab=modules): each module's status and **Reconnect**.
+- [Administrative > Modules and marketplace](/admin?tab=modules): each module's status, with **Try again** when one failed.
 - [Administrative > Notifications and mail](/admin?tab=notifications_mail): the mail server.
 - [Doc Tender](/doc-tender/review): files that couldn't be finished.
 

@@ -36,6 +36,8 @@ Eleven tabs hold panels: Users and roles, Home screen, Appearance, AI and infere
 Enter **Firm name** as it should print on documents and invoices; it can't be blank. **Short name** shows in the sidebar. The mailing address, phone, email, and website go here too. The phone needs a plus sign and the country code, such as +15735550100. **Firm logo** takes the file id of an uploaded image, which is the last part of that file's page address.
 
 ### Set the firm's time zone
+**Help email for clients** is where clients are told to write: on the sign-in pages, in the sign-in and password emails, and in the client portal. Leave it empty to use **Firm email**, which invoices and filings always show.
+
 Set **Time zone** on [Administrative > Firm profile](/admin?tab=firm_profile), such as America/Chicago. Dates, times, and logs use it, and so do the update window, the nightly backup, and the daily Doc Tender email. If times look wrong for one person only, check the time zone in that person's own [My settings](/me/settings).
 
 ### Change how matter numbers look
@@ -116,6 +118,8 @@ These are on [Administrative > Security](/admin?tab=security):
 ### Keep a client's access after a matter closes
 **Client access after closing** on [Administrative > Security](/admin?tab=security) is how many days a client can still see a closed matter with its shared files and invoices. The default is 14. Reopening the matter gives them access again.
 
+**Note in the portal invitation** is your own words at the top of the email that gives a client their sign-in, such as news that the portal moved. It isn't in the email a new client gets while booking online. Empty it when it no longer applies.
+
 ### Sign in without a password
 **Sign in without a password** on [Administrative > Security](/admin?tab=security) lets anyone who knows an account's email sign in with no password. Leave it off, the default, unless the install is a test or a demo.
 
@@ -156,21 +160,25 @@ Only admins open this tab. Pick the **Payment processor** first: **LawPay (built
 ### Connect LawPay
 1. Open [Administrative > Payments](/admin?tab=payments).
 2. Enter **LawPay secret key**, **Hosted fields public key**, **LawPay operating account**, and **LawPay trust account**. They're stored encrypted and never shown again.
-3. In **Togavsu trust account**, enter the id of the trust account that records deposits.
-4. Make up a long random **Webhook token** and enter it. Togavsu never makes one for you.
-5. Click **Save changes**.
-6. Copy the full webhook URL now shown on this tab and paste it into LawPay. The URL carries the token, and this tab is the only place it's shown.
+3. If clients will pay trust deposits online, pick the **Togavsu trust account** that records them. Otherwise leave both trust accounts empty.
+4. Click **Save changes**. The top of the page says what was saved, and what LawPay still needs.
+5. Click **Check connection**. LawPay answers whether it knows the key, and names the operating account. Nothing is charged.
+6. Copy the **Webhook address** and paste it into LawPay. Togavsu makes it, and this tab is the only place it's shown.
+
+If a box is refused, fix the one named at the top and save again. Keys you typed in the other boxes are already saved.
 
 Payments can't start until both keys are set, and trust deposits are refused until a Togavsu trust account is set.
 
+Before the first charge into operating, Togavsu asks LawPay about the account under **LawPay operating account**. If LawPay says it's a trust account, doesn't list it, or doesn't answer, nothing is charged and the message says why.
+
 ### If LawPay's webhook is refused
-Togavsu refuses every LawPay webhook until a **Webhook token** is saved on [Administrative > Payments](/admin?tab=payments), and any whose token is missing or wrong. After you change the token, copy the new URL into LawPay. One larger than 1 MB is refused too. A webhook only updates a payment that's still pending, or has Togavsu check a payment plan. It never writes to the trust ledger.
+Togavsu refuses every LawPay webhook unless it comes to the webhook address on [Administrative > Payments](/admin?tab=payments). If the address got out, click **Make a new address** there and paste the new one into LawPay, because the old one stops working at once. One larger than 1 MB is refused too. A webhook only updates a payment that's still pending, or has Togavsu check a payment plan. It never writes to the trust ledger.
 
 ### Where LawPay takes its fees from
 Togavsu doesn't know which bank account LawPay takes its fees from, and has no setting for it. You settle that with LawPay. Ask them to confirm in writing that no fee ever comes out of the trust account. Then check your first trust bank statement on [Bank statements](/trust/bank): a fee would show there as a line with no ledger entry.
 
 ### Set limits on client trust deposits
-Clients make trust deposits in the portal through a LawPay card window. On [Administrative > Payments](/admin?tab=payments), **Minimum deposit** is $1 and **Maximum deposit** is $50,000 by default. **Pay session length** is 30 minutes; after that the client starts over. The card number and security code go in LawPay's own secure fields. A successful charge records the trust deposit and the payment together, with any replenishment it covers.
+Clients make trust deposits in the portal through a LawPay card window. On [Administrative > Payments](/admin?tab=payments), **Minimum deposit** is $1 and **Maximum deposit** is $50,000 by default. **Pay session length** is 30 minutes; after that the client starts over. Turn on **Take cards only** to leave bank accounts (ACH) off the pages where clients pay. The card number and security code go in LawPay's own secure fields. A successful charge records the trust deposit and the payment together, with any replenishment it covers. Before it charges, Togavsu asks LawPay whether the account under **LawPay trust account** is a trust account, and refuses the deposit if it isn't.
 
 ### If a card is charged but the payment can't be recorded
 The client sees the transaction number and is told to contact the firm. One email goes to every admin and the lead attorney, plus any **Extra missed-charge recipients** set on [Administrative > Payments](/admin?tab=payments). It names the client, the matter if there is one, the amount, the trust or operating account, the transaction id, and the time. Nothing retries it, and there's no recovery queue, so follow up from that email.
@@ -243,6 +251,7 @@ The Connected calendars group on [Administrative > Calendar](/admin?tab=calendar
 - **Pause sending to outside calendars** holds changes in Togavsu until you turn it off, then sends them in order.
 - **Kinds put back when deleted outside**: court dates and deadlines. Togavsu puts them back if someone deletes them in the outside calendar.
 - **Check outside calendars every**: 5 minutes.
+- **Read again before offering times**: 60 seconds. When someone books online and the last read is older than that, Togavsu reads the connected calendars again first. If one can't be read, online booking shows no times until it can, so nobody is booked over an event Togavsu hasn't seen.
 
 ## Files and storage {#admin-files_storage}
 <!-- tab: files_storage | path: /admin?tab=files_storage | where: Administrative > Files and storage | roles: admin | keywords: storage backend, encryption, largest upload, default folders, drop folder, file too big, upload limit, s3, dropbox, nas, network drive, folders for new matters | summary: Set where files are stored, the upload limit, and the folders a new matter starts with. -->
@@ -500,49 +509,72 @@ An uploaded video plays right on the help page. A linked one opens in a new tab.
 On [Administrative > Help](/admin?tab=help), click **Remove** beside an item. **Remove section** deletes the section and every item in it. Togavsu asks you to confirm either one, and there's no undo. There's no edit button; remove an item and add it again.
 
 ## Modules and marketplace {#admin-modules}
-<!-- tab: modules | path: /admin?tab=modules | where: Administrative > Modules and marketplace | roles: admin | keywords: install, enable, disable, signing keys, marketplace, add-on, plugin, app, extension, integration, zoom, phone, email module, uninstall, permissions, not linked | summary: Install, update, link, switch off, and remove modules. -->
-Modules add features such as email, phone, or intake. This tab lists the **Marketplace**, any alerts, and **Installed modules**, each with its settings. Below them are links between modules, replaced domains, the banner order, and signing keys. To install one your firm built, see [Install a private module](/help/topics/admin-module-private).
+<!-- tab: modules | path: /admin?tab=modules | where: Administrative > Modules and marketplace | roles: admin | keywords: install, install all, approve, turn on, turn off, disable, signing keys, marketplace, add-on, plugin, app, extension, integration, zoom, phone, email module, uninstall, permissions, failed, stuck | summary: See every module's status, and add one or several with one approval. -->
+Modules add features such as email, phone, or intake. This tab has a card for each one, which says what it does and whether it's **Running**, **Installing**, **Off**, **Failed**, or waiting for your approval. Click a card to open that module's own page and its settings. To install one your firm built, see [Install a private module](/help/topics/admin-module-private).
 
 ### Install a module
-1. Open [Administrative > Modules and marketplace](/admin?tab=modules), search the marketplace, and click **Install**. Or choose a signed package under **Install from a file** and click **Install**.
-2. On the module's card, choose **Approve** or **Decline** for each permission. Declining a required one cancels the install.
-3. Click **Save decisions**. The module starts.
-4. Fill in the module's own settings on its card and click **Save settings**.
+1. Open [Administrative > Modules and marketplace](/admin?tab=modules) and click a module under **Add to Togavsu**.
+2. Read what it can see, change, and connect to. **Every permission and why** lists each one; untick an optional one to refuse it.
+3. Click **Approve and install**.
+
+You can leave the page or reload it. The install keeps going, and the card shows how far it is. Then open the module's page and fill in its settings.
+
+A module that shows its work in another one brings that one along, and the page says so. Under **Optional extras** are modules that would add something. Everything works without them.
+
+### Install several at once
+Click **Install several at once**, untick any you don't want, and approve once. Togavsu installs them one after another. Modules for an outside phone or texting service start unticked.
 
 ### If a module won't install or start
-- The marketplace isn't reachable: check **Marketplace address** further down [Administrative > Modules and marketplace](/admin?tab=modules). You can still install from a file.
-- It failed its signature check: the package isn't signed by a trusted key. See **Trusted signing keys** on the same tab.
-- It's already installed: use **Update** on its card.
-- The card shows an error in red: click **Retry start**. For a module your firm built, check the private registry settings.
-- The card says **Pending approval**: finish its permissions and click **Save decisions**.
+- The marketplace isn't reachable: click **Check its address** on the tab. You can still install from a file.
+- The card says **Failed**: open it and click **Try again**. **Technical details** has the error itself. For a module your firm built, check the private registry settings.
+- The card says **Install not finished**: open it and click **Finish installing**.
+- The package isn't signed by a trusted key: see **Trusted signing keys** under **Advanced**.
 
-### Update a module
-On the module's card on [Administrative > Modules and marketplace](/admin?tab=modules), type a marketplace version or choose a signed file under **Update**, then click **Update**. A listing with a newer version also has its own update button. If the update fails, the running version stays. New permissions wait for your approval.
+To update, connect, turn off, or remove a module, see [A module's own page](/help/topics/admin-module-page).
 
-### Turn a module off or remove it
-On its card on [Administrative > Modules and marketplace](/admin?tab=modules), **Disable** switches a module off and keeps its data until you click **Enable**.
-
-To remove it:
-1. Under **Remove**, pick **Keep data** or **Delete data**.
-2. Type the module id shown next to its name.
-3. Click **Remove**.
-
-Kept data stays locked in place in case you reinstall. Before **Delete data** erases anything, Togavsu takes a fresh backup; if that fails, nothing is deleted. A module that has taken over time and billing, trust, or calendar can't be disabled or removed until you switch that domain back to Core.
-
-### Link two modules
-Some modules work only when they're linked to another one, such as Phone and meetings with Zoom. A module's card says **Not linked** when a service it uses has no link. Under **Module service contracts** on [Administrative > Modules and marketplace](/admin?tab=modules), click **Link** when a pair can be linked; otherwise the row says what to do first. Click **Unlink** to stop it. Togavsu never links modules by itself, because a link lets one module send data to another.
+### Warnings, keys, and other advanced settings
+Click **Advanced** at the bottom of the tab. The panels below are there.
 
 ### Let a module take over billing, trust, or the calendar
-Under **Replaced domains** on [Administrative > Modules and marketplace](/admin?tab=modules), pick the module beside the domain and click **Switch**. Pick **Core** and click **Switch** to hand it back. Only an enabled module that offers the whole domain can be picked.
+Under **Replaced domains** on [Administrative > Modules and marketplace > Advanced](/admin?tab=modules&view=advanced), pick the module beside the domain and click **Switch**. Pick **Core** and click **Switch** to hand it back. Only an enabled module that offers the whole domain can be picked.
 
 ### Marketplace alerts and reporting a module
-Togavsu checks installed modules for alerts daily by default; **Module check frequency** on [Administrative > Modules and marketplace](/admin?tab=modules) also offers hourly and weekly. New alerts go to the admins. An alert never switches a module off; you decide what to do. The check skips [private modules](/help/topics/admin-module-private). To report a marketplace module, type a reason on its card and click **Report this module**.
+Togavsu checks installed modules for alerts daily by default; **Module check frequency** on [Administrative > Modules and marketplace > Advanced](/admin?tab=modules&view=advanced) also offers hourly and weekly. New alerts go to the admins. An alert never switches a module off; you decide what to do. The check skips [private modules](/help/topics/admin-module-private). To report a marketplace module, open **Advanced** on its page, say what's wrong, and click **Send report**.
+
+### Install and update modules from the API
+An admin's API token with the scope `modules:write` can do what you can do on this tab. That includes approving anything a module asks for, even access the token itself doesn't have, and adding a signing key. The audit log names the token on each approval. Give that scope only to programs you trust as much as an admin, and revoke the token on [Administrative > Agents and API](/admin?tab=agents_api) if you lose track of it.
 
 ### Trust a signing key
-**Trusted signing keys** on [Administrative > Modules and marketplace](/admin?tab=modules) starts with Chariton Media's key. You can remove and restore it, and add other Ed25519 public keys by name. Keys the marketplace publishes are trusted without being listed when its address starts with https, or is a loopback address such as localhost. In a Docker install, localhost is the core's own container, not the computer it runs on.
+**Trusted signing keys** on [Administrative > Modules and marketplace > Advanced](/admin?tab=modules&view=advanced) starts with Chariton Media's key. You can remove and restore it, and add other Ed25519 public keys by name. Keys the marketplace publishes are trusted without being listed when its address starts with https, or is a loopback address such as localhost. In a Docker install, localhost is the core's own container, not the computer it runs on.
 
 ### Change the order of module banners
-Some modules show a banner above staff pages. Under **Staff banner order** on [Administrative > Modules and marketplace](/admin?tab=modules), type the module ids in order and click **Save banner order**. Leave it empty to keep install order.
+Some modules show a banner above staff pages. Under **Staff banner order** on [Administrative > Modules and marketplace > Advanced](/admin?tab=modules&view=advanced), type the module ids in order and click **Save banner order**. Leave it empty to keep install order.
+
+## A module's own page {#admin-module-page}
+<!-- template: admin/modules.html | path: /admin/modules/{module_id}, /admin/modules/add | where: Administrative > Modules and marketplace > a module's card | roles: admin | keywords: module settings, module options, update a module, turn off, disable, enable, uninstall, remove, connect, disconnect, link modules, works with, permissions, technical details | summary: Change a module's settings, update it, connect it to another one, turn it off, or remove it. -->
+Click a module's card on [Administrative > Modules and marketplace](/admin?tab=modules) to open its page.
+
+### Change a module's settings
+1. Change what you need. **Fine-tuning** has settings most firms never change.
+2. Click **Save settings**.
+
+A setting marked **Fill this in** has to have a value before that part of the module works. A saved password shows as saved, never the password itself; leave the box empty to keep it.
+
+### Update a module
+When a newer version is out, the tab says so. Click **Update it**, or **Update all**, read what's new in its permissions, and approve. If the update fails, the running version stays. To update from a file, use **Advanced** on the module's page.
+
+### Turn a module off or remove it
+On the module's page, **Turn off** switches it off and keeps its data until you click **Turn on**.
+
+To remove it:
+1. Open **Advanced** on the module's page.
+2. Pick whether to keep or delete its records.
+3. Type the word it shows, and click **Remove**.
+
+Kept records stay locked in place in case you add the module again. Before Togavsu deletes any, it takes a fresh backup; if that fails, nothing is deleted. A module that has taken over time and billing, trust, or calendar can't be turned off or removed until you switch that domain back to Core.
+
+### Connect two modules
+When you approve modules that can work together, Togavsu connects them, and the approval page lists each pair first. **Works with** on a module's page shows its connections. **Disconnect** stops one, and **Connect** starts it again. A connection lets one module send data to the other.
 
 ## Install a private module {#admin-module-private}
 <!-- where: Administrative > Modules and marketplace | roles: admin | keywords: private module, own module, custom module, build a module, sign a module, signing key, private registry, install from a file, developer, ghcr, docker image, sideload | summary: Build, sign, and install a module your own firm makes. -->
@@ -560,33 +592,33 @@ Do this on the computer where you build the module. You need Go 1.27 or later.
 6. Print the public key with `togavsu-module key -key signing.key`.
 
 ### Install or update a private module
-1. Open [Administrative > Modules and marketplace](/admin?tab=modules). Under **Trusted signing keys**, give the public key a name, paste all of it, and click **Add key**.
+1. Open [Administrative > Modules and marketplace > Advanced](/admin?tab=modules&view=advanced). Under **Trusted signing keys**, give the public key a name, paste all of it, and click **Add key**.
 2. Under **Install from a file**, choose `my-module.signed.json` and click **Install**.
-3. Approve the permissions and click **Save decisions**.
+3. On the module's page, click **Approve and install**.
 
-To update it, raise `version` in `package/togavsu-module.yaml`, sign it with the same key, choose the new file under **Update** on the module's card, and click **Update**.
+To update it, raise `version` in `package/togavsu-module.yaml` and sign it with the same key. Then open **Advanced** on the module's page, choose the new file, and click **Update**.
 
 ### If a private module's program won't download
-Fill in **Private registry address**, **Private registry username**, and **Private registry password or token** on [Administrative > Modules and marketplace](/admin?tab=modules). The address must match the one the image's address starts with; for Docker Hub, enter `docker.io`. Check that the login can read the image, then click **Reconnect** or **Retry start** on the module's card. Togavsu holds one registry's login and sends it only to that registry.
+Fill in **Private registry address**, **Private registry username**, and **Private registry password or token** on [Administrative > Modules and marketplace > Advanced](/admin?tab=modules&view=advanced). The address must match the one the image's address starts with; for Docker Hub, enter `docker.io`. Check that the login can read the image, then click **Try again** on the module's page. Togavsu holds one registry's login and sends it only to that registry.
 
 ## Reconnect a module {#admin-module-reconnect}
 <!-- where: Administrative > Modules and marketplace | roles: admin | keywords: module paused, paused after a backup, reconnect, can't save, restart module, module not working, module stuck, read only module | summary: Get a module saving again after a backup or a restore left it paused. -->
-While a backup runs, Togavsu asks each module that keeps files to pause its saving, and asks it to start again when the backup ends. If a module doesn't answer that second ask, its card under **Installed modules** shows **Paused after a backup** in red, and the module can't save anything. Togavsu keeps asking it, and emails the admins after five tries.
+While a backup runs, Togavsu asks each module that keeps files to pause its saving, and asks it to start again when the backup ends. If a module doesn't answer that second ask, its card shows **Failed** and says it stopped saving after a backup. Togavsu keeps asking it, and emails the admins after five tries.
 
 ### Reconnect a paused module
 1. Open [Administrative > Modules and marketplace](/admin?tab=modules).
-2. Find the module under **Installed modules** and click **Reconnect**. It starts with its saved configuration and can save again.
-3. Reload the page within a minute. The red line goes away once Togavsu reaches the module.
+2. Open the module's card and click **Try again**. If it shows **Running**, open **Advanced** on its page and click **Reconnect**. It starts with its saved configuration and can save again.
+3. Reload the page within a minute. The card shows **Running** once Togavsu reaches the module.
 
-If the line comes back after the next backup, the email to the admins names the reason the module gave. Send that to the module's author.
+If it happens again after the next backup, the email to the admins names the reason the module gave. Send that to the module's author.
 
 ### If a module's pause warnings keep coming
-If the pause warnings keep coming and you can take the module out of service, click **Disable** under **Installed modules** on [Administrative > Modules and marketplace](/admin?tab=modules), then click **Enable** after the stop succeeds. **Disable** keeps the module's data and waits for its writes to finish. If Togavsu can't confirm that they finished, it leaves the module enabled. Try **Reconnect** and share the warning with the module's author.
+If the pause warnings keep coming and you can take the module out of service, click **Turn off** on the module's page, then click **Turn on** after the stop succeeds. **Turn off** keeps the module's data and waits for its writes to finish. If Togavsu can't confirm that they finished, it leaves the module enabled. Try **Reconnect** and share the warning with the module's author.
 
-A module that doesn't answer the first ask within 3 minutes gets no red line. The backup copies its files as they are, and the admins get one email. That copy still restores, but Togavsu won't rely on it to delete the module's data.
+A module that doesn't answer the first ask within 3 minutes doesn't show as failed. The backup copies its files as they are, and the admins get one email. That copy still restores, but Togavsu won't rely on it to delete the module's data.
 
 ### Reconnect a module after a restore
-After a restore, a module that was disabled and enabled since the backup was taken has new logins, and the restored records name its old ones. The restore email says so for each such module. Check the restored files and version, then click **Reconnect** on its card on [Administrative > Modules and marketplace](/admin?tab=modules).
+After a restore, a module that was disabled and enabled since the backup was taken has new logins, and the restored records name its old ones. The restore email says so for each such module. Check the restored files and version, then open its card on [Administrative > Modules and marketplace](/admin?tab=modules) and click **Try again**, or **Reconnect** under **Advanced**.
 
 ## Updates {#admin-updates}
 <!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | roles: admin | keywords: update window, pause, update now, history, upgrade, new version, install latest release, version, patch, update failed, roll back, downgrade | summary: See, start, schedule, or pause Togavsu's own updates. -->
@@ -684,12 +716,14 @@ Programs and AI agents reach Togavsu with an API token. The **API tokens** table
 
 ### Issue an API token
 1. Open [Administrative > Agents and API](/admin?tab=agents_api) and go to **Issue a token**.
-2. Give it a name and pick the user it acts as.
-3. Tick only the scopes the work needs.
+2. Give it a name and pick the user it acts as. The list shows only the scopes that user's token can have.
+3. Tick only the scopes the work needs. **Select all** ticks everything on the list, and **Clear all** starts over.
 4. Click **Issue token**.
 5. Copy the token now. It shows once, at the top of the page, and Togavsu can't show it again.
 
-A token works inside its user's role, with only its scopes. A scope that goes past your role or the user's is refused, and so is a token for a deactivated user.
+If something is missing, the form says what and keeps what you entered.
+
+A token works inside its user's role, with only its scopes. A scope that goes past your role or the user's is refused, and so is a token for a deactivated user. A token with every scope can do nearly everything its user can, so keep it as safe as their password.
 
 ### Revoke an API token
 Click **Revoke** beside the token on [Administrative > Agents and API](/admin?tab=agents_api). It stops on its next request and can't be turned back on; issue a new one if you need it. Deactivating a user stops that user's tokens too.
@@ -761,10 +795,10 @@ Enter your email and password and click **Sign in**. If two-factor is on for you
 
 ### Reset a forgotten password
 1. On the sign-in page, click **Forgot your password?**
-2. Enter your email and click **Send reset instructions**.
-3. Copy the reset token from the email, click **I have a reset token**, and choose a new password of at least 12 characters.
+2. Enter your email and click **Send reset link**.
+3. Open the link in the email and choose a new password of at least 12 characters.
 
-The page says the same thing whether or not the email has an account. If no mail comes, ask an admin: system mail may not be set up. The token works once and only for a short time, 15 minutes by default. Setting a new password signs you out everywhere else.
+The page says the same thing whether or not the email has an account. If no mail comes, ask an admin: system mail may not be set up. The link works once and only for a short time, 15 minutes by default. Setting a new password signs you out everywhere else.
 
 ### If your account is locked
 After 5 failed sign-ins, the sign-in page says the account is locked. It unlocks by itself after 15 minutes. An admin can change both numbers on [Administrative > Security](/admin?tab=security), or [unlock your account](/help/topics/admin-user) right away. If your account was deactivated, sign-in says the email or password is wrong; ask an admin.

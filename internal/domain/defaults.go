@@ -365,6 +365,10 @@ const (
 	ArchiveZipPathMaxBytes     = 255
 	ModuleDeviceUnusedDays     = 90
 	TempPasswordBytes          = 18
+	// FirstPasswordMax is the longest a staff grant may keep a client's choose-a-password link open.
+	FirstPasswordMax = 60 * 24 * time.Hour
+	// VisitorMailMax is how many emails one visit to a module's public page can send its visitor.
+	VisitorMailMax = 3
 )
 
 // DocCategory is one default filing category.
