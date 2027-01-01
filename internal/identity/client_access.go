@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -218,7 +219,7 @@ func (s *Service) OfferFirstPassword(ctx context.Context, userID domain.ID) (str
 	if err != nil {
 		return "", err
 	}
-	if !user.Active || !user.MustChangePassword || len(roles) != 1 || roles[0] != domain.RoleClient {
+	if !user.Active || !user.MustChangePassword || !slices.Equal(roles, []domain.Role{domain.RoleClient}) {
 		return "", domain.Conflict("this person already has their own password")
 	}
 	token, _, err := s.issueChallenge(ctx, user, purposePassword, "", "")
