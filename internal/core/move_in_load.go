@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/identity"
@@ -43,6 +44,8 @@ type moveTarget struct {
 	open func(path string) (io.ReadCloser, error)
 	// sums is each document's fingerprint as it was read from the export.
 	sums map[string]string
+	// looked says the check for a document that an earlier try didn't write down is done.
+	looked bool
 }
 
 // moveOp is one record to make, and to read back.
@@ -96,7 +99,8 @@ func (t *moveTarget) keep(key, id string) error {
 	return err
 }
 
-// call runs one API call in this process as the administrator.
+// call runs one API call in this process as the administrator. A date it makes stays off
+// any linked outside calendar.
 func (t *moveTarget) call(ctx context.Context, method, path, key string, body, out any) error {
 	raw := []byte(nil)
 	if body != nil {
@@ -106,7 +110,7 @@ func (t *moveTarget) call(ctx context.Context, method, path, key string, body, o
 		}
 	}
 	memo := &callerMemo{done: true, c: identity.Caller{Principal: t.p}}
-	r, err := http.NewRequestWithContext(context.WithValue(ctx, callerKey{}, memo), method, path, bytes.NewReader(raw))
+	r, err := http.NewRequestWithContext(context.WithValue(calendar.KeepHere(ctx), callerKey{}, memo), method, path, bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
@@ -190,14 +194,14 @@ func (t *moveTarget) makeFile(ctx context.Context, op moveOp) (string, error) {
 	if op.kept != nil {
 		raw := keptCSV(op.kept)
 		src, size = io.NopCloser(bytes.NewReader(raw)), int64(len(raw))
-		nf = files.NewFile{Name: op.kept.Name + ".csv", MatterID: domain.ID(t.id(op.kept.Case)), Source: "importer"}
+		nf = files.NewFile{Name: op.kept.Name + ".csv", MatterID: domain.ID(t.id(op.kept.Case)), Source: files.SourceMoved}
 	} else {
 		var err error
 		if src, err = t.open(op.doc.Path); err != nil {
 			return "", err
 		}
 		size = op.doc.Size
-		nf = files.NewFile{Name: op.doc.Name, MatterID: domain.ID(t.id(op.doc.Case)), Source: "importer"}
+		nf = files.NewFile{Name: op.doc.Name, MatterID: domain.ID(t.id(op.doc.Case)), Source: files.SourceMoved}
 	}
 	defer src.Close()
 	sum := sha256.New()
@@ -210,12 +214,42 @@ func (t *moveTarget) makeFile(ctx context.Context, op moveOp) (string, error) {
 		t.sums[op.key] = hex.EncodeToString(sum.Sum(nil))
 		return moveRehearsed, err
 	}
+	if !t.looked {
+		t.looked = true
+		if id, err := t.unlogged(ctx, string(nf.MatterID)); id != "" || err != nil {
+			return id, err
+		}
+	}
 	f, err := t.app.Files.Create(ctx, t.p, nf, in, size)
 	if err != nil {
 		return "", err
 	}
 	t.sums[op.key] = hex.EncodeToString(sum.Sum(nil))
 	return string(f.ID), nil
+}
+
+// unlogged finds the one document that an earlier try stored on this case and was cut off
+// before writing down. Only the first document of a try can be it.
+func (t *moveTarget) unlogged(ctx context.Context, matter string) (string, error) {
+	rows, err := t.app.Pool.QueryContext(ctx, "SELECT id FROM core.files WHERE source = $1 AND matter_id = $2", files.SourceMoved, matter)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	logged := map[string]bool{}
+	for _, id := range t.ids {
+		logged[id] = true
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return "", err
+		}
+		if !logged[id] {
+			return id, nil
+		}
+	}
+	return "", rows.Err()
 }
 
 // keptCSV writes old history as a spreadsheet. A cell that a spreadsheet program would

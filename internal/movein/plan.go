@@ -885,22 +885,25 @@ func (b *builder) readNotes(m *Match) {
 }
 
 func (b *builder) readDocs() {
-	listed := map[string]string{} // file name to the case the old program's list gives it
+	listed := map[string][]listedDoc{} // by file name, as the old program's list has them
 	count := map[string]int{}
 	for _, m := range b.Matches {
 		if m.List != ListDocs {
 			continue
 		}
 		for _, row := range m.Rows {
-			name := fold(path.Base(m.get(row, "file")))
+			at := docPath(m, row)
+			name := fold(path.Base(at))
 			if name == "" {
 				continue
 			}
 			b.Plan.DocsListed++
 			count[name]++
+			l := listedDoc{path: at}
 			if got := b.cases.find(m.get(row, "case")); len(got) == 1 {
-				listed[name] = got[0]
+				l.key = got[0]
 			}
+			listed[name] = append(listed[name], l)
 		}
 	}
 	b.Plan.Old.Docs = max(b.Plan.DocsListed, len(b.Docs))
@@ -908,15 +911,22 @@ func (b *builder) readDocs() {
 	for _, d := range b.Docs {
 		name := fold(path.Base(d.Path))
 		key, folder := b.folderCase(d.Path, folders)
-		if key == "" {
-			key = listed[name]
-		}
 		count[name]--
+		if key == "" {
+			could := closest(listed[name], d.Path)
+			if len(could) == 1 {
+				key = could[0]
+			} else if len(could) > 1 {
+				if key = b.askDoc(d, could); key == "" {
+					continue
+				}
+			}
+		}
 		if key == "" {
 			if folder == "" {
 				b.fault("loosedocs", "Documents that aren't in a folder for a case were left out", false, d.Path)
 			} else if b.said["folder|"+folder] == leaveOut {
-				b.fault("leftdocs", "Document folders you left out", false, d.Path)
+				b.fault("leftdocs", "Documents you left out", false, d.Path)
 			} else {
 				b.fault("lostdocs", "Documents in folders that match no case wait for your answer", false, d.Path)
 				b.askFolder(folder)
@@ -931,13 +941,84 @@ func (b *builder) readDocs() {
 				continue
 			}
 			for _, row := range m.Rows {
-				if name := fold(path.Base(m.get(row, "file"))); count[name] > 0 {
+				if name := fold(path.Base(docPath(m, row))); count[name] > 0 {
 					count[name]--
 					b.fault("missingdocs", "Documents are on the old program's list but weren't in what you handed over", false, m.get(row, "file"))
 				}
 			}
 		}
 	}
+}
+
+// listedDoc is one line of the old program's list of documents. Its key is empty when the
+// line names no one case.
+type listedDoc struct{ path, key string }
+
+// docPath is where the list says a document is, with its folder when that has a column.
+func docPath(m *Match, row []string) string {
+	p := strings.ReplaceAll(m.get(row, "file"), `\`, "/")
+	if f := m.get(row, "folder"); f != "" && !strings.Contains(p, "/") && p != "" {
+		p = strings.ReplaceAll(f, `\`, "/") + "/" + p
+	}
+	return p
+}
+
+// closest is the cases on the lines whose folders agree best with where a document is,
+// reading back from its name. Two cases can each have a scan.pdf.
+func closest(lines []listedDoc, at string) []string {
+	ends := func(a, b []string) int {
+		n := 0
+		for n < len(a) && n < len(b) && fold(a[len(a)-1-n]) == fold(b[len(b)-1-n]) {
+			n++
+		}
+		return n
+	}
+	best, keys := 0, []string(nil)
+	for _, l := range lines {
+		n := ends(strings.Split(l.path, "/"), strings.Split(at, "/"))
+		if n > best {
+			best, keys = n, nil
+		}
+		if n == best && !slices.Contains(keys, l.key) {
+			keys = append(keys, l.key)
+		}
+	}
+	if len(keys) == 1 && keys[0] == "" {
+		return nil
+	}
+	return keys
+}
+
+// askDoc asks which of several cases a document is on, and gives the case once answered.
+func (b *builder) askDoc(d Doc, could []string) string {
+	id := "doc|" + d.Path
+	said := b.said[id]
+	if b.caseBy[said] != nil {
+		return said
+	}
+	if said == leaveOut {
+		b.fault("leftdocs", "Documents you left out", false, d.Path)
+		return ""
+	}
+	b.fault("samedocs", "Documents whose name is on the old program's list for more than one case wait for your answer", false, d.Path)
+	n := 0
+	for k := range b.asked {
+		if strings.HasPrefix(k, "doc|") {
+			n++
+		}
+	}
+	if n >= maxFolders {
+		return ""
+	}
+	q := Question{ID: id, Text: "Which case does the document " + strconv.Quote(d.Path) + " belong to?", Why: "The old program's list has a document with that name on more than one case.", Mark: -1, Likely: 1,
+		Options: []Option{{leaveOut, "Leave it out"}}}
+	for _, k := range could {
+		if c := b.caseBy[k]; c != nil {
+			q.Options = append(q.Options, Option{c.Key, c.Number + " " + c.Name})
+		}
+	}
+	b.ask(q)
+	return ""
 }
 
 // folderCase reads a document's folders, the closest one first, for the case they name.

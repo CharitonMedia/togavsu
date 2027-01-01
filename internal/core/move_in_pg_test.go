@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/calsync"
+	"github.com/CharitonMedia/togavsu/internal/calsync/calfake"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/movein"
 	"github.com/CharitonMedia/togavsu/internal/movein/madefirm"
@@ -112,8 +114,16 @@ func TestMoveIn(t *testing.T) {
 	firm := madefirm.Make()
 	for _, style := range madefirm.Styles {
 		t.Run(style, func(t *testing.T) {
-			app, sup, _, admin, staff := backupsAdminApp(t)
+			outside := calfake.New()
+			app, sup, _, admin, staff := backupsAdminApp(t, func(c *Config) {
+				c.CalendarProviders = map[string]calsync.Connector{calsync.ProviderGoogle: outside.Connector()}
+			})
 			ctx := context.Background()
+			// A linked outside calendar gets an ordinary date, and none of the old ones.
+			acct := admin.must(http.StatusOK, "POST", "/api/v1/calendar/accounts", map[string]any{"provider": "google", "secret": googleKey, "delegated_admin": "admin@firm.example"})
+			link := admin.must(http.StatusCreated, "POST", "/api/v1/calendar/links", map[string]any{"account_id": str(t, acct.json, "id"), "calendar_id": firmCalendar})
+			admin.must(http.StatusOK, "POST", "/api/v1/calendar/links/"+str(t, link.json, "id")+"/sync", map[string]any{})
+			admin.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "Lunch", "kind": "meeting", "starts_at": "2027-03-01T18:00:00Z", "ends_at": "2027-03-01T19:00:00Z"})
 			if staff.do("GET", moveInPath+"/state", nil).code != http.StatusForbidden {
 				t.Error("staff can see the move")
 			}
@@ -184,8 +194,15 @@ func TestMoveIn(t *testing.T) {
 			if v.Stage != "done" || !v.Same {
 				t.Fatalf("stage %q, same %v, %+v %+v", v.Stage, v.Same, v.People, v.Money)
 			}
-			if on, _ := app.Settings.Get(ctx, "doctender.enabled"); on != "true" {
-				t.Error("Doc Tender stayed off")
+			if got := outside.Events(firmCalendar); len(got) != 1 {
+				t.Errorf("the outside calendar has %d dates, want only the ordinary one", len(got))
+			}
+			if n, err := app.DocTender.Sweep(ctx); n != 0 || err != nil {
+				t.Errorf("Doc Tender's nightly check took %d old documents: %v", n, err)
+			}
+			var jobs int
+			if err := app.Pool.QueryRowContext(ctx, "SELECT count(*) FROM core.doc_tender_jobs").Scan(&jobs); err != nil || jobs != 0 {
+				t.Errorf("%d old documents wait for an AI to read them: %v", jobs, err)
 			}
 			if got := len(c.list("/api/v1/matters")); got != w.Cases {
 				t.Errorf("%d cases, want %d", got, w.Cases)
@@ -214,6 +231,18 @@ func TestMoveIn(t *testing.T) {
 			id, err := again.make(ctx, ops[at])
 			if err != nil || id != again.id(ops[at].key) {
 				t.Errorf("the same deposit again: %s, want %s: %v", id, again.id(ops[at].key), err)
+			}
+
+			// A document that was stored but never written down is found, not stored twice.
+			docs, err := again.peopleOps(ctx, &app.moveIn.read.found.Plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc := docs[slices.IndexFunc(docs, func(o moveOp) bool { return o.doc != nil })]
+			was := again.id(doc.key)
+			delete(again.ids, moveKey(doc.key))
+			if id, err = again.make(ctx, doc); err != nil || id != was {
+				t.Errorf("the same document again: %s, want %s: %v", id, was, err)
 			}
 
 			// What came in later is counted before it is taken out.

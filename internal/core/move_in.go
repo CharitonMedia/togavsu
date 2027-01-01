@@ -72,7 +72,6 @@ type moveState struct {
 	Job    string `json:"job,omitempty"`    // what was going on when this was saved
 	By     string `json:"by,omitempty"`     // the administrator who started it
 	Failed string `json:"failed,omitempty"`
-	Tender string `json:"tender,omitempty"` // Doc Tender's switch, to put back after a load
 }
 
 type moveFile struct {
@@ -207,7 +206,7 @@ func (m *moveIn) state(ctx context.Context) (*moveState, error) {
 			return nil, err
 		}
 		if in != best.Run {
-			best.People, best.Money, best.Run, best.Backup, best.Job, best.Failed, best.Tender = nil, nil, "", "", "", "", ""
+			best.People, best.Money, best.Run, best.Backup, best.Job, best.Failed = nil, nil, "", "", "", ""
 		}
 	}
 	m.st = best

@@ -222,10 +222,6 @@ func (m *moveIn) step(ctx context.Context, st *moveState, kind, passphrase strin
 		return err
 	}
 	defer real.log.Close()
-	// Doc Tender would send years of old documents to an AI, so it rests during a load.
-	if err := m.restTender(ctx, st, p, true); err != nil {
-		return err
-	}
 	var ops []moveOp
 	if kind == movePeople {
 		ops, err = real.peopleOps(ctx, plan)
@@ -235,10 +231,7 @@ func (m *moveIn) step(ctx context.Context, st *moveState, kind, passphrase strin
 	if err == nil {
 		err = m.finish(ctx, real, st, r.found, ops, kind, of)
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return errors.Join(err, m.restTender(ctx, st, p, false))
+	return err
 }
 
 // begin makes the backup that taking it all out goes back to, and then names the load in
@@ -268,30 +261,6 @@ func (m *moveIn) begin(ctx context.Context, t *moveTarget, st *moveState, plan *
 		return err
 	}
 	return m.app.Settings.PutMoveIn(ctx, st.Run, t.p)
-}
-
-func (m *moveIn) restTender(ctx context.Context, st *moveState, p domain.Principal, rest bool) error {
-	const key = "doctender.enabled"
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if rest {
-		now, err := m.app.Settings.Get(ctx, key)
-		if err != nil || now != "true" {
-			return err
-		}
-		st.Tender = now
-		if err := m.save(ctx); err != nil {
-			return err
-		}
-		_, err = m.app.Settings.Set(ctx, key, "false", p)
-		return err
-	}
-	if st.Tender == "" {
-		return nil
-	}
-	_, err := m.app.Settings.Set(ctx, key, st.Tender, p)
-	st.Tender = ""
-	return err
 }
 
 // finish loads, reads everything back, and records the two side by side.

@@ -139,7 +139,7 @@ var lists = map[List][]field{
 		{id: "who", name: "Who did the work", words: "user|attorney|timekeeper|staff|lawyer|by|user name|billed by|person|employee|professional|assigned to", kinds: []Kind{KindPerson, KindWord, KindShort}, bare: .5},
 		{id: "billed", name: "Already billed", words: "billed|invoiced|is billed|status|invoice status|billing status|bill status|on invoice", kinds: wordKinds, ask: true},
 		{id: "invoice", name: "Invoice it is on", words: "invoice|invoice number|invoice id|bill|bill number", kinds: []Kind{KindID, KindNumber, KindCase, KindWord, KindZIP}, ask: true},
-		{id: "billable", name: "Billable or not", words: "billable|is billable|non billable|nonbillable|chargeable", kinds: wordKinds},
+		{id: "billable", name: "Billable or not", words: "billable|is billable|non billable|nonbillable|chargeable", kinds: append(slices.Clip(wordKinds), KindNumber, KindID)},
 	},
 	ListTrust: {
 		{id: "client", name: "The client", words: "client|client name|contact|contact name|name|customer|client id|account holder", kinds: refKinds, need: true},

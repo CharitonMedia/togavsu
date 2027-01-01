@@ -201,9 +201,10 @@ func (b *builder) readTime(m *Match) {
 			continue
 		}
 		if v := m.get(row, "billable"); v != "" {
-			w.NoCharge = strings.HasPrefix(fold(v), "non") || strings.HasPrefix(fold(v), "no")
-			if c := m.col("billable"); strings.HasPrefix(fold(c.Head), "non") && yesNo(v) {
-				w.NoCharge = truth(v)
+			if yesNo(v) || v == "0" || v == "1" {
+				w.NoCharge = truth(v) == strings.HasPrefix(fold(m.col("billable").Head), "non")
+			} else {
+				w.NoCharge = strings.HasPrefix(fold(v), "no") // non-billable, no charge, not billed
 			}
 		}
 		bad := false

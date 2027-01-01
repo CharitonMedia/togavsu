@@ -22,7 +22,7 @@ import (
 
 // backupsAdminApp opens a core on a fake supervisor that also answers the update routes,
 // and returns the server, an admin and a staff user.
-func backupsAdminApp(t *testing.T) (*App, *fakeSupervisor, chan bool, *client, *client) {
+func backupsAdminApp(t *testing.T, with ...func(*Config)) (*App, *fakeSupervisor, chan bool, *client, *client) {
 	t.Helper()
 	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
 	inner := sup.handler(t)
@@ -64,8 +64,12 @@ func backupsAdminApp(t *testing.T) (*App, *fakeSupervisor, chan bool, *client, *
 	if err := os.WriteFile(passFile, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
-		SupervisorURL: supSrv.URL, SupervisorSecret: supSecret, BackupPassphraseFile: passFile, NoBackground: true, MailEvery: -1})
+	cfg := Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
+		SupervisorURL: supSrv.URL, SupervisorSecret: supSecret, BackupPassphraseFile: passFile, NoBackground: true, MailEvery: -1}
+	for _, f := range with {
+		f(&cfg)
+	}
+	app, err := Open(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

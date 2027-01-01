@@ -192,3 +192,63 @@ func TestAmounts(t *testing.T) {
 		}
 	}
 }
+
+// Two cases each have a scan.pdf in folders that name no case. The list's own folders say
+// which is which, and a third with nothing to go on is asked about.
+func TestSameFileNameOnTwoCases(t *testing.T) {
+	e := load(t, map[string][]byte{
+		"cases.csv":       []byte("Case Number,Case Name,Status\nC-100,Abbott v. Abbott,Open\nC-200,Baker Estate,Open\n"),
+		"documents.csv":   []byte("File Name,Case Number\nbatch1\\scan.pdf,C-100\nbatch2\\scan.pdf,C-200\n"),
+		"batch1/scan.pdf": []byte("one"),
+		"batch2/scan.pdf": []byte("two"),
+		"batch3/scan.pdf": []byte("three"),
+	})
+	said := movein.Answers{}
+	f := movein.Read(e, said, nil)
+	for len(f.Questions) > 0 && !strings.HasPrefix(f.Questions[0].ID, "doc|") { // these cases list no clients
+		said = movein.Say(said, f.Questions[0].ID, "out")
+		f = movein.Read(e, said, nil)
+	}
+	got := func() map[string]string {
+		out := map[string]string{}
+		for _, d := range f.Plan.Docs {
+			for _, c := range f.Plan.Cases {
+				if c.Key == d.Case {
+					out[d.Path] = c.Number
+				}
+			}
+		}
+		return out
+	}
+	if g := got(); len(g) != 2 || g["batch1/scan.pdf"] != "C-100" || g["batch2/scan.pdf"] != "C-200" {
+		t.Errorf("documents went to %v", g)
+	}
+	i := slices.IndexFunc(f.Questions, func(q movein.Question) bool { return q.ID == "doc|batch3/scan.pdf" })
+	if i < 0 || len(f.Questions[i].Options) != 3 {
+		t.Fatalf("it didn't ask about the third: %+v", f.Questions)
+	}
+	for _, o := range f.Questions[i].Options {
+		if strings.HasPrefix(o.Label, "C-200") {
+			f = movein.Read(e, movein.Say(said, f.Questions[i].ID, o.Value), nil)
+		}
+	}
+	if g := got(); g["batch3/scan.pdf"] != "C-200" {
+		t.Errorf("the answer didn't count: %v", g)
+	}
+}
+
+func TestBillableWords(t *testing.T) {
+	for _, c := range []struct {
+		head, yes, no string
+	}{{"Billable", "Yes", "No"}, {"Billable", "true", "false"}, {"Billable", "Y", "N"}, {"Billable", "1", "0"}, {"Billable", "Billable", "Non-billable"}, {"Nonbillable", "No", "Yes"}, {"Nonbillable", "false", "true"}} {
+		e := load(t, map[string][]byte{
+			"cases.csv": []byte("Case Number,Case Name,Status\nC-100,Abbott v. Abbott,Open\n"),
+			"time.csv": []byte("Date,Case Number,Description,Hours,Rate," + c.head + "\n2026-12-01,C-100,Drafted the petition for filing,1.0,200.00," + c.yes +
+				"\n2026-12-02,C-100,Spoke with the clerk about dates,2.0,200.00," + c.no + "\n"),
+		})
+		w := movein.Read(e, nil, nil).Plan.Time
+		if len(w) != 2 || w[0].NoCharge || !w[1].NoCharge {
+			t.Errorf("%s %s/%s: %+v", c.head, c.yes, c.no, w)
+		}
+	}
+}
