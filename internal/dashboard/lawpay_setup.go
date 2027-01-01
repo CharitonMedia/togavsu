@@ -33,25 +33,9 @@ type lawPaySetup struct {
 	CanCheck bool
 }
 
-// webhookToken is the secret in LawPay's webhook address. Togavsu makes it the first time
-// an admin opens the Payments tab, so the address is there before anything is typed.
-// ponytail: ceiling: one lock in one process keeps two first visits from making two
-// tokens. Upgrade path: a put-if-absent in the settings store. Trigger: a second core.
-func (h *Handler) webhookToken(ctx context.Context, p domain.Principal) (string, error) {
-	h.tokenMu.Lock()
-	defer h.tokenMu.Unlock()
-	token, err := h.Svc.d.Settings.Get(ctx, keyWebhookToken)
-	if err != nil || token != "" || demo.Enabled {
-		return token, err
-	}
-	token = rand.Text()
-	_, err = h.Svc.d.Settings.Set(ctx, keyWebhookToken, token, p)
-	return token, err
-}
-
-func (h *Handler) lawPaySetup(r *http.Request, p domain.Principal) (*lawPaySetup, error) {
+func (h *Handler) lawPaySetup(r *http.Request) (*lawPaySetup, error) {
 	ctx := r.Context()
-	token, err := h.webhookToken(ctx, p)
+	token, err := h.Svc.d.Settings.Get(ctx, keyWebhookToken)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +117,7 @@ func (h *Handler) webhookAddressPost(r *http.Request, p domain.Principal) (strin
 	if _, err := h.Svc.d.Settings.Set(r.Context(), keyWebhookToken, rand.Text(), p); err != nil {
 		return paymentsTab, "", settingErr(keyWebhookToken, err)
 	}
-	return paymentsTab, "Made a new webhook address. Paste it into LawPay now, because the old one has stopped working.", nil
+	return paymentsTab, "Made a new webhook address. Paste it into LawPay now. Any address you had before has stopped working.", nil
 }
 
 // checkLawPayPost asks LawPay whether it knows the saved key and operating account.

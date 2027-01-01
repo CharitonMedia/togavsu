@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -20,7 +21,23 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
+
+// ensureWebhookToken makes the secret in LawPay's webhook address on the first start, so the
+// Payments tab has an address to paste before anyone types a key. A saved one is kept.
+func ensureWebhookToken(ctx context.Context, reg *settings.Registry) error {
+	const key = "lawpay.webhook_token"
+	if demo.Enabled {
+		return nil
+	}
+	token, err := reg.Get(ctx, key)
+	if err != nil || token != "" {
+		return err
+	}
+	_, err = reg.Set(ctx, key, rand.Text(), domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceSystem})
+	return err
+}
 
 func (a *App) openLawPay(gateway func(string, string) adapters.LawPay, key []byte) {
 	a.Billing.SetLawPay(billing.LawPayDeps{Gateway: gateway, SigningKey: key,

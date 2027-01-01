@@ -1433,7 +1433,7 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	if tab == settings.TabPayments {
 		w.Header().Set("Cache-Control", "no-store")
 		var err error
-		if v.LawPayConnection, err = h.lawPaySetup(r, p); err != nil {
+		if v.LawPayConnection, err = h.lawPaySetup(r); err != nil {
 			return "", "", nil, err
 		}
 	}

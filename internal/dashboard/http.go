@@ -27,7 +27,6 @@ type Handler struct {
 	// CheckLawPay asks LawPay about the saved settings and answers in a sentence, as an
 	// error when something needs fixing. Nil hides the button.
 	CheckLawPay func(context.Context, domain.Principal) (string, error)
-	tokenMu     sync.Mutex
 	Svc         *Service
 	Help        *help.Service
 	// Principal authenticates the request (session cookie with CSRF on writes, or a

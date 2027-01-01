@@ -41,10 +41,7 @@ func settingSet(f *fin, key string) bool {
 // An admin opens the Payments tab on a new install: the webhook address is there, a refused
 // box doesn't cost them the keys they typed, and the tab says what is still missing.
 func TestPaymentsTabSetsUpLawPay(t *testing.T) {
-	f, _ := pmsCore(t)
-	for _, key := range []string{"secret_key", "public_key", "operating_account", "trust_account", "core_trust_account", "webhook_token"} {
-		f.admin.must(200, "POST", "/api/v1/settings/lawpay."+key+"/reset", nil)
-	}
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
 	tab := f.admin.must(200, "GET", "/admin?tab=payments", nil).body
 	address := webhookAddress(tab)
 	if address == "" || webhookAddress(f.admin.must(200, "GET", "/admin?tab=payments", nil).body) != address {
@@ -84,12 +81,26 @@ func TestPaymentsTabSetsUpLawPay(t *testing.T) {
 		t.Fatal("the tab still says something is missing")
 	}
 
+	hook := func(address string, want int) {
+		t.Helper()
+		res, err := http.Post(address, "application/json", strings.NewReader(`{"id":"sample","status":"COMPLETED"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatal("webhook address", res.StatusCode, want)
+		}
+	}
+	hook(address, http.StatusOK)
 	// A new address replaces the old one.
 	f.admin.raw("POST", "/admin/payments/webhook-address", []byte(url.Values{"csrf": {f.admin.csrf}}.Encode()), "Content-Type", "application/x-www-form-urlencoded")
 	next := webhookAddress(f.admin.must(200, "GET", "/admin?tab=payments", nil).body)
 	if next == "" || next == address {
 		t.Fatal("the address didn't change")
 	}
+	hook(next, http.StatusOK)
+	hook(address, http.StatusUnauthorized)
 	// An account closed later stays picked until someone picks another.
 	f.admin.must(200, "PATCH", "/api/v1/settings/lawpay.core_trust_account", map[string]any{"value": f.account})
 	f.admin.must(200, "PATCH", "/api/v1/trust-accounts/"+f.account, map[string]any{"active": false})

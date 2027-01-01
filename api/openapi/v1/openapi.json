@@ -159155,7 +159155,7 @@
       "default": "",
       "secret": true,
       "locked": false,
-      "help": "The secret part of the webhook address. Togavsu makes it the first time an admin opens this tab, and Make a new address there replaces it. Copy the full webhook address shown on this tab into LawPay. Notices from LawPay without this token are refused. It's stored encrypted, and it shows only inside that webhook address."
+      "help": "The secret part of the webhook address. Togavsu makes it when it first starts, and Make a new address on this tab replaces it. Copy the full webhook address shown on this tab into LawPay. Notices from LawPay without this token are refused. It's stored encrypted, and it shows only inside that webhook address."
     },
     {
       "key": "lawpay.missed_charge_email_extra",
