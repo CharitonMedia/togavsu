@@ -1113,6 +1113,7 @@ func (h *Handler) draftInvoices(w http.ResponseWriter, r *http.Request, p domain
 
 func (h *Handler) patchInvoice(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
+		Number        *string `json:"number"`
 		ClientMessage *string `json:"client_message"`
 		InternalNotes *string `json:"internal_notes"`
 		DisputeStatus *string `json:"dispute_status"`

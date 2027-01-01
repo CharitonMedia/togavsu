@@ -69,6 +69,8 @@ type DraftEdit struct {
 
 // InvoicePatch changes fields that may change after the draft.
 type InvoicePatch struct {
+	// Number renumbers an invoice that has never gone out. Only an admin may set it.
+	Number        *string
 	ClientMessage *string
 	InternalNotes *string
 	DisputeStatus *string
@@ -1149,7 +1151,36 @@ func (s *Service) portalLink(ctx context.Context, id domain.ID) string {
 	return s.PortalLink(ctx, id)
 }
 
-// UpdateInvoice patches the message, notes, dispute and issue date.
+// renumber gives an invoice that has never gone out another unused number: a draft, or one
+// voided before it was sent. A client may hold a sent invoice's number, so that one stays.
+func (s *Service) renumber(t *txn, inv *Invoice, number string) error {
+	if !t.p.HasRole(domain.RoleAdmin) {
+		return domain.Forbidden("only an admin can change an invoice number")
+	}
+	number = strings.TrimSpace(number)
+	if number == "" {
+		return domain.Invalid("number", "is required")
+	}
+	if (inv.Status != StatusDraft && inv.Status != StatusVoid) || !isZero(inv.SentAt) || inv.ViewedAt != nil || inv.Imported {
+		return domain.Conflict("Only an invoice that has never been sent can change its number.")
+	}
+	if number == inv.Number {
+		return nil
+	}
+	heads, err := invoiceHeads(t.ctx, s.d.Store, Where{})
+	if err != nil {
+		return err
+	}
+	for _, h := range heads {
+		if h.Number == number {
+			return domain.Invalid("number", "invoice number "+number+" is already used")
+		}
+	}
+	inv.Number = number
+	return nil
+}
+
+// UpdateInvoice patches the message, notes, dispute, issue date and, before it goes out, the number.
 func (s *Service) UpdateInvoice(ctx context.Context, p domain.Principal, id domain.ID, in InvoicePatch) (Invoice, error) {
 	var out Invoice
 	err := s.write(ctx, p, func(t *txn) error {
@@ -1157,10 +1188,15 @@ func (s *Service) UpdateInvoice(ctx context.Context, p domain.Principal, id doma
 		if err != nil {
 			return err
 		}
-		if before.Status == StatusVoid {
+		if before.Status == StatusVoid && (in.Number == nil || in != (InvoicePatch{Number: in.Number})) {
 			return domain.Conflict("A void invoice can't change.")
 		}
 		after := before
+		if in.Number != nil {
+			if err := s.renumber(t, &after, *in.Number); err != nil {
+				return err
+			}
+		}
 		if in.ClientMessage != nil {
 			after.ClientMessage = *in.ClientMessage
 		}
