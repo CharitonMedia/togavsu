@@ -252,9 +252,9 @@ type Service struct {
 	// plans is payment plans' wiring from the core (plans_service.go).
 	plans  PlanDeps
 	lawpay LawPayDeps
-	// operatingSeen holds the operating accounts LawPay confirmed aren't trust accounts,
-	// each as a digest of the settings it was asked with (operatingOnly).
-	operatingSeen sync.Map
+	// accountsSeen holds the LawPay accounts LawPay confirmed are trust accounts or aren't,
+	// each as a digest of the settings it was asked with (accountKind).
+	accountsSeen sync.Map
 	// pdfMu serializes storing invoice PDFs, so two downloads of one invoice add one file.
 	pdfMu sync.Mutex
 	// PortalLink is an invoice's client portal address for the invoice email, the same

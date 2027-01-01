@@ -253,6 +253,7 @@ These names extend the same catalog requirement without changing keys or default
 | `lawpay.emergency_fee_cents` | Emergency consultation fee |
 | `lawpay.min_deposit_cents` | Minimum deposit |
 | `lawpay.max_deposit_cents` | Maximum deposit |
+| `lawpay.card_only` | Take cards only |
 | `lawpay.pay_session_minutes` | Pay session length |
 | `lawpay.webhook_token` | Webhook token |
 | `lawpay.missed_charge_email_extra` | Extra missed-charge recipients |

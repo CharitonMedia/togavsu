@@ -83958,6 +83958,10 @@
                     "type": "integer",
                     "minimum": 0,
                     "description": "Zero lets the client enter an amount; otherwise subject to Admin > Payments deposit settings."
+                  },
+                  "invoice_id": {
+                    "type": "string",
+                    "description": "An unpaid invoice of this matter: the deposit opens at its balance, in place of amount_cents. The money goes into trust, and the firm applies it to the invoice."
                   }
                 },
                 "required": [
@@ -142181,6 +142185,7 @@
           "lawpay.emergency_fee_cents",
           "lawpay.min_deposit_cents",
           "lawpay.max_deposit_cents",
+          "lawpay.card_only",
           "lawpay.pay_session_minutes",
           "lawpay.webhook_token",
           "lawpay.missed_charge_email_extra",
@@ -159142,6 +159147,15 @@
       "secret": false,
       "locked": false,
       "help": "Largest trust deposit a client can pay online. Enter whole cents with no decimal point: 5000000 is $50,000.00. Larger deposits are refused."
+    },
+    {
+      "key": "lawpay.card_only",
+      "type": "boolean",
+      "tab": "payments",
+      "default": false,
+      "secret": false,
+      "locked": false,
+      "help": "Leave bank accounts (ACH) off the pages where clients pay. When it's off, a client can pay a deposit or a payment plan by card or from a bank account."
     },
     {
       "key": "lawpay.pay_session_minutes",

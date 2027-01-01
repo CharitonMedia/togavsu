@@ -66,6 +66,96 @@ func (s *Service) lawPayTrust(ctx context.Context, st lawPaySettings) error {
 	}
 	return s.lawpay.TrustAccount(ctx, st.trustID)
 }
+
+// depositAccount is what every charge into trust needs first: both accounts filled in, and
+// LawPay's own word that its one is a trust account.
+func (s *Service) depositAccount(ctx context.Context, st lawPaySettings) error {
+	if err := s.lawPayTrust(ctx, st); err != nil {
+		return err
+	}
+	return s.trustOnly(ctx, st)
+}
+
+// DepositsOff is what a client reads when the firm can't take a deposit online.
+const DepositsOff = "The firm isn't taking payments online right now. Nothing was charged. Please contact the firm to pay."
+
+// depositsOff puts the reason in the firm's payment error log, where staff can act on it,
+// and gives the client DepositsOff: a client can do nothing about a setting.
+func (s *Service) depositsOff(ctx context.Context, matter domain.ID, why error) error {
+	s.logPaymentError(ctx, matter, "PAY-DEPOSITS-OFF", why.Error())
+	return &PaymentError{Code: "deposits_off", Message: DepositsOff, HTTPStatus: http.StatusConflict}
+}
+
+// openDeposits reads LawPay's settings and checks that a client's deposit can go into trust.
+func (s *Service) openDeposits(ctx context.Context, matter domain.ID) (lawPaySettings, error) {
+	st, err := s.lawPaySettings(ctx)
+	if err == nil {
+		err = s.depositAccount(ctx, st)
+	}
+	if err != nil {
+		return st, s.depositsOff(ctx, matter, err)
+	}
+	return st, nil
+}
+
+// PayFor is what the deposit page shows: whether the firm takes deposits online (Off says
+// why not), whether it takes cards only, and the invoice the client came from, if any.
+type PayFor struct {
+	Off           string
+	CardOnly      bool
+	InvoiceNumber string
+}
+
+// DepositPage checks a client's deposit page before it is drawn. The page itself never
+// decides anything: InitPortalPay and PortalPay check again.
+func (s *Service) DepositPage(ctx context.Context, p domain.Principal, matter, invoice domain.ID) (PayFor, error) {
+	u, err := s.d.Practice.User(ctx, p.UserID)
+	if err != nil {
+		return PayFor{}, err
+	}
+	if err = s.payAccess(ctx, p, matter, u.ContactID); err != nil {
+		return PayFor{}, err
+	}
+	out := PayFor{CardOnly: s.setting(ctx, "lawpay.card_only") == "true"}
+	if s.setting(ctx, "payments.processor") == BuiltinLawPay {
+		if _, err = s.openDeposits(ctx, matter); err != nil {
+			out.Off = err.Error()
+			return out, nil
+		}
+	}
+	if !invoice.IsZero() {
+		inv, err := s.depositInvoice(ctx, p, matter, invoice)
+		var paid *PaymentError
+		if errors.As(err, &paid) {
+			out.Off = paid.Message
+			return out, nil
+		}
+		if err != nil {
+			return PayFor{}, err
+		}
+		out.InvoiceNumber = inv.Number
+	}
+	return out, nil
+}
+
+// depositInvoice is an unpaid invoice of this matter that the client may read, for a deposit
+// of its balance. The money goes into trust like any other deposit; the firm applies it.
+func (s *Service) depositInvoice(ctx context.Context, p domain.Principal, matter, id domain.ID) (Invoice, error) {
+	inv, err := s.invoice(ctx, id)
+	if err != nil {
+		return Invoice{}, err
+	}
+	if err = s.readInvoice(ctx, p, inv); err != nil {
+		return Invoice{}, err
+	}
+	if inv.MatterID != matter || inv.Status == StatusDraft || inv.Status == StatusVoid {
+		return Invoice{}, domain.NotFound("invoice")
+	}
+	if !inv.Open() {
+		return Invoice{}, &PaymentError{Code: "invoice_paid", Message: "Nothing is due on invoice " + inv.Number + ", so nothing was charged.", HTTPStatus: http.StatusConflict}
+	}
+	return inv, nil
+}
 func (s *Service) payAccess(ctx context.Context, p domain.Principal, matter, contact domain.ID) error {
 	if matter.IsZero() || contact.IsZero() || !s.isClient(matter, contact) {
 		return domain.NotFound("matter")
@@ -90,6 +180,8 @@ type PayRequest struct {
 	MatterID               domain.ID    `json:"matter_id"`
 	ReplenishmentRequestID domain.ID    `json:"replenishment_request_id,omitempty"`
 	AmountCents            domain.Cents `json:"amount_cents"`
+	// InvoiceID opens the deposit at that invoice's balance, in place of AmountCents.
+	InvoiceID domain.ID `json:"invoice_id,omitempty"`
 }
 type PaySession struct {
 	ContactID              domain.ID    `json:"contact_id"`
@@ -141,6 +233,16 @@ func (s *Service) InitPortalPay(ctx context.Context, p domain.Principal, in PayR
 	if err = s.payAccess(ctx, p, in.MatterID, u.ContactID); err != nil {
 		return PayInit{}, err
 	}
+	if !in.InvoiceID.IsZero() {
+		if !in.ReplenishmentRequestID.IsZero() {
+			return PayInit{}, domain.Invalid("invoice_id", "send an invoice or a replenishment request, not both")
+		}
+		inv, err := s.depositInvoice(ctx, p, in.MatterID, in.InvoiceID)
+		if err != nil {
+			return PayInit{}, err
+		}
+		in.AmountCents = inv.BalanceDueCents
+	}
 	if in.ReplenishmentRequestID.IsZero() && in.AmountCents == noCents && s.lawpay.ActiveReplenishment != nil {
 		in.ReplenishmentRequestID, err = s.lawpay.ActiveReplenishment(ctx, p, in.MatterID, u.ContactID)
 		if err != nil {
@@ -174,11 +276,7 @@ func (s *Service) InitPortalPay(ctx context.Context, p domain.Principal, in PayR
 		}
 		return out, nil
 	}
-	st, err := s.lawPaySettings(ctx)
-	if err != nil {
-		return out, err
-	}
-	if err = s.lawPayTrust(ctx, st); err != nil {
+	if _, err = s.openDeposits(ctx, in.MatterID); err != nil {
 		return out, err
 	}
 	out.SessionToken, err = s.signPaySession(PaySession{ContactID: u.ContactID, MatterID: in.MatterID, Destination: DestTrust, Purpose: in.Purpose, AmountCents: in.AmountCents, ReplenishmentRequestID: in.ReplenishmentRequestID, IssuedAt: s.now()})
@@ -297,11 +395,8 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	if err = s.checkAutopayInput(ctx, p, in.autopayAsk(), BuiltinLawPay, v.MatterID, v.ContactID); err != nil {
 		return PayResult{}, err
 	}
-	st, err := s.lawPaySettings(ctx)
+	st, err := s.openDeposits(ctx, v.MatterID)
 	if err != nil {
-		return PayResult{}, err
-	}
-	if err = s.lawPayTrust(ctx, st); err != nil {
 		return PayResult{}, err
 	}
 	// A different dialog or manual deposit may have closed the request since init.
