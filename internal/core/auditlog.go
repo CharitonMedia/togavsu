@@ -364,7 +364,7 @@ func (a *App) queryLimit(ctx context.Context, q url.Values, def string) (int, er
 func (a *App) deletedPages(ctx context.Context, paths []string) (map[string]bool, error) {
 	gone := map[string]bool{}
 	for kind, query := range map[string]string{
-		"calendar_event": `SELECT id FROM calendar_events WHERE id = ANY($1)`,
+		"calendar_event": `SELECT id FROM calendar_events WHERE id = ANY($1) AND deleted_at = 0`,
 		"deadline":       `SELECT id FROM deadlines WHERE id = ANY($1)`,
 		"file":           `SELECT id FROM files WHERE id = ANY($1) AND purged_at = 0`,
 	} {
