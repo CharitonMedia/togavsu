@@ -400,7 +400,7 @@ func (a *App) hostedFieldsJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	public, _ := a.Settings.Get(r.Context(), "lawpay.public_key")
-	script, _ := a.Settings.Get(r.Context(), "lawpay.hosted_fields_url")
+	script := a.hostedFieldsScript(r.Context())
 	if demo.Enabled {
 		public, script = "", ""
 	}
