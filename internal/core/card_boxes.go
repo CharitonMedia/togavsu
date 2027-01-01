@@ -37,7 +37,7 @@ function words(f,card){
   if(!f.length)return four?'Enter the 4 digits on the front of the card.':'Enter the 3 digits on the back of the card.';
   if(!f.error)return '';
   if(/unknown card/i.test(f.error))return 'Check the card number first.';
-  return four?'This card has 4 digits, on the front.':'This card has 3 digits, on the back.';
+  return four?'The CVV is the 4 digits on the front of the card.':'The CVV is the 3 digits on the back of the card.';
  }
  if(!f.error)return '';
  if(f.type==='credit_card_number')return f.length?'This card number isn\'t right. Check it against the card.':'Enter the card number.';

@@ -53,7 +53,7 @@ func TestCardWindowSaysWhatIsWrong(t *testing.T) {
  state={isReady:false,fields:[field('credit_card_number',{error:'Invalid credit card number',length:9,card:'visa'}),field('cvv',{length:3})]};changed(state);
  assert.match(said('number'),/isn't right/);assert.equal(said('cvv'),'');
  state={isReady:false,fields:[field('credit_card_number',{length:15,card:'amex'}),field('cvv',{error:'CVV length error, expected length: 4, actual length: 3 ',length:3})]};changed(state);
- assert.equal(said('number'),'');assert.match(said('cvv'),/4 digits, on the front/);
+ assert.equal(said('number'),'');assert.match(said('cvv'),/is the 4 digits on the front/);
  await press();assert.equal(asked.length,0);
  state={isReady:true,fields:[field('credit_card_number',{length:16,card:'visa'}),field('cvv',{length:3})]};changed(state);
  outcome=async()=>{assert.equal(button.disabled,true);assert.match(button.textContent,/Checking the card/);throw Object.assign(Error('invalid response status code'),{messages:['code: 422','response: {"messages":[{"code":"card_expired","message":"bad 4242424242424242"}]}']});};
