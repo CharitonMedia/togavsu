@@ -132,7 +132,11 @@ func (s *Service) CreateNotification(ctx context.Context, who domain.Principal, 
 					return err
 				}
 				if want && strings.Contains(u.Email, "@") {
-					body := title + "\n\n" + link + "\n"
+					address := link
+					if s.FirmDomain != "" {
+						address = "https://" + s.FirmDomain + link
+					}
+					body := title + "\n\n" + address + "\n"
 					if err := s.queueMail(ctx, who, kind, id, u.Email, title, body); err != nil {
 						return err
 					}

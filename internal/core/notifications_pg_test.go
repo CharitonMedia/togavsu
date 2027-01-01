@@ -51,6 +51,14 @@ func TestCORE03CreateNotification(t *testing.T) {
 	if !strings.Contains(list.body, "Hours are low") {
 		t.Fatalf("staff inbox: %s", list.body)
 	}
+	// Its email carries an address that opens from a mailbox, not only the path.
+	var mailed string
+	if err := x.app.Pool.QueryRowContext(ctx, `SELECT body FROM core.mail_outbox WHERE kind = $1`, kind).Scan(&mailed); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(mailed, "https://firm.example"+link) {
+		t.Errorf("notice email: %q", mailed)
+	}
 
 	// Wrong kind.
 	if r := bot.do("POST", "/api/v1/notifications", map[string]any{
