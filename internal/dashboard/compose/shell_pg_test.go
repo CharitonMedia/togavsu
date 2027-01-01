@@ -36,6 +36,8 @@ var notScreens = map[string]string{
 	"/login":              "sign-in comes before the shell",
 	"/logout":             "sign-out",
 	"/setup":              "first-run setup comes before any user",
+	"/ui/setup/access":    "HTML fragment on the first-time setup page",
+	"/ui/setup/modules":   "JSON for the first-time setup page's progress",
 	"/recover":            "unauthenticated public account-recovery page, not a signed-in staff shell screen",
 	"/recover/confirm":    "unauthenticated public password-reset confirmation page, not a signed-in staff shell screen",
 	"/health":             "health check",

@@ -1375,20 +1375,22 @@ type adminView struct {
 	AdvancedOpen     bool
 	Error            string
 	TabNotice        string
-	Appearance       Appearance
-	Presets          []Preset
-	Fonts            []string
-	Roles            []roleLayoutView
-	Help             []helpSectionView
-	Users            []UserRow
-	Roles5           []domain.Role
-	Tokens           []TokenRow
-	TokenForm        *tokenForm
-	Issued           *IssuedView
-	Seats            Seats
-	Problems         []ProblemReport
-	Audit            *AuditPanel
-	HelpPath         string
+	// SetupLeft is what the first-time setup page left open, on the first tab.
+	SetupLeft  any
+	Appearance Appearance
+	Presets    []Preset
+	Fonts      []string
+	Roles      []roleLayoutView
+	Help       []helpSectionView
+	Users      []UserRow
+	Roles5     []domain.Role
+	Tokens     []TokenRow
+	TokenForm  *tokenForm
+	Issued     *IssuedView
+	Seats      Seats
+	Problems   []ProblemReport
+	Audit      *AuditPanel
+	HelpPath   string
 	// ModulesHome is the Modules tab's cards; Modules is its advanced view instead.
 	ModulesHome     any
 	Modules         any
@@ -1426,6 +1428,12 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	v := adminView{Tabs: adminTabs, TabGroups: adminTabGroups(), Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
 	if h.AdminNotice != nil {
 		v.TabNotice = h.AdminNotice(ctx, tab)
+	}
+	if h.FirstSetup != nil && tab == adminTabs[0].ID {
+		var err error
+		if v.SetupLeft, err = h.FirstSetup.Left(r, p); err != nil {
+			return "", "", nil, err
+		}
 	}
 	if demo.Enabled {
 		switch tab {

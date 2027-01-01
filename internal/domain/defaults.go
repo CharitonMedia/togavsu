@@ -692,3 +692,12 @@ func MakePriceOf(model string) (p MakePrice, ok bool) {
 
 // Cents is about what one picture costs, or one second of video.
 func (p MakePrice) Cents() float64 { return float64(p.Tokens) * p.Media / 1e6 }
+
+// The list of what was left from first-time setup: how many lines show before it folds, and
+// how many lines and how long a name its record takes, far more than the list can hold, so
+// the record stays small whatever is posted.
+const (
+	FirstSetupShown   = 6
+	FirstSetupOffMax  = 200
+	FirstSetupItemMax = 100
+)

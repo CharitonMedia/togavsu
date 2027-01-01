@@ -31,6 +31,19 @@ If someone else changed the same setting after you opened the page, Togavsu refu
 ### Move or hide panels on an Administrative tab
 Eleven tabs hold panels: Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Updates, Backups and logs, Agents and API, Migration import, and System. Click **Customize** and use the buttons on each panel to move or hide it. Each click saves right away. Only you see your arrangement, and one set of setups covers every tab. Settings on a tab never move. Setups work as on the [Matter screen](/help/topics/practice-matter).
 
+## Set up your firm {#admin-first-setup}
+<!-- template: admin/first_setup.html | path: /admin/setup | where: Right after first-run setup, and Administrative > Back to the setup page | roles: admin | keywords: onboarding, first-time setup, new firm, getting started, install modules, check all, firm details, kinds of cases, hourly rate, logo, left from setup, not for us | summary: The one page a new firm fills in: modules, firm details, kinds of cases, and outgoing email. -->
+A new firm lands here right after the first admin creates their sign-in. Every box is optional, and all of it can be changed later under [Administrative](/admin).
+
+1. Check the modules you want and click **Install**. They install in the background, one after another, so keep filling in the page or leave it.
+2. Fill in the firm's details, the kinds of cases you take, and the mail account Togavsu sends from.
+3. Click **Save** at any time. **Save and go to admin** saves and takes you to Administrative.
+
+If a box can't be saved, the page says why beside it. Everything else is saved.
+
+### What was left for later
+Administrative shows what is still open in a short list at the top of its first tab. Each line has a button that goes to the right place. Click **Not for us** or **Done** to take a line off. A firm that was already running before this page existed doesn't see the list.
+
 ## Firm profile {#admin-firm_profile}
 <!-- tab: firm_profile | path: /admin?tab=firm_profile | where: Administrative > Firm profile | roles: admin | keywords: firm name, short name, logo, time zone, matter number format, letterhead, address, phone number, file number, office hours zone, wrong time | summary: Set the firm's name, contact details, logo, time zone, and matter number format. -->
 Enter **Firm name** as it should print on documents and invoices; it can't be blank. **Short name** shows in the sidebar. The mailing address, phone, email, and website go here too. The phone needs a plus sign and the country code, such as +15735550100. **Firm logo** takes the file id of an uploaded image, which is the last part of that file's page address.

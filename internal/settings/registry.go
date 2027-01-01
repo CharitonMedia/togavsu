@@ -26,6 +26,9 @@ const (
 	decisionServiceKey = "doctender.laya_url"
 	// Internal upgrade marker, not part of the admin settings catalog.
 	legacyDecisionMarker = "doctender._legacy_laya_default"
+	// Where a new firm is with the first-time setup page. Only setup writes it, so a firm
+	// that was running before the page existed has none. Not part of the catalog either.
+	firstSetupMarker = "firm._first_setup"
 )
 
 const (
@@ -272,6 +275,21 @@ func (r *Registry) Get(ctx context.Context, key string) (string, error) {
 		return "", err
 	}
 	return r.current(ctx, def)
+}
+
+// FirstSetup is the first-time setup page's record, "" for a firm that never had one.
+func (r *Registry) FirstSetup(ctx context.Context) (string, error) {
+	value, _, err := r.store.Get(ctx, firstSetupMarker)
+	return value, err
+}
+
+// PutFirstSetup stores the first-time setup page's record. It says what the page has
+// shown and what an admin took off its list, never firm data, so it isn't audited.
+func (r *Registry) PutFirstSetup(ctx context.Context, value string, who domain.Principal) error {
+	if !who.HasRole(domain.RoleAdmin) {
+		return ErrForbidden
+	}
+	return r.store.Put(ctx, firstSetupMarker, value, r.now().UTC(), who.UserID)
 }
 
 // List returns every setting. Secret values are redacted.

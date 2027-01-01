@@ -1,5 +1,6 @@
 {
  "client-portal": {
+  "group": "clients",
   "summary": "Clients sign in to see their matters, share documents, read invoices, and message you.",
   "settings": [
    {
@@ -57,6 +58,7 @@
   ]
  },
  "discovery": {
+  "group": "documents",
   "summary": "Turns the other side's discovery requests into questions for your client, then into your served response.",
   "extras": [
    {
@@ -204,6 +206,8 @@
   ]
  },
  "documents": {
+  "group": "documents",
+  "first_step": "Add your Word templates.",
   "summary": "Fills your Word templates from a matter: letters, pleadings, and whole packets.",
   "settings": [
    {
@@ -253,6 +257,8 @@
   ]
  },
  "email": {
+  "group": "clients",
+  "first_step": "Connect the mailbox it files from.",
   "summary": "Files client mail and court notices to the right matter, from the mail you already use.",
   "setup_tab": "accounts",
   "settings": [
@@ -362,6 +368,8 @@
   ]
  },
  "intake": {
+  "group": "clients",
+  "first_step": "Choose who takes consultations, and look over the forms.",
   "summary": "Takes in new clients by phone, on your website, and by questionnaire.",
   "extras": [
    {
@@ -554,6 +562,8 @@
   ]
  },
  "lawpay-docuseal": {
+  "group": "documents",
+  "first_step": "Enter your DocuSeal account key.",
   "summary": "Sends fee agreements and other documents for electronic signature through your DocuSeal account.",
   "extras": [
    {
@@ -688,6 +698,7 @@
   ]
  },
  "matter-wiki": {
+  "group": "documents",
   "summary": "Pulls the facts out of a matter's documents, each with who said it and the page it came from.",
   "extras": [
    {
@@ -715,6 +726,8 @@
   ]
  },
  "mileage-log": {
+  "group": "office",
+  "first_step": "Set your rate per mile.",
   "summary": "Logs the trips you drive for a matter and turns them into expenses.",
   "setup_tab": "trips",
   "settings": [
@@ -737,6 +750,7 @@
   ]
  },
  "pdf": {
+  "group": "documents",
   "summary": "Reads, marks up, signs, redacts, and Bates numbers PDFs, and gets them ready to file.",
   "settings": [
    {
@@ -798,6 +812,7 @@
   ]
  },
  "phone": {
+  "group": "clients",
   "summary": "Puts calls, voicemails, and video meetings on the right matter.",
   "extras": [
    {
@@ -849,6 +864,7 @@
   ]
  },
  "phone-google": {
+  "first_step": "Enter your Google account details.",
   "summary": "Brings in Google Voice calls and Google Meet meetings.",
   "option": true,
   "works_through": [
@@ -964,6 +980,7 @@
   ]
  },
  "phone-zoom": {
+  "first_step": "Enter your Zoom account details.",
   "summary": "Brings in Zoom calls, recordings, voicemails, and meetings, and can carry texts.",
   "option": true,
   "works_through": [
@@ -1020,6 +1037,7 @@
   ]
  },
  "quick-notes": {
+  "group": "office",
   "summary": "Short private notes to yourself, like sticky notes.",
   "setup_tab": "notes",
   "settings": [
@@ -1035,6 +1053,8 @@
   ]
  },
  "quickbooks": {
+  "group": "office",
+  "first_step": "Connect your QuickBooks company.",
   "summary": "Sends invoices, payments, and trust entries to QuickBooks Online.",
   "setup_tab": "setup",
   "settings": [
@@ -1376,6 +1396,7 @@
   ]
  },
  "texting-telnyx": {
+  "first_step": "Enter your Telnyx account details.",
   "summary": "Carries your firm's texts over Telnyx, a phone company.",
   "option": true,
   "works_through": [
@@ -1417,9 +1438,11 @@
   ]
  },
  "todays-docket": {
+  "group": "office",
   "summary": "Shows today's hearings, meetings, and deadlines on Home."
  },
  "workflows": {
+  "group": "office",
   "summary": "Gives each kind of case its standard tasks, deadlines, documents, and messages.",
   "extras": [
    {

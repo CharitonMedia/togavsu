@@ -178,7 +178,7 @@ Your own API calls use the copied file whether or not the computer trusts the ce
 
 ## 6. First-run setup
 
-Route A (browser): run `setup-code`. In your message to the person, and nowhere else, give them the setup page's address and the code. Ask them to fill in the firm name, time zone, their name, email, password, and the backup passphrase, and remind them to write the passphrase down. Setup offers two-factor sign-in next; they can turn it on or skip it. If they turn it on, they must save the recovery codes on that page; Togavsu shows them once. Then ask them to make a token for you at Administrative > Agents and API, named `togavsu-setup`, with these scopes:
+Route A (browser): run `setup-code`. In your message to the person, and nowhere else, give them the setup page's address and the code. Ask them to fill in the firm name, their name, email, password, and the backup passphrase, and remind them to write the passphrase down. Togavsu then signs them in and opens its setup page, where they can pick modules and fill in the firm's details, or leave either for you to do in the steps below. Two-factor sign-in is optional, under My profile; if they turn it on, they must save the recovery codes, which Togavsu shows once. Then ask them to make a token for you at Administrative > Agents and API, named `togavsu-setup`, with these scopes:
 
 `settings:read settings:write modules:read modules:write ai:admin backups:admin tokens:read tokens:write updates:admin`
 

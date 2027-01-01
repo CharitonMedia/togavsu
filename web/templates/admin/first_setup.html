@@ -1,0 +1,53 @@
+{{/* The first-time setup page, and the list it leaves on the admin page. A new admin comes
+     here once, from creating their sign-in. internal/core/first_setup.go has the data;
+     web/static/setup.js installs, follows the install and saves without leaving the page. */}}
+{{define "first_setup.html"}}<!DOCTYPE html>
+<html lang="en" data-mode="{{.Theme.EffectiveMode}}" data-size="{{.Theme.EffectiveSize}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · {{.Nav.FirmShortName}}</title>
+<link rel="stylesheet" href="/ui/static/app.css">
+<link rel="stylesheet" href="/ui/appearance.css">
+<link rel="stylesheet" href="/ui/static/modules.css">
+<link rel="stylesheet" href="/ui/static/setup.css">
+<script src="/ui/static/setup.js" defer></script>
+</head>
+<body class="start">{{$user := .UserName}}{{$csrf := .CSRF}}{{with .Page}}
+<header class="start-top"><div><strong>Togavsu</strong><span>{{$user}}</span></div></header>
+<main><div class="start-hello"><h1>Welcome{{with .FirstName}}, {{.}}{{end}}. Let's set up your firm.</h1><p>Check what you want, fill in what you have, and skip the rest. You can change any of it later.</p></div>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<form class="start-part" id="modules" method="post" action="/admin/setup/install"><input type="hidden" name="csrf" value="{{$csrf}}">
+<header><h2><span class="start-num" aria-hidden="true">1</span>What do you want in Togavsu?</h2>{{if gt .Left 1}}<button type="button" class="start-all" data-check-all>Check all {{.Left}}</button>{{end}}</header>
+{{if .Unreachable}}<p class="error" role="alert">Togavsu can't reach the marketplace right now, so there's nothing to pick from. Fill in the rest, and add modules later from the admin page.</p>{{end}}
+{{if .Groups}}<div class="start-cols">{{range .Groups}}<div><h3>{{.Title}}</h3><ul class="start-list">{{range .Modules}}{{template "first-setup-module" .}}{{end}}</ul></div>{{end}}</div>{{end}}
+{{if .Options}}<details class="start-extra"><summary><b>Use Zoom or Google Voice, or want texting?</b> These are optional, and everything above works without them.</summary><ul class="start-list">{{range .Options}}{{template "first-setup-module" .}}{{end}}</ul></details>{{end}}
+{{if .Groups}}<div class="start-go"><button type="submit" class="primary big" data-install disabled>Install</button><p data-hint>Check at least one, or skip this for now.</p>
+<details data-access><summary>What they can see and change</summary><div class="start-access" data-access-list><p>Check a module to see what it uses.</p></div></details>
+<div class="start-run"><p><strong data-now></strong><span data-count></span></p><div class="start-meter"><i></i></div></div></div>{{end}}</form>
+
+<form id="setup" method="post" action="/admin/setup" enctype="multipart/form-data" novalidate><input type="hidden" name="csrf" value="{{$csrf}}">
+<section class="start-part" id="firm"><header><h2><span class="start-num" aria-hidden="true">2</span>About your firm</h2></header>
+<div class="start-fields"><label class="half">Firm name<input name="firm_name" value="{{index .Value "firm_name"}}" autocomplete="organization"></label><label class="half">Website<input name="website" value="{{index .Value "website"}}" autocomplete="url" inputmode="url"></label>
+<label class="tall">Mailing address<textarea name="address" rows="3" autocomplete="street-address">{{index .Value "address"}}</textarea></label><label>Phone<input name="phone" value="{{index .Value "phone"}}" type="tel" autocomplete="tel"></label><label>Email<input name="email" value="{{index .Value "email"}}" type="email" autocomplete="off"></label>
+<label>Usual hourly rate<span class="start-money"><span aria-hidden="true">$</span><input name="rate" value="{{index .Value "rate"}}" inputmode="decimal" autocomplete="off"></span></label>
+<label>Time zone<select name="time_zone">{{$zone := index .Value "time_zone"}}{{range .Zones}}<option value="{{.Value}}"{{if eq .Value $zone}} selected{{end}}>{{.Label}}</option>{{end}}</select></label></div>
+<div class="start-block" id="cases"><h3 id="cases-head">What kinds of cases do you take?</h3><p>Each matter goes under one of these, so pick at least one before you open your first matter.</p>
+<div class="start-chips" role="group" aria-labelledby="cases-head">{{range .Areas}}<label class="start-chip"><input type="checkbox" name="area" value="{{.Name}}"{{if .Have}} checked disabled{{end}}>{{.Name}}</label>{{end}}<button type="button" class="start-chip add" data-add-area hidden>+ Add your own</button></div></div>
+<div class="start-block" id="mail"><h3>Sending email</h3><p>Togavsu sends invoices, invitations and password emails from your own mail account.</p>
+<div class="start-fields"><label>Mail server<input name="mail_host" value="{{index .Value "mail_host"}}" placeholder="smtp.yourfirm.com" autocomplete="off" autocapitalize="off" spellcheck="false"></label><label>Email address<input name="mail_user" value="{{index .Value "mail_user"}}" type="email" autocomplete="off"></label><label>Password<input name="mail_password" type="password" autocomplete="new-password"{{if .MailSaved}} placeholder="Saved. Type to replace it."{{end}}></label></div></div>
+<div class="start-block start-fields" id="logo"><div class="start-logo half">Logo<label class="start-drop"><input type="file" name="logo" accept="image/png,image/jpeg"><span data-logo><u>{{if .HasLogo}}Replace the picture{{else}}Choose a picture{{end}}</u> for your invoices</span></label></div></div>
+</section>
+<div class="start-bar"><div><div class="start-mini" role="status"><strong data-saved>{{if .Saved}}Saved.{{end}}</strong> <span data-mini>{{if not .Saved}}Nothing here is required. Save whenever you like.{{end}}</span><div class="start-meter"><i></i></div></div><button type="submit" class="big" name="then" value="stay">Save</button><button type="submit" class="primary big" name="then" value="admin">Save and go to admin</button></div></div>
+</form></main>{{end}}</body></html>{{end}}
+
+{{define "first-setup-module"}}<li><label class="start-mod{{with .State}} {{.}}{{end}}" data-module="{{.ID}}"{{with .Through}} data-through="{{.}}"{{end}}><input type="checkbox" name="module" value="{{.ID}}"{{if and .State (ne .State "failed")}} disabled{{end}}><i class="start-state" aria-hidden="true"></i><span><b>{{.Name}}</b> <span class="start-word">{{.Word}}</span></span><small>{{.Summary}}</small></label></li>{{end}}
+
+{{define "first-setup-access"}}{{with .Page}}{{if .Problem}}<p>{{.Problem}}</p>{{end}}{{range .Rows}}<section><h4>{{.Name}}</h4>{{template "module-access" .Access}}</section>{{end}}{{end}}{{end}}
+
+{{define "first-setup-left"}}{{$csrf := .CSRF}}<link rel="stylesheet" href="/ui/static/setup.css">{{with .Left}}
+<section class="card start-left" aria-labelledby="setup-left"><header><h2 id="setup-left">{{.Count}} {{if eq .Count 1}}thing{{else}}things{{end}} left from setup</h2><a href="/admin/setup">Back to the setup page</a></header>
+<ul>{{range .Show}}{{template "first-setup-line" dict "CSRF" $csrf "Line" .}}{{end}}</ul>
+{{if .Rest}}<details><summary>Show {{len .Rest}} more</summary><ul>{{range .Rest}}{{template "first-setup-line" dict "CSRF" $csrf "Line" .}}{{end}}</ul></details>{{end}}</section>{{end}}{{end}}
+
+{{define "first-setup-line"}}{{$csrf := .CSRF}}{{with .Line}}<li><span><strong>{{.Title}}.</strong> {{.Text}}</span><a class="button" href="{{.URL}}" aria-label="{{.Button}}: {{.Title}}">{{.Button}}</a><form method="post" action="/admin/setup/left"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="item" value="{{.ID}}"><button type="submit" class="start-skip" aria-label="{{.Off}}: take {{.Title}} off this list">{{.Off}}</button></form></li>{{end}}{{end}}

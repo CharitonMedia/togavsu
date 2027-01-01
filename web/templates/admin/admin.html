@@ -1,4 +1,4 @@
-{{define "admin.html"}}{{template "shell-top" .}}{{with .Page}}<div class="admin-layout">
+{{define "admin.html"}}{{template "shell-top" .}}{{with .Page}}{{with .SetupLeft}}{{template "first-setup-left" dict "CSRF" $.CSRF "Left" .}}{{end}}<div class="admin-layout">
 <nav class="admin-nav" aria-label="Admin tabs">{{$tab := .Tab}}{{range .TabGroups}}
 <div class="admin-nav-group"><h2 class="admin-nav-heading">{{.Label}}</h2><ul>{{range .Tabs}}<li><a href="/admin?tab={{.ID}}"{{if eq .ID $tab}} aria-current="page" class="active"{{end}}>{{.Label}}</a></li>{{end}}</ul></div>{{end}}
 </nav>

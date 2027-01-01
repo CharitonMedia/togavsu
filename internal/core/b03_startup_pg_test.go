@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
@@ -264,3 +265,26 @@ func mapValues(k, v string) map[string][]string {
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+// Checking a module that didn't start on the first-time setup page starts it again.
+func TestFirstSetupStartsAFailedModuleAgain(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Synthetic startup key", x.priv.Public().(ed25519.PublicKey))
+	x.rt.Handle("phone", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<html><body><h1>Phone screen</h1></body></html>"))
+	}))
+	installReleaseOnTab(t, x, "phone")
+	x.rt.DeployFail = errString("phone container refused to start")
+	if _, problem := approveNamedOnTab(t, x, "phone"); problem != "" {
+		t.Fatalf("approve: %s", problem)
+	}
+	if got := moduleState(x, "phone"); got != "Failed" {
+		t.Fatalf("phone is %q before the retry", got)
+	}
+	x.rt.DeployFail = nil
+	if r := x.admin.do("POST", dashboard.FirstSetupPath+"/install", url.Values{"module": {"phone"}}); r.code != http.StatusOK {
+		t.Fatalf("install: %d %s", r.code, r.body)
+	}
+	waitState(x, "phone", "Running")
+}

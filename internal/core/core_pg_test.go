@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/api"
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -234,34 +235,32 @@ func enrollUserNoTOTP(t *testing.T, app *App, base string, admin, c *client, nam
 	return user.ID, nil
 }
 
-// TestBrowserSetupSkipsTwoFactor is the default path: setup, skip two-factor, sign in
-// with email and password, no code.
-func TestBrowserSetupSkipsTwoFactor(t *testing.T) {
+// TestBrowserSetupSignsIn is the default path: create the sign-in, land on the setup page
+// already signed in, and from then on sign in with email and password to Home.
+func TestBrowserSetupSignsIn(t *testing.T) {
 	_, srv := start(t, testDSN(t))
 	b := newClient(t, srv.URL)
-	r := b.must(http.StatusOK, "POST", "/setup", url.Values{"setup_code": {testkit.SetupCode(t)}, "firm_name": {"Form Firm"}, "time_zone": {"America/Chicago"}, "admin_name": {"Fran Form"},
+	r := b.do("POST", "/setup", url.Values{"setup_code": {testkit.SetupCode(t)}, "firm_name": {"Form Firm"}, "time_zone": {"America/Chicago"}, "admin_name": {"Fran Form"},
 		"admin_email": {"fran@firm.example"}, "password": {adminPassword}, "backup_passphrase": {"synthetic-backup-passphrase"}})
-	if !strings.Contains(r.body, `href="/login">Skip two-factor and sign in</a>`) {
-		t.Fatal("no skip link", r.body)
-	}
-	if r := b.do("GET", "/setup", nil); r.code != http.StatusSeeOther || r.loc != "/login" {
-		t.Fatalf("setup is complete before two-factor: %d %q", r.code, r.loc)
-	}
-	if r := b.must(http.StatusOK, "GET", "/login", nil); !strings.Contains(r.body, `name="password"`) {
-		t.Fatal("sign-in form missing")
-	}
-	ok := b.do("POST", "/login", url.Values{"email": {"fran@firm.example"}, "password": {adminPassword}})
-	if ok.code != http.StatusSeeOther || ok.loc != "/home" {
-		t.Fatalf("password-only sign-in: %d %q %s", ok.code, ok.loc, ok.body)
+	if r.code != http.StatusSeeOther || r.loc != "/admin/setup" {
+		t.Fatalf("after setup: %d %q %s", r.code, r.loc, r.body)
 	}
 	if r := b.do("GET", "/practice/matters", nil); r.code != http.StatusOK {
 		t.Fatalf("signed-in browser: %d", r.code)
 	}
+	if r := b.do("GET", "/setup", nil); r.code != http.StatusSeeOther || r.loc != "/login" {
+		t.Fatalf("setup is still open: %d %q", r.code, r.loc)
+	}
 }
 
-// TestBrowserSetupAndSignIn drives the HTML forms: setup, two-factor, and a later sign-in.
+// TestBrowserSetupAndSignIn drives the HTML forms on an install that requires two-factor:
+// setup, enrollment, and a later sign-in.
 func TestBrowserSetupAndSignIn(t *testing.T) {
-	_, srv := start(t, testDSN(t))
+	app, srv := start(t, testDSN(t))
+	boss := domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceSystem}
+	if _, err := app.Settings.Set(context.Background(), "security.totp_required.admin", "true", boss); err != nil {
+		t.Fatal(err)
+	}
 	b := newClient(t, srv.URL)
 	r := b.must(http.StatusOK, "POST", "/setup", url.Values{"setup_code": {testkit.SetupCode(t)}, "firm_name": {"Form Firm"}, "time_zone": {"America/Chicago"}, "admin_name": {"Fran Form"},
 		"admin_email": {"fran@firm.example"}, "password": {adminPassword}, "backup_passphrase": {"synthetic-backup-passphrase"}})
@@ -273,12 +272,12 @@ func TestBrowserSetupAndSignIn(t *testing.T) {
 	if !strings.Contains(r.body, "<svg ") || !strings.Contains(r.body, `aria-label="QR code for your authenticator app"`) {
 		t.Fatal("enrollment page has no QR code")
 	}
-	if !strings.Contains(r.body, `href="/login">Skip two-factor and sign in</a>`) {
-		t.Fatal("setup enrollment offers no way to skip two-factor")
+	if strings.Contains(r.body, "Skip two-factor") {
+		t.Fatal("setup offers to skip two-factor that the install requires")
 	}
 	at := time.Now()
 	done := b.must(http.StatusOK, "POST", "/setup/confirm", url.Values{"enrollment_token": {token}, "code": {totp(t, secret, at)}})
-	if !strings.Contains(done.body, "Recovery codes") {
+	if !strings.Contains(done.body, "Recovery codes") || !strings.Contains(done.body, `href="/admin/setup">Continue</a>`) {
 		t.Fatal(done.body)
 	}
 	if r := b.do("GET", "/practice/matters", nil); r.code != http.StatusOK {
@@ -308,7 +307,8 @@ func TestBrowserSetupAndSignIn(t *testing.T) {
 	login = b.must(http.StatusOK, "POST", "/login", url.Values{"email": {"fran@firm.example"}, "password": {adminPassword}})
 	totpToken = between(login.body, `name="totp_token" value="`, `"`)
 	ok := b.do("POST", "/login/totp", url.Values{"totp_token": {totpToken}, "code": {totp(t, secret, at.Add(30*time.Second))}})
-	if ok.code != http.StatusSeeOther || ok.loc != "/home" {
+	// This admin never opened the setup page, so signing in still leads to it.
+	if ok.code != http.StatusSeeOther || ok.loc != dashboard.FirstSetupPath {
 		t.Fatalf("totp sign-in: %d %q %s", ok.code, ok.loc, ok.body)
 	}
 	// Since integrate-extensions the admin page (internal/dashboard) owns settings: the
