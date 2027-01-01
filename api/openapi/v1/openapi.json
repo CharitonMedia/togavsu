@@ -159705,7 +159705,7 @@
       "key": "lawpay.hosted_fields_url",
       "type": "string",
       "tab": "payments",
-      "default": "https://cdn.affinipay.com/hostedfields/1.5.3/fieldGen_1.5.3.js",
+      "default": "https://cdn.affinipay.com/hostedfields/1.5.6/fieldGen_1.5.6.js",
       "secret": false,
       "locked": false,
       "help": "Address of the LawPay script that draws the payment fields on the pay page. It must use https."

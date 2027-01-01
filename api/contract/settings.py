@@ -474,7 +474,7 @@ SETTINGS: list[dict] = [
 
 
 SETTINGS.extend([
-    _s("lawpay.hosted_fields_url", "string", "payments", "https://cdn.affinipay.com/hostedfields/1.5.3/fieldGen_1.5.3.js", "Address of the LawPay script that draws the payment fields on the pay page. It must use https."),
+    _s("lawpay.hosted_fields_url", "string", "payments", "https://cdn.affinipay.com/hostedfields/1.5.6/fieldGen_1.5.6.js", "Address of the LawPay script that draws the payment fields on the pay page. It must use https."),
     _s('lawpay.consult_fee_enabled', 'boolean', 'payments', True, 'Charge a consultation fee at intake.'),
     _s('lawpay.consult_fee_cents', 'integer', 'payments', 17500, 'Admin-set standard consultation fee in whole-dollar cents. At least $1. Turn consultation fees off to stop charging.'),
     _s('lawpay.emergency_fee_cents', 'integer', 'payments', 50000, 'Admin-set emergency consultation fee in whole-dollar cents. At least $1. Turn consultation fees off to stop charging.'),
