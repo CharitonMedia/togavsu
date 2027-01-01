@@ -5795,7 +5795,7 @@
       "post": {
         "operationId": "grantClientAccess",
         "summary": "Grant or refresh client portal access",
-        "description": "Creates or finds the client user linked to contact_id and gives it a temporary password with must_change_password. System mail sends the client the sign-in email, that temporary password, and the portal sign-in link when the firm domain is set. The response is {user_id, created, email, mail_status} and never includes the password. The email defaults to the contact's primary email; with none, the call returns 400. A module without a viewer may only create access for a contact created by its own core-verified public workflow. A public step must match that workflow and list grantClientAccess in public_operations. Approved client_access:write is required. Module calls ignore the email override and refuse every existing account, including inactive accounts, without changing credentials or sending mail. Wrong creation provenance or a hidden contact returns not_found.",
+        "description": "Creates or finds the client user linked to contact_id and gives it a temporary password with must_change_password. System mail sends the client the sign-in email, that temporary password, and the portal sign-in link when the firm domain is set. The response is {user_id, created, email, mail_status} and never includes the password. The email defaults to the contact's primary email; with none, the call returns 400. A module without a viewer may only create access for a contact created by its own core-verified public workflow. A public step must match that workflow and list grantClientAccess in public_operations. Approved client_access:write is required. Module calls ignore the email override and refuse every existing account, including inactive accounts, without changing credentials or sending mail. Wrong creation provenance or a hidden contact returns not_found. A public step that created the access also gets choose_password_path once, for its visitor's browser only.",
         "tags": [
           "Identity"
         ],
@@ -143066,6 +143066,10 @@
               "failed",
               "skipped"
             ]
+          },
+          "choose_password_path": {
+            "type": "string",
+            "description": "Only for a module's public page that just created the access: the one-use address where its visitor chooses their own password. Add next with a /portal/ path to go there afterwards. A repeated request answers without it."
           }
         },
         "required": [

@@ -165,6 +165,10 @@ func TestModuleClientInvitations(t *testing.T) {
 			if r.code != 200 || r.json["created"] != true || r.json["email"] != email || r.json["mail_status"] != "sent" {
 				t.Fatalf("grant: %d %s", r.code, r.body)
 			}
+			// Only the visitor on the public page gets the address to choose a password.
+			if link, _ := r.json["choose_password_path"].(string); strings.HasPrefix(link, firstPasswordPath+"?token=") != (bot == public) {
+				t.Fatalf("the link to choose a password: %q", link)
+			}
 			uid := str(t, r.json, "user_id")
 			user, err := x.app.Identity.GetUser(context.Background(), domain.ID(uid))
 			if err != nil || user.Roles != `["client"]` || !user.MustChangePassword {

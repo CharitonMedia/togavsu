@@ -56,7 +56,7 @@ func (a *App) holdPasswordChange(w http.ResponseWriter, r *http.Request) bool {
 	path := r.URL.Path
 	if path == "/api/v1/me/password" || path == "/api/v1/auth/logout" ||
 		path == "/portal/security" || path == "/portal/security/totp" || path == "/portal/security/totp/confirm" ||
-		path == "/portal/sign-out" || path == changePasswordPath || path == "/logout" || path == "/recover" || path == "/recover/confirm" || passwordChangeStatic(path) ||
+		path == "/portal/sign-out" || path == changePasswordPath || path == "/logout" || path == "/recover" || path == "/recover/confirm" || path == firstPasswordPath || passwordChangeStatic(path) ||
 		(r.Method == http.MethodGet && passivePath(path)) {
 		return false
 	}
@@ -299,7 +299,7 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 		}
 		created = true
 	}
-	mailStatus := a.mailClientAccess(r.Context(), u.Email, temp)
+	mailStatus := a.mailClientAccess(r.Context(), u.Email, temp, moduleGrant)
 	_ = a.publish(r.Context(), p, "client_access.granted", "user", u.ID, "Client portal access granted")
 	answer := map[string]any{
 		"user_id": u.ID, "created": created, "email": u.Email, "mail_status": mailStatus,
@@ -311,6 +311,13 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 			return idemResult{Status: http.StatusOK, Body: answer}, nil
 		}); err != nil {
 			log.Printf("client access: the answer for an Idempotency-Key was not saved: %v", err)
+		}
+	}
+	// The link goes to the visitor who is on the page now. It is never kept: a repeat of
+	// this request answers without one.
+	if moduleGrant {
+		if link := a.firstPasswordLink(r, u.ID); link != "" {
+			answer["choose_password_path"] = link
 		}
 	}
 	writeJSON(w, http.StatusOK, answer)
@@ -409,7 +416,7 @@ func (a *App) loadClientAccessUser(ctx context.Context, p domain.Principal, user
 	return u, nil
 }
 
-func (a *App) mailClientAccess(ctx context.Context, to, temporaryPassword string) string {
+func (a *App) mailClientAccess(ctx context.Context, to, temporaryPassword string, online bool) string {
 	if a.sysMail == nil {
 		return "skipped"
 	}
@@ -426,6 +433,9 @@ func (a *App) mailClientAccess(ctx context.Context, to, temporaryPassword string
 		text += "Sign-in address: " + url + "\n"
 	}
 	text += "\nSign in with this temporary password, then change it before you use the portal."
+	if online {
+		text += " If you already chose your own password when you booked, use that one instead."
+	}
 	err := a.sysMail.deliver(ctx, systemMail{
 		Kind: "client_access", To: []string{to},
 		Subject: subject, Text: text,
