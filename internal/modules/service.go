@@ -538,6 +538,12 @@ func (s *Service) audit(ctx context.Context, p domain.Principal, module, field, 
 	return err
 }
 
+// auditRead records that a module looked at something. The row doesn't wait for the disk.
+func (s *Service) auditRead(ctx context.Context, p domain.Principal, module, field, what, reason string) error {
+	_, err := s.d.Audit.Record(ctx, p, audit.Change{Entity: "module:" + module, EntityID: moduleEntityID(module), Field: field, New: what, Reason: reason, Read: true})
+	return err
+}
+
 func (s *Service) event(ctx context.Context, p domain.Principal, action, module, summary string, matter domain.ID) error {
 	id, err := domain.NewID()
 	if err != nil {

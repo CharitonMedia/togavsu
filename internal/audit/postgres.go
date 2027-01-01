@@ -237,6 +237,11 @@ func (p *Postgres) asWriter(ctx context.Context, fn func(*sql.Tx) error) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if ctx.Value(readKey{}) != nil {
+		if _, err := tx.ExecContext(ctx, "SET LOCAL synchronous_commit TO off"); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, "SET LOCAL ROLE "+writerRole); err != nil {
 		return err
 	}
