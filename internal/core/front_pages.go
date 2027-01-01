@@ -4,9 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
@@ -64,18 +62,6 @@ func (a *App) front(w http.ResponseWriter, r *http.Request, code int, name strin
 	// The reset page's address holds its one-use token.
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	render(w, code, name, v)
-}
-
-// inWords is a short duration as an email says it, such as 15 minutes or 1 hour.
-func inWords(d time.Duration) string {
-	n, unit := int(d.Round(time.Minute)/time.Minute), "minute"
-	if n >= 60 && n%60 == 0 {
-		n, unit = n/60, "hour"
-	}
-	if n != 1 {
-		unit += "s"
-	}
-	return strconv.Itoa(n) + " " + unit
 }
 
 // siteURL is an absolute address on the firm's own site, or "" when the server has no

@@ -15,6 +15,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // identityRoutes mounts the contract's user, session, password, two-factor reset,
@@ -575,8 +576,8 @@ func (m resetMailer) resetMessage(ctx context.Context, email, token string) bill
 		return strings.TrimSpace(v)
 	}
 	firm, lasts := firmFrontFrom(get), ""
-	if d, err := time.ParseDuration(get("security.lockout_length")); err == nil && d >= time.Minute {
-		lasts = " within " + inWords(d)
+	if d, err := settings.FormatDurationPlain(get("security.lockout_length")); err == nil {
+		lasts = " within " + d
 	}
 	text := "Someone asked to reset the password you use to sign in with " + firm.Name + ".\n\n"
 	if link := siteURL(m.domain, "/recover/confirm", url.Values{"token": {token}}); link != "" {

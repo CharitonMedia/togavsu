@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -125,13 +124,5 @@ func TestFirmEmailFor(t *testing.T) {
 	delete(set, "firm.client_email")
 	if got := firmEmailFor(domain.Principal{Roles: client}, get); got != "attorney@firm.example" {
 		t.Errorf("with no help email set a client gets %s", got)
-	}
-}
-
-func TestInWords(t *testing.T) {
-	for d, want := range map[time.Duration]string{15 * time.Minute: "15 minutes", time.Minute: "1 minute", time.Hour: "1 hour", 90 * time.Minute: "90 minutes", 2 * time.Hour: "2 hours"} {
-		if got := inWords(d); got != want {
-			t.Errorf("%s: %q", d, got)
-		}
 	}
 }
