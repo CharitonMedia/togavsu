@@ -1,7 +1,7 @@
 {{define "ai-setup-panel"}}
 <link rel="stylesheet" href="/ui/static/pasu-picker.css">
 <link rel="stylesheet" href="/ui/static/ai-setup.css">
-<div data-ai-setup>
+<div data-ai-setup{{if .First}} data-first{{end}}>
 <section class="card settings ai-setup" id="ai-connections">
   <h2>AI connections</h2>
   <p data-ai-state role="status" aria-live="polite">Loading your connections…</p>

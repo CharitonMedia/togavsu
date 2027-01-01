@@ -212,6 +212,16 @@ func (v harnessVault) Save(ctx context.Context, mark string, value []byte) error
 	return store.SaveHarnessAccounts(audit.Detach(ctx), mark, value)
 }
 
+// aiConnected reports whether any provider is connected.
+func (a *App) aiConnected(ctx context.Context) (bool, error) {
+	store, err := a.inferenceStoreForContext(ctx)
+	if err != nil {
+		return false, err
+	}
+	r, err := store.Current(ctx)
+	return err == nil && slices.ContainsFunc(r.Connections, func(c inference.Connection) bool { return c.Enabled }), err
+}
+
 // noteConnection remembers a problem that only the administrator can fix, and forgets it
 // when the connection answers again.
 func (a *App) noteConnection(id string, err error) {

@@ -463,10 +463,16 @@ func enclosingFunc(ancestors []ast.Node) string {
 // ponytail: enumerated functions only. Upgrade path: delete the function from this switch.
 // trigger: a configurable literal is added inside one of these functions.
 func fixedSite(path, fn string) bool {
+	slash := filepath.ToSlash(path)
+	if strings.Contains(slash, "internal/movein/") {
+		// Reading an unknown export: what makes a value a date, a ZIP code or an amount, how
+		// much of a column has to agree, and where a cell stands in its row. The firm settles
+		// what these leave open, column by column, so none of them is a setting.
+		return true
+	}
 	if fn == "" {
 		return false
 	}
-	slash := filepath.ToSlash(path)
 	switch {
 	case strings.HasSuffix(slash, "internal/harness/accounts.go"), strings.HasSuffix(slash, "internal/harness/claude.go"), strings.HasSuffix(slash, "internal/harness/flow.go"),
 		strings.HasSuffix(slash, "internal/harness/gemini.go"), strings.HasSuffix(slash, "internal/harness/harness.go"),
@@ -484,6 +490,16 @@ func fixedSite(path, fn string) bool {
 		// Option and value pairs, the arguments of the Landlock system calls and
 		// the version of Landlock that brought truncation.
 		return fn == "Exec" || fn == "confine" || fn == "ConfineSupported"
+	case strings.HasSuffix(slash, "internal/core/move_in.go"), strings.HasSuffix(slash, "internal/core/move_in_hint.go"), strings.HasSuffix(slash, "internal/core/move_in_load.go"),
+		strings.HasSuffix(slash, "internal/core/move_in_page.go"), strings.HasSuffix(slash, "internal/core/move_in_run.go"):
+		// Private file modes, how much of a hash names a record, decimal digits, a count of
+		// one, a ZIP inside a ZIP, "no money", and the last four digits that read back of an
+		// ID number. Limits are in defaults.go.
+		switch fn {
+		case "get", "open", "moveSum", "readFiles", "think", "make", "moneyOps", "moveDiffers", "moveKey", "moveLines", "moveTime", "openLog", "peopleOps", "toInt64",
+			"moveInReport", "moveMany", "stands", "tiles", "view", "launch", "moveFailure", "openPractice":
+			return true
+		}
 	case strings.HasSuffix(slash, "internal/core/ai_setup.go"):
 		// The number after a second connection's name, and the longest ID made from a name.
 		return fn == "saveAIConnection" || fn == "aiFreeName" || fn == "aiID"

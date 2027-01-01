@@ -1,0 +1,19 @@
+{{/* Moving a firm in from its old program, with the administrator's own bot. Every card on it
+     is drawn by web/static/move-in.js from internal/core/move_in_page.go's view. */}}
+{{define "pasu-move-in-page"}}
+<link rel="stylesheet" href="/ui/static/pasu.css">
+<link rel="stylesheet" href="/ui/static/pasu-rail.css">
+<link rel="stylesheet" href="/ui/static/move-in.css">
+<div class="move" data-move-in>
+  <p class="move-back"><a href="/pasu">Back to Pasu</a></p>
+  <div class="move-bot">
+    <span class="move-face" data-move-face>{{template "pasu-face" .Bot}}</span>
+    <div class="move-words"><b>{{.Bot.Name}}</b><p data-move-say role="status">One moment…</p></div>
+  </div>
+  <p class="move-error" data-move-error role="alert" hidden></p>
+  <div data-move-cards></div>
+  <noscript><p class="move-error">This page needs JavaScript, because it sends your files in pieces.</p></noscript>
+</div>
+<dialog class="move-dialog" data-move-dialog></dialog>
+<script defer src="/ui/static/move-in.js"></script>
+{{end}}

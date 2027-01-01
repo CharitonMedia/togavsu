@@ -11,7 +11,7 @@
 {{if eq .Tab "doc_tender"}}<p><a class="button" href="/admin/doc-tender">Doc Tender rules and folders</a></p>{{end}}
 
 {{if .ModulesHome}}{{template "modules-home" dict "CSRF" $.CSRF "Page" .ModulesHome}}{{else}}{{if eq .Tab "modules"}}<p><a href="/admin?tab=modules">Back to Modules</a></p>{{end}}
-{{if and (eq .Tab "ai") (not .DemoUnavailable)}}{{template "ai-setup-panel" .}}{{template "bots-admin-panel" .}}{{end}}
+{{if and (eq .Tab "ai") (not .DemoUnavailable)}}{{template "ai-setup-panel" dict "First" false}}{{template "bots-admin-panel" .}}{{end}}
 {{if and (eq .Tab "connections") (not .DemoUnavailable)}}{{template "connections-panel" .}}{{end}}
 {{template "admin-arranged" .}}
 {{if eq .Tab "ai"}}<details class="ai-earlier"{{if or .AdvancedOpen .Error}} open{{end}}><summary>Other AI settings</summary>

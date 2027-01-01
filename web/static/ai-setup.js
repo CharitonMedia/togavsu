@@ -19,6 +19,7 @@
   var opener = null; // where the keyboard was when the dialog opened
   var flow = null; // the sign-in that the dialog shows
   var looks = 3; // how often the screen looks again for names and lists still on their way
+  var starting = root.hasAttribute("data-first"); // the setup page: one pick, and Pasu can work
   var mainJobs = ["everyday", "check", "backup", "chat", "assistant", "picture", "video", "voice", "speech", "decision"];
 
   async function api(method, path, body) {
@@ -102,7 +103,7 @@
 
   function render() {
     var list = setup.connections;
-    say(list.length ? "" : "Nothing is connected yet. Sign in to a provider, or use a key.");
+    say(list.length ? "" : starting ? "Sign in to one you use, or paste a key. You can skip this and do it later." : "Nothing is connected yet. Sign in to a provider, or use a key.");
     stateEl.hidden = list.length > 0;
     connectedEl.replaceChildren.apply(connectedEl, list.map(connectionRow));
     var add = root.querySelector("[data-ai-add]");
@@ -628,7 +629,7 @@
     var pick = el("div", { "class": "ai-job-pick" });
     var followed = job.follows && setup.jobs.find(function (x) { return x.id === job.follows; }).name;
     var row = el("div", { "class": "ai-job", "data-job": job.id }, [
-      el("div", {}, [el("h3", { text: job.name }), el("p", { "class": "ai-sub", text: job.about })]), pick,
+      el("div", {}, [el("h3", { text: starting && job.id === "everyday" ? "The model Pasu uses" : job.name }), el("p", { "class": "ai-sub", text: starting && job.id === "everyday" ? "For everything, until you pick others on the admin page." : job.about })]), pick,
       lost ? el("p", { "class": "ai-problem", text: lost }) : null,
       job.id === "voice" ? voiceHelp(from) : job.id === "speech" ? speechHelp() : job.id === "decision" ? decisionHelp(choice) : makes(job) ? makerHelp(job) : null
     ]);
@@ -680,6 +681,7 @@
   async function put(job, choice, allow) {
     var choices = {};
     choices[job.id] = choice;
+    if (starting && choice) ["chat", "assistant"].forEach(function (id) { if (!setup.choices[id]) choices[id] = choice; });
     if (job.id === "decision") answer = "";
     await api("PUT", "/jobs", { choices: choices, allow_client_files: allow });
     await load();

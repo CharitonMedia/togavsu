@@ -2989,6 +2989,7 @@
           } catch (e) { notice(e.message); }
         }});
       }
+      if (root.hasAttribute("data-chat-move-in")) items.push({text: "Bring in your old records", icon: "file", run: function () { window.location.href = "/pasu/move-in"; }});
       openMenu(addBtn, items);
     });
   }

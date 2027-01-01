@@ -6,6 +6,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{.CSRF}}">
 <title>{{.Title}} · {{.Nav.FirmShortName}}</title>
 <link rel="stylesheet" href="/ui/static/app.css">
 <link rel="stylesheet" href="/ui/appearance.css">
@@ -39,7 +40,23 @@
 <div class="start-block start-fields" id="logo"><div class="start-logo half">Logo<label class="start-drop"><input type="file" name="logo" accept="image/png,image/jpeg"><span data-logo><u>{{if .HasLogo}}Replace the picture{{else}}Choose a picture{{end}}</u> for your invoices</span></label></div></div>
 </section>
 <div class="start-bar"><div><div class="start-mini" role="status"><strong data-saved>{{if .Saved}}Saved.{{end}}</strong> <span data-mini>{{if not .Saved}}Nothing here is required. Save whenever you like.{{end}}</span><div class="start-meter"><i></i></div></div><button type="submit" class="big" name="then" value="stay">Save</button><button type="submit" class="primary big" name="then" value="admin">Save and go to admin</button></div></div>
-</form></main>{{end}}</body></html>{{end}}
+</form>
+<section class="start-part start-ai" id="ai"><header><h2><span class="start-num" aria-hidden="true">3</span>Which AI should Pasu use?</h2></header>
+{{template "ai-secure-note" .}}
+{{template "ai-setup-panel" dict "First" true}}</section>
+<section class="start-part" id="records"><header><h2><span class="start-num" aria-hidden="true">4</span>Coming from another program?</h2></header>
+<form method="get" action="/pasu/move-in" data-move-start><p class="start-say">Your bot can bring over your clients, cases, documents and balances. Do it now or any day later.</p>
+<div class="start-chips" role="radiogroup" aria-label="Your old program">{{$from := .MoveFrom}}{{range .MovePrograms}}<label class="start-chip"><input type="radio" name="from" value="{{.}}"{{if eq . $from}} checked{{end}}>{{.}}</label>{{end}}</div>
+<div class="start-go"><button type="submit" class="primary big">{{if .MoveStarted}}Back to the move{{else}}Start with my bot{{end}}</button><p>Nothing goes in until you have seen a practice run.</p></div></form></section>
+</main>{{end}}</body></html>{{end}}
+
+{{/* What to look for in an AI before it sees client files, and what each choice's own
+     policy says. internal/core/ai_privacy.go has the rows. */}}
+{{define "ai-secure-note"}}<div class="start-secure"><p><b>Pick a secure one.</b> What your bot reads goes to whoever runs the AI. Look for all three:</p>
+<ul><li><b>Not trained on.</b> They don't use what you send to build their models.</li><li><b>Not kept long.</b> They delete it in days, or never store it.</li><li><b>In writing.</b> They sign an agreement on how they handle your data.</li></ul>
+{{range .AIPrivacy}}{{if .Fits}}<p class="start-fit"><b>These meet all three, as of {{$.AIPrivacyRead}}:</b></p><ul class="start-fits">{{range .Rows}}<li>{{.Name}}</li>{{end}}</ul>{{end}}{{end}}
+<details><summary>See how each one compares</summary><div class="start-table"><table><thead><tr><th scope="col">If you connect</th><th scope="col">Trained on?</th><th scope="col">Kept</th><th scope="col">Agreement</th><th scope="col"><span class="visually-hidden">Their policy</span></th></tr></thead>{{range .AIPrivacy}}<tbody{{if .Fits}} class="is-fit"{{end}}><tr><th scope="rowgroup" colspan="5">{{.Title}}</th></tr>{{range .Rows}}<tr><th scope="row">{{.Name}}</th><td data-label="Trained on?">{{.Training}}</td><td data-label="Kept">{{.Kept}}</td><td data-label="Agreement">{{.Agreement}}</td><td>{{if .Policy}}<a href="{{.Policy}}" target="_blank" rel="noopener noreferrer" aria-label="{{.Name}}: their policy">Their policy</a>{{end}}</td></tr>{{end}}</tbody>{{end}}</table></div>
+<p>From each company's own pages, read {{.AIPrivacyRead}}. They change, so check before you rely on one. Whether it meets your ethics duties is yours to decide.</p></details></div>{{end}}
 
 {{define "first-setup-module"}}<li><label class="start-mod{{with .State}} {{.}}{{end}}" data-module="{{.ID}}"{{with .Through}} data-through="{{.}}"{{end}}><input type="checkbox" name="module" value="{{.ID}}"{{if and .State (ne .State "failed")}} disabled{{end}}><i class="start-state" aria-hidden="true"></i><span><b>{{.Name}}</b> <span class="start-word">{{.Word}}</span></span><small>{{.Summary}}</small></label></li>{{end}}
 

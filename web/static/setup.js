@@ -166,6 +166,15 @@
     });
   });
 
+  // Starting the move leaves the page, so what was typed is saved on the way.
+  var next = "", move = document.querySelector("[data-move-start]");
+  if (move) move.addEventListener("submit", function (event) {
+    if (!dirty) return;
+    event.preventDefault();
+    next = move.getAttribute("action") + "?" + new URLSearchParams(new FormData(move));
+    form.requestSubmit();
+  });
+
   var logo = form.elements.logo;
   logo.addEventListener("change", function () {
     if (logo.files.length) form.querySelector("[data-logo]").textContent = logo.files[0].name;
@@ -207,8 +216,8 @@
       if (first) {
         said("Saved, except what's marked.");
         first.focus();
-      } else if (leave) {
-        location.href = "/admin";
+      } else if (leave || next) {
+        location.href = next || "/admin";
         return;
       } else {
         said("Saved at " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + ".");
@@ -218,6 +227,7 @@
       said(e.message);
     }
     if (button) button.textContent = label;
+    next = "";
     delete form.dataset.sent;
   });
   function said(s) {

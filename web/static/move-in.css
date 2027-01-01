@@ -1,0 +1,90 @@
+/* Moving a firm in: the bot and its cards, in the chat's look. Colors are app.css's. */
+.move { --good: #1d5e23; --good-soft: color-mix(in srgb, #2e7d32 9%, var(--surface)); --bad-soft: color-mix(in srgb, var(--danger) 8%, var(--surface)); --note-soft: color-mix(in srgb, var(--accent) 9%, var(--surface)); --edge: color-mix(in srgb, var(--text) 38%, var(--surface)); max-inline-size: 47rem; margin-inline: auto; }
+:root[data-mode="dark"] .move { --good: #8fd398; }
+.move [hidden] { display: none !important; }
+.move h2, .move-dialog h2 { margin: 0 0 .5rem; font: 600 1.12rem/1.35 var(--font-body); }
+.move-back { margin: 0 0 1rem; }
+.move-bot { display: flex; gap: .8rem; align-items: flex-start; margin-block-end: 1rem; }
+.move-face .bot-face { inline-size: 3rem; block-size: 3rem; }
+.move-words { min-inline-size: 0; }
+.move-words p { margin: .1rem 0 0; font-size: 1.08rem; text-wrap: pretty; }
+.move-error, .move-bad { margin: .5rem 0 1rem; padding: .7rem .9rem; border-radius: .6rem; background: var(--bad-soft); border-inline-start: 4px solid var(--danger); }
+.move-card { margin-block-end: 1rem; padding: 1.1rem 1.25rem 1.2rem; border: 1px solid var(--edge); border-radius: .9rem; background: var(--surface); }
+.move-card.is-good { background: var(--good-soft); border-color: #2e7d32; }
+.move-card.is-note { background: var(--note-soft); border-color: var(--accent); }
+.move-card.is-bad { background: var(--bad-soft); border-color: var(--danger); }
+.move-card.is-bad h2 { color: var(--danger); }
+.move-card > p { margin: .4rem 0; }
+.move .muted { color: var(--muted); }
+.move.is-busy .move-card { opacity: .7; pointer-events: none; }
+.move-chips { display: flex; flex-wrap: wrap; gap: .55rem; margin-block: .8rem .2rem; }
+.move-chip { display: inline-flex; align-items: center; gap: .5rem; min-block-size: 2.6rem; max-inline-size: 100%; padding: .4rem 1.05rem; border: 1px solid var(--edge); border-radius: 2rem; background: var(--surface); color: var(--text); text-align: start; }
+.move-chip:hover { border-color: var(--accent); }
+.move-chip[aria-pressed="true"], .move-chip.is-pick { background: #14213d; border-color: #14213d; color: #fff; }
+.move-chip small { opacity: .8; font-size: .78rem; white-space: nowrap; }
+.move :is(button, a, select, summary, input):focus-visible, .move-dialog :is(button, input):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.move-steps { margin: 1rem 0; padding: 0; list-style: none; counter-reset: step; }
+.move-steps li { position: relative; padding: .7rem 0 .7rem 2.6rem; border-block-start: 1px solid var(--line); counter-increment: step; }
+.move-steps li::before { content: counter(step); position: absolute; inset-inline-start: 0; inset-block-start: .7rem; inline-size: 1.75rem; block-size: 1.75rem; border-radius: 50%; background: var(--accent); color: #000; font-weight: 700; font-size: .92rem; line-height: 1.75rem; text-align: center; }
+.move-steps p { margin: .1rem 0 0; color: var(--muted); font-size: .95rem; }
+.move-drop { padding: 1.1rem; border: 2px dashed var(--edge); border-radius: .8rem; text-align: center; }
+.move-drop.is-over { border-color: var(--accent); background: var(--note-soft); }
+.move-drop p { margin: .35rem 0; }
+.move-drop button { min-block-size: 2.5rem; }
+.move-files { margin: 1rem 0 0; padding: 0; list-style: none; }
+.move-files li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .9rem; padding: .35rem 0; border-block-start: 1px solid var(--line); }
+.move-files span { flex: 1 1 14rem; overflow-wrap: anywhere; }
+.move-files small { color: var(--muted); }
+.move-ok { color: var(--good); font-weight: 600; }
+.move-ok::before { content: ""; display: inline-block; inline-size: .8em; block-size: .42em; margin-inline-end: .45em; border: solid currentColor; border-width: 0 0 .16em .16em; transform: translateY(-.25em) rotate(-45deg); }
+.move-no { color: var(--danger); font-weight: 600; }
+.move-go { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; margin-block-start: 1rem; }
+.move .move-main { min-block-size: 2.8rem; padding: .5rem 1.5rem; border: 1px solid #14213d; border-radius: 2rem; background: #14213d; color: #fff; font-weight: 600; }
+:root[data-mode="dark"] .move :is(.move-main, .is-pick, .move-chip[aria-pressed="true"]) { background: #e8e6e1; border-color: #e8e6e1; color: #14213d; }
+.move .move-main[disabled] { opacity: .45; cursor: default; }
+.move .move-side { display: inline-flex; align-items: center; min-block-size: 2.8rem; padding: .55rem 1.3rem; border-radius: 2rem; border-color: var(--edge); }
+.move-foot { margin: .8rem 0 0; font-size: .93rem; }
+.move-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .7rem; margin-block: .6rem; }
+.move-tiles div { padding: .65rem .8rem; border: 1px solid var(--line); border-radius: .7rem; }
+.move-tiles b { display: block; font: 700 1.35rem/1.25 var(--font-head); }
+.move-tiles span { color: var(--muted); font-size: .9rem; }
+.move details summary { cursor: pointer; padding-block: .35rem; }
+.move-list { margin-block-start: .9rem; }
+.move-list > p { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; margin: 0 0 .3rem; }
+.move-scroll { overflow-x: auto; }
+.move table { inline-size: 100%; background: none; border-collapse: collapse; font-size: .96rem; }
+.move :is(th, td) { padding: .5rem .6rem .5rem 0; border-block-start: 1px solid var(--line); text-align: start; font-weight: 400; vertical-align: top; }
+.move thead th { border-block-start: 0; color: var(--muted); font-size: .84rem; font-weight: 600; }
+.move tbody th small { display: block; color: var(--muted); }
+.move-compare :is(td, th):not(:first-child) { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.move-compare .is-off :is(th, td) { background: var(--bad-soft); }
+.move-rows { margin-block: .7rem .2rem; font-size: .9rem; }
+.move-rows :is(th, td) { max-inline-size: 16rem; padding-inline: .6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.move-rows .is-mark { background: var(--note-soft); color: var(--text); font-weight: 600; }
+.move-told { margin-block: .2rem 1rem; padding: .6rem 1rem; border-radius: .7rem; background: color-mix(in srgb, var(--text) 5%, var(--surface)); font-size: .93rem; }
+.move-told ul { margin: .4rem 0; padding-inline-start: 1.1rem; overflow-wrap: anywhere; }
+.move-run p { display: flex; justify-content: space-between; gap: 1rem; margin: .5rem 0; }
+.move-meter { block-size: .65rem; border-radius: 1rem; background: var(--line); overflow: hidden; }
+.move-meter i { display: block; block-size: 100%; inline-size: 0; border-radius: 1rem; background: var(--accent); transition: width .5s; }
+.move-meter.is-waiting i { inline-size: 35%; animation: move-wait 1.5s ease-in-out infinite alternate; }
+@keyframes move-wait { to { margin-inline-start: 65%; } }
+@media (prefers-reduced-motion: reduce) { .move-meter.is-waiting i { animation: none; } }
+.move-bank { display: grid; gap: .8rem; margin-block: 1rem; padding: 1rem; border: 1px solid var(--line); border-radius: .7rem; background: color-mix(in srgb, var(--text) 3%, var(--surface)); }
+.move-bank h3 { margin: 0; font: 600 1rem/1.3 var(--font-body); }
+.move-bank label, .move-dialog label { display: block; font-weight: 600; font-size: .92rem; }
+.move-bank :is(input, select), .move-dialog input { display: block; inline-size: 100%; min-block-size: 2.6rem; margin-block-start: .3rem; font-size: 1rem; font-weight: 400; }
+.move-new { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .8rem; }
+.move-bank.is-known .move-new { display: none; }
+.move-bank button { justify-self: start; min-block-size: 2.5rem; }
+.move-dialog { max-inline-size: min(30rem, calc(100vw - 2rem)); padding: 1.5rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); color: var(--text); }
+.move-dialog::backdrop { background: rgb(0 0 0 / .5); }
+.move-dialog .move-bad { background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
+.move-dialog button { min-block-size: 2.7rem; padding-inline: 1.2rem; border-radius: 2rem; }
+.move-dialog button.danger { border-color: var(--danger); }
+@media (max-width: 40rem) {
+  .move-card { padding: .95rem 1rem 1.05rem; }
+  .move-chips .move-chip { flex: 1 1 auto; justify-content: center; }
+  .move-go .move-main { flex: 1 1 100%; }
+  .move :is(th, td) { padding-inline-end: .5rem; }
+}
+.move-all { margin: 0 0 1rem; }

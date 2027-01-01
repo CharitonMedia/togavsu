@@ -174,8 +174,15 @@ type firstSetupPage struct {
 	HasLogo     bool
 	Zones       []modules.Choice
 	Areas       []firstSetupArea
-	Saved       bool
-	Error       string
+	// AIPrivacy is what each choice of AI does with what it is sent, and when that was read.
+	AIPrivacy     []aiPrivacyGroup
+	AIPrivacyRead string
+	// MovePrograms are where a firm may be coming from, and MoveFrom is the one it picked.
+	MovePrograms []string
+	MoveFrom     string
+	MoveStarted  bool
+	Saved        bool
+	Error        string
 }
 
 // firstSetupStates turns a card's state into the page's.
@@ -257,6 +264,11 @@ func (f firstSetup) Page(r *http.Request, p domain.Principal) (any, error) {
 		if !slices.ContainsFunc(firstSetupAreas, func(name string) bool { return strings.EqualFold(name, a.Name) }) {
 			pg.Areas = append(pg.Areas, firstSetupArea{Name: a.Name, Have: true})
 		}
+	}
+	pg.AIPrivacy, pg.AIPrivacyRead = aiPrivacy(), aiPrivacyRead
+	pg.MovePrograms = movePrograms
+	if pg.MoveFrom, pg.MoveStarted, _, err = f.app.moveIn.stands(ctx); err != nil {
+		return nil, err
 	}
 	if st, ok, err := f.app.firstSetupState(ctx); err == nil && ok && !st.Opened {
 		st.Opened = true
@@ -555,6 +567,24 @@ func (f firstSetup) Left(r *http.Request, p domain.Principal) (any, error) {
 	}
 	if blank(keyMailHost, keyMailFrom) {
 		add("mail", "Sending email", "Invoices, invitations and password emails can't go out without it.", "Set up", dashboard.FirstSetupPath+"#mail", notForUs)
+	}
+	ai, ierr := f.app.aiConnected(ctx)
+	if ierr != nil {
+		return nil, ierr
+	}
+	if !ai {
+		add("ai", "Pasu's AI", "Your bot can't answer until it has one.", "Choose it", dashboard.FirstSetupPath+"#ai", notForUs)
+	}
+	_, started, in, merr := f.app.moveIn.stands(ctx)
+	if merr != nil {
+		return nil, merr
+	}
+	if !in {
+		button := "Start"
+		if started {
+			button = "Go on"
+		}
+		add("records", "Your old records", "Bring over clients, cases, documents and balances.", button, moveInPath, "Starting fresh")
 	}
 	cards, cerr := f.admin().cards(ctx, p)
 	if cerr != nil {

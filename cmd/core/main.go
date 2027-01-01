@@ -112,6 +112,11 @@ func migrate(ctx context.Context, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "core: migrate:", err.Error())
 		return 1
 	}
+	// Only a move in from another program uses it, so a server that won't make it still
+	// starts; the page that needs it says what to do.
+	if err := core.EnsurePracticeDatabase(ctx, cfg.DatabaseURL, bootstrap.AdminDatabaseURL()); err != nil {
+		fmt.Fprintln(stderr, "core: migrate: the practice copy's database:", err.Error())
+	}
 	return 0
 }
 
