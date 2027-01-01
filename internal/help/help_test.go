@@ -82,7 +82,7 @@ func TestModuleReconnectGuideNamesTheControls(t *testing.T) {
 		t.Fatal("missing module reconnect topic")
 	}
 	body := string(RenderMarkdown(topic.Markdown))
-	for _, control := range []string{"Reconnect", "Disable", "Enable"} {
+	for _, control := range []string{"Reconnect", "Turn off", "Turn on"} {
 		if !strings.Contains(body, "<strong>"+control+"</strong>") {
 			t.Errorf("module reconnect topic does not explain %s", control)
 		}

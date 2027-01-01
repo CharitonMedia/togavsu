@@ -323,7 +323,7 @@ func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domai
 		name, title, page, err := fn(w, r, p)
 		if err != nil {
 			if isCode(err, domain.CodeNotFound) {
-				http.NotFound(w, r)
+				h.renderError(w, r, p, http.StatusNotFound, "This page isn't here. What it showed may have been removed.")
 				return
 			}
 			if isCode(err, domain.CodeForbidden) {

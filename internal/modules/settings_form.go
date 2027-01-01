@@ -230,6 +230,9 @@ func DecodeSettings(module string, values []SettingValue, people, areas []Choice
 			}
 			raw, _ := json.Marshal(stored)
 			v = string(raw)
+		case fieldBool:
+			// A browser sends nothing at all for a switch that is off.
+			v = strconv.FormatBool(v == "true")
 		case fieldText:
 		default:
 			v = strings.TrimSpace(v)
