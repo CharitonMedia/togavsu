@@ -620,7 +620,7 @@ func TestUIAdminSettings(t *testing.T) {
 		}
 		e.admin.form("/admin/settings/"+d.Key, url.Values{"value": {next}, "tab": {d.Tab}, "kind": {d.Kind}})
 		// Once changed, the field offers Reset to default and names the plain default.
-		row = rowOf(e.admin.must(http.StatusOK, "GET", "/admin?tab="+d.Tab, nil).body)
+		row = rowOf(e.admin.must(http.StatusOK, "GET", "/admin?view=advanced&tab="+d.Tab, nil).body)
 		if !strings.Contains(row, "Reset to default") {
 			t.Errorf("changed %s offers no Reset to default on %s", d.Key, d.Tab)
 		}
