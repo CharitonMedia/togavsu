@@ -197,7 +197,7 @@ The manifest decoder refuses unknown keys, so every field below lands in `intern
 
 ### CORE-18 Firm profile read
 
-- `GET /api/v1/firm-profile` (`getFirmProfile`), scope `firm:read`, every role including client, viewer call (`delegated_viewer`). Returns `name`, `short_name`, `address`, `phone`, `email`, `website`, `logo_file_id` and `time_zone` from the `firm.*` settings, plus `client_portal`, the client portal colors and label from Settings > Appearance as `getAppearance` returns them. Read only; writes stay on the admin settings.
+- `GET /api/v1/firm-profile` (`getFirmProfile`), scope `firm:read`, every role including client, viewer call (`delegated_viewer`). Returns `name`, `short_name`, `address`, `phone`, `email`, `website`, `logo_file_id` and `time_zone` from the `firm.*` settings, plus `client_portal`, the client portal colors and label from Settings > Appearance as `getAppearance` returns them. For a client, and for the client portal and intake modules, `email` is `firm.client_email` when that is set. Read only; writes stay on the admin settings.
 - Needed by: documents CC-2; client-portal C12.
 - Criteria: MOD-DOC-11; MOD-POR-05.
 

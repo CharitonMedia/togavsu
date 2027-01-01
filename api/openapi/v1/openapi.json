@@ -4864,7 +4864,7 @@
       "get": {
         "operationId": "getFirmProfile",
         "summary": "Get the firm profile",
-        "description": "Returns name, short_name, address, phone, email, website, logo_file_id, and time_zone from the firm.* settings, plus client_portal, the client portal colors and label from Appearance. Every role may read it, clients included. Change these values through the admin settings.",
+        "description": "Returns name, short_name, address, phone, email, website, logo_file_id, and time_zone from the firm.* settings, plus client_portal, the client portal colors and label from Appearance. Every role may read it, clients included. A client, and the client portal and intake modules, get firm.client_email as email when it is set. Change these values through the admin settings.",
         "tags": [
           "Settings"
         ],
@@ -142317,6 +142317,7 @@
           "firm.address",
           "firm.phone",
           "firm.email",
+          "firm.client_email",
           "firm.website",
           "firm.logo_file_id",
           "firm.time_zone",
@@ -157295,6 +157296,15 @@
       "secret": false,
       "locked": false,
       "help": "The firm's main email address."
+    },
+    {
+      "key": "firm.client_email",
+      "type": "string",
+      "tab": "firm_profile",
+      "default": "",
+      "secret": false,
+      "locked": false,
+      "help": "Where clients are told to write for help. Empty uses firm.email. Invoices and filings keep firm.email."
     },
     {
       "key": "firm.website",

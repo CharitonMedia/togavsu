@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // TestClientsMeetTheFirm walks what a client meets before the portal: the invitation with
@@ -15,7 +17,7 @@ import (
 func TestClientsMeetTheFirm(t *testing.T) {
 	f := newFin(t)
 	const note = "Our client portal has moved, and your old password no longer works."
-	for key, v := range map[string]string{"firm.name": "Example Law LLC", "firm.phone": "+15735550100", "firm.email": "office@firm.example", "client_access.invitation_note": note} {
+	for key, v := range map[string]string{"firm.name": "Example Law LLC", "firm.phone": "+15735550100", "firm.email": "attorney@firm.example", "firm.client_email": "office@firm.example", "client_access.invitation_note": note} {
 		f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": v})
 	}
 	const email = "moved@client.example"
@@ -26,6 +28,9 @@ func TestClientsMeetTheFirm(t *testing.T) {
 		// A refused entry's answer is shown under a policy that takes no inline styles.
 		if strings.Contains(text, "<style") || strings.Contains(text, "style=") {
 			t.Errorf("%s has inline styles", what)
+		}
+		if strings.Contains(text, "attorney@firm.example") {
+			t.Errorf("%s has the firm email, not the one for clients", what)
 		}
 		if !strings.Contains(text, "Example Law LLC") || strings.Contains(text, "Togavsu") || strings.Contains(text, "/api/") {
 			t.Errorf("%s isn't the firm's: %s", what, text)
@@ -92,6 +97,34 @@ func TestClientsMeetTheFirm(t *testing.T) {
 	}
 	if r := forgot.do("POST", "/login", url.Values{"email": {email}, "password": {"a few words to remember"}}); r.loc != "/portal" {
 		t.Errorf("signing in with the new password leads to %q", r.loc)
+	}
+}
+
+// TestFirmEmailFor keeps the help email for clients out of the firm's papers.
+func TestFirmEmailFor(t *testing.T) {
+	set := map[string]string{"firm.email": "attorney@firm.example", "firm.client_email": "office@firm.example"}
+	get := func(key string) string { return set[key] }
+	client, staff := []domain.Role{domain.RoleClient}, []domain.Role{domain.RoleStaff}
+	for _, x := range []struct {
+		who  string
+		p    domain.Principal
+		want string
+	}{
+		{"a client", domain.Principal{Roles: client}, "office@firm.example"},
+		{"the portal for a client", domain.Principal{Roles: client, ModuleID: "client-portal"}, "office@firm.example"},
+		{"the portal's preview for staff", domain.Principal{Roles: staff, ModuleID: "client-portal"}, "office@firm.example"},
+		{"intake's public pages", domain.Principal{Roles: staff, ModuleID: "intake"}, "office@firm.example"},
+		{"staff", domain.Principal{Roles: staff}, "attorney@firm.example"},
+		{"documents", domain.Principal{Roles: staff, ModuleID: "documents"}, "attorney@firm.example"},
+		{"discovery", domain.Principal{Roles: staff, ModuleID: "discovery"}, "attorney@firm.example"},
+	} {
+		if got := firmEmailFor(x.p, get); got != x.want {
+			t.Errorf("%s gets %s", x.who, got)
+		}
+	}
+	delete(set, "firm.client_email")
+	if got := firmEmailFor(domain.Principal{Roles: client}, get); got != "attorney@firm.example" {
+		t.Errorf("with no help email set a client gets %s", got)
 	}
 }
 

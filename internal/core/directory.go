@@ -47,13 +47,32 @@ func (a *App) firmProfileJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name": get("firm.name"), "short_name": get("firm.short_name"), "address": get("firm.address"),
-		"phone": get("firm.phone"), "email": get("firm.email"), "website": get("firm.website"),
+		"phone": get("firm.phone"), "email": firmEmailFor(p, get), "website": get("firm.website"),
 		"logo_file_id": logoAny, "time_zone": get("firm.time_zone"),
 		"client_portal": map[string]any{
 			"client_header": clientPortalHeader(get),
 			"label":         get("appearance.client_portal_label"),
 		},
 	})
+}
+
+// clientHelpEmail is where a client is told to write: the firm's help email for clients,
+// or else the firm email.
+func clientHelpEmail(get func(string) string) string {
+	if v := strings.TrimSpace(get("firm.client_email")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(get("firm.email"))
+}
+
+// firmEmailFor is the email the firm profile gives p. A client gets the help email, and so
+// do the two modules that only use this address to tell clients where to write. Every other
+// caller gets the firm email, which Documents and Discovery print in the firm's papers.
+func firmEmailFor(p domain.Principal, get func(string) string) string {
+	if p.HasRole(domain.RoleClient) || p.ModuleID == "client-portal" || p.ModuleID == "intake" {
+		return clientHelpEmail(get)
+	}
+	return get("firm.email")
 }
 
 // clientPortalHeader is Appearance's client_header: preset header, or a custom color.

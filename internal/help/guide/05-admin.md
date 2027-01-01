@@ -36,6 +36,8 @@ Eleven tabs hold panels: Users and roles, Home screen, Appearance, AI and infere
 Enter **Firm name** as it should print on documents and invoices; it can't be blank. **Short name** shows in the sidebar. The mailing address, phone, email, and website go here too. The phone needs a plus sign and the country code, such as +15735550100. **Firm logo** takes the file id of an uploaded image, which is the last part of that file's page address.
 
 ### Set the firm's time zone
+**Help email for clients** is where clients are told to write: on the sign-in pages, in the sign-in and password emails, in the client portal, and on the intake pages. Leave it empty to use **Firm email**, which invoices and filings always show.
+
 Set **Time zone** on [Administrative > Firm profile](/admin?tab=firm_profile), such as America/Chicago. Dates, times, and logs use it, and so do the update window, the nightly backup, and the daily Doc Tender email. If times look wrong for one person only, check the time zone in that person's own [My settings](/me/settings).
 
 ### Change how matter numbers look

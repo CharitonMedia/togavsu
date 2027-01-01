@@ -1046,7 +1046,8 @@ def _identity(api: Contract) -> None:
         description=(
             "Returns name, short_name, address, phone, email, website, logo_file_id, and time_zone from the "
             "firm.* settings, plus client_portal, the client portal colors and label from Appearance. Every role "
-            "may read it, clients included. Change these values through the admin settings."
+            "may read it, clients included. A client, and the client portal and intake modules, get firm.client_email "
+            "as email when it is set. Change these values through the admin settings."
         ),
         tag="Settings",
         features=["firm-profile"],

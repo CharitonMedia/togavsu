@@ -13,6 +13,7 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | firm.address | Firm mailing address |
 | firm.phone | Firm phone |
 | firm.email | Firm email |
+| firm.client_email | Help email for clients |
 | firm.website | Firm website |
 | firm.logo_file_id | Firm logo |
 | firm.time_zone | Time zone |

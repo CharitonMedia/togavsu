@@ -31,6 +31,7 @@ SETTINGS: list[dict] = [
     _s("firm.address", "string", "firm_profile", "", "The firm's mailing address."),
     _s("firm.phone", "string", "firm_profile", "", "The firm's phone number. A US or Canada number can be written the usual way, such as 573-555-0100; any other starts with + and the country code. It's stored in international form, such as +15735550100."),
     _s("firm.email", "string", "firm_profile", "", "The firm's main email address."),
+    _s("firm.client_email", "string", "firm_profile", "", "Where clients are told to write for help. Empty uses firm.email. Invoices and filings keep firm.email."),
     _s("firm.website", "string", "firm_profile", "", "The firm's website address."),
     _s("firm.logo_file_id", "uuid", "firm_profile", None, "File id of the image used as the firm's logo."),
     _s(

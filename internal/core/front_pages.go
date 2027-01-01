@@ -34,7 +34,7 @@ func (a *App) firmFront(ctx context.Context) frontFirm {
 }
 
 func firmFrontFrom(get func(string) string) frontFirm {
-	f := frontFirm{Name: get("firm.name"), Tel: get("firm.phone"), Email: get("firm.email")}
+	f := frontFirm{Name: get("firm.name"), Tel: get("firm.phone"), Email: clientHelpEmail(get)}
 	if f.Name == "" {
 		f.Name = "Togavsu"
 	}
