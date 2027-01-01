@@ -34,7 +34,7 @@ const (
 
 // definitions is the single catalog. Defaults named in the PRD are marked PRD.
 var definitions = []Definition{
-	{Key: "lawpay.hosted_fields_url", Label: "LawPay hosted fields script", Kind: KindString, Default: "https://cdn.affinipay.com/hostedfields/1.5.3/fieldGen_1.5.3.js", Tab: TabPayments, Help: "Address of the LawPay script that draws the payment fields. It must use https.", Special: "https_url"},
+	{Key: "lawpay.hosted_fields_url", Label: "LawPay hosted fields script", Kind: KindString, Default: "https://cdn.affinipay.com/hostedfields/1.5.6/fieldGen_1.5.6.js", Tab: TabPayments, Help: "Address of the LawPay script that draws the payment fields. It must use https.", Special: "https_url"},
 	{Key: "payments.processor", Label: "Payment processor", Kind: KindString, Default: "lawpay", Tab: TabPayments, Help: "Which service takes payments: LawPay, built in, or a payment module that's turned on."},
 	{Key: "lawpay.secret_key", Label: "LawPay secret key", Kind: KindString, Default: "", Tab: TabPayments, Help: "Your LawPay secret key. It's stored encrypted and never shown.", Secret: true, Optional: true, More: "LawPay payments can't start until this and the public key are both set."},
 	{Key: "lawpay.public_key", Label: "Hosted fields public key", Kind: KindString, Default: "", Tab: TabPayments, Help: "The public key LawPay gives you for its payment fields.", Secret: true, Optional: true, More: "LawPay payments can't start until this and the secret key are both set. It's stored encrypted and hidden here, but the pay page sends it to the client's browser, because LawPay's payment fields need it."},
