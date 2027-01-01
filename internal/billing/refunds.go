@@ -144,32 +144,10 @@ func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, p
 				return err
 			}
 		}
-		if err := t.put(kindPayment, pay.ID, pay); err != nil {
+		if err := s.saveRefund(t, pay, row); err != nil {
 			return err
 		}
-		if err := t.put(kindRefund, row.ID, row); err != nil {
-			return err
-		}
-		// SQL payment_refunds / payments columns are the module-linkable mirror (CORE-22/24).
-		if err := s.syncCorePaymentRefund(t.ctx, pay); err != nil {
-			return err
-		}
-		if err := s.upsertCoreRefund(t.ctx, row); err != nil {
-			return err
-		}
-		if err := t.created("payment_refund", row.ID, RefundView(row), ""); err != nil {
-			return err
-		}
-		if err := t.event(RefundEventCreated, "payment_refund", row.ID, pay.MatterID,
-			"Refund "+money(row.AmountCents)+" created", false); err != nil {
-			return err
-		}
-		if status == RefundCompleted {
-			if err := t.event(RefundEventCompleted, "payment_refund", row.ID, pay.MatterID,
-				"Refund "+money(row.AmountCents)+" completed", false); err != nil {
-				return err
-			}
-		} else if row.SecretHash != "" && s.processors != nil {
+		if row.SecretHash != "" && s.processors != nil {
 			if err := t.event(RefundEventAuthorized, "payment_refund", row.ID, pay.MatterID,
 				"Refund authorization for "+row.Source, false); err != nil {
 				return err

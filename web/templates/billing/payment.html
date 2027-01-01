@@ -19,7 +19,7 @@
   <dt>Reversal reason</dt><dd>{{.ReverseReason}}</dd>
   {{if .ReversalEntry}}<dt>Reversal entry</dt><dd><a href="/trust/matters/{{.MatterID}}">{{.ReversalEntry}}</a></dd>{{end}}{{end}}
 </dl>
-{{if .Console}}<p>Handle LawPay refunds in the LawPay console.</p>{{end}}
+{{if .Console}}<p>Handle LawPay refunds in the LawPay console.{{if .CanCheck}} Togavsu shows a refund once LawPay reports it.{{end}}</p>{{if .CanCheck}}<form method="post" action="/billing/payments/{{.ID}}/check-refund" class="inline">{{template "bp-payment-key" $}}<button type="submit">Check LawPay for a refund</button></form>{{end}}{{end}}
 {{if .Split}}<p class="error" role="status">This payment's trust entry was already reversed in the trust ledger, but billing still counts the payment as paid. Click Reverse to finish it. No second trust entry posts.</p>{{end}}
 {{if .Held}}<p class="muted">{{.Held}}</p>{{else if .TrustSynced}}<p class="muted">This payment records a flat fee applied on the trust page. Reverse that entry in the trust ledger.</p>{{end}}
 {{end}}{{end}}

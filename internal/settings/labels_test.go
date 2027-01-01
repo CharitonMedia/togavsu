@@ -152,6 +152,7 @@ var expectedLabels = map[string]string{
 	"calendar.available_dates_title":           "Available dates title",
 	"calendar.sync_writes_paused":              "Pause sending to outside calendars",
 	"calendar.sync_poll_minutes":               "Check outside calendars every",
+	"calendar.sync_fresh_seconds":              "Read again before offering times",
 	"calendar.sync_push":                       "Instant change notices",
 	"calendar.sync_users_choose":               "Users pick their own calendar",
 	"calendar.sync_detail":                     "What outside calendars show",

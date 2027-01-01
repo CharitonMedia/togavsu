@@ -161,6 +161,7 @@ func (h *Handler) Routes() http.Handler {
 	api("GET /api/v1/payments/{payment_id}/refunds", h.listRefunds)
 	api("POST /api/v1/payments/{payment_id}/refunds", h.createRefund)
 	api("POST /api/v1/payments/{payment_id}/refunds/{refund_id}/status", h.refundStatus)
+	api("POST /api/v1/payments/{payment_id}/check-refund", h.checkRefund)
 	api("GET /api/v1/billing/worklist", h.worklist)
 	api("POST /api/v1/billing/flat-fees/{matter_id}/apply", h.applyFlatFee)
 	for name, fn := range map[string]func(context.Context, domain.Principal, ReportFilter) (Report, error){
@@ -1551,6 +1552,14 @@ func (h *Handler) createRefund(w http.ResponseWriter, r *http.Request, p domain.
 			AmountCents: *body.AmountCents, Reason: body.Reason, ReferenceNumber: body.ReferenceNumber, Status: body.Status,
 		})
 		return http.StatusCreated, RefundView(row), err
+	})
+}
+
+// checkRefund brings in a refund made in LawPay (CheckLawPayRefund).
+func (h *Handler) checkRefund(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	h.write(w, r, p, nil, func() (int, any, error) {
+		row, err := h.Svc.CheckLawPayRefund(r.Context(), p, domain.ID(r.PathValue("payment_id")))
+		return http.StatusOK, h.Svc.labeledPaymentView(r.Context(), row), err
 	})
 }
 

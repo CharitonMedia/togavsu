@@ -163,6 +163,8 @@ Only admins open this tab. Pick the **Payment processor** first: **LawPay (built
 
 Payments can't start until both keys are set, and trust deposits are refused until a Togavsu trust account is set.
 
+Before the first charge into operating, Togavsu asks LawPay about the account under **LawPay operating account**. If LawPay says it's a trust account, doesn't list it, or doesn't answer, nothing is charged and the message says why.
+
 ### If LawPay's webhook is refused
 Togavsu refuses every LawPay webhook until a **Webhook token** is saved on [Administrative > Payments](/admin?tab=payments), and any whose token is missing or wrong. After you change the token, copy the new URL into LawPay. One larger than 1 MB is refused too. A webhook only updates a payment that's still pending, or has Togavsu check a payment plan. It never writes to the trust ledger.
 
@@ -243,6 +245,7 @@ The Connected calendars group on [Administrative > Calendar](/admin?tab=calendar
 - **Pause sending to outside calendars** holds changes in Togavsu until you turn it off, then sends them in order.
 - **Kinds put back when deleted outside**: court dates and deadlines. Togavsu puts them back if someone deletes them in the outside calendar.
 - **Check outside calendars every**: 5 minutes.
+- **Read again before offering times**: 60 seconds. When someone books online and the last read is older than that, Togavsu reads the connected calendars again first. If one can't be read, online booking shows no times until it can, so nobody is booked over an event Togavsu hasn't seen.
 
 ## Files and storage {#admin-files_storage}
 <!-- tab: files_storage | path: /admin?tab=files_storage | where: Administrative > Files and storage | roles: admin | keywords: storage backend, encryption, largest upload, default folders, drop folder, file too big, upload limit, s3, dropbox, nas, network drive, folders for new matters | summary: Set where files are stored, the upload limit, and the folders a new matter starts with. -->

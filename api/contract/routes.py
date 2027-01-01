@@ -2730,6 +2730,26 @@ def _billing(api: Contract) -> None:
     )
     api.add(
         "post",
+        "/api/v1/payments/{payment_id}/check-refund",
+        operation_id="checkLawPayRefund",
+        summary="Bring in a refund made in LawPay",
+        description=(
+            "Reads a built-in LawPay operating payment from LawPay and records money LawPay gave back that Togavsu "
+            "doesn't show yet, as a completed refund. It refunds nothing. A charge voided in LawPay counts as "
+            "refunded in full. Returns the payment, changed or not. Admin, attorney, and staff, with payments:write. "
+            "A trust deposit returns conflict; reverse its entry in the trust ledger."
+        ),
+        tag="Billing",
+        features=["payments"],
+        roles=STAFF,
+        scopes=["payments:write"],
+        response="Payment",
+        events=["payment.refund_created", "payment.refunded"],
+        error_codes=["forbidden", "scope_denied", "conflict"],
+        extra_access={**MATTER, "event_read_scopes": ["payments:read"]},
+    )
+    api.add(
+        "post",
         "/api/v1/payments/{payment_id}/refunds/{refund_id}/status",
         operation_id="updatePaymentRefundStatus",
         summary="Update a payment refund status",
@@ -3442,7 +3462,8 @@ def _calendar(api: Contract) -> None:
         calendar_op["description"] += " Optional video marks a video booking: requested (boolean, required on create), provider (a manifest module id of 2 to 42 lowercase slug characters, or null), host_user_id (a new or changed host must be an active core user; null clears it), and provider_meeting_id (an opaque string up to 200 characters, or null). location carries the join link. On PATCH, omitted video is kept, null clears it, and an object merges only the fields it carries against the current row, even with other writers at work. requested is optional on PATCH; a null field clears it, and requested resets to false. An event with no video starts with requested false and null fields. A host who is later deactivated stays on an unchanged event. A bad video field returns validation naming that field. Changing the meeting id doesn't set requested. The usual staff and service write rules apply. Calendar event notifications carry record ids only; recipients read the video fields with getCalendarEvent."
         calendar_op["x-togavsu-mcp"]["description"] = calendar_op["description"]
     busy_read = api.spec["paths"]["/api/v1/calendar-events"]["get"]
-    busy_read["description"] += " view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Ordinary event reads include video fields where the event is readable."
+    busy_read["description"] += " view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. When a connected outside calendar was last read more than calendar.sync_fresh_seconds ago, it is read again first; if it can't be read, the answer is 503 calendar_unavailable, and a booking module offers no times. Ordinary event reads include video fields where the event is readable."
+    busy_read["responses"]["503"] = {"$ref": "#/components/responses/Problem"}
     busy_read["description"] += " origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
     busy_read["responses"]["200"]["content"]["application/json"]["schema"] = {"anyOf": [_page("CalendarEvent"), _page("CalendarBusyBlock"), _page("CalendarOccupancyBlock")]}
     busy_read["x-togavsu-mcp"]["description"] = busy_read["description"]

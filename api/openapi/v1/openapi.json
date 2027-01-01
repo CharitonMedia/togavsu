@@ -33899,6 +33899,147 @@
         }
       }
     },
+    "/api/v1/payments/{payment_id}/check-refund": {
+      "post": {
+        "operationId": "checkLawPayRefund",
+        "summary": "Bring in a refund made in LawPay",
+        "description": "Reads a built-in LawPay operating payment from LawPay and records money LawPay gave back that Togavsu doesn't show yet, as a completed refund. It refunds nothing. A charge voided in LawPay counts as refunded in full. Returns the payment, changed or not. Admin, attorney, and staff, with payments:write. A trust deposit returns conflict; reverse its entry in the trust ledger.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "payment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter payment_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "access_inherits": "matter",
+          "event_read_scopes": [
+            "payments:read"
+          ],
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payment.refund_created",
+          "payment.refunded"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "checkLawPayRefund",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "forbidden",
+          "scope_denied",
+          "conflict"
+        ]
+      }
+    },
     "/api/v1/payments/{payment_id}/refunds/{refund_id}/status": {
       "post": {
         "operationId": "updatePaymentRefundStatus",
@@ -42440,7 +42581,7 @@
       "get": {
         "operationId": "listCalendarEvent",
         "summary": "List calendar events",
-        "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Ordinary event reads include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner.",
+        "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. When a connected outside calendar was last read more than calendar.sync_fresh_seconds ago, it is read again first; if it can't be read, the answer is 503 calendar_unavailable, and a booking module offers no times. Ordinary event reads include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner.",
         "tags": [
           "Calendar"
         ],
@@ -42648,6 +42789,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "x-togavsu-features": [
@@ -42712,7 +42856,7 @@
               "context_token"
             ]
           },
-          "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Ordinary event reads include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
+          "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. When a connected outside calendar was last read more than calendar.sync_fresh_seconds ago, it is read again first; if it can't be read, the answer is 503 calendar_unavailable, and a booking module offers no times. Ordinary event reads include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
         },
         "security": [
           {
@@ -142082,6 +142226,7 @@
           "calendar.available_dates_title",
           "calendar.sync_writes_paused",
           "calendar.sync_poll_minutes",
+          "calendar.sync_fresh_seconds",
           "calendar.sync_push",
           "calendar.sync_users_choose",
           "calendar.sync_detail",
@@ -157575,6 +157720,17 @@
       "minimum": 1,
       "maximum": 1440,
       "help": "How often Togavsu reads changes made in connected calendars, in minutes."
+    },
+    {
+      "key": "calendar.sync_fresh_seconds",
+      "type": "integer",
+      "tab": "calendar",
+      "default": 60,
+      "secret": false,
+      "locked": false,
+      "minimum": 0,
+      "maximum": 3600,
+      "help": "Online booking reads connected calendars again when the last read is older than this, in seconds. If one can't be read, no times are offered until it can. 0 goes by the regular check alone."
     },
     {
       "key": "calendar.sync_push",

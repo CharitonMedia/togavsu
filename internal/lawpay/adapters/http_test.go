@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -67,5 +68,32 @@ func TestDollarsAreParsedWithoutFloatingPoint(t *testing.T) {
 		if (err == nil) != tc.valid || tc.valid && n != tc.cents {
 			t.Fatalf("%s: %d %v", tc.input, n, err)
 		}
+	}
+}
+
+func TestHTTPReadsAccountsAndWhatAChargeGaveBack(t *testing.T) {
+	answers := map[string]string{
+		"/v1/merchant": `{"id":"m","merchant_accounts":[{"id":"op","name":"Operating","trust_account":false},{"id":"tr","name":"Trust","trust_account":true},{"id":"old","name":"No word"}],
+			"ach_accounts":[{"id":"bank","name":"Trust eCheck","trust_account":true}]}`,
+		"/v1/transactions/ch_1": `{"id":"ch_1","type":"CHARGE","status":"COMPLETED","amount":17500,"amount_refunded":2500}`,
+		"/v1/transactions/ch_2": `{"id":"ch_2","type":"CHARGE","status":"COMPLETED","amount":17500,"amount_refunded":"lots"}`,
+	}
+	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet {
+			t.Fatalf("%s %s", r.Method, r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(answers[r.URL.Path]))}, nil
+	})}
+	g := NewLawPayHTTP("https://lawpay.invalid/v1", "synthetic-secret", client)
+	accounts, err := g.Accounts(context.Background())
+	want := []Account{{ID: "op", Name: "Operating"}, {ID: "tr", Name: "Trust", Trust: true}, {ID: "bank", Name: "Trust eCheck", Trust: true}}
+	if err != nil || !slices.Equal(accounts, want) {
+		t.Fatalf("accounts %+v %v", accounts, err)
+	}
+	if tx, err := g.Transaction(context.Background(), "ch_1"); err != nil || tx.RefundedCents != 2500 {
+		t.Fatalf("%+v %v", tx, err)
+	}
+	if _, err := g.Transaction(context.Background(), "ch_2"); err == nil {
+		t.Fatal("an unreadable refunded amount was taken as nothing refunded")
 	}
 }

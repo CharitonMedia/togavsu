@@ -59,6 +59,8 @@ func (s *Service) NoGoConsultPayment(ctx context.Context, matter domain.ID) (*pr
 		result.SkipReason = "Latest completed payment is to " + latest.Destination + ", not operating; not refunded"
 	case latest.FeeType != "standard_consultation" && latest.FeeType != "emergency_consultation":
 		result.SkipReason = "Latest completed payment is not a standard or emergency consultation fee; not refunded"
+	case positive(int64(latest.RefundedCents)):
+		result.SkipReason = "Latest completed payment was already refunded in LawPay; not refunded again"
 	case latest.ReferenceNumber == "":
 		result.SkipReason = "Latest completed payment has no LawPay transaction id; not refunded"
 	default:

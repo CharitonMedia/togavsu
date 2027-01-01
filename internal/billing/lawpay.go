@@ -514,6 +514,9 @@ func (s *Service) ChargeOperatingAmount(ctx context.Context, p domain.Principal,
 	if st.operating == "" {
 		return adapters.Transaction{}, domain.Conflict("LawPay operating account is not configured")
 	}
+	if err := s.operatingOnly(ctx, st); err != nil {
+		return adapters.Transaction{}, err
+	}
 	tx, err := s.gateway(st).Charge(ctx, adapters.ChargeRequest{AccountID: st.operating, TokenID: token, AmountCents: int64(amount)})
 	if err = s.chargeError(ctx, tx, err, amount, ""); err != nil {
 		return tx, err

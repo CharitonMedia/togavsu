@@ -113,6 +113,8 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 		}
 		// A delivery naming a plan's recurring charge reads that plan from LawPay now.
 		a.Billing.NudgePlans(r.Context(), raw)
+		// One naming a refund or a void reads that charge, to show money LawPay gave back.
+		a.Billing.NudgeRefunds(r.Context(), raw)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	a.payPageRoutes(m)
