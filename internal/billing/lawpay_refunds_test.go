@@ -71,7 +71,7 @@ func consultPaid(t *testing.T) (*fx, *fake.LawPay, Payment) {
 	return f, g, pay
 }
 
-func (f *fx) paid(t *testing.T, id domain.ID) (Payment, []Refund) {
+func (f *fx) refundedPay(t *testing.T, id domain.ID) (Payment, []Refund) {
 	t.Helper()
 	pay, err := f.svc.Payment(f.ctx, f.staff, id)
 	if err != nil {
@@ -97,7 +97,7 @@ func TestLawPayConsoleRefundShowsOnThePayment(t *testing.T) {
 	}
 	// A notice that claims a refund LawPay doesn't have changes nothing.
 	notice(`{"type":"transaction.completed","data":{"id":"rf_forged","type":"REFUND","charge_id":"` + pay.ReferenceNumber + `","amount":17500,"status":"COMPLETED"}}`)
-	if now, refunds := f.paid(t, pay.ID); now.RefundedCents != 0 || len(refunds) != 0 {
+	if now, refunds := f.refundedPay(t, pay.ID); now.RefundedCents != 0 || len(refunds) != 0 {
 		t.Fatalf("a notice alone recorded a refund: %+v", refunds)
 	}
 	part, err := g.Refund(f.ctx, pay.ReferenceNumber, 5000)
@@ -107,7 +107,7 @@ func TestLawPayConsoleRefundShowsOnThePayment(t *testing.T) {
 	body := `{"type":"transaction.completed","data":{"id":"` + part.ID + `","type":"REFUND","charge_id":"` + pay.ReferenceNumber + `"}}`
 	notice(body)
 	notice(body)
-	now, refunds := f.paid(t, pay.ID)
+	now, refunds := f.refundedPay(t, pay.ID)
 	if now.RefundedCents != 5000 || now.RefundState != RefundPartial || now.Status != PayCompleted || len(refunds) != 1 || refunds[0].Reason != LawPayRefundReason || refunds[0].Source != BuiltinLawPay {
 		t.Fatalf("%+v %+v", now, refunds)
 	}
@@ -119,7 +119,7 @@ func TestLawPayConsoleRefundShowsOnThePayment(t *testing.T) {
 			t.Fatalf("%+v %v", now, err)
 		}
 	}
-	if _, refunds = f.paid(t, pay.ID); len(refunds) != 2 {
+	if _, refunds = f.refundedPay(t, pay.ID); len(refunds) != 2 {
 		t.Fatalf("%d refunds", len(refunds))
 	}
 	// A No-Go doesn't refund it a second time.
@@ -163,7 +163,7 @@ func TestLawPayRefundCheckRefusals(t *testing.T) {
 	if err := f.svc.LawPayWebhook(f.ctx, []byte(`{"data":{"id":"`+dep.TransactionID+`"}}`)); err != nil {
 		t.Fatal(err)
 	}
-	if now, _ := f.paid(t, dep.PaymentID); now.RefundedCents != 0 {
+	if now, _ := f.refundedPay(t, dep.PaymentID); now.RefundedCents != 0 {
 		t.Fatal("a notice changed a trust deposit")
 	}
 }
