@@ -25,14 +25,16 @@ import (
 )
 
 // ensureWebhookToken makes the secret in LawPay's webhook address on the first start, so the
-// Payments tab has an address to paste before anyone types a key. A saved one is kept.
-func ensureWebhookToken(ctx context.Context, reg *settings.Registry) error {
+// Payments tab has an address to paste before anyone types a key. A saved one is kept. It looks at
+// the stored text and doesn't open it: after a restore without the old key nothing sealed opens,
+// and Togavsu must still start so that an admin can enter the secrets again.
+func ensureWebhookToken(ctx context.Context, sealed *settings.SealingStore, reg *settings.Registry) error {
 	const key = "lawpay.webhook_token"
 	if demo.Enabled {
 		return nil
 	}
-	token, err := reg.Get(ctx, key)
-	if err != nil || token != "" {
+	stored, _, err := sealed.Raw(ctx, key)
+	if err != nil || stored != "" {
 		return err
 	}
 	_, err = reg.Set(ctx, key, rand.Text(), domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceSystem})

@@ -89,7 +89,8 @@ func (s *SealingStore) LogChange(ctx context.Context, change Change) error {
 	return logger.LogChange(ctx, change)
 }
 
-// Raw returns the inner stored text. Tests use it to prove a secret is not plaintext.
+// Raw returns the inner stored text, sealed or not. It tells whether a secret is saved without
+// opening it, and tests use it to prove a secret is not plaintext.
 func (s *SealingStore) Raw(ctx context.Context, key string) (string, bool, error) {
 	return s.inner.Get(ctx, key)
 }
