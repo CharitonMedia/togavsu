@@ -22,7 +22,7 @@ func (a *App) firstPasswordLink(r *http.Request, user domain.ID) string {
 	if r.Header.Get(modules.PublicStepHeader) == "" {
 		return ""
 	}
-	token, err := a.Identity.OfferFirstPassword(r.Context(), user)
+	token, err := a.Identity.OfferFirstPassword(r.Context(), user, nil)
 	if err != nil {
 		return ""
 	}

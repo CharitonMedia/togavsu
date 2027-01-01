@@ -376,11 +376,15 @@ func (s *Service) issueChallenge(ctx context.Context, user domain.User, purpose,
 	if err != nil {
 		return "", time.Time{}, err
 	}
+	return s.issueChallengeUntil(ctx, user, purpose, sealed, action, s.now().Add(ttl))
+}
+
+func (s *Service) issueChallengeUntil(ctx context.Context, user domain.User, purpose, sealed, action string, exp time.Time) (string, time.Time, error) {
 	nonce, err := randomToken()
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	exp := s.now().UTC().Add(ttl)
+	exp = exp.UTC()
 	token, err := signChallenge(s.key, challengeBody{
 		Purpose: purpose, UserID: string(user.ID), Exp: domain.UnixMicroUTC(exp),
 		Nonce: nonce, Secret: sealed, Action: action,

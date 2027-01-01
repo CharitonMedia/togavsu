@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"strings"
 	"time"
 
@@ -189,6 +190,8 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ContactID domain.ID `json:"contact_id"`
 		Email     string    `json:"email"`
+		// ChooseUntil asks for a link the client can choose their own password with.
+		ChooseUntil *time.Time `json:"choose_password_until,omitempty"`
 	}
 	if err := decode(r, &body); err != nil {
 		writeErr(w, err)
@@ -216,6 +219,16 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	moduleGrant := p.ModuleID != "" && p.UserID.IsZero()
+	if until := body.ChooseUntil; until != nil {
+		if moduleGrant {
+			writeErr(w, domain.Forbidden("only a staff member can keep a choose-a-password link open"))
+			return
+		}
+		if now := time.Now(); !until.After(now) || until.After(now.Add(domain.FirstPasswordMax)) {
+			writeErr(w, domain.Invalid("choose_password_until", "choose a time within the next 60 days"))
+			return
+		}
+	}
 	if moduleGrant {
 		id, err := domain.ParseID(string(body.ContactID))
 		if err != nil {
@@ -299,7 +312,7 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 		}
 		created = true
 	}
-	mailStatus := a.mailClientAccess(r.Context(), u.Email, temp, moduleGrant)
+	mailStatus := a.mailClientAccess(r.Context(), u.Email, temp, moduleGrant || body.ChooseUntil != nil)
 	_ = a.publish(r.Context(), p, "client_access.granted", "user", u.ID, "Client portal access granted")
 	answer := map[string]any{
 		"user_id": u.ID, "created": created, "email": u.Email, "mail_status": mailStatus,
@@ -318,6 +331,11 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 	if moduleGrant {
 		if link := a.firstPasswordLink(r, u.ID); link != "" {
 			answer["choose_password_path"] = link
+		}
+	} else if created && body.ChooseUntil != nil {
+		// Staff can already read a client's temporary password, so this tells them no more.
+		if token, err := a.Identity.OfferFirstPassword(r.Context(), u.ID, body.ChooseUntil); err == nil {
+			answer["choose_password_path"] = firstPasswordPath + "?" + url.Values{"token": {token}}.Encode()
 		}
 	}
 	writeJSON(w, http.StatusOK, answer)

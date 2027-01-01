@@ -3357,6 +3357,7 @@ SCHEMAS = _register(
             {
                 "contact_id": _uuid(),
                 "email": {"type": "string", "description": "Sign-in email for staff calls. Module calls ignore this field and use the contact's primary email."},
+                "choose_password_until": _dt("Staff calls only. When this creates the access, answer with choose_password_path, good until this time. At most 60 days ahead."),
             },
             ["contact_id"],
             "Create or refresh client portal access for a contact.",
@@ -3367,7 +3368,7 @@ SCHEMAS = _register(
                 "created": {"type": "boolean"},
                 "email": {"type": "string"},
                 "mail_status": _enum(["sent", "failed", "skipped"]),
-                "choose_password_path": {"type": "string", "description": "Only for a module's public page that just created the access: the one-use address where its visitor chooses their own password. Add next with a /portal/ path to go there afterwards. A repeated request answers without it."},
+                "choose_password_path": {"type": "string", "description": "Only for a module's public page that just created the access, or a staff call that created it with choose_password_until: the one-use address where the client chooses their own password. Add next with a /portal/ path to go there afterwards. A repeated request answers without it."},
             },
             ["user_id", "created", "email", "mail_status"],
             "Grant result. Never includes the temporary password.",
@@ -3570,9 +3571,13 @@ SCHEMAS = _register(
                     "items": _uuid(),
                     "description": "1 to 20 contact ids that are parties on matter_id. Viewer call only (admin, attorney, or staff).",
                 },
+                "to_visitor": {
+                    "type": "string",
+                    "description": "The address a visitor typed on the module's public page, when the firm has no contact for them yet. Only with that visit's own public step, a few emails a visit, with no matter_id, link_path or link in text.",
+                },
             },
             "description": (
-                "sendModuleMail body. Set exactly one of to_user_ids or to_contact_ids. "
+                "sendModuleMail body. Set exactly one of to_user_ids, to_contact_ids or to_visitor. "
                 "The core looks up the addresses and never returns them."
             ),
         },
