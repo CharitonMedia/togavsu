@@ -1164,7 +1164,8 @@ def _identity(api: Contract) -> None:
             "created by its own core-verified public workflow. A public step must match that workflow and list "
             "grantClientAccess in public_operations. Approved client_access:write is required. Module calls "
             "ignore the email override and refuse every existing account, including inactive accounts, without "
-            "changing credentials or sending mail. Wrong creation provenance or a hidden contact returns not_found."
+            "changing credentials or sending mail. Wrong creation provenance or a hidden contact returns not_found. "
+            "A public step that created the access also gets choose_password_path once, for its visitor's browser only."
         ),
         tag="Identity",
         features=["client-access"],

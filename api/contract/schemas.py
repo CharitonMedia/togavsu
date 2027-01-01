@@ -3367,6 +3367,7 @@ SCHEMAS = _register(
                 "created": {"type": "boolean"},
                 "email": {"type": "string"},
                 "mail_status": _enum(["sent", "failed", "skipped"]),
+                "choose_password_path": {"type": "string", "description": "Only for a module's public page that just created the access: the one-use address where its visitor chooses their own password. Add next with a /portal/ path to go there afterwards. A repeated request answers without it."},
             },
             ["user_id", "created", "email", "mail_status"],
             "Grant result. Never includes the temporary password.",
