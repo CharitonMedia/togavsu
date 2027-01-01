@@ -174,7 +174,7 @@ func TestF07RecoveryPublicMessagesAndAdminMailStatus(t *testing.T) {
 	if !strings.Contains(known.body, f07PublicResetNotice) || known.body != unknown.body {
 		t.Fatalf("public recovery messages differed or leaked: known=%s unknown=%s", known.body, unknown.body)
 	}
-	if strings.Contains(known.body, "nia@firm.example") || strings.Contains(known.body, "Reset token:") {
+	if strings.Contains(known.body, "nia@firm.example") || strings.Contains(known.body, "/recover/confirm?token=") {
 		t.Fatalf("public recovery leaked a sensitive value: %s", known.body)
 	}
 
@@ -420,7 +420,7 @@ func TestPGF07ModuleTimeoutFallsBackToHealthySMTP(t *testing.T) {
 	if len(msgs) == 0 {
 		t.Fatal("module timeout left password-reset mail undelivered; SMTP fallback did not run")
 	}
-	if !strings.Contains(msgs[len(msgs)-1].Data, "Reset token:") {
+	if !strings.Contains(msgs[len(msgs)-1].Data, "/recover/confirm?token=") {
 		t.Fatalf("SMTP fallback mail was not a password reset: %s", msgs[len(msgs)-1].Data)
 	}
 	if last := x.app.recoveryMail.get(); last != "sent" {

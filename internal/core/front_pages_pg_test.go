@@ -15,7 +15,7 @@ import (
 func TestClientsMeetTheFirm(t *testing.T) {
 	f := newFin(t)
 	const note = "Our client portal has moved, and your old password no longer works."
-	for key, v := range map[string]string{"firm.phone": "+15735550100", "firm.email": "office@firm.example", "client_access.invitation_note": note} {
+	for key, v := range map[string]string{"firm.name": "Example Law LLC", "firm.phone": "+15735550100", "firm.email": "office@firm.example", "client_access.invitation_note": note} {
 		f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": v})
 	}
 	const email = "moved@client.example"
