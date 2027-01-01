@@ -132,15 +132,6 @@
     if (clientColor) clientColor.addEventListener("input", function () { preview.style.background = clientColor.value; });
   }
 
-  document.querySelectorAll(".permissions [data-approve-all]").forEach(function (button) {
-    button.addEventListener("click", function () {
-      button.form.querySelectorAll('.permission-row input[type="radio"][value="approve"]').forEach(function (radio) {
-        radio.checked = true;
-      });
-    });
-    button.hidden = false;
-  });
-
   // Automatic sign-out after the user's idle time (My settings). The server's session
   // idle limit (security.idle_timeout) applies regardless.
   var idle = parseInt(document.body.getAttribute("data-idle-seconds") || "0", 10);

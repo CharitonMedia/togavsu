@@ -37,12 +37,9 @@ const (
 	AdminPanelAudit          = "audit-log"
 	AdminPanelTokens         = "api-tokens"
 	AdminPanelIssueToken     = "issue-token"
-	AdminPanelMarketplace    = "marketplace"
 	AdminPanelModuleAlerts   = "module-alerts"
-	AdminPanelInstalled      = "installed-modules"
 	AdminPanelInstallFile    = "install-module"
 	AdminPanelReplaced       = "replaced-domains"
-	AdminPanelContracts      = "contract-links"
 	AdminPanelBannerOrder    = "banner-order"
 	AdminPanelTrustedKeys    = "trusted-keys"
 	AdminPanelOpeningInvoice = "opening-invoices"
@@ -86,12 +83,9 @@ func AdminLayout() Page {
 			panel(AdminPanelAppearance, "Appearance", AdminTabAppearance),
 			panel(AdminPanelAICalls, "AI call log", AdminTabAI),
 			panel(AdminPanelHelpSections, "Firm help sections", AdminTabHelp),
-			panel(AdminPanelMarketplace, "Marketplace", AdminTabModules),
 			panel(AdminPanelModuleAlerts, "Marketplace alerts", AdminTabModules),
-			panel(AdminPanelInstalled, "Installed modules", AdminTabModules),
 			panel(AdminPanelInstallFile, "Install from a file", AdminTabModules),
 			panel(AdminPanelReplaced, "Replaced domains", AdminTabModules),
-			panel(AdminPanelContracts, "Module service contracts", AdminTabModules),
 			panel(AdminPanelBannerOrder, "Staff banner order", AdminTabModules),
 			panel(AdminPanelTrustedKeys, "Trusted signing keys", AdminTabModules),
 			panel(AdminPanelTokens, "API tokens", AdminTabAPI),

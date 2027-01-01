@@ -574,7 +574,7 @@ func TestUIAdminSettings(t *testing.T) {
 	byTab := map[string]string{}
 	pageFor := func(tab string) string {
 		if _, ok := byTab[tab]; !ok {
-			byTab[tab] = e.admin.must(http.StatusOK, "GET", "/admin?tab="+tab, nil).body
+			byTab[tab] = e.admin.must(http.StatusOK, "GET", "/admin?view=advanced&tab="+tab, nil).body
 		}
 		return byTab[tab]
 	}
@@ -620,7 +620,7 @@ func TestUIAdminSettings(t *testing.T) {
 		}
 		e.admin.form("/admin/settings/"+d.Key, url.Values{"value": {next}, "tab": {d.Tab}, "kind": {d.Kind}})
 		// Once changed, the field offers Reset to default and names the plain default.
-		row = rowOf(e.admin.must(http.StatusOK, "GET", "/admin?tab="+d.Tab, nil).body)
+		row = rowOf(e.admin.must(http.StatusOK, "GET", "/admin?view=advanced&tab="+d.Tab, nil).body)
 		if !strings.Contains(row, "Reset to default") {
 			t.Errorf("changed %s offers no Reset to default on %s", d.Key, d.Tab)
 		}
@@ -946,7 +946,7 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 		"security": {"client_access.days_after_close": "days"},
 		"modules":  {"modules.service_call_limit.getNote": "per minute"},
 	} {
-		other := e.admin.must(http.StatusOK, "GET", "/admin?tab="+tab, nil).body
+		other := e.admin.must(http.StatusOK, "GET", "/admin?view=advanced&tab="+tab, nil).body
 		for key, unit := range rows {
 			if row := between(other, `<article id="s-`+key+`"`, "</article>"); !strings.Contains(row, `<span class="setting-suffix" aria-hidden="true">`+unit+`</span>`) {
 				t.Errorf("%s shows no %q beside its field: %s", key, unit, row)

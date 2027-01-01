@@ -149,13 +149,13 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	defer server.Close()
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": server.URL})
 	x.admin.must(http.StatusAccepted, "POST", "/api/v1/modules", map[string]string{"source": "marketplace", "listing_id": "matter-clock", "version": "1.0.0"})
-	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(tab.body, `class="warning">Can connect to any public internet address`) || !strings.Contains(tab.body, "Connect to the firm mail server.") {
+	tab := x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil)
+	if !strings.Contains(tab.body, `<strong class="mod-warn">Any public address</strong>`) || !strings.Contains(tab.body, "Connect to the firm mail server.") {
 		t.Fatalf("missing network warning/reason: %s", tab.body)
 	}
 	x.approveOnTab("matter-clock")
-	tab = x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	for _, want := range []string{`action="/admin/modules/report"`, `name="reason" required`, `Report this module`} {
+	tab = x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil)
+	for _, want := range []string{`action="/admin/modules/report"`, `name="reason" required`, `Send report`} {
 		if !strings.Contains(tab.body, want) {
 			t.Fatalf("missing %s", want)
 		}
@@ -241,7 +241,7 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	if err != nil || len(pending.New) != 1 || pending.New[0].Kind != marketplace.KindPull || !strings.Contains(pending.New[0].Warning, "pending automatic verification") {
 		t.Fatalf("pending malware pull alert: %+v %v", pending, err)
 	}
-	tab = x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	tab = x.admin.must(http.StatusOK, "GET", "/admin?tab=modules&view=advanced", nil)
 	if !strings.Contains(tab.body, "pending automatic verification") || strings.Contains(tab.body, "Disable it now") {
 		t.Fatalf("pending warning on admin page: %s", tab.body)
 	}
@@ -257,7 +257,7 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	if err != nil || len(checked.New) != 1 || checked.New[0].Kind != marketplace.KindMalware {
 		t.Fatalf("malware alert: %+v %v", checked, err)
 	}
-	tab = x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	tab = x.admin.must(http.StatusOK, "GET", "/admin?tab=modules&view=advanced", nil)
 	if !strings.Contains(tab.body, marketplace.Warning(marketplace.KindMalware, "")) || !strings.Contains(tab.body, "Nothing is switched off remotely: you decide") {
 		t.Fatalf("malware warning on admin page: %s", tab.body)
 	}

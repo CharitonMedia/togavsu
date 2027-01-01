@@ -36,7 +36,10 @@ func TestModulesTabShowsStartupFailureAndRetry(t *testing.T) {
 	if !strings.Contains(notice, "didn't start") || !strings.Contains(notice, "portal container refused to start") {
 		t.Fatalf("failed start notice: %s", notice)
 	}
-	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	tab := x.admin.must(http.StatusOK, "GET", "/admin/modules/client-portal", nil)
+	if got := moduleState(x, "phone"); got != "Running" {
+		t.Fatalf("phone is %s", got)
+	}
 	out := filepath.Join(t.TempDir(), "modules-failed.html")
 	if err := os.WriteFile(out, []byte(tab.body), 0o644); err != nil {
 		t.Fatal(err)
@@ -45,7 +48,7 @@ func TestModulesTabShowsStartupFailureAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`id="startup-client-portal">failed`, `id="start-error-client-portal"`, "portal container refused to start", "Retry start", `id="startup-phone">running`} {
+	for _, want := range []string{`mod-failed">Failed<`, "portal container refused to start", `action="/admin/modules/start"`, ">Try again<"} {
 		if !strings.Contains(string(saved), want) {
 			t.Fatalf("persisted modules tab lacks %q", want)
 		}
@@ -55,7 +58,7 @@ func TestModulesTabShowsStartupFailureAndRetry(t *testing.T) {
 	if problem != "" || !strings.Contains(notice, "running") {
 		t.Fatalf("retry: notice %q problem %q", notice, problem)
 	}
-	tab = x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	tab = x.admin.must(http.StatusOK, "GET", "/admin/modules/client-portal", nil)
 	after := filepath.Join(t.TempDir(), "modules-retried.html")
 	if err := os.WriteFile(after, []byte(tab.body), 0o644); err != nil {
 		t.Fatal(err)
@@ -67,7 +70,7 @@ func TestModulesTabShowsStartupFailureAndRetry(t *testing.T) {
 	if strings.Contains(string(saved), "portal container refused to start") {
 		t.Fatal("stale portal alert remained after retry")
 	}
-	if !strings.Contains(string(saved), `id="startup-client-portal">running`) {
+	if !strings.Contains(string(saved), `mod-running">Running<`) {
 		t.Fatal("portal is not running after retry")
 	}
 	phone := x.admin.must(http.StatusOK, "GET", "/m/phone/", nil)
@@ -93,9 +96,8 @@ func TestInstallNoticeAndMarketplaceBadgeStayPendingApproval(t *testing.T) {
 	if !strings.Contains(strings.ToLower(notice), "pending") {
 		t.Fatalf("pending install notice: %s", notice)
 	}
-	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(tab.body, `id="startup-phone">pending_approval`) {
-		t.Fatal("installed card did not show pending_approval")
+	if got := moduleState(x, "phone"); got != "Needs approval" {
+		t.Fatalf("installed card says %s", got)
 	}
 }
 
@@ -152,11 +154,8 @@ func TestPendingMarketplaceBadgeNewerLocalKeepsPending(t *testing.T) {
 		t.Fatalf("install newer pending: %s", problem)
 	}
 	ahead := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(ahead.body, "Pending approval") {
-		t.Fatalf("pending 2.0.0 vs 1.0.0 listing: %s", ahead.body)
-	}
-	if strings.Contains(ahead.body, "Installed 2.0.0") {
-		t.Fatal("pending newer local version lost Pending approval")
+	if got := moduleState(x, "matter-clock"); got != "Needs approval" || strings.Contains(ahead.body, `id="listing-matter-clock"`) {
+		t.Fatalf("pending 2.0.0 beside a 1.0.0 listing: %s", got)
 	}
 }
 
@@ -169,10 +168,10 @@ func TestPendingMarketplaceBadgeOlderLocalKeepsPending(t *testing.T) {
 	}
 	publishMatterClockVersion(t, call, authorKey, keyID, "1.1.0")
 	older := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(older.body, "Pending approval") {
-		t.Fatalf("pending 1.0.0 vs 1.1.0 listing: %s", older.body)
+	if got := moduleState(x, "matter-clock"); got != "Needs approval" {
+		t.Fatalf("pending 1.0.0 beside a 1.1.0 listing: %s", got)
 	}
-	if strings.Contains(older.body, "Update to 1.1.0") {
+	if strings.Contains(older.body, "1.1.0") {
 		t.Fatal("pending older local version offered an update instead of Pending approval")
 	}
 }

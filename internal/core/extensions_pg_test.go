@@ -195,11 +195,11 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 	if problem != "" || !strings.Contains(notice, "permission") {
 		t.Fatalf("install on the tab: %q %q", notice, problem)
 	}
-	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	for _, want := range []string{
-		`id="module-matter-clock"`, "awaiting_approval", `data-approve-all hidden>Approve all</button>`,
-		`name="scope:matters:read"`, `name="scope:time:read"`, `name="scope:events:read"`,
-	} {
+	if got := moduleState(x, "matter-clock"); got != "Needs approval" {
+		t.Fatalf("card says %s", got)
+	}
+	tab := x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil)
+	for _, want := range []string{`action="/admin/modules/setup"`, ">Approve and install</button>", "Every permission and why"} {
 		if !strings.Contains(tab.body, want) {
 			t.Fatalf("modules tab lacks %q", want)
 		}
@@ -208,9 +208,9 @@ func TestExtensionsModuleLifecycle(t *testing.T) {
 		t.Fatal("the module ran before approval")
 	}
 	x.approveOnTab("matter-clock")
-	tab = x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if strings.Contains(tab.body, "data-approve-all") {
-		t.Fatal("the modules tab still offers bulk approval after saving decisions")
+	tab = x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil)
+	if strings.Contains(tab.body, `action="/admin/modules/setup"`) {
+		t.Fatal("the module's page still asks for approval")
 	}
 	dep := x.rt.Last("matter-clock")
 	if dep.Secrets["togavsu_api_token"] == "" || dep.Secrets["togavsu_db_role"] == "" {
@@ -668,14 +668,14 @@ func TestExtensionsHTTPSMarketplaceNeedsNoKey(t *testing.T) {
 	if got := str(t, x.admin.must(http.StatusOK, "GET", "/api/v1/settings/modules.marketplace_address", nil).json, "value"); got != domain.MarketplaceAddress {
 		t.Fatalf("default marketplace address %q", got)
 	}
-	if tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil); !strings.Contains(tab.body, "The marketplace isn't reachable at https://marketplace.togavsu.com.") || strings.Contains(tab.body, `id="listing-matter-clock"`) {
+	if tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil); !strings.Contains(tab.body, "Togavsu can't reach the marketplace right now.") || strings.Contains(tab.body, `id="listing-matter-clock"`) {
 		t.Fatalf("a test reached past the default address: %s", tab.body)
 	}
 
 	// A saved address wins over the default.
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": market.URL})
 	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(tab.body, `id="listing-matter-clock"`) || !strings.Contains(tab.body, ">Install<") || strings.Contains(tab.body, "The marketplace isn't reachable") {
+	if !strings.Contains(tab.body, `id="listing-matter-clock"`) || !strings.Contains(tab.body, `href="/admin/modules/add?id=matter-clock"`) || strings.Contains(tab.body, "can't reach the marketplace") {
 		t.Fatalf("browse over https: %s", tab.body)
 	}
 	if _, problem := x.tabForm(x.admin, "install-listing", url.Values{"listing_id": {"matter-clock"}, "version": {"1.0.0"}}, nil); problem != "" {
@@ -702,7 +702,7 @@ func TestExtensionsMarketplaceAlerts(t *testing.T) {
 
 	// Browse on the admin tab: the listing with the operator notice and its permissions.
 	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules&q=matter", nil)
-	if !strings.Contains(tab.body, `id="listing-matter-clock"`) || !strings.Contains(tab.body, "does not review, test or warrant") {
+	if !strings.Contains(tab.body, `id="listing-matter-clock"`) || !strings.Contains(x.admin.must(http.StatusOK, "GET", "/admin/modules/add?id=matter-clock", nil).body, "does not review, test or warrant") {
 		t.Fatalf("marketplace listing on the tab: %s", tab.body)
 	}
 	if r := x.staff.do("GET", "/api/v1/marketplace/listings", nil); r.code != http.StatusForbidden {

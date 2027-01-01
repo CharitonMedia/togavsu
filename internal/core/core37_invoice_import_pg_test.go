@@ -638,7 +638,7 @@ func TestCORE35StructuredPriceStoredOnModule(t *testing.T) {
 	if !strings.Contains(view.body, "49.00") && !strings.Contains(view.body, "4900") && !strings.Contains(view.body, "sample paid") {
 		t.Fatalf("CORE-35 price missing from module view: %s", view.body)
 	}
-	page := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	page := x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil)
 	if !strings.Contains(page.body, "Listed price") && !strings.Contains(page.body, "sample paid") && !strings.Contains(page.body, "49.00") {
 		snip := page.body
 		if len(snip) > 800 {

@@ -33,32 +33,24 @@ func TestExtensionsMarketplaceCatalog(t *testing.T) {
 	addr, call, authorKey, keyID := publishCatalog(t)
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": addr})
 
-	// Marketplace card is first on the Modules tab; empty search browses every listing.
+	// An empty search browses every listing, and each listing's page has the notice, who
+	// signed it, its price and its permissions.
 	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	marketAt := strings.Index(tab.body, `id="marketplace"`)
-	alertsAt := strings.Index(tab.body, `id="module-alerts"`)
-	if marketAt < 0 || alertsAt < 0 || marketAt > alertsAt {
-		t.Fatalf("marketplace card must sit above alerts: market=%d alerts=%d", marketAt, alertsAt)
-	}
-	for _, id := range []string{"listing-matter-clock", "listing-mod-alpha", "listing-mod-beta"} {
-		if !strings.Contains(tab.body, `id="`+id+`"`) {
+	pages := ""
+	for _, id := range []string{"matter-clock", "mod-alpha", "mod-beta"} {
+		if !strings.Contains(tab.body, `id="listing-`+id+`"`) || !strings.Contains(tab.body, `href="/admin/modules/add?id=`+id+`"`) {
 			t.Fatalf("empty browse missing %s", id)
 		}
+		page := x.admin.must(http.StatusOK, "GET", "/admin/modules/add?id="+id, nil).body
+		for _, want := range []string{marketplace.Notice, "signed by <code>" + keyID, "Every permission and why (", ">Approve and install</button>"} {
+			if !strings.Contains(page, want) {
+				t.Fatalf("%s's page lacks %q", id, want)
+			}
+		}
+		pages += page
 	}
-	if !strings.Contains(tab.body, marketplace.Notice) {
-		t.Fatal("PRD 10.2 notice missing on the catalog")
-	}
-	if !strings.Contains(tab.body, "signed by") || !strings.Contains(tab.body, keyID) {
-		t.Fatal("signing key missing on listings")
-	}
-	if !strings.Contains(tab.body, "$5 per month") || !strings.Contains(tab.body, "Free") {
+	if !strings.Contains(pages, "Price: $5 per month") || !strings.Contains(pages, "Price: Free") {
 		t.Fatal("price text and Free missing")
-	}
-	if !strings.Contains(tab.body, "Permissions (") || !strings.Contains(tab.body, "<details") {
-		t.Fatal("permissions details missing")
-	}
-	if !strings.Contains(tab.body, ">Install<") {
-		t.Fatal("Install button missing")
 	}
 
 	// An address nothing answers at: a local test server that has been closed.
@@ -66,21 +58,21 @@ func TestExtensionsMarketplaceCatalog(t *testing.T) {
 	closed.Close()
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": closed.URL})
 	down := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(down.body, "The marketplace isn't reachable at "+closed.URL+".") {
+	if !strings.Contains(down.body, "Togavsu can't reach the marketplace right now.") {
 		t.Fatalf("unreachable message: %s", down.body)
 	}
-	if !strings.Contains(down.body, `href="/admin?tab=modules#s-modules.marketplace_address"`) {
+	if !strings.Contains(down.body, `href="/admin?tab=modules&amp;view=advanced#s-modules.marketplace_address"`) {
 		t.Fatal("settings link missing")
 	}
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": addr})
 
 	// Compose http note.
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": "http://togavsu-marketplace:8090"})
-	compose := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(compose.body, "only the built-in Chariton Media key (while trusted) and your trusted local keys can approve an install") || !strings.Contains(compose.body, `href="#trusted-keys"`) {
+	compose := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules&view=advanced", nil)
+	if !strings.Contains(compose.body, "only the built-in Chariton Media key (while trusted) and the keys here can approve an install") {
 		t.Fatalf("compose http note: %s", compose.body)
 	}
-	keysHint := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	keysHint := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules&view=advanced", nil)
 	if !strings.Contains(keysHint.body, "Over https or loopback, keys published through the marketplace") {
 		t.Fatal("trusted-keys hint missing")
 	}
@@ -90,19 +82,15 @@ func TestExtensionsMarketplaceCatalog(t *testing.T) {
 	if _, problem := x.tabForm(x.admin, "install-listing", url.Values{"listing_id": {"matter-clock"}, "version": {"1.0.0"}}, nil); problem != "" {
 		t.Fatalf("install: %s", problem)
 	}
-	pending := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(pending.body, `id="module-matter-clock"`) || !strings.Contains(pending.body, `name="scope:`) {
-		t.Fatalf("installed pending permissions: %s", pending.body)
-	}
-	if !strings.Contains(pending.body, ">Pending approval<") {
-		t.Fatal("Pending approval state missing after install")
+	if got := moduleState(x, "matter-clock"); got != "Needs approval" {
+		t.Fatalf("after install the card says %s", got)
 	}
 	x.approveOnTab("matter-clock")
 
 	// Listed version newer → Update to X.Y.Z (mod-alpha stays at Install).
 	publishMatterClockVersion(t, call, authorKey, keyID, "1.1.0")
 	upd := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(upd.body, "Update to 1.1.0") {
+	if !strings.Contains(upd.body, "Version 1.1.0 is out.") || !strings.Contains(x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil).body, "Update to 1.1.0") {
 		t.Fatalf("update button: %s", upd.body)
 	}
 	if _, problem := x.tabForm(x.admin, "update", url.Values{"module_id": {"matter-clock"}, "version": {"1.1.0"}}, nil); problem != "" {
@@ -129,10 +117,7 @@ func TestExtensionsMarketplaceCatalog(t *testing.T) {
 		t.Fatalf("installed version %+v %v", v, err)
 	}
 	ahead := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(ahead.body, "Installed 2.0.0") {
-		t.Fatalf("installed-newer label: %s", ahead.body)
-	}
-	if strings.Contains(ahead.body, "Update to 1.1.0") {
+	if strings.Contains(ahead.body, "1.1.0 is out") || strings.Contains(x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil).body, "Update to 1.1.0") {
 		t.Fatal("downgrade offered")
 	}
 
@@ -315,7 +300,7 @@ func TestExtensionsBuiltInKeyAdministration(t *testing.T) {
 	key := keys[0]
 	row := func(id domain.ID) string {
 		t.Helper()
-		body := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil).body
+		body := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules&view=advanced", nil).body
 		start := strings.Index(body, `id="key-`+string(id)+`"`)
 		if start < 0 {
 			t.Fatalf("key row missing: %s", id)

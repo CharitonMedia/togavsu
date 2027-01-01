@@ -1,0 +1,1487 @@
+{
+ "client-portal": {
+  "summary": "Clients sign in to see their matters, share documents, read invoices, and message you.",
+  "settings": [
+   {
+    "title": "What clients see",
+    "fields": [
+     {
+      "key": "welcome_text",
+      "label": "Welcome message",
+      "help": "Shows at the top of the client's dashboard. Leave it empty for none.",
+      "kind": "text"
+     }
+    ]
+   },
+   {
+    "title": "Messages",
+    "fields": [
+     {
+      "key": "email_client_on_staff_message",
+      "label": "Email the client when you message them"
+     },
+     {
+      "key": "message_max_chars",
+      "label": "Longest message",
+      "suffix": "characters"
+     }
+    ]
+   },
+   {
+    "title": "Uploads",
+    "fields": [
+     {
+      "key": "upload_max_file_mb",
+      "label": "Largest file a client can upload",
+      "suffix": "MB"
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "upload_daily_mb",
+    "label": "Upload total per matter each day",
+    "suffix": "MB"
+   },
+   {
+    "key": "upload_daily_files",
+    "label": "Files per matter each day",
+    "suffix": "files"
+   },
+   {
+    "key": "upload_rate_per_5min",
+    "label": "Uploads one client can send in five minutes",
+    "suffix": "files"
+   }
+  ]
+ },
+ "discovery": {
+  "summary": "Turns the other side's discovery requests into questions for your client, then into your served response.",
+  "extras": [
+   {
+    "modules": [
+     "client-portal"
+    ],
+    "adds": "Clients answer discovery questions online."
+   },
+   {
+    "modules": [
+     "texting"
+    ],
+    "adds": "Clients can get reminders by text."
+   }
+  ],
+  "settings": [
+   {
+    "title": "Deadlines",
+    "fields": [
+     {
+      "key": "response_days",
+      "label": "Time to respond",
+      "help": "Counted from the day the requests were served.",
+      "suffix": "days"
+     },
+     {
+      "key": "mail_service_days",
+      "label": "Extra time when served by mail",
+      "suffix": "days"
+     },
+     {
+      "key": "client_lead_days",
+      "label": "Client's answers are due",
+      "help": "This long before your own deadline.",
+      "suffix": "days before"
+     },
+     {
+      "key": "deadline_rule_text",
+      "label": "Deadline note for staff",
+      "help": "Shows beside the deadline so staff know the rule you use.",
+      "kind": "text"
+     },
+     {
+      "key": "auto_parse_on_tag",
+      "label": "Start a set when Doc Tender files a document as discovery"
+     }
+    ]
+   },
+   {
+    "title": "Reminders and notices",
+    "fields": [
+     {
+      "key": "reminder_channels",
+      "label": "How the client is reminded",
+      "help": "A text goes out only if you use Texting.",
+      "options": [
+       {
+        "value": "both",
+        "label": "Email and text"
+       },
+       {
+        "value": "email",
+        "label": "Email only"
+       },
+       {
+        "value": "text",
+        "label": "Text only"
+       }
+      ]
+     },
+     {
+      "key": "reminder_days_before",
+      "label": "When reminders go",
+      "help": "Days before the client's due date, separated by commas. Leave it empty for no reminders."
+     },
+     {
+      "key": "notify_on_submit",
+      "label": "Tell these people when a client submits answers",
+      "kind": "users"
+     }
+    ]
+   },
+   {
+    "title": "Producing documents",
+    "fields": [
+     {
+      "key": "bates_prefix",
+      "label": "Bates stamp prefix"
+     },
+     {
+      "key": "bates_start",
+      "label": "First Bates number"
+     },
+     {
+      "key": "producibility_markers",
+      "label": "Who can mark a document as producible",
+      "help": "Admins always can. Check nobody to let every attorney and staff member.",
+      "kind": "users"
+     }
+    ]
+   },
+   {
+    "title": "Words used in exports",
+    "fields": [
+     {
+      "key": "client_role_label",
+      "label": "Client is called"
+     },
+     {
+      "key": "firm_role_label",
+      "label": "Firm review is called"
+     },
+     {
+      "key": "attorney_role_label",
+      "label": "Attorney review is called"
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "widget_due_days",
+    "label": "Discovery due widget looks ahead",
+    "suffix": "days"
+   },
+   {
+    "key": "upload_max_mb",
+    "label": "Largest client upload",
+    "suffix": "MB"
+   },
+   {
+    "key": "checklist_upload_max_mb",
+    "label": "Largest firm checklist file",
+    "suffix": "MB"
+   },
+   {
+    "key": "local_rules_upload_max_mb",
+    "label": "Largest local rules file",
+    "suffix": "MB"
+   },
+   {
+    "key": "chunk_size",
+    "label": "Questions read by AI at a time"
+   }
+  ]
+ },
+ "documents": {
+  "summary": "Fills your Word templates from a matter: letters, pleadings, and whole packets.",
+  "settings": [
+   {
+    "title": "New documents",
+    "fields": [
+     {
+      "key": "default_output",
+      "label": "New templates make",
+      "options": [
+       {
+        "value": "docx",
+        "label": "A Word file"
+       },
+       {
+        "value": "docx_and_pdf",
+        "label": "A Word file and a PDF"
+       }
+      ]
+     },
+     {
+      "key": "zip_layout",
+      "label": "Files in a zip download",
+      "options": [
+       {
+        "value": "folders",
+        "label": "Sorted into folders"
+       },
+       {
+        "value": "flat",
+        "label": "All together"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "max_package_templates",
+    "label": "Most templates in one package"
+   },
+   {
+    "key": "drafts_window_days",
+    "label": "Drafts widget looks back",
+    "suffix": "days"
+   }
+  ]
+ },
+ "email": {
+  "summary": "Files client mail and court notices to the right matter, from the mail you already use.",
+  "setup_tab": "accounts",
+  "settings": [
+   {
+    "title": "Firm mail server",
+    "hint": "For mail on your own server. Leave these empty if you use only Gmail or Microsoft.",
+    "fields": [
+     {
+      "key": "imap_host",
+      "label": "Incoming mail server (IMAP)",
+      "help": "Such as mail.yourfirm.com."
+     },
+     {
+      "key": "smtp_host",
+      "label": "Outgoing mail server (SMTP)",
+      "help": "Often the same address."
+     }
+    ]
+   },
+   {
+    "title": "Gmail",
+    "hint": "From your firm's app in the Google Cloud console.",
+    "fields": [
+     {
+      "key": "google_client_id",
+      "label": "Google client ID"
+     },
+     {
+      "key": "google_client_secret",
+      "label": "Google client secret"
+     }
+    ]
+   },
+   {
+    "title": "Microsoft 365 and Outlook.com",
+    "hint": "From your firm's app registration in Microsoft Entra.",
+    "fields": [
+     {
+      "key": "microsoft_client_id",
+      "label": "Microsoft client ID"
+     },
+     {
+      "key": "microsoft_client_secret",
+      "label": "Microsoft client secret"
+     },
+     {
+      "key": "microsoft_tenant",
+      "label": "Who can connect",
+      "help": "Use organizations for work accounts, consumers for personal ones, common for both, or your tenant ID."
+     }
+    ]
+   },
+   {
+    "title": "Filing",
+    "fields": [
+     {
+      "key": "firm_domains",
+      "label": "Your firm's mail domains",
+      "help": "One on each line. Leave it empty to use the connected accounts' domains.",
+      "kind": "lines_comma"
+     },
+     {
+      "key": "court_ai_pick",
+      "label": "Let AI choose the matter for a court notice the rules can't place"
+     },
+     {
+      "key": "backfill_days",
+      "label": "A newly connected account is read back",
+      "suffix": "days"
+     }
+    ]
+   },
+   {
+    "title": "Filing summary",
+    "fields": [
+     {
+      "key": "summary_recipients",
+      "label": "Email a summary of filed notices to",
+      "help": "One address on each line. Leave it empty for no summary.",
+      "kind": "lines_comma"
+     },
+     {
+      "key": "summary_interval_minutes",
+      "label": "At most one summary every",
+      "suffix": "minutes"
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "poll_minutes",
+    "label": "Check for new mail every",
+    "suffix": "minutes"
+   },
+   {
+    "key": "case_number_patterns",
+    "label": "Court case number patterns",
+    "help": "One regular expression on each line, tried in order.",
+    "kind": "lines_semi"
+   },
+   {
+    "key": "sending_disabled",
+    "label": "Test mode: record mail but never send it",
+    "help": "Turn this on only for a test copy of Togavsu."
+   }
+  ]
+ },
+ "intake": {
+  "summary": "Takes in new clients by phone, on your website, and by questionnaire.",
+  "extras": [
+   {
+    "modules": [
+     "client-portal"
+    ],
+    "adds": "Clients fill in questionnaires online."
+   },
+   {
+    "modules": [
+     "phone-zoom",
+     "phone-google"
+    ],
+    "adds": "Video consultations get their meeting link automatically."
+   }
+  ],
+  "setup_tab": "forms",
+  "settings": [
+   {
+    "title": "Public intake",
+    "hint": "People can start intake on your website only while this is on.",
+    "fields": [
+     {
+      "key": "public_flow_enabled",
+      "label": "Public intake"
+     },
+     {
+      "key": "terms_version",
+      "label": "Version of your terms",
+      "help": "Saved with each person's consent. Change it when your terms change."
+     }
+    ]
+   },
+   {
+    "title": "Consultations",
+    "fields": [
+     {
+      "key": "booking_attorney_user_id",
+      "label": "Attorney who takes consultations",
+      "kind": "user"
+     },
+     {
+      "key": "workday_start_hour",
+      "label": "First consultation of the day",
+      "kind": "hour"
+     },
+     {
+      "key": "workday_end_hour",
+      "label": "Consultations end by",
+      "kind": "hour"
+     },
+     {
+      "key": "slot_grid_minutes",
+      "label": "Offer a start time every",
+      "suffix": "minutes"
+     },
+     {
+      "key": "video_day_title",
+      "label": "Video-only days are titled",
+      "help": "Put an all-day event with this title on the calendar, and that day offers only video."
+     }
+    ]
+   },
+   {
+    "title": "Standard consultation",
+    "fields": [
+     {
+      "key": "standard_duration_minutes",
+      "label": "Length",
+      "suffix": "minutes"
+     },
+     {
+      "key": "standard_first_business_day",
+      "label": "Earliest date offered",
+      "help": "Counted in business days from today.",
+      "suffix": "business days out"
+     },
+     {
+      "key": "standard_window_days",
+      "label": "Latest date offered",
+      "suffix": "days out"
+     }
+    ]
+   },
+   {
+    "title": "Emergency consultation",
+    "fields": [
+     {
+      "key": "emergency_duration_minutes",
+      "label": "Length",
+      "suffix": "minutes"
+     },
+     {
+      "key": "emergency_window_days",
+      "label": "Latest date offered",
+      "suffix": "days out"
+     }
+    ]
+   },
+   {
+    "title": "New matters",
+    "fields": [
+     {
+      "key": "default_billing_types_json",
+      "label": "How each practice area bills",
+      "help": "New matters from intake start this way.",
+      "kind": "area_billing"
+     },
+     {
+      "key": "referral_sources_json",
+      "label": "Referral sources",
+      "help": "One on each line. Other is always offered.",
+      "kind": "lines_json"
+     },
+     {
+      "key": "existing_matter_window_days",
+      "label": "Look for a matter the person already has",
+      "help": "Checks for one opened in this many days, so you don't open it twice.",
+      "suffix": "days back"
+     }
+    ]
+   },
+   {
+    "title": "Uploads",
+    "fields": [
+     {
+      "key": "upload_types",
+      "label": "File types people can upload",
+      "help": "One on each line.",
+      "kind": "lines_comma"
+     },
+     {
+      "key": "upload_size_mb",
+      "label": "Largest file",
+      "suffix": "MB"
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "meeting_host_provider_user_id",
+    "label": "Video meeting host",
+    "help": "The host's user ID at Zoom or Google. Used only if you add one of them."
+   },
+   {
+    "key": "default_country_calling_code",
+    "label": "Country code for phone numbers",
+    "help": "1 is the United States and Canada."
+   },
+   {
+    "key": "situation_length",
+    "label": "Longest description of the situation",
+    "suffix": "characters"
+   },
+   {
+    "key": "intake_list_page_size",
+    "label": "Calls and leads on a page"
+   },
+   {
+    "key": "abandoned_booking_minutes",
+    "label": "An unfinished booking is dropped after",
+    "suffix": "minutes"
+   },
+   {
+    "key": "step_token_lifetime_minutes",
+    "label": "A public form stays open for",
+    "suffix": "minutes"
+   },
+   {
+    "key": "public_rate_per_minute",
+    "label": "Public form requests from one address",
+    "suffix": "per minute"
+   },
+   {
+    "key": "payment_outage_hours",
+    "label": "Watch for card payment trouble over",
+    "suffix": "hours"
+   },
+   {
+    "key": "payment_outage_alert_window_hours",
+    "label": "Repeat a payment trouble alert after",
+    "suffix": "hours"
+   },
+   {
+    "key": "payment_record_poll_seconds",
+    "label": "Check for a recorded payment every",
+    "suffix": "seconds"
+   }
+  ]
+ },
+ "lawpay-docuseal": {
+  "summary": "Sends fee agreements and other documents for electronic signature through your DocuSeal account.",
+  "extras": [
+   {
+    "modules": [
+     "client-portal"
+    ],
+    "adds": "Clients can sign in the portal as well as from their email."
+   },
+   {
+    "modules": [
+     "texting"
+    ],
+    "adds": "Signing links can go out by text."
+   }
+  ],
+  "setup_tab": "setup",
+  "settings": [
+   {
+    "title": "DocuSeal account",
+    "hint": "From your DocuSeal account, under Settings, then API.",
+    "fields": [
+     {
+      "key": "docuseal_base_url",
+      "label": "DocuSeal address",
+      "help": "The address of your DocuSeal, whether it's theirs or your own server."
+     },
+     {
+      "key": "docuseal_api_key",
+      "label": "API key"
+     },
+     {
+      "key": "docuseal_webhook_token",
+      "label": "Webhook token",
+      "help": "Make one up, then enter the same one in DocuSeal's webhook as X-Webhook-Token."
+     },
+     {
+      "key": "docuseal_edition",
+      "label": "DocuSeal plan",
+      "options": [
+       {
+        "value": "free",
+        "label": "Free (sends templates)"
+       },
+       {
+        "value": "pro",
+        "label": "Pro (also sends any PDF or Word file)"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "title": "Fee agreements",
+    "fields": [
+     {
+      "key": "docuseal_template_id",
+      "label": "Fee agreement template number",
+      "help": "The number at the end of the template's address in DocuSeal."
+     },
+     {
+      "key": "firm_signer_name",
+      "label": "Who signs for the firm"
+     },
+     {
+      "key": "firm_signer_email",
+      "label": "Their email"
+     },
+     {
+      "key": "signing_expire_days",
+      "label": "An unsigned agreement expires after",
+      "help": "0 means never.",
+      "suffix": "days"
+     }
+    ]
+   },
+   {
+    "title": "Signature requests",
+    "fields": [
+     {
+      "key": "default_order",
+      "label": "People sign",
+      "options": [
+       {
+        "value": "all_at_once",
+        "label": "All at once"
+       },
+       {
+        "value": "in_order",
+        "label": "One after another"
+       }
+      ]
+     },
+     {
+      "key": "expire_days",
+      "label": "A request expires after",
+      "suffix": "days"
+     },
+     {
+      "key": "reminder_every_days",
+      "label": "Remind someone who hasn't signed every",
+      "suffix": "days"
+     },
+     {
+      "key": "reminder_max",
+      "label": "Most reminders",
+      "help": "0 means none."
+     },
+     {
+      "key": "email_subject",
+      "label": "Email subject",
+      "help": "{document} and {firm_name} are filled in for you."
+     },
+     {
+      "key": "email_body",
+      "label": "Email message",
+      "help": "{document} and {firm_name} are filled in for you.",
+      "kind": "text"
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "retry_limit",
+    "label": "Tries before a signing problem is reported"
+   },
+   {
+    "key": "reconcile_interval_minutes",
+    "label": "Try again to file a signed PDF every",
+    "suffix": "minutes"
+   }
+  ]
+ },
+ "matter-wiki": {
+  "summary": "Pulls the facts out of a matter's documents, each with who said it and the page it came from.",
+  "extras": [
+   {
+    "modules": [
+     "discovery"
+    ],
+    "adds": "Exhibit numbers and privilege flags show beside the facts."
+   }
+  ],
+  "settings": [
+   {
+    "title": "Wiki",
+    "fields": [
+     {
+      "key": "relevance_min_score",
+      "label": "Hide facts scored below",
+      "help": "0 shows everything."
+     },
+     {
+      "key": "export_filename_suffix",
+      "label": "Added to the export's file name"
+     }
+    ]
+   }
+  ]
+ },
+ "mileage-log": {
+  "summary": "Logs the trips you drive for a matter and turns them into expenses.",
+  "setup_tab": "trips",
+  "settings": [
+   {
+    "title": "Mileage",
+    "fields": [
+     {
+      "key": "rate_per_mile",
+      "label": "Rate per mile",
+      "help": "In dollars. Leave it empty until you set a rate; no mileage expense can be made without one.",
+      "suffix": "per mile"
+     },
+     {
+      "key": "expense_type",
+      "label": "Expense type chosen first",
+      "help": "Its name exactly as it shows under your expense types. Leave it empty to choose each time."
+     }
+    ]
+   }
+  ]
+ },
+ "pdf": {
+  "summary": "Reads, marks up, signs, redacts, and Bates numbers PDFs, and gets them ready to file.",
+  "settings": [
+   {
+    "title": "Filing and productions",
+    "fields": [
+     {
+      "key": "default_pack",
+      "label": "Court rules chosen first",
+      "help": "missouri-efiling is Missouri's eFiling rules."
+     },
+     {
+      "key": "production_attorney_only",
+      "label": "Only attorneys see production sets and privilege logs"
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "ocr_languages",
+    "label": "Languages for scanned pages",
+    "help": "Tesseract language codes, one on each line. English (eng) is installed.",
+    "kind": "lines_comma"
+   },
+   {
+    "key": "max_input_mb",
+    "label": "Largest file it opens",
+    "suffix": "MB"
+   },
+   {
+    "key": "large_doc_threshold_mb",
+    "label": "Treat a file as large from",
+    "suffix": "MB"
+   },
+   {
+    "key": "work_retention_hours",
+    "label": "Remove unused working copies after",
+    "suffix": "hours"
+   },
+   {
+    "key": "engine_max_heap_mb",
+    "label": "Most memory it can use",
+    "suffix": "MB"
+   },
+   {
+    "key": "engine_idle_minutes",
+    "label": "Stop the PDF engine when unused for",
+    "suffix": "minutes"
+   },
+   {
+    "key": "max_parallel_jobs",
+    "label": "Jobs at the same time"
+   },
+   {
+    "key": "node_lane_max_mb",
+    "label": "Largest file for building sets",
+    "suffix": "MB"
+   }
+  ]
+ },
+ "phone": {
+  "summary": "Puts calls, voicemails, and video meetings on the right matter.",
+  "extras": [
+   {
+    "modules": [
+     "phone-zoom",
+     "phone-google"
+    ],
+    "adds": "Your calls and video meetings come in from Zoom or Google."
+   },
+   {
+    "modules": [
+     "intake"
+    ],
+    "adds": "Start an intake straight from a call."
+   }
+  ],
+  "setup_tab": "admin",
+  "settings": [
+   {
+    "title": "Calls",
+    "fields": [
+     {
+      "key": "calls_page_access",
+      "label": "Who sees the Calls page",
+      "options": [
+       {
+        "value": "staff_and_attorney",
+        "label": "Attorneys and staff"
+       },
+       {
+        "value": "attorney_only",
+        "label": "Attorneys only"
+       }
+      ]
+     },
+     {
+      "key": "auto_dismiss_default",
+      "label": "Suggest dismissing future calls when you sort a number"
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "intent_window_hours",
+    "label": "Match a call to the click that started it within",
+    "suffix": "hours"
+   }
+  ]
+ },
+ "phone-google": {
+  "summary": "Brings in Google Voice calls and Google Meet meetings.",
+  "option": true,
+  "works_through": [
+   "phone"
+  ],
+  "works_through_why": "Google's calls and meetings show in Phone and meetings.",
+  "setup_tab": "setup",
+  "settings": [
+   {
+    "title": "Google sign-in",
+    "hint": "From your firm's project in the Google Cloud console.",
+    "fields": [
+     {
+      "key": "auth_mode",
+      "label": "Sign in with",
+      "options": [
+       {
+        "value": "service_account",
+        "label": "A service account"
+       },
+       {
+        "value": "oauth",
+        "label": "A Google sign-in (OAuth)"
+       }
+      ]
+     },
+     {
+      "key": "service_account_json",
+      "label": "Service account key",
+      "help": "Paste the whole JSON file."
+     },
+     {
+      "key": "impersonate_user",
+      "label": "Act as this Workspace user",
+      "help": "Their email address."
+     },
+     {
+      "key": "oauth_client_id",
+      "label": "OAuth client ID"
+     },
+     {
+      "key": "oauth_client_secret",
+      "label": "OAuth client secret"
+     },
+     {
+      "key": "oauth_refresh_token",
+      "label": "OAuth refresh token"
+     }
+    ]
+   },
+   {
+    "title": "Meetings",
+    "fields": [
+     {
+      "key": "default_meeting_minutes",
+      "label": "A new meeting lasts",
+      "suffix": "minutes"
+     },
+     {
+      "key": "calendar_id",
+      "label": "Google Calendar for meeting links",
+      "help": "primary is the user's own calendar."
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "voice_sync_interval_seconds",
+    "label": "Check Google Voice every",
+    "suffix": "seconds"
+   },
+   {
+    "key": "voice_sync_lookback_seconds",
+    "label": "Look back for late calls",
+    "suffix": "seconds"
+   },
+   {
+    "key": "workspace_events_topic",
+    "label": "Pub/Sub topic"
+   },
+   {
+    "key": "workspace_events_pull_subscription",
+    "label": "Pub/Sub subscription"
+   },
+   {
+    "key": "workspace_events_targets",
+    "label": "Meet spaces or users to watch",
+    "help": "One on each line.",
+    "kind": "lines_json"
+   },
+   {
+    "key": "workspace_events_channel_token",
+    "label": "Events verification token"
+   },
+   {
+    "key": "workspace_events_audience",
+    "label": "Push audience"
+   },
+   {
+    "key": "workspace_events_service_account_email",
+    "label": "Push service account email"
+   },
+   {
+    "key": "dismissed_push_retention_days",
+    "label": "Keep dismissed notices for",
+    "suffix": "days"
+   },
+   {
+    "key": "phone_consumer_id",
+    "label": "Module that receives the calls"
+   }
+  ]
+ },
+ "phone-zoom": {
+  "summary": "Brings in Zoom calls, recordings, voicemails, and meetings, and can carry texts.",
+  "option": true,
+  "works_through": [
+   "phone",
+   "texting"
+  ],
+  "works_through_why": "Zoom's calls and meetings show in Phone and meetings.",
+  "setup_tab": "setup",
+  "settings": [
+   {
+    "title": "Zoom account",
+    "hint": "From your firm's Server-to-Server OAuth app in the Zoom App Marketplace.",
+    "fields": [
+     {
+      "key": "zoom_account_id",
+      "label": "Account ID"
+     },
+     {
+      "key": "zoom_client_id",
+      "label": "Client ID"
+     },
+     {
+      "key": "zoom_client_secret",
+      "label": "Client secret"
+     },
+     {
+      "key": "zoom_webhook_secret",
+      "label": "Webhook secret token"
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "sms_inbox_days",
+    "label": "Keep incoming texts for",
+    "suffix": "days"
+   },
+   {
+    "key": "sms_process_seconds",
+    "label": "Handle texts every",
+    "suffix": "seconds"
+   },
+   {
+    "key": "transcript_retry_seconds",
+    "label": "Ask again for a voicemail transcript every",
+    "suffix": "seconds"
+   },
+   {
+    "key": "inbox_retry_seconds",
+    "label": "Try failed notices again every",
+    "suffix": "seconds"
+   }
+  ]
+ },
+ "quick-notes": {
+  "summary": "Short private notes to yourself, like sticky notes.",
+  "setup_tab": "notes",
+  "settings": [
+   {
+    "title": "Notes",
+    "fields": [
+     {
+      "key": "max_notes",
+      "label": "Most notes one person can keep"
+     }
+    ]
+   }
+  ]
+ },
+ "quickbooks": {
+  "summary": "Sends invoices, payments, and trust entries to QuickBooks Online.",
+  "setup_tab": "setup",
+  "settings": [
+   {
+    "title": "Connection",
+    "hint": "From your firm's app at developer.intuit.com.",
+    "fields": [
+     {
+      "key": "qbo_client_id",
+      "label": "Client ID"
+     },
+     {
+      "key": "qbo_environment",
+      "label": "QuickBooks company",
+      "options": [
+       {
+        "value": "sandbox",
+        "label": "Test company (sandbox)"
+       },
+       {
+        "value": "production",
+        "label": "Your real books"
+       }
+      ]
+     },
+     {
+      "key": "sync_start_date",
+      "label": "Send records dated from",
+      "help": "Leave it empty to start from the day you connect.",
+      "kind": "date"
+     }
+    ]
+   },
+   {
+    "title": "Bank and income accounts",
+    "hint": "Type each name exactly as it shows in QuickBooks.",
+    "fields": [
+     {
+      "key": "account_operating_bank",
+      "label": "Operating bank account"
+     },
+     {
+      "key": "account_trust_bank",
+      "label": "Trust bank account"
+     },
+     {
+      "key": "account_trust_liability",
+      "label": "Client trust balances account"
+     },
+     {
+      "key": "account_earned_from_trust",
+      "label": "Income account for earned trust money"
+     },
+     {
+      "key": "payment_deposit",
+      "label": "Client payments go to",
+      "options": [
+       {
+        "value": "undeposited_funds",
+        "label": "Undeposited Funds"
+       },
+       {
+        "value": "operating_bank",
+        "label": "The operating bank account"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "title": "Expenses",
+    "fields": [
+     {
+      "key": "expense_push",
+      "label": "Send expenses as",
+      "options": [
+       {
+        "value": "invoice_lines_only",
+        "label": "Invoice lines only"
+       },
+       {
+        "value": "purchases",
+        "label": "Invoice lines and purchases"
+       }
+      ]
+     },
+     {
+      "key": "account_client_costs",
+      "label": "Client costs account",
+      "help": "Used only when expenses also go as purchases."
+     },
+     {
+      "key": "account_expense_paid_from",
+      "label": "Expenses are paid from",
+      "help": "Used only when expenses also go as purchases."
+     }
+    ]
+   },
+   {
+    "title": "Products and services",
+    "hint": "Type each name exactly as it shows in QuickBooks.",
+    "fields": [
+     {
+      "key": "item_legal_services",
+      "label": "Time"
+     },
+     {
+      "key": "item_flat_fee",
+      "label": "Flat fees"
+     },
+     {
+      "key": "item_reimbursed_costs",
+      "label": "Expenses"
+     },
+     {
+      "key": "item_adjustment",
+      "label": "Adjustments"
+     },
+     {
+      "key": "item_interest",
+      "label": "Late interest"
+     },
+     {
+      "key": "item_write_off",
+      "label": "Write-offs"
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "reconcile_hour_utc",
+    "label": "Nightly check starts at (UTC hour)",
+    "help": "8 is 2 or 3 AM Central."
+   },
+   {
+    "key": "alert_interval_minutes",
+    "label": "Gather sync problems into one alert every",
+    "suffix": "minutes"
+   },
+   {
+    "key": "retry_schedule",
+    "label": "Waits between tries",
+    "help": "Separated by commas."
+   }
+  ]
+ },
+ "texting": {
+  "summary": "Lets the firm and its clients text each other, with every text filed on the matter.",
+  "option": true,
+  "extras": [
+   {
+    "modules": [
+     "texting-telnyx",
+     "phone-zoom"
+    ],
+    "adds": "Carries the texts. Texting can't send anything until you add one of these."
+   }
+  ],
+  "setup_tab": "admin",
+  "settings": [
+   {
+    "title": "Texting",
+    "fields": [
+     {
+      "key": "texting_on",
+      "label": "Texting"
+     },
+     {
+      "key": "require_consent",
+      "label": "Ask for consent before the first text"
+     },
+     {
+      "key": "inbound_counts_as_consent",
+      "label": "A client who texts first has consented"
+     },
+     {
+      "key": "quiet_hours_start",
+      "label": "No texts after",
+      "kind": "time"
+     },
+     {
+      "key": "quiet_hours_end",
+      "label": "Texts start again at",
+      "kind": "time"
+     },
+     {
+      "key": "secure_warning_text",
+      "label": "Reminder shown to staff when they write",
+      "kind": "text"
+     }
+    ]
+   },
+   {
+    "title": "Automatic replies",
+    "hint": "{firm_name} is filled in for you.",
+    "fields": [
+     {
+      "key": "stop_reply",
+      "label": "When someone opts out",
+      "kind": "text"
+     },
+     {
+      "key": "start_reply",
+      "label": "When someone opts back in",
+      "kind": "text"
+     },
+     {
+      "key": "help_reply",
+      "label": "When someone texts HELP",
+      "kind": "text"
+     }
+    ]
+   },
+   {
+    "title": "Appointment reminders",
+    "fields": [
+     {
+      "key": "event_reminders_on",
+      "label": "Text a reminder before an event"
+     },
+     {
+      "key": "reminder_event_kinds",
+      "label": "For these events",
+      "kind": "checks",
+      "options": [
+       {
+        "value": "client_meeting",
+        "label": "Client meetings"
+       },
+       {
+        "value": "court_date",
+        "label": "Court dates"
+       },
+       {
+        "value": "deadline",
+        "label": "Deadlines"
+       },
+       {
+        "value": "other",
+        "label": "Other events"
+       }
+      ]
+     },
+     {
+      "key": "event_reminder_offsets",
+      "label": "When they go",
+      "help": "Before the event, separated by commas. 1d is one day, 2h is two hours."
+     },
+     {
+      "key": "event_reminder_text",
+      "label": "What they say",
+      "kind": "text"
+     }
+    ]
+   },
+   {
+    "title": "Invoices",
+    "fields": [
+     {
+      "key": "invoice_sent_notice_on",
+      "label": "Text when an invoice is sent"
+     },
+     {
+      "key": "invoice_sent_text",
+      "label": "What it says",
+      "kind": "text"
+     },
+     {
+      "key": "invoice_reminders_on",
+      "label": "Text invoice reminders"
+     },
+     {
+      "key": "invoice_reminder_offsets",
+      "label": "When they go",
+      "help": "From the due date, separated by commas. -3d is three days before."
+     },
+     {
+      "key": "invoice_reminder_text",
+      "label": "What they say",
+      "kind": "text"
+     }
+    ]
+   },
+   {
+    "title": "Payment plans",
+    "fields": [
+     {
+      "key": "plan_offered_notice_on",
+      "label": "Text when a plan is offered"
+     },
+     {
+      "key": "plan_offered_text",
+      "label": "What it says",
+      "kind": "text"
+     },
+     {
+      "key": "plan_failed_notice_on",
+      "label": "Text when a plan payment fails"
+     },
+     {
+      "key": "plan_failed_text",
+      "label": "What it says",
+      "kind": "text"
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "provider",
+    "label": "Carrier module",
+    "help": "Leave it empty unless you use more than one."
+   },
+   {
+    "key": "attach_only_shared_files",
+    "label": "Attach only files the client can already see"
+   },
+   {
+    "key": "unmatched_media_days",
+    "label": "Keep pictures that match no matter for",
+    "suffix": "days"
+   },
+   {
+    "key": "unlinked_text_days",
+    "label": "Delete texts that match no matter after",
+    "suffix": "days"
+   },
+   {
+    "key": "outbound_file_hours",
+    "label": "File a sent text without a final status after",
+    "suffix": "hours"
+   },
+   {
+    "key": "inbox_keep_days",
+    "label": "Keep carrier records for",
+    "suffix": "days"
+   }
+  ]
+ },
+ "texting-telnyx": {
+  "summary": "Carries your firm's texts over Telnyx, a phone company.",
+  "option": true,
+  "works_through": [
+   "texting"
+  ],
+  "works_through_why": "You read and write the texts in Texting.",
+  "setup_tab": "setup",
+  "settings": [
+   {
+    "title": "Telnyx account",
+    "hint": "From the Telnyx portal.",
+    "fields": [
+     {
+      "key": "telnyx_api_key",
+      "label": "API key"
+     },
+     {
+      "key": "messaging_profile_id",
+      "label": "Messaging profile ID"
+     },
+     {
+      "key": "webhook_public_key",
+      "label": "Webhook public key"
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "retention_days",
+    "label": "Keep picture copies for",
+    "suffix": "days"
+   },
+   {
+    "key": "inbox_interval_seconds",
+    "label": "Handle texts every",
+    "suffix": "seconds"
+   }
+  ]
+ },
+ "todays-docket": {
+  "summary": "Shows today's hearings, meetings, and deadlines on Home."
+ },
+ "workflows": {
+  "summary": "Gives each kind of case its standard tasks, deadlines, documents, and messages.",
+  "extras": [
+   {
+    "modules": [
+     "documents"
+    ],
+    "adds": "A workflow step can fill in your templates."
+   }
+  ],
+  "setup_tab": "tasks",
+  "settings": [
+   {
+    "title": "Working days",
+    "fields": [
+     {
+      "key": "business_weekdays",
+      "label": "Business days",
+      "kind": "weekdays"
+     },
+     {
+      "key": "federal_holidays",
+      "label": "Holidays to skip",
+      "help": "One date on each line, such as 2027-01-01.",
+      "kind": "lines_comma"
+     },
+     {
+      "key": "default_offset_unit",
+      "label": "New steps count in",
+      "options": [
+       {
+        "value": "business",
+        "label": "Business days"
+       },
+       {
+        "value": "calendar",
+        "label": "Calendar days"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "title": "Reminders",
+    "fields": [
+     {
+      "key": "task_due_reminder_hours",
+      "label": "Remind the person a task is due",
+      "suffix": "hours before"
+     }
+    ]
+   }
+  ],
+  "fine_tuning": [
+   {
+    "key": "task_reminder_poll_seconds",
+    "label": "Check for due tasks every",
+    "suffix": "seconds"
+   },
+   {
+    "key": "runs_page_limit",
+    "label": "Workflows on a page"
+   }
+  ]
+ }
+}

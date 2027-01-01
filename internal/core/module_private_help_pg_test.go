@@ -12,7 +12,7 @@ import (
 // installing a module the firm built itself.
 func TestPrivateModuleHelpOpensFromBothPanels(t *testing.T) {
 	x := newExt(t)
-	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil).body
+	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules&view=advanced", nil).body
 	link := regexp.MustCompile(`<a href="(/help/topics/admin-module-private)">([^<]+)</a>`)
 	for _, panel := range []struct{ name, from, to string }{
 		{"install screen", `id="install-module"`, `</form>`},

@@ -26,7 +26,7 @@ func TestModulesHTTPSNetworkAdminUI(t *testing.T) {
 	}
 	check := func(address string) {
 		t.Helper()
-		tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+		tab := x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil)
 		for _, want := range []string{"Server at the address in the E-signature server setting, port 443", "Send agreements for signature.", "saved address: " + address} {
 			if !strings.Contains(tab.body, want) {
 				t.Fatalf("missing %q", want)
@@ -63,7 +63,7 @@ func TestModulesHTTPSNetworkAdminUI(t *testing.T) {
 		t.Fatalf("REST and MCP refusal audits: %d", n)
 	}
 	check("sign.firm.example")
-	page := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	page := x.admin.must(http.StatusOK, "GET", "/admin/modules/matter-clock", nil)
 	for _, secret := range []string{"private-password", "private-query", "default.firm.example"} {
 		if strings.Contains(page.body, secret) {
 			t.Fatalf("network address display leaked %q", secret)

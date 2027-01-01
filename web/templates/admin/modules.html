@@ -1,0 +1,129 @@
+{{/* The Modules tab (cards), a module's own page and the page that asks for one yes.
+     internal/core/modules_pages.go has the data; web/static/modules.js follows an install. */}}
+{{define "modules-assets"}}<link rel="stylesheet" href="/ui/static/modules.css"><script defer src="/ui/static/modules.js"></script>{{end}}
+
+{{define "module-pill"}}<span class="mod-pill mod-{{.State}}">{{.Label}}</span>{{end}}
+
+{{define "modules-home"}}{{template "modules-assets"}}{{$csrf := .CSRF}}{{with .Page}}
+<div class="mods" data-modules-live="/ui/modules/cards">
+<p class="visually-hidden" role="status" data-modules-say></p>
+<div data-modules-part>{{template "module-cards" $}}</div>
+{{if .Updates}}<div class="mod-banner"><p><strong>{{len .Updates}} {{if eq (len .Updates) 1}}module has{{else}}modules have{{end}} a newer version.</strong></p><a class="button" href="{{.UpdateURL}}">{{if eq (len .Updates) 1}}Update it{{else}}Update all {{len .Updates}}{{end}}</a></div>{{end}}
+
+<section aria-labelledby="mods-add"><div class="mod-head"><h2 id="mods-add">Add to Togavsu</h2>
+{{if and (gt (len .Available) 1) (not .Demo)}}<a class="button" href="/admin/modules/add?all=1">Install several at once</a>{{end}}</div>
+<form method="get" action="/admin" class="mod-search" role="search"><input type="hidden" name="tab" value="modules"><label class="visually-hidden" for="mq">Search modules to add</label><input id="mq" name="q" type="search" value="{{.Query}}" placeholder="Search modules to add"><button type="submit">Search</button></form>
+{{if .BrowseError}}<p class="error" role="alert">{{.BrowseError}}</p>{{end}}
+{{if and .Unreachable .Demo}}<p class="error" role="alert">The demo marketplace has no listings yet; the host hasn't set up its catalog folder.</p>
+{{else if .Unreachable}}<p class="error" role="alert">Togavsu can't reach the marketplace right now. Your own modules keep working. <a href="/admin?tab=modules&amp;view=advanced#s-modules.marketplace_address">Check its address</a></p>
+{{else if .Available}}<ul class="mod-grid">{{range .Available}}<li class="mod-card mod-card-add" id="listing-{{.ID}}">
+<h3>{{if .BrowseOnly}}{{.Name}}{{else}}<a href="/admin/modules/add?id={{.ID}}">{{.Name}}</a>{{end}}</h3>
+<p>{{if .Summary}}{{.Summary}}{{else}}By {{.Author}}{{end}}</p>
+{{if .Flagged}}<p class="mod-note bad" role="alert">{{.Flagged}}</p>{{end}}
+{{if .BrowseOnly}}<p class="muted">Browse only in the public demo</p>{{else}}<span class="mod-go" aria-hidden="true">Install</span>{{end}}</li>{{end}}</ul>
+{{else}}<p class="muted">{{if .Query}}No module matches “{{.Query}}”. <a href="/admin?tab=modules">Show all</a>{{else}}You have every module there is.{{end}}</p>{{end}}
+</section>
+<p class="mod-advanced"><a href="/admin?tab=modules&amp;view=advanced">Advanced: warnings, signing keys, install from a file</a></p>
+</div>{{end}}{{end}}
+
+{{/* module-cards is the part of the tab that a running install redraws. */}}
+{{define "module-cards"}}{{with .Page}}<div data-busy="{{.Busy}}" data-say="{{if .Busy}}{{if .Now}}{{.Now}}. {{end}}{{.Done}} of {{.Total}} done.{{end}}">
+{{if .Busy}}<div class="mod-progress"><p><strong>{{if .Now}}{{.Now}}{{else}}Installing{{end}}</strong>{{if gt .Total 1}} <span class="muted">{{.Done}} of {{.Total}} done</span>{{end}}</p>
+<progress{{if and .Done (gt .Total 1)}} value="{{.Done}}" max="{{.Total}}"{{end}} aria-label="Install progress"></progress>
+<p class="muted">You can leave this page or reload it. The install keeps going.</p></div>
+{{else if .Waiting}}<div class="mod-banner attention"><p><strong>{{len .Waiting}} {{if eq (len .Waiting) 1}}module waits{{else}}modules wait{{end}} for your approval.</strong></p><a class="button primary" href="{{.WaitingURL}}">{{if eq (len .Waiting) 1}}Look it over{{else}}Look them over together{{end}}</a></div>{{end}}
+<section aria-labelledby="mods-mine"><div class="mod-head"><h2 id="mods-mine">Your modules</h2></div>
+{{if .Cards}}<ul class="mod-grid">{{range .Cards}}<li class="mod-card" id="module-{{.ID}}">
+<div class="mod-card-top"><h3><a href="/admin/modules/{{.ID}}">{{.Name}}</a></h3>{{template "module-pill" .}}</div>
+<p>{{.Summary}}</p>
+{{if .Flagged}}<p class="mod-note bad">{{.Flagged}}</p>{{end}}{{if .Note}}<p class="mod-note{{if eq .State "failed"}} bad{{end}}">{{.Note}}</p>{{end}}{{if .NewVersion}}<p class="mod-note">Version {{.NewVersion}} is out.</p>{{end}}
+<span class="mod-go" aria-hidden="true">{{if eq .State "approval"}}Approve{{else if eq .State "unfinished"}}Finish installing{{else if eq .State "failed"}}See what happened{{else if .Busy}}Watch{{else}}Settings{{end}}</span></li>{{end}}</ul>
+{{else}}<p class="muted">You have no modules yet. Pick one below.</p>{{end}}</section></div>{{end}}{{end}}
+
+{{define "module_add.html"}}{{template "shell-top" .}}{{template "modules-assets"}}<div class="mods mod-page">
+<p><a href="/admin?tab=modules">Back to Modules</a></p>{{template "module-ask" dict "CSRF" .CSRF "Plan" .Page "From" "add"}}</div>{{template "shell-bottom" .}}{{end}}
+
+{{/* module-ask shows everything one yes would approve. */}}
+{{define "module-ask"}}{{$from := .From}}{{$csrf := .CSRF}}{{with .Plan}}
+{{if .Problem}}<p class="{{if .Rows}}error{{else}}mod-empty{{end}}">{{.Problem}}</p>{{end}}
+{{if .Rows}}<form method="post" action="/admin/modules/setup" class="mod-ask" data-setup><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="plan" value="{{.Plan.ID}}"><input type="hidden" name="from" value="{{$from}}">{{if ne $from "add"}}<input type="hidden" name="module_id" value="{{$from}}">{{end}}
+{{if eq $from "add"}}<h2>{{.Title}}</h2>{{end}}{{if gt (len .Rows) 1}}<p class="muted">Untick any you don't want.</p>{{end}}
+{{range .Rows}}{{$id := .ID}}<section class="card mod-row" id="ask-{{.ID}}"><input type="hidden" name="shown" value="{{.ID}}">
+{{if .Alone}}<input type="hidden" name="id" value="{{.ID}}">{{else}}<div class="mod-card-top"><h3><label class="mod-pick"><input type="checkbox" name="id" value="{{.ID}}"{{if .Picked}} checked{{end}}> {{.Name}}</label></h3><span class="muted">{{.Verb}}</span></div>{{end}}
+{{if or (not .Alone) (eq $from "add")}}<p>{{.Summary}}</p>{{end}}
+{{if .Author}}<p class="muted">By {{.Author}}. Price: {{.Listed}}.</p>{{else if .Price}}<p class="muted">Listed price (Togavsu never charges it): {{.Price}}</p>{{end}}{{if .AddedFor}}<p class="mod-note">Added because {{.AddedFor}}</p>{{end}}{{if .Warning}}<p class="mod-note bad" role="alert">{{.Warning}}</p>{{end}}
+{{template "module-access" .Access}}
+<details class="mod-why"><summary>Every permission and why ({{len .Permissions}})</summary><ul>
+{{range .Permissions}}<li>{{if .Required}}{{if .Network}}<strong>{{.NetworkLabel}}</strong> {{end}}{{.Reason}}{{else}}<label class="check"><input type="hidden" name="optional" value="{{$id}} {{.Scope}}"><input type="checkbox" name="allow" value="{{$id}} {{.Scope}}"{{if ne .Decision "declined"}} checked{{end}}> <span>{{if .Network}}<strong>{{.NetworkLabel}}</strong> {{end}}{{.Reason}} <span class="muted">Optional</span></span></label>{{end}}</li>{{end}}</ul>
+{{template "module-public" .}}{{if .Author}}<p class="muted">Version {{.Version}}, signed by <code>{{.SigningKey}}</code>. {{.Terms}}</p>{{end}}</details>
+</section>{{end}}
+{{if .Plan.Links}}<section class="card mod-row"><h3>These will work together once you have both</h3><ul>{{range .Plan.Links}}<li>{{.ConsumerName}} uses {{.ProviderName}} for {{.For}}.</li>{{end}}</ul></section>{{end}}
+{{if .Options}}<section class="card mod-row"><h3>Optional extras</h3><p class="muted">Everything above works without these.</p><ul class="mod-options">{{range .Options}}<li><span><strong>{{.Name}}</strong> {{.Adds}}</span> <a class="button" href="{{.URL}}">Add {{.Name}}</a></li>{{end}}</ul></section>{{end}}
+{{if .Notice}}<p class="muted">{{.Notice}}</p>{{end}}
+<div class="mod-bar"><button type="submit" class="primary" data-busy-label="Starting…"{{if gt (len .Rows) 1}} data-count="{{.Button}}"{{end}}>{{.Button}}</button><span class="muted">It keeps going if you leave this page.</span></div>
+</form>{{end}}{{end}}{{end}}
+
+{{define "module-public"}}{{if or .PublicPages .PublicOperations}}<p id="public-{{.ID}}">Pages anyone can open without signing in: {{if .PublicPages}}{{range $i, $p := .PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}none{{end}}. Calls a visitor can make with the required core-signed public credential, sent as <code>Authorization: Bearer</code> or <code>X-Togavsu-Public-Step</code>: {{if .PublicOperations}}{{range $i, $o := .PublicOperations}}{{if $i}}, {{end}}<code>{{$o}}</code>{{end}}{{else}}none{{end}}.</p>{{end}}{{end}}
+
+{{define "module-access"}}<dl class="mod-access">
+{{if .See}}<dt>Can see</dt><dd>{{join .See ", "}}</dd>{{end}}
+{{if .Change}}<dt>Can change</dt><dd>{{join .Change ", "}}</dd>{{end}}
+{{if .Also}}<dt>Also</dt><dd>{{join .Also ". "}}.</dd>{{end}}
+<dt>Internet</dt><dd>{{if .AnyAddress}}<strong class="mod-warn">Any public address</strong>{{if .Sites}}, {{end}}{{end}}{{if .Sites}}Connects to {{join .Sites ", "}}{{else if not .AnyAddress}}Doesn't connect to it{{end}}</dd>
+</dl>{{end}}
+
+{{define "module_page.html"}}{{template "shell-top" .}}{{template "modules-assets"}}{{$csrf := .CSRF}}{{with .Page}}{{$id := .Card.ID}}
+<div class="mods mod-page" data-modules-live="/ui/modules/{{$id}}/status">
+<p><a href="/admin?tab=modules">Back to Modules</a></p>
+<p class="visually-hidden" role="status" data-modules-say></p>
+<div data-modules-part>{{template "module-status" $}}</div>
+{{if .Setup}}{{template "module-ask" dict "CSRF" $csrf "Plan" .Setup "From" $id}}{{end}}
+{{if and .Has (not .Demo)}}<form method="post" action="/admin/modules/settings" class="mod-settings"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}">
+{{range .Settings.Groups}}<section class="card settings"><h2>{{.Title}}</h2>{{if .Hint}}<p class="muted">{{.Hint}}</p>{{end}}<div class="setting-list">{{range .Fields}}{{template "module-field" .}}{{end}}</div></section>{{end}}
+{{if .Settings.Fine}}<details class="card settings mod-fine"><summary>Fine-tuning <span class="muted">Most firms never change these</span></summary><div class="setting-list">{{range .Settings.Fine}}{{template "module-field" .}}{{end}}</div></details>{{end}}
+<div class="mod-bar"><button type="submit" class="primary" data-busy-label="Saving…">Save settings</button></div></form>{{end}}
+{{if or .Pairs .Options}}<section class="card"><h2>Works with</h2>
+{{if .Pairs}}<ul class="mod-options" id="links-{{$id}}">{{range .Pairs}}<li data-link-state="{{.State}}"><span>{{.Text}}{{if eq .State "needs_approval"}} <a href="/admin/modules/{{.BlockedBy.ModuleID}}">Allow it for {{.BlockedBy.ModuleName}}</a>{{else if eq .State "module_off"}} <a href="/admin/modules/{{.BlockedBy.ModuleID}}">{{.BlockedBy.ModuleName}} is off</a>{{else if eq .State "provider_taken"}} {{.BlockedBy.ModuleName}} does this now.{{end}}</span>
+{{if eq .State "linked"}}<form method="post" action="/admin/modules/contract-unlink"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><input type="hidden" name="link_id" value="{{.LinkID}}"><button type="submit" aria-label="Disconnect {{.ProviderName}} from {{.ConsumerName}}">Disconnect</button></form>
+{{else if eq .State "ready"}}<form method="post" action="/admin/modules/contract-link"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><input type="hidden" name="contract" value="{{.Contract}}"><input type="hidden" name="consumer_id" value="{{.ConsumerID}}"><input type="hidden" name="provider_id" value="{{.ProviderID}}"><button type="submit" aria-label="Connect {{.ProviderName}} to {{.ConsumerName}}">Connect</button></form>{{end}}</li>{{end}}</ul>{{end}}
+{{if .Options}}<h3>Optional extras</h3><ul class="mod-options">{{range .Options}}<li><span><strong>{{.Name}}</strong> {{.Adds}}</span> <a class="button" href="{{.URL}}">Add {{.Name}}</a></li>{{end}}</ul>{{end}}</section>{{end}}
+{{if and .View.ID (not .Setup) (not .Card.Busy)}}<details class="card mod-more"><summary>Advanced</summary>
+{{if .View.Enabled}}<form method="post" action="/admin/modules/start"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><p>If it stopped saving or answering, <button type="submit" data-busy-label="Reconnecting…">Reconnect</button></p></form>{{end}}
+<h3>What it can use</h3>{{template "module-access" .Access}}
+<details class="mod-why"><summary>Every permission and why ({{len .View.Permissions}})</summary><ul>{{range .View.Permissions}}<li>{{if .Network}}<strong>{{.NetworkLabel}}</strong>{{else}}<code>{{.Scope}}</code>{{end}} {{.Reason}}{{if not .Approved}} <span class="muted">Not allowed</span>{{end}}</li>{{end}}</ul></details>
+{{template "module-public" .View}}
+<h3>Version</h3><p>{{.Card.Version}}</p>{{if .View.PriceDisplay}}<p class="muted">Listed price (Togavsu never charges it): {{.View.PriceDisplay}}</p>{{end}}
+<form method="post" action="/admin/modules/update" enctype="multipart/form-data" class="form-grid"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><label for="up-{{$id}}">Update from a signed package file</label><input id="up-{{$id}}" type="file" name="package" required><div><button type="submit" data-busy-label="Updating…">Update</button></div></form>
+{{if eq .View.Source "marketplace"}}<form method="post" action="/admin/modules/report" class="form-grid"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><h3>Report a problem with it</h3><label for="report-{{$id}}">What's wrong</label><textarea id="report-{{$id}}" name="reason" required></textarea><div><button type="submit">Send report</button></div></form>{{end}}
+<form method="post" action="/admin/modules/uninstall" class="form-grid"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><h3>Remove {{.Card.Name}}</h3>
+<label class="check"><input type="radio" name="data" value="keep" checked> Keep its records, in case you add it again</label>
+<label class="check"><input type="radio" name="data" value="delete"> Delete its records. Togavsu makes a fresh backup first.</label>
+<label for="un-{{$id}}">Type <strong>{{$id}}</strong> to confirm</label><input id="un-{{$id}}" name="confirmation" autocomplete="off" required>
+<div><button type="submit" class="danger" data-busy-label="Removing…">Remove</button></div></form>
+</details>{{end}}
+</div>{{end}}{{template "shell-bottom" .}}{{end}}
+
+{{/* module-status is the top of a module's page, redrawn while it installs. */}}
+{{define "module-status"}}{{$csrf := .CSRF}}{{with .Page}}{{$id := .Card.ID}}<div data-busy="{{.Card.Busy}}" data-say="{{.Card.Name}}: {{.Card.Label}}">
+<div class="mod-status"><div>{{template "module-pill" .Card}}<p>{{.Card.Summary}}</p></div>
+<div class="mod-actions">{{if .OpenURL}}<a class="button primary" href="{{.OpenURL}}">Open {{.Card.Name}}</a>{{end}}{{if .SetupURL}}{{if ne .SetupURL .OpenURL}}<a class="button" href="{{.SetupURL}}">Set it up</a>{{end}}{{end}}
+{{if .NewURL}}<a class="button" href="{{.NewURL}}">Update to {{.Card.NewVersion}}</a>{{end}}
+{{if eq .Card.State "running"}}<form method="post" action="/admin/modules/disable"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><button type="submit" data-busy-label="Turning off…">Turn off</button></form>
+{{else if not .View.ID}}{{if eq .Card.State "failed"}}<a class="button primary" href="/admin/modules/add?id={{$id}}">Try again</a>{{end}}
+{{else if or (eq .Card.State "off") (eq .Card.State "failed")}}<form method="post" action="/admin/modules/start"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="module_id" value="{{$id}}"><input type="hidden" name="from" value="{{$id}}"><button type="submit" class="primary" data-busy-label="Starting…">{{if eq .Card.State "off"}}Turn on{{else}}Try again{{end}}</button></form>{{end}}</div></div>
+{{if .Card.Flagged}}<p class="mod-note bad" role="alert">{{.Card.Flagged}}</p>{{end}}{{if .Card.Note}}<p class="mod-note{{if eq .Card.State "failed"}} bad{{end}}">{{.Card.Note}}{{with .Card.HelpPath}} <a href="{{.}}">What this means</a>{{end}}</p>{{end}}{{with .Card.Detail}}<details class="mod-detail"><summary>Technical details</summary><p><code>{{.}}</code></p></details>{{end}}
+{{if .Card.Busy}}<div class="mod-progress"><p><strong>{{if eq .Card.State "waiting"}}{{.Card.Name}} is next in line{{else}}{{.Card.Label}} {{.Card.Name}}{{end}}</strong></p><progress aria-label="Install progress"></progress><p class="muted">You can leave this page or reload it. It keeps going.</p></div>{{end}}
+</div>{{end}}{{end}}
+
+{{define "module-field"}}{{$id := printf "ms-%s" .Key}}{{$name := printf "setting:%s" .Key}}{{$many := or (eq .Kind "users") (eq .Kind "checks") (eq .Kind "weekdays") (eq .Kind "area_billing")}}
+<div class="setting{{if .Missing}} mod-missing{{end}}" id="s-{{.Key}}"{{if $many}} role="group" aria-labelledby="{{$id}}-label"{{end}}><input type="hidden" name="field" value="{{.Key}}">
+<div class="setting-head">{{if $many}}<span class="setting-label" id="{{$id}}-label">{{.Label}}</span>{{else}}<label class="setting-label" for="{{$id}}">{{.Label}}</label>{{end}}{{if .Missing}} <span class="mod-need">Fill this in</span>{{end}}</div>
+<div class="setting-body">
+{{if eq .Kind "bool"}}<label class="mod-switch"><input type="checkbox" id="{{$id}}" name="{{$name}}" value="true"{{if eq .Value "true"}} checked{{end}}{{if .Help}} aria-describedby="{{$id}}-help"{{end}}><span class="on">On</span><span class="off">Off</span></label>
+{{else if eq .Kind "area_billing"}}{{if .Rows}}<table class="mod-areas"><thead><tr><th scope="col">Practice area</th><th scope="col">Hourly</th><th scope="col">Flat fee</th></tr></thead><tbody>{{range .Rows}}<tr><th scope="row">{{.Label}}</th><td><input type="radio" name="{{$name}}:{{.Value}}" value="hourly" aria-label="{{.Label}}: hourly"{{if not .On}} checked{{end}}></td><td><input type="radio" name="{{$name}}:{{.Value}}" value="flat" aria-label="{{.Label}}: flat fee"{{if .On}} checked{{end}}></td></tr>{{end}}</tbody></table>{{else}}<p class="muted">You have no practice areas yet.</p>{{end}}
+{{else if $many}}<div class="mod-checks">{{range .Choices}}<label class="check"><input type="checkbox" name="{{$name}}" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>{{else}}<p class="muted">Nobody to pick yet.</p>{{end}}</div>
+{{else if .Choices}}<div class="setting-control mod-mid"><select id="{{$id}}" name="{{$name}}"{{if .Help}} aria-describedby="{{$id}}-help"{{end}}>{{range .Choices}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
+{{else if or (eq .Kind "lines_json") (eq .Kind "lines_comma") (eq .Kind "lines_semi") (eq .Kind "text")}}<div class="setting-control mod-mid"><textarea id="{{$id}}" name="{{$name}}" rows="{{if eq .Kind "text"}}3{{else}}6{{end}}"{{if .Help}} aria-describedby="{{$id}}-help"{{end}}>{{.Value}}</textarea></div>
+{{else if .Secret}}<div class="setting-control mod-mid"><input id="{{$id}}" name="{{$name}}" type="password" autocomplete="new-password"{{if .Saved}} placeholder="Saved. Type to replace it."{{end}}{{if .Help}} aria-describedby="{{$id}}-help"{{end}}></div>
+{{else}}<div class="setting-control {{if eq .Type "int"}}mod-short{{else if or (eq .Kind "time") (eq .Kind "date")}}mod-short{{else}}mod-mid{{end}}">{{if .Suffix}}<div class="setting-affix">{{end}}<input id="{{$id}}" name="{{$name}}" value="{{.Value}}" type="{{if eq .Type "int"}}number{{else if eq .Kind "time"}}time{{else if eq .Kind "date"}}date{{else}}text{{end}}"{{if eq .Type "int"}} step="1"{{if .Value}} required{{end}}{{end}}{{if .Help}} aria-describedby="{{$id}}-help"{{end}}>{{if .Suffix}}<span class="setting-suffix">{{.Suffix}}</span></div>{{end}}</div>{{end}}
+{{if .Help}}<p class="help-text muted" id="{{$id}}-help">{{.Help}}</p>{{end}}</div></div>{{end}}

@@ -80,10 +80,11 @@ func demoModuleRoute(method, path string) bool {
 	}
 	if action, ok := strings.CutPrefix(path, "/admin/modules/"); ok {
 		switch action {
-		case "install-listing", "permissions", "enable", "disable", "uninstall":
+		case "install-listing", "permissions", "enable", "disable", "uninstall", "setup", "start":
 			return method == http.MethodPost
 		}
-		return false
+		// A module's own page and the page that asks for the yes.
+		return method == http.MethodGet && action != "" && !strings.Contains(action, "/")
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/v1/marketplace/listings"); ok {
 		id, one := strings.CutPrefix(rest, "/")

@@ -607,7 +607,7 @@ Click **Report a problem** near the bottom of the sidebar, say what you were doi
 - [Administrative > System](/admin?tab=system): problem reports, and the audit log of who changed what. It lists changed settings too, with the old and the new value.
 - [Administrative > Backups and logs](/admin?tab=backups): recent backups, restores, and work saved after a restore.
 - [Administrative > Updates](/admin?tab=updates): **Update history**, with why an update failed.
-- [Administrative > Modules and marketplace](/admin?tab=modules): each module's status and **Reconnect**.
+- [Administrative > Modules and marketplace](/admin?tab=modules): each module's status, with **Try again** when one failed.
 - [Administrative > Notifications and mail](/admin?tab=notifications_mail): the mail server.
 - [Doc Tender](/doc-tender/review): files that couldn't be finished.
 

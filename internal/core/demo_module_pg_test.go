@@ -405,15 +405,15 @@ func TestPublicDemoMarketplace(t *testing.T) {
 
 	tab := demoRequest(a, "GET", "/admin?tab=modules", "", adminCookies, "")
 	body := tab.Body.String()
-	email := regexp.MustCompile(`(?s)<article class="listing" id="listing-email">.*?</article>`).FindString(body)
-	notes := regexp.MustCompile(`(?s)<article class="listing" id="listing-quick-notes">.*?</article>`).FindString(body)
+	email := regexp.MustCompile(`(?s)<li class="mod-card mod-card-add" id="listing-email">.*?</li>`).FindString(body)
+	notes := regexp.MustCompile(`(?s)<li class="mod-card mod-card-add" id="listing-quick-notes">.*?</li>`).FindString(body)
 	if tab.Code != http.StatusOK || !strings.Contains(body, "You can browse the marketplace") || !strings.Contains(body, "Public demo.") {
 		t.Fatal("modules tab", tab.Code, body)
 	}
-	if !strings.Contains(email, "Browse only in the public demo") || strings.Contains(email, "install-listing") {
+	if !strings.Contains(email, "Browse only in the public demo") || strings.Contains(email, "/admin/modules/add") {
 		t.Fatal("email listing", email)
 	}
-	if !strings.Contains(notes, `action="/admin/modules/install-listing"`) {
+	if !strings.Contains(notes, `href="/admin/modules/add?id=quick-notes"`) {
 		t.Fatal("quick notes listing", notes)
 	}
 	if strings.Contains(body, "listing-broken") || strings.Contains(body, `id="listing-client-portal"`) {
