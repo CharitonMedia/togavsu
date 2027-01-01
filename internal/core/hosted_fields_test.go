@@ -56,13 +56,13 @@ func TestCardWindowSaysWhatIsWrong(t *testing.T) {
  assert.equal(said('number'),'');assert.match(said('cvv'),/4 digits, on the front/);
  await press();assert.equal(asked.length,0);
  state={isReady:true,fields:[field('credit_card_number',{length:16,card:'visa'}),field('cvv',{length:3})]};changed(state);
- outcome=async()=>{assert.equal(button.disabled,true);assert.match(button.textContent,/Checking the card/);throw Object.assign(Error('invalid response status code'),{messages:['code: 422','response: {"messages":[{"message":"Postal code is not valid."}]}']});};
+ outcome=async()=>{assert.equal(button.disabled,true);assert.match(button.textContent,/Checking the card/);throw Object.assign(Error('invalid response status code'),{messages:['code: 422','response: {"messages":[{"code":"card_expired","message":"bad 4242424242424242"}]}']});};
  await press();
  assert.equal(asked[0].exp_year,'2030','a two-digit year is the year on the card');
- assert.match(elements['card-error'].textContent,/didn't accept this, so nothing was charged.*Postal code is not valid\./);
+ assert.match(elements['card-error'].textContent,/didn't accept this, so nothing was charged\. The card has expired\./);
  assert.equal(button.disabled,false);assert.equal(button.textContent,'Use this card');
- outcome=async()=>{throw Object.assign(Error('invalid response status code'),{messages:['response: {"messages":[{"message":"bad 4242424242424242"}]}']});};
- await press();assert.ok(!/4242/.test(elements['card-error'].textContent),'a number LawPay echoes is not repeated');
+ outcome=async()=>{throw Object.assign(Error('invalid response status code'),{messages:['response: {"messages":[{"code":"4242424242424242","message":"Avery Typed 4242"}]}']});};
+ await press();assert.match(elements['card-error'].textContent,/so nothing was charged\. Check each box/);assert.ok(!/4242|Avery/.test(elements['card-error'].textContent),'LawPay\'s own words are not repeated');
  outcome=async()=>{throw Error('tokenization timeout');};
  await press();assert.match(elements['card-error'].textContent,/didn't answer, so nothing was charged/);
  outcome=async()=>({id:'token'});await press();assert.equal(replies.length,1);assert.equal(button.disabled,true);
