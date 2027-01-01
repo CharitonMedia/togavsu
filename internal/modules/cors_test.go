@@ -279,6 +279,38 @@ func TestSaturatedUnknownPublicAdmissionSkipsModuleLookup(t *testing.T) {
 	}
 }
 
+// A module that limits or records visitors by address has to see the visitor, not the
+// proxy in front of the core: with the proxy's address, all visitors share one limit.
+func TestPublicProxyPassesOnlyTheVisitorAddress(t *testing.T) {
+	got := make(chan []string, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got <- r.Header.Values("X-Forwarded-For")
+	}))
+	defer upstream.Close()
+	routes := corsTestRoutes(upstream.URL)
+	for _, tc := range []struct{ name, peer, header, want string }{
+		{"behind a proxy", "192.168.240.4:41000", "203.0.113.7", "203.0.113.7"},
+		{"another visitor behind it", "192.168.240.4:41001", "203.0.113.8", "203.0.113.8"},
+		{"made-up hop before the proxy's", "192.168.240.4:41002", "198.51.100.1, 203.0.113.7", "203.0.113.7"},
+		{"IPv6 visitor", "192.168.240.4:41003", "2001:db8::7", "2001:db8::7"},
+		{"no proxy, made-up header", "203.0.113.9:41004", "198.51.100.1", "203.0.113.9"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/p/forms/save", nil)
+			req.RemoteAddr = tc.peer
+			req.Header.Set("X-Forwarded-For", tc.header)
+			res := httptest.NewRecorder()
+			routes.ServeHTTP(res, req)
+			if res.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", res.Code, res.Body)
+			}
+			if hops := <-got; !slices.Equal(hops, []string{tc.want}) {
+				t.Fatalf("the module was told %q, want only %q", hops, tc.want)
+			}
+		})
+	}
+}
+
 func TestPublicProxyRejectedReplaysAreHeld(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
