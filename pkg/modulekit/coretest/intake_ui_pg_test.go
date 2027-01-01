@@ -60,15 +60,15 @@ func browserForm(t *testing.T, page, action string, checked bool) url.Values {
 				if option.Type != html.ElementNode || option.Data != "option" {
 					continue
 				}
-				selected := false
+				selected, valued := false, false
 				for _, a := range option.Attr {
-					if a.Key == "selected" {
-						selected = true
-					}
+					selected = selected || a.Key == "selected"
+					valued = valued || a.Key == "value"
 				}
 				if first || selected {
 					value = attr(option, "value")
-					if value == "" && option.FirstChild != nil {
+					// As in a browser, an empty value is sent as it is; only a missing one means the text.
+					if !valued && option.FirstChild != nil {
 						value = option.FirstChild.Data
 					}
 					first = false
