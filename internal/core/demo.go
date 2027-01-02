@@ -45,12 +45,15 @@ func (a *App) demoSignInAs(w http.ResponseWriter, r *http.Request, role domain.R
 // demoSameOrigin refuses a role button posted from another site, so a page
 // elsewhere can't sign a visitor into a sample account behind their back. A
 // browser sends Sec-Fetch-Site or Origin on a form post; a request with
-// neither (curl, a test) is not a cross-site browser post.
+// neither (curl, a test) is not a cross-site browser post. The sign-in page says
+// no-referrer, so a browser posts its own form with "Origin: null"; that passes
+// only when Sec-Fetch-Site, which a page can't set, says the post is same-origin.
 func demoSameOrigin(r *http.Request) bool {
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+	site, origin := r.Header.Get("Sec-Fetch-Site"), r.Header.Get("Origin")
+	if site != "" && site != "same-origin" && site != "none" {
 		return false
 	}
-	if origin := r.Header.Get("Origin"); origin != "" {
+	if origin != "" && (origin != "null" || site != "same-origin") {
 		u, err := url.Parse(origin)
 		if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
 			return false
