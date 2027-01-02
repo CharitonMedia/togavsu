@@ -21,7 +21,8 @@ try {
   await popup.waitForSelector('#card-submit:not([disabled])');
   // Wrong origin and wrong source must never start capture or return a token.
   await popup.evaluate(()=>window.postMessage({type:'togavsu:card.collect',request_id:'forged',purpose:'standard_consultation'},location.origin));
-  for(const id of ['name','email','address','postal','month','year'])await popup.type('#'+id,id==='email'?'fictional@example.test':'123');
+  const typed={name:'Synthetic Client',email:'fictional@example.test',address:'123 Example St',postal:'63501',month:'12',year:'2030'};
+  for(const id of Object.keys(typed))await popup.type('#'+id,typed[id]);
   await popup.click('#card-submit');
   await frame.waitForFunction(()=>document.getElementById('result').textContent==='synthetic-browser-token');
   assert.equal(await frame.evaluate(()=>document.getElementById('result').textContent),'synthetic-browser-token');
