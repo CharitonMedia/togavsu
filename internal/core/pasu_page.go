@@ -89,6 +89,7 @@ func wirePasuPage(ui *UI) error {
 	ui.dash.HandleFunc("GET "+pasuRailPath, ui.pasuRailPage)
 	ui.dash.HandleFunc("GET "+pasuOpenTaskPath, ui.pasuTaskPage)
 	ui.dash.HandleFunc("POST "+pasuPath+"/actions/{action}", ui.pasuPageAction)
+	wireMoveIn(ui)
 	ui.App.PasuTasks.Notify = ui.pasuNotice
 	return nil
 }

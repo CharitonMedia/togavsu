@@ -2081,3 +2081,23 @@ func readXLS(data []byte) ([]sheet, error) {
 	}
 	return out, nil
 }
+
+// SpreadsheetSheet is one sheet of a workbook, as ReadSpreadsheet returns it.
+type SpreadsheetSheet struct {
+	Name string
+	Rows [][]string
+}
+
+// ReadSpreadsheet reads an .xlsx file's sheets as the text their cells show, for a
+// caller that reads them as lists instead of as a document.
+func ReadSpreadsheet(data []byte) ([]SpreadsheetSheet, error) {
+	sheets, err := readXLSX(data)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SpreadsheetSheet, 0, len(sheets))
+	for _, s := range sheets {
+		out = append(out, SpreadsheetSheet{Name: s.Name, Rows: s.Rows})
+	}
+	return out, nil
+}

@@ -730,3 +730,21 @@ const (
 	FirstSetupOffMax  = 200
 	FirstSetupItemMax = 100
 )
+
+// Moving a firm in: how many files an export can hold, how large one list, one ZIP inside
+// it and one piece of an upload can be, how long a name or an answer can be, how many lists
+// the page names, how many questions the AI sees at once, how long a date with no end
+// takes on the calendar, and how long clearing away the practice copy may take.
+const (
+	MoveFilesMax     = 50000
+	MoveListBytes    = 200 << 20
+	MoveUnzipBytes   = 2 << 30
+	MovePieceBytes   = 8 << 20
+	MoveNameMax      = 1000
+	MoveFromMaxChars = 60
+	MoveAnswerMax    = 2000
+	MoveListsShown   = 40
+	MoveHintsMax     = 20
+	MoveEventLength  = time.Hour
+	MoveClearLimit   = time.Minute
+)

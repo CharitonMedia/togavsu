@@ -115,7 +115,7 @@ func (s *Service) CreateEvent(ctx context.Context, p domain.Principal, in EventI
 	// Unified's create order: the outside calendars first, then the database, and the
 	// outside copies are deleted again when the database write fails.
 	var w SyncWrite
-	if s.d.Sync != nil {
+	if s.d.Sync != nil && ctx.Value(keepHere{}) == nil {
 		if w, err = s.d.Sync.PushCreate(ctx, row); err != nil {
 			return Event{}, syncErr(err)
 		}

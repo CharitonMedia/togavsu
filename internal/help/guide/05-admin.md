@@ -32,12 +32,14 @@ If someone else changed the same setting after you opened the page, Togavsu refu
 Eleven tabs hold panels: Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Updates, Backups and logs, Agents and API, Migration import, and System. Click **Customize** and use the buttons on each panel to move or hide it. Each click saves right away. Only you see your arrangement, and one set of setups covers every tab. Settings on a tab never move. Setups work as on the [Matter screen](/help/topics/practice-matter).
 
 ## Set up your firm {#admin-first-setup}
-<!-- template: admin/first_setup.html | path: /admin/setup | where: Right after first-run setup, and Administrative > Back to the setup page | roles: admin | keywords: onboarding, first-time setup, new firm, getting started, install modules, check all, firm details, kinds of cases, hourly rate, logo, left from setup, not for us | summary: The one page a new firm fills in: modules, firm details, kinds of cases, and outgoing email. -->
+<!-- template: admin/first_setup.html | path: /admin/setup | where: Right after first-run setup, and Administrative > Back to the setup page | roles: admin | keywords: onboarding, first-time setup, new firm, getting started, install modules, check all, firm details, kinds of cases, hourly rate, logo, left from setup, not for us, choose an AI, secure AI, old records | summary: The one page a new firm fills in: modules, firm details, outgoing email, the AI that Pasu uses, and the records from its old program. -->
 A new firm lands here right after the first admin creates their sign-in. Every box is optional, and all of it can be changed later under [Administrative](/admin).
 
 1. Check the modules you want and click **Install**. They install in the background, one after another, so keep filling in the page or leave it.
 2. Fill in the firm's details, the kinds of cases you take, and the mail account Togavsu sends from.
-3. Click **Save** at any time. **Save and go to admin** saves and takes you to Administrative.
+3. Connect the AI that Pasu uses. The note there says what to look for before it sees client files. **See what each company says** lists each one's own claims, with a link to its policy. Togavsu doesn't vouch for any of them.
+4. Coming from another program? Pick it and click **Start with my bot**. See [Bring in your old records](/help/topics/pasu-move-in).
+5. Click **Save** at any time. **Save and go to admin** saves and takes you to Administrative.
 
 If a box can't be saved, the page says why beside it. Everything else is saved.
 
@@ -403,7 +405,7 @@ Signing in to OpenCode brings only the models OpenCode sells. A server that's of
 ### Let a connection read client files, or stop it
 Each connection on [Administrative > AI and inference](/admin?tab=ai) has one checkbox that ends in "may read client files". Your own servers start with it ticked, and every other connection starts without. Doc Tender's jobs, recordings, and work for modules all read client files, so choosing a model for one of them asks you first: click **Allow and use it**, or **Cancel**.
 
-You can't untick the box while the connection does a job that reads client files. Choose another model for that job first. For client files with Gemini, use a key from a paid plan. Google uses what the free plan sends to improve its products.
+You can't untick the box while the connection does a job that reads client files. Choose another model for that job first. Google says it uses what its free plan is sent to improve its products. Togavsu doesn't vouch for any AI company, so read its terms before you tick the box.
 
 ### Choose which model does each job
 On [Administrative > AI and inference](/admin?tab=ai), go to **Which model does what** and pick a model beside a job. The choice saves right away. If the model has thinking levels, an **Effort** list shows beside it.

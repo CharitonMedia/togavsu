@@ -269,6 +269,9 @@ func (s *Service) OnVersion(ctx context.Context, ev files.VersionCreated) {
 	if derivedVersion(ev) || ev.How == "grouping" || ev.Library || ev.Source == files.SourceMade || ev.FinancialClass == string(domain.FileTrustRecord) {
 		return
 	}
+	if ev.Source == files.SourceMoved && ev.Number == one {
+		return
+	}
 	ctx = context.WithoutCancel(ctx)
 	if done, err := s.published(ctx, ev.FileID); err == nil && done {
 		_ = s.enqueueEdit(ctx, ev)
@@ -733,7 +736,7 @@ func (s *Service) MatterReopened(ctx context.Context, matter domain.ID) error {
 		return err
 	}
 	for _, f := range fs {
-		if f.CurrentVersionID == nil || f.Source == files.SourceMade {
+		if f.CurrentVersionID == nil || f.Source == files.SourceMade || f.Source == files.SourceMoved {
 			continue
 		}
 		// Settled stays settled: a version that already has a job (published, in the
@@ -761,7 +764,7 @@ func (s *Service) MatterReopened(ctx context.Context, matter domain.ID) error {
 // recorded) wait for Process with Doc Tender. It processes nothing itself.
 func (s *Service) Sweep(ctx context.Context) (int, error) {
 	rows, err := s.query(ctx, `SELECT f.id, f.current_version_id, COALESCE(f.matter_id, '') FROM files f
-WHERE f.trashed_at = 0 AND f.purged_at = 0 AND f.current_version_id <> '' AND NOT f.library AND f.source <> '`+files.SourceMade+`' AND f.financial_class <> 'trust_record'
+WHERE f.trashed_at = 0 AND f.purged_at = 0 AND f.current_version_id <> '' AND NOT f.library AND f.source NOT IN ('`+files.SourceMade+`', '`+files.SourceMoved+`') AND f.financial_class <> 'trust_record'
   AND f.created_at > COALESCE((SELECT m.sent_at FROM doc_tender_mail m WHERE m.kind = 'installed'), 0)
   AND NOT EXISTS (SELECT 1 FROM doc_tender_jobs j WHERE j.file_version_id = f.current_version_id)
   AND NOT EXISTS (SELECT 1 FROM doc_tender_group_members g WHERE g.file_id = f.id)

@@ -378,6 +378,9 @@ const (
 	// SourceMade is a picture or video that someone saved from a chat. Doc Tender never reads
 	// one: it is no evidence and no document of the client's.
 	SourceMade = "pasu_made"
+	// SourceMoved is a document that came with the firm's records from its old program. Doc
+	// Tender reads one only when a person asks, since it would send years of them to an AI.
+	SourceMoved = "moved_in"
 )
 
 // chatOwned reports whether a chat decides who may open a file.

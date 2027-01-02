@@ -38,6 +38,12 @@ type Sync interface {
 	PushDelete(ctx context.Context, row Event) (SyncWrite, error)
 }
 
+type keepHere struct{}
+
+// KeepHere marks writes whose new events aren't sent to outside calendars: records moved
+// in from an old program, which those calendars most likely have already.
+func KeepHere(ctx context.Context) context.Context { return context.WithValue(ctx, keepHere{}, true) }
+
 // SyncWrite is one pushed change. Save records the outside copies inside the calendar
 // write's transaction; Undo puts the outside calendars back when that write fails.
 type SyncWrite interface {

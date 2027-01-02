@@ -29,6 +29,9 @@ const (
 	// Where a new firm is with the first-time setup page. Only setup writes it, so a firm
 	// that was running before the page existed has none. Not part of the catalog either.
 	firstSetupMarker = "firm._first_setup"
+	// Which load of an old program's records is in this database. It lives in the
+	// database so that restoring a backup from before the load takes it away too.
+	moveInMarker = "firm._move_in"
 )
 
 const (
@@ -292,6 +295,21 @@ func (r *Registry) PutFirstSetup(ctx context.Context, value string, who domain.P
 		return ErrForbidden
 	}
 	return r.store.Put(ctx, firstSetupMarker, value, r.now().UTC(), who.UserID)
+}
+
+// MoveIn is the record of the load that is in this database, "" when there is none.
+func (r *Registry) MoveIn(ctx context.Context) (string, error) {
+	value, _, err := r.store.Get(ctx, moveInMarker)
+	return value, err
+}
+
+// PutMoveIn stores that record. It holds ids and times, never firm data, so it isn't
+// audited; the records the load makes are.
+func (r *Registry) PutMoveIn(ctx context.Context, value string, who domain.Principal) error {
+	if !who.HasRole(domain.RoleAdmin) {
+		return ErrForbidden
+	}
+	return r.store.Put(ctx, moveInMarker, value, r.now().UTC(), who.UserID)
 }
 
 // List returns every setting. Secret values are redacted.

@@ -330,6 +330,33 @@ A phone that is locked can't hear, so leave the page open and in front. When you
 ### If a meeting can't start
 A meeting needs two models: the one for **Recordings** hears it, and the one for **Staff meetings** finds the assignments. If you choose none for **Staff meetings**, the model for everyday work does it. An administrator picks them in [AI and inference](/admin?tab=ai), and both connections must be allowed to read client files. Grok is the best choice for recordings here, because it tells voices apart. With a model that doesn't, only names that are said aloud count.
 
+## Bring in your old records {#pasu-move-in}
+<!-- template: pasu/move_in.html | path: /pasu/move-in | where: The setup page, part 4, or the plus menu in a bot's chat > Bring in your old records | roles: admin | keywords: move in, migrate, migration, import, export, MyCase, Clio, PracticePanther, old program, switch, spreadsheet, csv, backup, trust balances, open invoices, practice run, practice copy, take it all out, undo the move, column headings | summary: Hand your bot the export from your old program. It works out what is in it, shows a practice run, and brings it in on your yes. -->
+Your own bot can move the firm in from another program. An administrator does it, on [Bring in your old records](/pasu/move-in). It brings in people, companies, cases, documents, notes and coming dates, then trust balances, open invoices and time that hasn't been billed. Older money history is kept as a spreadsheet on its case.
+
+### Move your firm in
+1. Pick the program you come from. The page says where its export is.
+2. Drop in the files or whole folders it gave you, in any order, and press **That's everything**. CSV, Excel and ZIP files all work, with or without column headings.
+3. The bot says what it found and asks about anything it can't tell, with a few rows to look at. Press an answer, or press the button above the questions to take all of its guesses at once. **See the matches** shows every column, and you can change any of them.
+4. It loads everything into a practice copy and shows the totals beside your old program's. Nothing is in your Togavsu yet.
+5. Press **Yes, bring them in** for people, cases, documents and dates. Togavsu makes a backup first.
+6. The money has its own yes. Name the trust bank account and the day the balances are from, look at trust client by client, and press **Yes, bring in the money**.
+7. The bot reads every record back and compares it. **Save the report** keeps the result.
+
+If a trust figure is off by a cent anywhere, no money goes in, and the page says which client it is. People and cases can still go in.
+
+### What nobody hears about
+Clients get no message, no card is charged, and nothing goes to an outside calendar. Each open invoice keeps its number and comes in for what is still owed on it.
+
+### What the AI sees during a move
+Togavsu itself does the reading, the loading and the arithmetic. When the bot has to ask about a column, the AI can suggest an answer from what kind of things are in it, such as dates or amounts, and from its heading. It never gets names, rows, amounts, file names or documents. **What the AI got for this** shows every word. Without an AI, the move works the same and asks a little more.
+
+### Take it all out again
+**Take it all out** puts Togavsu back to the backup from just before the move. It asks for your backup passphrase, and it counts what your people added since, because that goes too. The export stays, so you can start again. Once you are settled in, **Delete the export** removes those files.
+
+### If it says there is no place for a practice copy
+Togavsu makes that place when it updates. Run `docker compose up -d` on the server to make it now.
+
 ## Pasu notice history {#pasu-notice-history}
 <!-- template: trust/pasu-history.html | path: /pasu/notices, /pasu/notices/{notification_id} | where: Notifications > My Pasu notice history | roles: admin, attorney, staff, accountant | keywords: historical notices, old notifications, dismissed, audit, archive | summary: Find a Pasu notice after it leaves your bell. -->
 Open **My Pasu notice history** from Notifications to find a notice after it leaves your bell. The archive shows the original notice and its recorded actions. The current item link still follows today's permissions. Administrators can inspect the firm's notices without changing anyone's read state.

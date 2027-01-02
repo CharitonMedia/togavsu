@@ -199,7 +199,7 @@ Your service has to run inside the install and accept POST /v1/categorize with `
 Doc Tender sends the text and pictures of client documents to the AI models you choose. This topic covers choosing a provider for that work and testing it. How to connect one is in [AI and inference](/help/topics/admin-ai).
 
 ### Decide what may leave the firm
-Before you let a provider read client files, check the account's terms for training, how long data is kept, where it's processed, and who can see it. "No training" and "nothing kept" are separate promises. Do this for every connection that does a job, the backup and second opinion included. For Gemini, use a key from a paid plan, because Google uses what the free plan sends to improve its products. With OpenRouter, Togavsu asks for only the providers that don't collect what's sent. To keep documents inside the firm, use a model server on your own network for every job. Running only the decision model locally isn't enough.
+Before you let a provider read client files, check the account's terms for training, how long data is kept, where it's processed, and who can see it. "No training" and "nothing kept" are separate promises. Do this for every connection that does a job, the backup and second opinion included. Google says it uses what its free plan is sent to improve its products. With OpenRouter, Togavsu asks for only the providers that OpenRouter lists as not collecting what's sent. To keep documents inside the firm, use a model server on your own network for every job. Running only the decision model locally isn't enough.
 
 ### Choose the models that read documents
 1. Connect the provider on [Administrative > AI and inference](/admin?tab=ai).

@@ -101,6 +101,7 @@ These are for an administrator.
 
 - All the tabs: [Administrative page](/help/topics/admin)
 - A new firm's modules and details on one page: [Set up your firm](/help/topics/admin-first-setup)
+- Move in from MyCase, Clio, spreadsheets or another program: [Bring in your old records](/help/topics/pasu-move-in)
 - Name, address, logo, time zone: [Firm profile](/help/topics/admin-firm_profile)
 - Add, change, unlock, or turn off a user: [Users and roles](/help/topics/admin-users_roles), [Edit a user](/help/topics/admin-user)
 - Two-factor for everyone, sign-out, lockout: [Security](/help/topics/admin-security)

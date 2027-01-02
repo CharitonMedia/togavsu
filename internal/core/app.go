@@ -154,6 +154,7 @@ type App struct {
 	PasuTasks     *pasutasks.Service
 	PasuAssistant *pasuassist.Service
 	pasuBots      *pasuBotRuntime
+	moveIn        *moveIn
 	// activeProjectRuns tracks in-process POST /runs handlers. A stored
 	// running row whose id is absent here is stranded and can be settled.
 	activeProjectRunsMu sync.Mutex
@@ -630,6 +631,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	app.providerURLs = cfg.ProviderURLs
 	app.backups = newBackups(app, cfg, dataDir, now)
+	if app.moveIn, err = newMoveIn(app, cfg, dataDir, installKey); err != nil {
+		return fail(err)
+	}
 	app.routes()
 	files := cfg.HelpFiles
 	if files == nil {
@@ -880,6 +884,9 @@ func (a *App) Close() error {
 	// never greets cannot hold Close for mail.smtp_timeout_seconds.
 	if a.recoveryCancel != nil {
 		a.recoveryCancel()
+	}
+	if a.moveIn != nil {
+		a.moveIn.close()
 	}
 	// A restore waiting on its countdown is dropped, not started: nothing resumes it.
 	if a.backups != nil {

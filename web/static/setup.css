@@ -137,3 +137,30 @@ body.start{--good:#2e7d32;--good-bg:#e9f5ea;--good-line:#a5d0aa;--good-text:#1d5
   :root[data-mode=device] body.start{--good-bg:#1d3521;--good-line:#3b6b42;--good-text:#a9dcb0;--now-text:#b3cff5;--tint:#332c17;--box-line:#6b7480;--pick:var(--accent);--pick-text:#000}
   :root[data-mode=device] .start-chip:has(:checked)::before{filter:brightness(0)}
 }
+/* Pasu's AI, and bringing in the old records */
+.start-part[id]{scroll-margin-top:1rem}
+.start-say{margin:-8px 0 16px;color:var(--muted);font-size:1.05rem}
+.start-secure{margin:0 0 20px;padding:16px 20px;border:1px solid var(--accent);border-radius:12px;background:var(--tint)}
+.start-secure p{margin:0}
+.start-secure ul{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 22px;margin:12px 0;padding:0;list-style:none}
+.start-secure li b{display:block}
+.start-secure details{margin-top:10px}
+.start-secure summary{cursor:pointer;font-weight:600;text-decoration:underline;text-underline-offset:3px;padding:6px 0}
+.start-secure details>p{margin-top:12px;font-size:.9rem;color:var(--muted)}
+.start-table table{width:100%;border-collapse:collapse;margin-top:8px;font-size:.93rem}
+.start-table :is(th,td){padding:8px 14px 8px 0;border-top:1px solid var(--line);text-align:left;vertical-align:top;font-weight:400}
+.start-table thead th{border-top:0;color:var(--muted);font-weight:600}
+.start-table [scope=row]{font-weight:600;width:30%}
+.start-table td:last-child a{white-space:nowrap}
+.start-ai .ai-setup{margin:0;padding:0;border:0;background:none;box-shadow:none}
+.start-ai .ai-setup>h2,.start-ai #ai-jobs>details,.start-ai .ai-job:not([data-job=everyday]){display:none}
+.start-ai .ai-setup>p[data-ai-state]{margin:0 0 4px}
+.start-ai .ai-job{border:0}
+@media(max-width:760px){
+.start-secure ul{grid-template-columns:1fr}
+.start-table thead{display:none}
+.start-table :is(tr,th,td){display:block;padding-right:0}
+.start-table [scope=row]{width:auto}
+.start-table td{border:0;padding:0 0 6px}
+.start-table td[data-label]::before{content:attr(data-label) ": ";color:var(--muted)}
+}
