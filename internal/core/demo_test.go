@@ -418,10 +418,14 @@ func TestPublicDemoSignInRefusesCrossSitePosts(t *testing.T) {
 		return w
 	}
 	for name, h := range map[string]map[string]string{
-		"cross-site fetch": {"Sec-Fetch-Site": "cross-site"},
-		"same-site fetch":  {"Sec-Fetch-Site": "same-site"},
-		"foreign origin":   {"Origin": "https://attacker.example"},
-		"null origin":      {"Origin": "null"},
+		"cross-site fetch":                  {"Sec-Fetch-Site": "cross-site"},
+		"same-site fetch":                   {"Sec-Fetch-Site": "same-site"},
+		"foreign origin":                    {"Origin": "https://attacker.example"},
+		"null origin":                       {"Origin": "null"},
+		"null origin, cross-site fetch":     {"Origin": "null", "Sec-Fetch-Site": "cross-site"},
+		"null origin, same-site fetch":      {"Origin": "null", "Sec-Fetch-Site": "same-site"},
+		"null origin, no site":              {"Origin": "null", "Sec-Fetch-Site": "none"},
+		"foreign origin, same-origin fetch": {"Origin": "https://attacker.example", "Sec-Fetch-Site": "same-origin"},
 	} {
 		w := post(h)
 		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), demo.Locked) {
@@ -440,6 +444,53 @@ func TestPublicDemoSignInRefusesCrossSitePosts(t *testing.T) {
 		if w := post(h); w.Code != http.StatusSeeOther {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body.String())
 		}
+	}
+}
+
+// A browser takes the Origin of a form post from the page's own Referrer-Policy, so
+// this reads the policy off the sign-in page and posts every role button and the
+// printed login with the headers a browser would send from it.
+func TestPublicDemoSignInFromBrowser(t *testing.T) {
+	a := sampleApp(t)
+	setupSample(t, a)
+	if _, err := a.LoadSampleFirm(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	send := func(r *http.Request) *httptest.ResponseRecorder {
+		r.Host = "demo.example.test"
+		r.RemoteAddr = "8.8.8.8:51000"
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, r)
+		return w
+	}
+	page := send(httptest.NewRequest("GET", "/login", nil))
+	if page.Code != http.StatusOK {
+		t.Fatalf("sign-in page: %d %s", page.Code, page.Body.String())
+	}
+	origin := "https://demo.example.test"
+	if page.Header().Get("Referrer-Policy") == "no-referrer" {
+		origin = "null"
+	}
+	post := func(path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		r.Header.Set("Sec-Fetch-Mode", "navigate")
+		r.Header.Set("Sec-Fetch-Dest", "document")
+		return send(r)
+	}
+	for _, role := range []string{"Admin", "Attorney", "Staff", "Accountant", "Client"} {
+		path := "/demo/sign-in/" + role
+		if !strings.Contains(page.Body.String(), path) {
+			t.Fatalf("the sign-in page has no %s button", role)
+		}
+		if w := post(path, ""); w.Code != http.StatusSeeOther {
+			t.Fatalf("%s button: %d %s", role, w.Code, w.Body.String())
+		}
+	}
+	if w := post("/login", url.Values{"email": {"Demo"}, "password": {"Demo"}}.Encode()); w.Code != http.StatusSeeOther {
+		t.Fatalf("Demo/Demo: %d %s", w.Code, w.Body.String())
 	}
 }
 
