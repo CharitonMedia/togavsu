@@ -85,6 +85,9 @@ env:
   COSIGN_SHA256_AMD64: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
   SCAN_TOOL_VERSION: v0.77.0
   SCAN_TOOL_SHA256_AMD64: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+  # Grype, the second scanner, which has to pass when Trivy's flaw list is more than a day old.
+  SECOND_SCAN_TOOL_VERSION: v0.124.0
+  SECOND_SCAN_TOOL_SHA256_AMD64: eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe
 
 jobs:
   publish:
@@ -137,6 +140,13 @@ jobs:
           echo "$SCAN_TOOL_SHA256_AMD64  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/trivy-bin"
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/trivy-bin" trivy
+      - name: Install Grype
+        run: |
+          set -eu
+          curl -fsSL -o "$RUNNER_TEMP/grype.tar.gz" "https://github.com/anchore/grype/releases/download/${SECOND_SCAN_TOOL_VERSION}/grype_${SECOND_SCAN_TOOL_VERSION#v}_linux_amd64.tar.gz"
+          echo "$SECOND_SCAN_TOOL_SHA256_AMD64  $RUNNER_TEMP/grype.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/grype-bin"
+          tar -xzf "$RUNNER_TEMP/grype.tar.gz" -C "$RUNNER_TEMP/grype-bin" grype
       - name: Log in to ghcr.io
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Build and push
@@ -180,6 +190,7 @@ jobs:
         # where signing reads it, in the last step, after every scan has passed.
         env:
           TRIVY_BIN: ${{ runner.temp }}/trivy-bin/trivy
+          GRYPE_BIN: ${{ runner.temp }}/grype-bin/grype
         run: |
           set -eu
           failed=0
@@ -195,6 +206,7 @@ jobs:
         # Any image Togavsu doesn't build (none today): each must be pinned by digest and pass the same scan.
         env:
           TRIVY_BIN: ${{ runner.temp }}/trivy-bin/trivy
+          GRYPE_BIN: ${{ runner.temp }}/grype-bin/grype
         run: |
           set -eu
           bash scripts/release/scan-compose-images.sh "$RUNNER_TEMP/digests.json" "$RUNNER_TEMP/compose.yaml" > "$RUNNER_TEMP/scan.out" || failed=1
