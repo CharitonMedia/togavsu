@@ -45,11 +45,11 @@ try {
         sheetsWithRules: sheets.filter(s => {try {return s.cssRules.length > 0;} catch {return true;}}).length,
         mainDisplay: getComputedStyle(document.querySelector('main')).display, textLength: document.body.innerText.trim().length,
         horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
-        practiceCSS: sheets.some(s => s.href?.endsWith('/practice/static/practice.css'))};
+        setupCSS: sheets.some(s => s.href?.endsWith('/ui/static/setup.css'))};
     });
     assert.equal(metrics.path, '/setup');
     assert.match(metrics.title, /Set up Togavsu/);
-    assert.ok(metrics.sheetsWithRules > 0 && metrics.practiceCSS && metrics.textLength > 0);
+    assert.ok(metrics.sheetsWithRules > 0 && metrics.setupCSS && metrics.textLength > 0);
     assert.equal(metrics.horizontalOverflow, false);
     assert.doesNotMatch(metrics.bodyFont, /^Times New Roman/);
     assert.deepEqual(errors, []);
