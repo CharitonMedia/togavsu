@@ -163,7 +163,7 @@ print("core publish: no Laya model fetch; runtime build only copies runtime sour
 # The release scan check runs on every built digest, and on the other images the release
 # compose names, before the digests reach the release, which is what signing reads.
 steps = [publish_job.index("      - name: " + name + "\n") for name in (
-    "Check that no Dockerfile builds from Debian", "Install Trivy", "Log in to ghcr.io", "Build and push",
+    "Check that no Dockerfile builds from Debian", "Install Trivy", "Install Grype", "Log in to ghcr.io", "Build and push",
     "Scan the built images", "Render release compose", "Scan the other images the release compose names",
     "Package the install zip from the tag", "Record the digests")]
 assert steps == sorted(steps), steps
@@ -175,7 +175,7 @@ module_workflow = (root / ".github/workflows/module-release.yml").read_text()
 module_publish = module_workflow[module_workflow.index("  publish:\n"):module_workflow.index("  attach-signature:\n")]
 steps = [module_publish.index("      - name: " + name + "\n") for name in (
     "Move the core release scripts out of the build context", "Check that no Dockerfile builds from Debian",
-    "Install Trivy", "Log in to ghcr.io", "Build and push", "Scan the built image", "Record the digest")]
+    "Install Trivy", "Install Grype", "Log in to ghcr.io", "Build and push", "Scan the built image", "Record the digest")]
 assert steps == sorted(steps), steps
 assert module_publish.count("gh release upload ") == 1
 assert module_publish.index('scripts/release/scan-image.sh" "$ref"') < module_publish.index("gh release upload ")
@@ -184,17 +184,23 @@ assert 'mv release-core "$RUNNER_TEMP/release-core"' in module_publish
 # Module repositories pin this workflow by commit; its inputs are its interface.
 inputs = module_workflow[module_workflow.index("    inputs:\n"):module_workflow.index("permissions:\n")]
 assert re.findall(r"^      (\w+):$", inputs, re.M) == ["operation", "tag", "digest", "signature", "payload", "core_ref"], inputs
-# One cosign and one Trivy, pinned by checksum, everywhere a release tool is installed.
+# One cosign, one Trivy and one Grype, pinned by checksum, everywhere a release tool is installed.
 pins = {}
 for path in sorted((root / ".github/workflows").glob("*.yml")):
-    for name, value in re.findall(r"\b((?:COSIGN|SCAN_TOOL)_(?:VERSION|SHA256(?:_AMD64)?)): (\S+)", path.read_text()):
+    for name, value in re.findall(r"\b((?:COSIGN|(?:SECOND_)?SCAN_TOOL)_(?:VERSION|SHA256(?:_AMD64)?)): (\S+)", path.read_text()):
         pins.setdefault(name.replace("_AMD64", ""), set()).add(value)
 assert pins == {"COSIGN_VERSION": {"v3.1.7"},
                 "COSIGN_SHA256": {"51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe"},
                 "SCAN_TOOL_VERSION": {"v0.77.0"},
-                "SCAN_TOOL_SHA256": {"c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"}}, pins
+                "SCAN_TOOL_SHA256": {"c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"},
+                "SECOND_SCAN_TOOL_VERSION": {"v0.124.0"},
+                "SECOND_SCAN_TOOL_SHA256": {"eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe"}}, pins
+# Every step that is given Trivy is given Grype, so an old Trivy list never stops for want of it.
+for path in sorted((root / ".github/workflows").glob("*.yml")):
+    text = path.read_text()
+    assert text.count("TRIVY_BIN: ${{ runner.temp }}/trivy-bin/trivy\n") == text.count("GRYPE_BIN: ${{ runner.temp }}/grype-bin/grype\n"), path
 assert "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe" in (root / "scripts/release/pinned_cosign.py").read_text()
-print("release scan: built and installed images are scanned before the digests are recorded; cosign and Trivy pins agree")
+print("release scan: built and installed images are scanned before the digests are recorded; cosign, Trivy and Grype pins agree")
 
 # scan-compose-images.sh: built images are skipped, every other image must be pinned by digest and pass.
 scan_log = work / "scan.log"

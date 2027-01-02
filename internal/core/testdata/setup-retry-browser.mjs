@@ -45,11 +45,11 @@ try {
         sheetsWithRules: sheets.filter(s => {try {return s.cssRules.length > 0;} catch {return true;}}).length,
         mainDisplay: getComputedStyle(document.querySelector('main')).display, textLength: document.body.innerText.trim().length,
         horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
-        practiceCSS: sheets.some(s => s.href?.endsWith('/practice/static/practice.css'))};
+        setupCSS: sheets.some(s => s.href?.endsWith('/ui/static/setup.css'))};
     });
     assert.equal(metrics.path, '/setup');
     assert.match(metrics.title, /Set up Togavsu/);
-    assert.ok(metrics.sheetsWithRules > 0 && metrics.practiceCSS && metrics.textLength > 0);
+    assert.ok(metrics.sheetsWithRules > 0 && metrics.setupCSS && metrics.textLength > 0);
     assert.equal(metrics.horizontalOverflow, false);
     assert.doesNotMatch(metrics.bodyFont, /^Times New Roman/);
     assert.deepEqual(errors, []);
@@ -60,7 +60,9 @@ try {
   };
   const response = await page.goto(base + '/setup');
   assert.equal(response.status(), 200);
-  for (const name of ['setup_code', 'firm_name', 'time_zone', 'admin_name', 'admin_email']) await field(name).fill(input[name]);
+  for (const name of ['setup_code', 'firm_name', 'admin_name', 'admin_email']) await field(name).fill(input[name]);
+  // The page doesn't ask for the time zone; it takes the browser's.
+  assert.equal(await field('time_zone').inputValue(), await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone));
   await field('password').pressSequentially('short11char');
   await field('backup_passphrase').fill(input.backup_passphrase);
   for (const [name, label] of [['password','password'], ['backup_passphrase','backup passphrase']]) {
@@ -102,15 +104,17 @@ try {
     assert.equal(await field('setup_code').inputValue(), input.setup_code);
     assert.equal(await field('password').inputValue(), '');
   }
-  for (const name of ['firm_name', 'time_zone', 'admin_name', 'admin_email']) await field(name).fill(input[name]);
+  for (const name of ['firm_name', 'admin_name', 'admin_email']) await field(name).fill(input[name]);
   await field('setup_code').fill('');
   await field('setup_code').fill(input.setup_code);
   await field('password').fill(input.password);
   await field('backup_passphrase').fill(input.backup_passphrase);
   const finished = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/setup');
   await button('Continue').click();
-  assert.equal((await finished).status(), 200);
-  await page.getByRole('heading', {name: 'Turn on two-factor sign-in'}).waitFor();
+  assert.equal((await finished).status(), 303);
+  // Setup signs the new admin in and goes on to the page for the rest of the firm.
+  await page.waitForURL(base + '/admin/setup');
+  await page.getByRole('heading', {name: "Let's set up your firm.", exact: false}).waitFor();
   assert.equal(await page.evaluate(() => sessionStorage.length), 0);
   assert.equal(posts, 2);
   assert.deepEqual(errors, []);

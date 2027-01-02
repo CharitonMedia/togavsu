@@ -12,14 +12,22 @@
 #     comes from a distroless Debian base (it keeps its packages in var/lib/dpkg/status.d);
 #   - Trivy recognizes no operating system, unless the image holds exactly one compiled
 #     program and Trivy reads it as a Go binary (a module image built FROM scratch);
-#   - the Trivy database was built more than 24 hours ago, or its date can't be read.
+#   - the Trivy database's build date can't be read.
 #
-# Nothing may hide a finding. The scan runs from an empty folder, so no .trivyignore or
-# trivy.yaml is read, and it refuses to run with a TRIVY_* setting other than the
-# registry, cache and database-source ones listed below.
+# One scan must use a database built in the last 24 hours. Trivy's makers can stop
+# publishing theirs, as they did on December 31, 2026. So when Trivy's is older, Grype,
+# a second scanner with its makers' own database, has to pass in its place. Trivy still
+# runs with what it has, and a HIGH or CRITICAL finding of either one fails the image. It
+# fails too when Grype isn't installed or can't run, when Grype's database is older than
+# 24 hours as well, or when Grype doesn't see the system and programs that Trivy sees.
 #
-# Needs: trivy, docker, python3. Env: TRIVY_BIN (default trivy), DOCKER (default docker),
-# SCAN_PLATFORM (default linux/amd64).
+# Nothing may hide a finding. The scan runs from an empty folder, so no .trivyignore,
+# trivy.yaml or .grype.yaml is read, and it refuses to run with a TRIVY_* or GRYPE_*
+# setting other than the registry, cache and database-source ones listed below.
+#
+# Needs: trivy, docker, python3, and grype when Trivy's database is old. Env: TRIVY_BIN
+# (default trivy), GRYPE_BIN (default grype), DOCKER (default docker), SCAN_PLATFORM
+# (default linux/amd64).
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 fail() {
@@ -36,6 +44,7 @@ name=${ref%@*}
 case ${name##*/} in *:*) name=${name%:*} ;; esac
 ref=$name@$digest
 trivy=${TRIVY_BIN:-trivy}
+grype=${GRYPE_BIN:-grype}
 docker=${DOCKER:-docker}
 platform=${SCAN_PLATFORM:-linux/amd64}
 for tool in "$trivy" "$docker" python3; do
@@ -49,6 +58,8 @@ while IFS='=' read -r setting _; do
     TRIVY_USERNAME|TRIVY_PASSWORD|TRIVY_REGISTRY_TOKEN|TRIVY_INSECURE|TRIVY_NON_SSL) ;;
     TRIVY_TIMEOUT|TRIVY_DEBUG|TRIVY_QUIET|TRIVY_NO_PROGRESS) ;;
     TRIVY_*) fail "$setting is set; the release scan takes no Trivy setting that could change its result" ;;
+    GRYPE_BIN|GRYPE_DB_CACHE_DIR) ;;
+    GRYPE_*) fail "$setting is set; the release scan takes no Grype setting that could change its result" ;;
   esac
 done < <(env)
 
@@ -64,32 +75,96 @@ case ${TRIVY_SKIP_DB_UPDATE:-} in
   *) "$trivy" image --download-db-only --quiet >&2 || fail "could not update the Trivy database" ;;
 esac
 "$trivy" version --format json > "$work/version.json" 2>/dev/null || fail "could not read the Trivy version and database date"
-python3 - "$work/version.json" > "$work/database" <<'PY' || fail "$(cat "$work/database")"
+
+# database_date <scanner> <version> <build date>: prints the version and date, and says
+# with its exit code whether the database is from the last 24 hours (0), older (3) or
+# has no usable date (1).
+database_date() {
+  python3 - "$@" <<'PY'
 from datetime import datetime, timedelta, timezone
-import json
 import re
 import sys
 
+scanner, version, stamp = sys.argv[1:]
+# Trivy writes nanoseconds; keep the seconds.
+found = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z", stamp)
 try:
-    info = json.load(open(sys.argv[1], encoding="utf-8"))
-    version = info["Version"]
-    stamp = info["VulnerabilityDB"]["UpdatedAt"]
-    # Trivy writes nanoseconds; keep the seconds.
-    found = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z", stamp)
     built = datetime.strptime(found[1], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
-except (OSError, ValueError, KeyError, TypeError):
-    print("the Trivy database has no readable build date; update it and scan again")
+except (ValueError, TypeError):
+    print("the %s database has no readable build date; update it and scan again" % scanner)
     sys.exit(1)
 age = datetime.now(timezone.utc) - built
-if age > timedelta(hours=24):
-    print("the Trivy database was built %s, more than 24 hours ago; update it and scan again" % stamp)
-    sys.exit(1)
 if age < timedelta(hours=-1):
-    print("the Trivy database build date %s is in the future" % stamp)
+    print("the %s database build date %s is in the future" % (scanner, stamp))
     sys.exit(1)
-print("Trivy %s, database built %s" % (version, found[1] + "Z"))
+print("%s %s, database built %s" % (scanner, version, found[1] + "Z"))
+sys.exit(3 if age > timedelta(hours=24) else 0)
 PY
+}
+# field <file> <name> [<name>]: one text value of a JSON file, or nothing.
+field() {
+  python3 - "$@" <<'PY'
+import json
+import sys
+
+try:
+    value = json.load(open(sys.argv[1], encoding="utf-8"))
+    for name in sys.argv[2:]:
+        value = value[name]
+except (OSError, ValueError, KeyError, TypeError):
+    value = ""
+print(value if isinstance(value, str) else "")
+PY
+}
+
+second=
+status=0
+version=$(field "$work/version.json" Version)
+[ -n "$version" ] || fail "could not read the Trivy version and database date"
+database_date Trivy "$version" "$(field "$work/version.json" VulnerabilityDB UpdatedAt)" > "$work/database" || status=$?
 database=$(cat "$work/database")
+case $status in
+  0) ;;
+  3)
+    echo "scan-image: $database, is more than 24 hours old; Grype has to pass too" >&2
+    command -v "$grype" >/dev/null 2>&1 || fail "the Trivy database was built more than 24 hours ago, and the second scanner isn't here: required tool: $grype"
+    # Grype's own settings file, empty but for what must not be left to a default, and a
+    # home folder of its own, so that no other settings file is found.
+    second=$work/second
+    mkdir "$second" "$second/home"
+    GRYPE_DB_CACHE_DIR=${GRYPE_DB_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/grype/db}
+    export GRYPE_DB_CACHE_DIR
+    cat > "$second/settings.yaml" <<'YAML'
+check-for-app-update: false
+only-fixed: false
+only-notfixed: false
+ignore-wontfix: ""
+ignore: []
+exclude: []
+vex-documents: []
+# Kernel header packages are reported like any other, not set aside.
+match-upstream-kernel-headers: true
+db:
+  auto-update: false
+  validate-by-hash-on-start: true
+YAML
+    second_scanner() { env -u GRYPE_BIN -u XDG_CONFIG_HOME -u XDG_CONFIG_DIRS HOME="$second/home" "$grype" --config "$second/settings.yaml" "$@"; }
+    second_scanner db update --quiet >&2 || fail "the Trivy database was built more than 24 hours ago, and the Grype database could not be updated"
+    second_scanner version --output json > "$second/version.json" 2>/dev/null \
+      && second_scanner db status --output json > "$second/status.json" 2>/dev/null \
+      || fail "could not read the Grype version and database date"
+    version=$(field "$second/version.json" version)
+    [ -n "$version" ] || fail "could not read the Grype version and database date"
+    status=0
+    database_date Grype "$version" "$(field "$second/status.json" built)" > "$second/database" || status=$?
+    case $status in
+      0) database="$database (more than 24 hours old); $(cat "$second/database")" ;;
+      3) fail "no scanner has a database from the last 24 hours ($database; $(cat "$second/database")); scan again when one is out" ;;
+      *) fail "$(cat "$second/database")" ;;
+    esac
+    ;;
+  *) fail "$database" ;;
+esac
 
 "$docker" pull --quiet --platform "$platform" "$ref" >/dev/null || fail "could not pull the image"
 "$docker" save --output "$work/image.tar" "$ref" || fail "could not save the image"
@@ -103,15 +178,23 @@ case $status in
   *) fail "Trivy stopped with exit code $status" ;;
 esac
 [ -s "$work/report.json" ] || fail "Trivy wrote no report"
+if [ -n "$second" ]; then
+  # The second output lists every package Grype found, so that a pass can't come from an
+  # image it couldn't read.
+  second_scanner "docker-archive:$work/image.tar" --quiet \
+    --output "json=$second/report.json" --output "cyclonedx-json=$second/packages.json" >&2 \
+    || fail "Grype stopped with exit code $?"
+  [ -s "$second/report.json" ] && [ -s "$second/packages.json" ] || fail "Grype wrote no report"
+fi
 
-python3 - "$ref" "$status" "$work/report.json" "$work/image.tar" "$database" <<'PY'
+python3 - "$ref" "$status" "$work/report.json" "$work/image.tar" "$database" "$second" <<'PY'
 from datetime import datetime, timezone
 import json
 import re
 import sys
 import tarfile
 
-ref, status, report_path, image_path, database = sys.argv[1:]
+ref, status, report_path, image_path, database, second = sys.argv[1:]
 problems = []
 
 report = json.load(open(report_path, encoding="utf-8"))
@@ -123,12 +206,31 @@ for result in results:
             findings.append((item["Severity"], item.get("VulnerabilityID", "?"), item.get("PkgName", "?"),
                              item.get("InstalledVersion", "?"), item.get("FixedVersion") or "no fix yet",
                              result.get("Target", "?")))
+listed = bool(findings)
+second_system, packages = "", []
+if second:
+    try:
+        other = json.load(open(second + "/report.json", encoding="utf-8"))
+        # A rule that set a match aside would hide it, so those count as well.
+        for item in other["matches"] + (other.get("ignoredMatches") or []):
+            flaw, part = item["vulnerability"], item["artifact"]
+            if (flaw.get("severity") or "").upper() in ("HIGH", "CRITICAL"):
+                places = [place.get("path", "?") for place in part.get("locations") or []]
+                findings.append((flaw["severity"].upper(), flaw.get("id", "?"), part.get("name", "?"),
+                                 part.get("version", "?"),
+                                 ", ".join((flaw.get("fix") or {}).get("versions") or []) or "no fix yet",
+                                 "%s, by Grype" % (places[0] if places else "?")))
+        second_system = ((other.get("distro") or {}).get("name") or "").lower()
+        packages = [part.get("purl") or ""
+                    for part in json.load(open(second + "/packages.json", encoding="utf-8")).get("components") or []]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        problems.append("could not read Grype's report: %r" % error)
 for severity, ident, package, installed, fixed, target in sorted(set(findings)):
     print("  %-8s %-20s %s %s (fixed in: %s) in %s" % (severity, ident, package, installed, fixed, target),
           file=sys.stderr)
 if findings:
     problems.append("%d HIGH or CRITICAL finding(s)" % len(set(findings)))
-elif status != "0":
+if status != "0" and not listed:
     problems.append("Trivy reported findings (exit code %s)" % status)
 
 system = (report.get("Metadata") or {}).get("OS") or {}
@@ -186,6 +288,15 @@ else:
             "Trivy recognizes no operating system, and the image is not one Go binary on scratch "
             "(%d compiled program(s), %d Go binary result(s)%s)"
             % (len(programs), len(go), ", also " + ", ".join(others) if others else ""))
+
+if second:
+    if second_system != family:
+        problems.append("Grype reads the operating system as %s, not %s" % (second_system or "none", family or "none"))
+    if family and not any(re.match(r"pkg:(?:deb|apk|rpm)/", package) for package in packages):
+        problems.append("Grype lists no package of the operating system")
+    if any((result.get("Type") or "") == "gobinary" for result in results) \
+            and not any(package.startswith("pkg:golang/") for package in packages):
+        problems.append("Grype reads no Go program, and Trivy does")
 
 if problems:
     print("scan-image: FAIL %s: %s" % (ref, "; ".join(problems)), file=sys.stderr)

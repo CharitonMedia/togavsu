@@ -1374,7 +1374,7 @@ if __name__ == "__main__":
 
 
 class ScanImage(unittest.TestCase):
-    """The real scan-image.sh with stand-ins for Trivy and Docker: no image is pulled."""
+    """The real scan-image.sh with stand-ins for Trivy, Grype and Docker: no image is pulled."""
 
     SCRIPT = os.path.join(ROOT, "scripts", "release", "scan-image.sh")
     REF = "ghcr.io/charitonmedia/togavsu-core@sha256:" + "a" * 64
@@ -1393,8 +1393,29 @@ class ScanImage(unittest.TestCase):
 import json, os, pathlib, shutil, sys
 args = sys.argv[1:]
 state = pathlib.Path(os.environ["FAKE_SCAN"])
+name = pathlib.Path(sys.argv[0]).name
+settings = None
+if name == "grype":
+    settings = pathlib.Path(args[args.index("--config") + 1]).read_text()
+    del args[args.index("--config"):args.index("--config") + 2]
 with (state / "calls.log").open("a") as log:
-    log.write(json.dumps({"tool": pathlib.Path(sys.argv[0]).name, "args": args, "cwd": sorted(os.listdir("."))}) + "\\n")
+    log.write(json.dumps({"tool": pathlib.Path(sys.argv[0]).name, "args": args, "cwd": sorted(os.listdir(".")),
+                         "settings": settings, "home": os.environ.get("HOME")}) + "\\n")
+if name == "grype":
+    if args[:2] == ["db", "update"]:
+        sys.exit(int(os.environ.get("FAKE_SECOND_UPDATE_EXIT", "0")))
+    elif args[:1] == ["version"]:
+        print(json.dumps({"application": "grype", "version": "0.124.0"}))
+    elif args[:2] == ["db", "status"]:
+        print((state / "second-status.json").read_text())
+    elif args[0].startswith("docker-archive:"):
+        outputs = dict(arg.split("=", 1) for arg in args if "=" in arg)
+        shutil.copyfile(state / "second-report.json", outputs["json"])
+        shutil.copyfile(state / "second-packages.json", outputs["cyclonedx-json"])
+        sys.exit(int(os.environ.get("FAKE_SECOND_EXIT", "0")))
+    else:
+        sys.exit("unexpected call: " + repr(args))
+    sys.exit(0)
 if args[:1] == ["version"]:
     print((state / "version.json").read_text())
 elif "--download-db-only" in args:
@@ -1411,7 +1432,10 @@ else:
 """)
         tool.chmod(0o755)
         shutil.copy(tool, self.bin / "docker")
+        shutil.copy(tool, self.bin / "grype")
         self.database(hours=2)
+        self.second_database(hours=2)
+        self.second_report()
         self.image([{"etc/os-release": self.UBUNTU, "usr/bin/tool": self.ELF}])
         self.report(family="ubuntu")
 
@@ -1422,6 +1446,20 @@ else:
         if stamp is None:
             del info["VulnerabilityDB"]
         (self.dir / "version.json").write_text(json.dumps(info))
+
+    def second_database(self, hours=None, stamp=None):
+        if stamp is None and hours is not None:
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
+        (self.dir / "second-status.json").write_text(json.dumps({"built": stamp, "valid": True} if stamp else {"valid": False}))
+
+    def second_report(self, system="ubuntu", matches=(), ignored=(), packages=("pkg:deb/ubuntu/libc6@2.43",)):
+        (self.dir / "second-report.json").write_text(json.dumps(
+            {"matches": list(matches), "ignoredMatches": list(ignored), "distro": {"name": system}}))
+        (self.dir / "second-packages.json").write_text(json.dumps({"components": [{"purl": purl} for purl in packages]}))
+
+    def second_finding(self, severity, fixed=("1.2.3",)):
+        return {"vulnerability": {"id": "GHSA-planted", "severity": severity, "fix": {"versions": list(fixed)}},
+                "artifact": {"name": "libother", "version": "0.9", "locations": [{"path": "/usr/lib/libother.so"}]}}
 
     def image(self, layers):
         """Write a `docker save` archive: manifest.json and one tar per layer."""
@@ -1456,7 +1494,7 @@ else:
         (self.dir / "exit").write_text(str((1 if found else 0) if exit_code is None else exit_code))
 
     def scan(self, ref=None, cwd=None, **env):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("TRIVY_")}
+        environment = {key: value for key, value in os.environ.items() if not key.startswith(("TRIVY_", "GRYPE_"))}
         environment.update(PATH=str(self.bin) + os.pathsep + os.environ["PATH"], FAKE_SCAN=str(self.dir), **env)
         return subprocess.run([shutil.which("bash") or "bash", self.SCRIPT, ref or self.REF], env=environment,
                               cwd=cwd, capture_output=True, text=True, check=False)
@@ -1559,7 +1597,8 @@ else:
                 self.refused("Trivy recognizes no operating system")
 
     def test_stale_or_undated_database_fails_before_the_image_is_pulled(self):
-        for hours, message in ((25, "more than 24 hours ago"), (-3, "is in the future")):
+        self.second_database(hours=30)
+        for hours, message in ((25, "no scanner has a database from the last 24 hours"), (-3, "is in the future")):
             with self.subTest(hours=hours):
                 self.log.write_text("")
                 self.database(hours=hours)
@@ -1579,11 +1618,13 @@ else:
         self.assertFalse([call for call in self.calls() if "--download-db-only" in call["args"]])
         # Turning the update off does not turn off the age check.
         self.database(hours=30)
-        self.refused("more than 24 hours ago", TRIVY_SKIP_DB_UPDATE="true")
+        self.second_database(hours=30)
+        self.refused("no scanner has a database from the last 24 hours", TRIVY_SKIP_DB_UPDATE="true")
 
     def test_settings_that_could_hide_a_finding_are_refused(self):
         for name in ("TRIVY_IGNOREFILE", "TRIVY_IGNORE_UNFIXED", "TRIVY_SEVERITY", "TRIVY_IGNORE_POLICY", "TRIVY_VEX",
-                     "TRIVY_SKIP_DIRS", "TRIVY_IGNORE_STATUS", "TRIVY_CONFIG"):
+                     "TRIVY_SKIP_DIRS", "TRIVY_IGNORE_STATUS", "TRIVY_CONFIG", "GRYPE_CONFIG", "GRYPE_ONLY_FIXED",
+                     "GRYPE_EXCLUDE", "GRYPE_IGNORE_WONTFIX", "GRYPE_VEX_DOCUMENTS", "GRYPE_DB_MAX_ALLOWED_BUILT_AGE"):
             with self.subTest(name):
                 self.log.write_text("")
                 self.refused(name + " is set", **{name: "x"})
@@ -1609,12 +1650,100 @@ else:
                     if match:
                         names[match[1]] = match[2]
             self.assertIn("SCAN_TOOL_VERSION", names, path.name)
-            settings = {name: "x" for name in names if name.startswith("TRIVY_") and name != "TRIVY_BIN"}
+            settings = {name: "x" for name in names if name.startswith(("TRIVY_", "GRYPE_"))
+                        and name not in ("TRIVY_BIN", "GRYPE_BIN")}
             with self.subTest(path.name):
                 result = self.scan(**settings)
                 self.assertEqual(result.returncode, 0, result.stderr)
         # The check itself: the old pin name is refused.
         self.refused("TRIVY_VERSION is set", TRIVY_VERSION="v0.77.0")
+
+    def second_calls(self):
+        return [call for call in self.calls() if call["tool"] == "grype"]
+
+    def test_the_second_scanner_runs_only_when_the_first_ones_database_is_old(self):
+        self.second_report(matches=[self.second_finding("CRITICAL")])
+        self.assertEqual(self.scan().returncode, 0)
+        self.assertEqual(self.second_calls(), [])
+
+    def test_an_old_database_passes_when_the_second_scanner_passes(self):
+        self.database(hours=42)
+        self.second_report(matches=[self.second_finding("Medium")])
+        result = self.scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout.strip(), r"os ubuntu 26\.04; Trivy 0\.77\.0, database built \S+Z \(more than 24 hours old\); "
+                         r"Grype 0\.124\.0, database built \S+Z; scanned \S+Z$")
+        # Trivy still scans with what it has.
+        self.assertTrue([call for call in self.calls() if call["tool"] == "trivy" and "--input" in call["args"]])
+        calls = self.second_calls()
+        self.assertEqual([call["args"][:2] for call in calls[:3]], [["db", "update"], ["version", "--output"], ["db", "status"]])
+        # Its own settings, which hide nothing, and no home folder or file another could come from.
+        for call in calls:
+            for line in ("only-fixed: false", "only-notfixed: false", 'ignore-wontfix: ""', "ignore: []", "exclude: []",
+                         "vex-documents: []", "match-upstream-kernel-headers: true"):
+                self.assertIn(line + "\n", call["settings"])
+            self.assertNotEqual(call["home"], os.environ.get("HOME"))
+        self.assertFalse([arg for arg in calls[-1]["args"] if re.search("fixed|exclude|vex|ignore|distro", arg)], calls[-1])
+
+    def test_a_finding_of_either_scanner_fails_when_the_first_ones_database_is_old(self):
+        self.database(hours=42)
+        for severity in ("High", "Critical"):
+            for fixed in (("1.2.3",), ()):
+                with self.subTest(severity=severity, fixed=fixed):
+                    self.second_report(matches=[self.second_finding(severity, fixed)])
+                    result = self.refused("1 HIGH or CRITICAL finding(s)")
+                    self.assertIn("GHSA-planted", result.stderr)
+                    self.assertIn("/usr/lib/libother.so, by Grype", result.stderr)
+        # One that a rule set aside is still a finding.
+        self.second_report(ignored=[self.second_finding("High")])
+        self.refused("1 HIGH or CRITICAL finding(s)")
+        self.second_report()
+        self.report(family="ubuntu", results=self.finding("HIGH"))
+        self.refused("1 HIGH or CRITICAL finding(s)")
+        self.report(family="ubuntu", exit_code=1)
+        self.refused("Trivy reported findings")
+
+    def test_both_databases_old_or_the_second_undated_stops_before_the_image_is_pulled(self):
+        self.database(hours=42)
+        for second, message in (({"hours": 25}, "no scanner has a database from the last 24 hours"),
+                                ({"hours": -3}, "the Grype database build date"), ({}, "the Grype database has no readable build date"),
+                                ({"stamp": "yesterday"}, "the Grype database has no readable build date")):
+            with self.subTest(second=second):
+                self.log.write_text("")
+                self.second_database(**second)
+                self.refused(message)
+                self.assertFalse([call for call in self.calls() if call["tool"] == "docker"])
+
+    def test_a_second_scanner_that_cannot_run_stops_the_scan(self):
+        self.database(hours=42)
+        self.refused("required tool: " + str(self.dir / "missing"), GRYPE_BIN=str(self.dir / "missing"))
+        self.refused("the Grype database could not be updated", FAKE_SECOND_UPDATE_EXIT="1")
+        self.refused("Grype stopped with exit code 1", FAKE_SECOND_EXIT="1")
+        (self.dir / "second-report.json").write_text("")
+        self.refused("Grype wrote no report")
+        (self.dir / "second-report.json").write_text("{}")
+        self.refused("could not read Grype's report")
+        # Fine when it isn't needed.
+        self.database(hours=2)
+        self.assertEqual(self.scan(GRYPE_BIN=str(self.dir / "missing")).returncode, 0)
+
+    def test_a_second_scanner_that_sees_less_than_the_first_stops_the_scan(self):
+        self.database(hours=42)
+        self.second_report(system="")
+        self.refused("Grype reads the operating system as none, not ubuntu")
+        self.second_report(packages=["pkg:golang/stdlib@1.27.4"])
+        self.refused("Grype lists no package of the operating system")
+        self.image([{"app": self.ELF}])
+        self.report(results=[{"Target": "app", "Class": "lang-pkgs", "Type": "gobinary"}])
+        self.second_report(system="", packages=["pkg:golang/stdlib@1.27.4"])
+        result = self.scan()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.second_report(system="", packages=[])
+        self.refused("Grype reads no Go program, and Trivy does")
+        # The checks on the image itself stand: Debian in a layer is refused whatever both scanners say.
+        self.image([{"etc/os-release": self.DEBIAN}, {"app": self.ELF}])
+        self.second_report(system="", packages=["pkg:golang/stdlib@1.27.4"])
+        self.refused("/etc/os-release says Debian in a layer")
 
     def test_an_ignore_file_where_the_scan_is_started_is_not_read(self):
         (self.dir / ".trivyignore").write_text("CVE-2026-0001\n")
